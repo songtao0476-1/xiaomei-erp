@@ -50,6 +50,12 @@ public class MainActivity extends AppCompatActivity {
     private int curTab = 0;
     private List<JSONObject> prodCache = new ArrayList<>();
     private String userEmail = "";
+    private long activeWsId = 0;            // 当前账套
+    private String activeWsName = "";       // 当前账套名
+    private String activeRole = "";         // 当前角色
+    private boolean needSetup = false;      // 是否需期初建账/开账
+    private List<JSONObject> wsCache = new ArrayList<>(); // 我的账套列表
+    private TextView topWsName;             // 顶栏账套名（可点击切换）
 
     // UI 线程安全执行网络
     private interface Cb { void run(JSONObject o) throws Exception; }
@@ -62,7 +68,12 @@ public class MainActivity extends AppCompatActivity {
         root.setBackgroundColor(C_BG);
         setContentView(root);
         // 有 token 直接进主界面，否则登录
-        if (Api.token(this) != null) { try { loadMe(); } catch (Exception e) { showLogin(); } }
+        if (Api.token(this) != null) {
+            activeWsId = Api.wsid(this); activeWsName = Api.wsName(this); activeRole = Api.role(this);
+            needSetup = Api.needSetup(this);
+            if (needSetup) { showSetup(); }
+            else { try { loadMe(); } catch (Exception e) { showLogin(); } }
+        }
         else showLogin();
     }
 
@@ -75,9 +86,42 @@ public class MainActivity extends AppCompatActivity {
         bg(() -> {
             try {
                 JSONObject o = Api.get(MainActivity.this, "/api/me");
-                ui.post(() -> { userEmail = o.optJSONObject("user").optString("email"); buildMain(); });
-            } catch (Exception e) { ui.post(() -> { Api.clearSession(MainActivity.this); showLogin(); }); }
+                ui.post(() -> {
+                    userEmail = o.optJSONObject("user").optString("email");
+                    long wsid = o.optLong("active_workspace_id", 0);
+                    JSONObject ws = o.optJSONObject("workspace");
+                    String wsName = ws != null ? ws.optString("name", "") : "";
+                    String role = o.optString("role", "");
+                    boolean ns = o.optBoolean("need_setup", ws != null && "initial".equals(ws.optString("status")));
+                    activeWsId = wsid; activeWsName = wsName; activeRole = role; needSetup = ns;
+                    Api.saveWorkspace(this, wsid, wsName, role, ns);
+                    refreshWsList();
+                    if (ns) showSetup();
+                    else buildMain();
+                });
+            } catch (Exception e) { ui.post(() -> { Api.clearSession(this); showLogin(); }); }
         });
+    }
+
+    /* 拉取我的账套列表（供顶栏切换） */
+    private void refreshWsList() {
+        bg(() -> {
+            try {
+                JSONObject o = Api.get(this, "/api/workspaces");
+                final JSONArray rows = o.optJSONArray("rows");
+                ui.post(() -> {
+                    wsCache.clear();
+                    for (int i = 0; rows != null && i < rows.length(); i++) wsCache.add(rows.optJSONObject(i));
+                    updateTopWsName();
+                });
+            } catch (Exception e) { /* 非致命，静默 */ }
+        });
+    }
+    private void updateTopWsName() {
+        if (topWsName != null) {
+            String extra = needSetup ? " · 未开账" : "";
+            topWsName.setText(activeWsName + extra);
+        }
     }
 
     /* ================= 登录 / 注册 ================= */
@@ -88,44 +132,58 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout wrap = new LinearLayout(this);
             wrap.setOrientation(LinearLayout.VERTICAL);
             wrap.setGravity(Gravity.CENTER);
-            LinearLayout card = card(300);
+            wrap.setPadding(dp(24), dp(40), dp(24), dp(30));
+            LinearLayout card = card(0);
             card.setPadding(dp(26), dp(30), dp(26), dp(26));
 
-            TextView logo = t("莓", 34, Color.WHITE, true);
-            logo.setGravity(Gravity.CENTER);
-            logo.setBackground(roundRect(18, C_RED));
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(64), dp(64));
-            llp.gravity = Gravity.CENTER; llp.bottomMargin = dp(16);
-            wrap.addView(logo, llp);
+            View logoV = markView(dp(60));
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(60), dp(60));
+            mlp.gravity = Gravity.CENTER; mlp.bottomMargin = dp(16);
+            wrap.addView(logoV, mlp);
 
             TextView title = t("小莓进销存", 22, C_TXT, true); title.setGravity(Gravity.CENTER);
             wrap.addView(title);
-            TextView sub = t("进 · 销 · 存 · 云同步", 12, C_DIM, false); sub.setGravity(Gravity.CENTER);
-            wrap.addView(sub, lp(dp(8)));
+            TextView sub = t("SaaS 进销存 · 邀请码入驻 · 云同步", 12, C_DIM, false); sub.setGravity(Gravity.CENTER);
+            wrap.addView(sub, lp(dp(6)));
 
-            final EditText email = input("邮箱", "you@example.com");
+            // 企业邀请码（纯邀请制：注册必需）
+            final EditText invite = input("企业邀请码（加入账套）", "如 2A259WX2");
+            invite.setInputType(0x21);
+            wrap.addView(invite, lp(dp(10)));
+            final TextView inviteFb = t("", 11, C_GREEN, false);
+            wrap.addView(inviteFb, lp(dp(4)));
+
+            final EditText email = input("邮箱", "you@example.com"); email.setInputType(0x21);
             final EditText pw = input("密码", "至少 6 位"); pw.setInputType(0x81);
-            wrap.addView(email, lp(dp(6)));
-            wrap.addView(pw, lp(dp(6)));
+            wrap.addView(email, lp(dp(8)));
+            wrap.addView(pw, lp(dp(8)));
 
-            final EditText name = input("商户名称", "我的小店"); name.setVisibility(View.GONE);
-            wrap.addView(name, lp(dp(6)));
+            // 注册态显示：姓名 / 企业名称（首用户无邀请码建账时用）
+            final EditText name = input("你的姓名", "合伙人"); name.setVisibility(View.GONE);
+            final EditText biz = input("企业名称（无邀请码建账）", "我的公司"); biz.setVisibility(View.GONE);
+            wrap.addView(name, lp(dp(8)));
+            wrap.addView(biz, lp(dp(8)));
 
             final boolean[] loginMode = {true};
             Button go = btn("登 录", C_RED);
-            wrap.addView(go, lp(dp(8)));
-            TextView sw = t("没有账号？立即注册", 13, C_SUB, false);
+            wrap.addView(go, lp(dp(14)));
+            TextView sw = t("还没有账号？注册 / 加入账套", 13, C_SUB, false);
             sw.setGravity(Gravity.CENTER);
             sw.setOnClickListener(v -> {
                 loginMode[0] = !loginMode[0];
                 name.setVisibility(loginMode[0] ? View.GONE : View.VISIBLE);
-                go.setText(loginMode[0] ? "登 录" : "注 册");
-                sw.setText(loginMode[0] ? "没有账号？立即注册" : "已有账号？去登录");
+                biz.setVisibility(loginMode[0] ? View.GONE : View.VISIBLE);
+                inviteFb.setText("");
+                go.setText(loginMode[0] ? "登 录" : "注 册 / 加入");
+                sw.setText(loginMode[0] ? "还没有账号？注册 / 加入账套" : "已是成员？去登录");
             });
-            wrap.addView(sw, lp(dp(6)));
+            wrap.addView(sw, lp(dp(8)));
+
+            final boolean[] verifying = {false};
+            invite.setOnEditorActionListener((v, a, ev) -> { verifyInviteCode(invite, inviteFb, verifying); return true; });
 
             go.setOnClickListener(v -> {
-                String em = text(email), p = text(pw);
+                String em = text(email), p = text(pw), code = text(invite);
                 if (em.isEmpty() || p.isEmpty()) { toast("请填写邮箱与密码"); return; }
                 hideKb(v);
                 go.setEnabled(false);
@@ -133,15 +191,19 @@ public class MainActivity extends AppCompatActivity {
                 bg(() -> {
                     try {
                         JSONObject o;
-                        if (isLogin) o = Api.post(MainActivity.this, "/api/auth/login", obj("email", em, "password", p));
-                        else {
-                            if (text(name).isEmpty()) throw new Api.ApiException("请填写商户名称");
-                            o = Api.post(MainActivity.this, "/api/auth/register", obj3("email", em, "password", p, "name", text(name)));
+                        if (isLogin) {
+                            o = Api.post(MainActivity.this, "/api/auth/login", obj("email", em, "password", p));
+                        } else {
+                            JSONObject b = new JSONObject();
+                            b.put("email", em); b.put("password", p);
+                            b.put("name", text(name).isEmpty() ? (text(biz).isEmpty() ? "伙伴" : text(biz)) : text(name));
+                            if (!text(biz).isEmpty()) b.put("biz_name", text(biz));
+                            // 纯邀请制：填了邀请码则带上；未填则由后端判断（首用户可建企业账套）
+                            b.put("code", code.isEmpty() ? "" : code);
+                            o = Api.post(MainActivity.this, "/api/auth/register", b);
                         }
-                        String tk = o.getString("token");
-                        Api.saveSession(MainActivity.this, tk);
-                        JSONObject u = o.optJSONObject("user");
-                        ui.post(() -> { userEmail = u != null ? u.optString("email") : em; buildMain(); });
+                        final JSONObject res = o;
+                        ui.post(() -> handleAuth(res, em));
                     } catch (Exception e) {
                         ui.post(() -> { go.setEnabled(true); toastErr(e); });
                     }
@@ -155,21 +217,71 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /* 注册前校验邀请码 → 显示企业名 */
+    private void verifyInviteCode(EditText invite, TextView fb, final boolean[] verifying) {
+        final String code = text(invite).toUpperCase();
+        if (code.isEmpty()) { fb.setText("请输入邀请码"); fb.setTextColor(C_AMBER); return; }
+        if (verifying[0]) return;
+        verifying[0] = true; fb.setText("校验中…"); fb.setTextColor(C_SUB);
+        bg(() -> {
+            try {
+                JSONObject body = new JSONObject(); body.put("code", code);
+                JSONObject r = Api.post(MainActivity.this, "/api/auth/peek-invite", body);
+                ui.post(() -> {
+                    verifying[0] = false;
+                    fb.setText("✓ 加入「" + r.optString("workspace_name", "") + "」");
+                    fb.setTextColor(C_GREEN);
+                });
+            } catch (Exception e) {
+                ui.post(() -> { verifying[0] = false; fb.setText("✕ " + (e instanceof Api.ApiException ? e.getMessage() : "无法校验")); fb.setTextColor(C_RED); });
+            }
+        });
+    }
+
+    /* 登录/注册成功后的统一路由：解析账套上下文，needSetup→开账向导，否则进主界面 */
+    private void handleAuth(JSONObject o, String fallbackEmail) {
+        try {
+            String tk = o.getString("token");
+            Api.saveSession(this, tk);
+            JSONObject u = o.optJSONObject("user");
+            String em = u != null ? u.optString("email") : fallbackEmail;
+            userEmail = em;
+            // 解析账套
+            long wsid = o.optLong("active_workspace_id", o.optLong("workspace_id", 0));
+            JSONObject ws = o.optJSONObject("workspace");
+            String wsName = ws != null ? ws.optString("name", "") : o.optString("wsName", "");
+            String role = o.optString("role", "");
+            boolean ns = o.optBoolean("need_setup", ws != null && "initial".equals(ws.optString("status")));
+            activeWsId = wsid; activeWsName = wsName; activeRole = role; needSetup = ns;
+            Api.saveWorkspace(this, wsid, wsName, role, ns);
+            if (ns) { showSetup(); }
+            else buildMain();
+        } catch (Exception e) { toastErr(e); }
+    }
+
     /* ================= 主界面：底部导航 ================= */
     private void buildMain() {
         ui.post(() -> {
             root.removeAllViews();
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            // 顶栏
+            // 顶栏：账套名（点击切换）+ 当前用户
             LinearLayout top = new LinearLayout(this);
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
-            top.setPadding(dp(16), dp(12), dp(16), dp(12));
-            TextView brand = t("小莓进销存", 17, C_TXT, true);
-            top.addView(brand);
-            TextView biz = t("  ·  " + (userEmail.isEmpty() ? "" : userEmail), 12, C_SUB, false);
-            top.addView(biz, lp(0));
+            top.setPadding(dp(16), dp(10), dp(16), dp(10));
+            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            View mark = markView(dp(24));
+            top.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            topWsName = t(activeWsName.isEmpty() ? "我的账套" : activeWsName, 16, C_TXT, true);
+            topWsName.setPadding(dp(8), 0, 0, 0);
+            topWsName.setClickable(true);
+            topWsName.setOnClickListener(v -> showWsSwitcher());
+            top.addView(topWsName, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView who = t(userEmail.isEmpty() ? "我的" : shortEmail(userEmail), 12, C_SUB, false);
+            who.setClickable(true);
+            who.setOnClickListener(v -> switchTab(3));
+            top.addView(who);
             // 内容区
             mainContent = new LinearLayout(this);
             mainContent.setOrientation(LinearLayout.VERTICAL);
@@ -180,9 +292,73 @@ public class MainActivity extends AppCompatActivity {
             col.addView(mainContent, ml);
             col.addView(nav);
             root.addView(col, new ViewGroup.LayoutParams(-1, -1));
+            refreshWsList();
             switchTab(0);
         });
     }
+
+    /* 顶栏账套切换下拉 */
+    private void showWsSwitcher() {
+        final boolean[] ownerOnes = {false};
+        java.util.List<String> names = new ArrayList<>();
+        java.util.List<Long> ids = new ArrayList<>();
+        for (JSONObject w : wsCache) { names.add(w.optString("name")); ids.add(w.optLong("id")); }
+        String[] arr = names.toArray(new String[0]);
+        if (arr.length == 0) { toast("暂无其他账套"); return; }
+        final int[] sel = {0};
+        for (int i = 0; i < ids.size(); i++) if (ids.get(i) == activeWsId) sel[0] = i;
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("切换账套（当前：" + activeWsName + "）");
+        b.setSingleChoiceItems(arr, sel[0], (d, w) -> sel[0] = w);
+        b.setPositiveButton("切换", (d, w) -> {
+            long target = ids.get(sel[0]);
+            if (target == activeWsId) return;
+            bg(() -> {
+                try {
+                    JSONObject body = new JSONObject(); body.put("workspace_id", target);
+                    Api.post(this, "/api/workspaces/switch", body);
+                    ui.post(() -> {
+                        activeWsId = target;
+                        JSONObject tw = wsCache.get(sel[0]);
+                        activeWsName = tw.optString("name"); activeRole = tw.optString("role", "");
+                        boolean ns = "initial".equals(tw.optString("status"));
+                        needSetup = ns;
+                        Api.saveWorkspace(this, activeWsId, activeWsName, activeRole, ns);
+                        toast("已切换到「" + activeWsName + "」");
+                        if (ns) showSetup(); else { loadMe(); }
+                    });
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.setNeutralButton("新建账套", (d, w) -> createWorkspaceDialog());
+        b.setNegativeButton("取消", null);
+        b.show();
+    }
+
+    private void createWorkspaceDialog() {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        LinearLayout lay = new LinearLayout(this);
+        lay.setOrientation(LinearLayout.VERTICAL);
+        lay.setPadding(dp(20), dp(16), dp(20), 0);
+        EditText nm = new EditText(this); nm.setHint("账套名称（如：分店 / 新公司）");
+        lay.addView(nm);
+        b.setTitle("新建账套"); b.setView(lay);
+        b.setNegativeButton("取消", null);
+        b.setPositiveButton("创建", (d, w) -> {
+            String name = nm.getText().toString().trim();
+            if (name.isEmpty()) { toast("请输入账套名称"); return; }
+            bg(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("name", name); body.put("type", "company");
+                    Api.post(this, "/api/workspaces", body);
+                    ui.post(() -> { toast("账套已创建"); loadMe(); });
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.show();
+    }
+    private String shortEmail(String e) { return e != null && e.length() > 14 ? e.substring(0, 13) + "…" : e; }
 
     private LinearLayout navBar() {
         LinearLayout bar = new LinearLayout(this);
@@ -205,10 +381,32 @@ public class MainActivity extends AppCompatActivity {
         curTab = idx;
         // 重绘导航高亮（简单方式：重建内容）
         mainContent.removeAllViews();
+        if (needSetup && (idx == 1 || idx == 2)) { renderSetupGate(); return; } // 未开账，业务被门禁
         if (idx == 0) renderDash();
         else if (idx == 1) renderProducts();
         else if (idx == 2) renderOrder();
         else renderMine();
+    }
+
+    /* 未开账提示：引导去开账 */
+    private void renderSetupGate() {
+        mainContent.removeAllViews();
+        ScrollView sc = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(20), dp(40), dp(20), dp(20));
+        col.addView(section("账套尚未开账"));
+        TextView tip = t("「" + activeWsName + "」还处于期初设置阶段，请先完成仓库、期初库存并「开账启用」，才能开始采购 / 销售等业务操作。", 13, C_SUB, false);
+        tip.setLineSpacing(0, 1.4f);
+        col.addView(tip, lp(dp(8)));
+        TextView b = t("→ 去开账", 14, Color.WHITE, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(roundRect(12, C_RED));
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setOnClickListener(v -> showSetup());
+        col.addView(b, lp(dp(18)));
+        sc.addView(col);
+        mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
     }
 
     /* ================= 工作台 ================= */
@@ -292,8 +490,10 @@ public class MainActivity extends AppCompatActivity {
         card.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout right = new LinearLayout(this); right.setOrientation(LinearLayout.VERTICAL);
         right.setGravity(Gravity.END);
-        TextView pr = t(money(p.optDouble("price")), 16, C_RED_HI, true);
-        TextView st = t("库存 " + p.optInt("stock", 0), 12, p.optInt("stock", 0) <= 0 ? C_RED : C_SUB, false);
+        double salePrice = p.optDouble("sale_price", p.optDouble("price", 0));
+        int stock = p.optInt("total_qty", p.optInt("stock", 0));
+        TextView pr = t(money(salePrice), 16, C_RED_HI, true);
+        TextView st = t("库存 " + stock, 12, stock <= 0 ? C_RED : C_SUB, false);
         right.addView(pr); right.addView(st);
         card.addView(right);
         return card;
@@ -325,7 +525,7 @@ public class MainActivity extends AppCompatActivity {
                     for (int i = 0; i < rows.length(); i++) {
                         JSONObject p = rows.optJSONObject(i);
                         final long pid = p.optLong("id");
-                        final double price = p.optDouble("price");
+                        final double price = p.optDouble("sale_price", p.optDouble("price", 0));
                         TextView chip = t(p.optString("name"), 12, C_TXT, false);
                         chip.setPadding(dp(12), dp(8), dp(12), dp(8));
                         chip.setBackground(roundRect(20, C_PANEL2));
@@ -357,14 +557,24 @@ public class MainActivity extends AppCompatActivity {
         col.addView(card, lp(dp(12)));
         Button out = btn("退出登录", C_PANEL2);
         out.setTextColor(C_RED);
-        out.setOnClickListener(v -> { Api.clearSession(this); toast("已退出"); showLogin(); });
+        out.setOnClickListener(v -> logout(true));
         col.addView(out, lp(dp(12)));
-        TextView about = t("小莓进销存 v1.0\nCloudflare 云端一体 · 网页/手机同步", 12, C_DIM, false);
+        TextView about = t("小莓进销存 v1.1\nSaaS 多账套 · 纯邀请制 · 网页/手机同步", 12, C_DIM, false);
         about.setGravity(Gravity.CENTER);
         about.setPadding(0, dp(30), 0, 0);
         col.addView(about);
         sc.addView(col);
         mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    /* 登出：静默清本地会话并回登录页（会尝试使服务端会话失效） */
+    private void logout(boolean silent) {
+        bg(() -> {
+            try { Api.postNoBody(MainActivity.this, "/api/auth/logout"); } catch (Exception e) { /* 忽略 */ }
+            Api.clearSession(this); Api.clearWorkspace(this);
+            needSetup = false;
+        });
+        ui.post(() -> { toast(silent ? "已退出登录" : ""); showLogin(); });
     }
 
     private void addProduct() {
@@ -385,13 +595,293 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     JSONObject body = new JSONObject();
                     body.put("name", name);
-                    body.put("price", pr.getText().length() == 0 ? 0 : Double.parseDouble(pr.getText().toString()));
+                    body.put("sale_price", pr.getText().length() == 0 ? 0 : Double.parseDouble(pr.getText().toString()));
                     Api.post(this, "/api/products", body);
                     ui.post(() -> { toast("已创建"); renderProducts(); });
                 } catch (Exception e) { ui.post(() -> toastErr(e)); }
             });
         });
         b.show();
+    }
+
+    /* ================= 商务线条 Logo（自定义 View：暗底+红菱形+白结存折线+勾） ================= */
+    private View markView(final int px) {
+        return new android.view.View(this) {
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                float s = getWidth();
+                float pad = s * 0.10f;
+                android.graphics.Paint bg = new android.graphics.Paint();
+                bg.setColor(Color.rgb(10, 11, 14)); bg.setAntiAlias(true);
+                float r = s * 0.22f;
+                android.graphics.RectF b = new android.graphics.RectF(0, 0, s, s);
+                c.drawRoundRect(b, r, r, bg);
+                // 红描边菱形（4 顶点）
+                android.graphics.Paint line = new android.graphics.Paint();
+                line.setStyle(android.graphics.Paint.Style.STROKE);
+                line.setAntiAlias(true); line.setStrokeWidth(Math.max(1f, s * 0.055f));
+                line.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                line.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                line.setColor(Color.rgb(229, 0, 43));
+                float cx = s / 2f, cy = s / 2f;
+                float d = s * 0.62f; // 菱形对角半径
+                float tx = cx, ty = cy - d, rx = cx + d, ry = cy, bx = cx, by = cy + d, lx = cx - d, ly = cy;
+                android.graphics.Path dia = new android.graphics.Path();
+                dia.moveTo(tx, ty); dia.lineTo(rx, ry); dia.lineTo(bx, by); dia.lineTo(lx, ly); dia.close();
+                c.drawPath(dia, line);
+                // 白色递增结存折线（进→销→存，右-上-右-上 4 台阶），顶点落在菱形内部偏下
+                android.graphics.Paint w = new android.graphics.Paint();
+                w.setStyle(android.graphics.Paint.Style.STROKE);
+                w.setAntiAlias(true); w.setStrokeWidth(Math.max(1.2f, s * 0.07f));
+                w.setStrokeCap(android.graphics.Paint.Cap.ROUND); w.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                w.setColor(Color.WHITE);
+                // 归一：菱形内部可用范围计算 —— 在 sx*~0.36 到 0.64 之间做 3 段台阶
+                float x0 = s * 0.30f, x1 = s * 0.40f, x2 = s * 0.50f, x3 = s * 0.60f, x4 = s * 0.68f;
+                float yB = cy + d * 0.55f;   // 起点基线（菱形内底部附近）
+                float y0 = yB, y1 = y0 - s*0.12f, y2 = y1, y3 = y2 - s*0.12f, y4 = y3;
+                android.graphics.Path step = new android.graphics.Path();
+                step.moveTo(x0, y0);
+                step.lineTo(x1, y0); step.lineTo(x1, y1);
+                step.lineTo(x2, y1); step.lineTo(x2, y2);
+                step.lineTo(x3, y2); step.lineTo(x3, y3);
+                step.lineTo(x4, y3); step.lineTo(x4, y4); // 上升横勾
+                c.drawPath(step, w);
+                // 顶部增长斜钩（check 的右上扬起）
+                android.graphics.Paint hook = new android.graphics.Paint();
+                hook.setStyle(android.graphics.Paint.Style.STROKE);
+                hook.setAntiAlias(true); hook.setStrokeWidth(Math.max(1.2f, s * 0.07f));
+                hook.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                hook.setColor(Color.WHITE);
+                float hy0 = cy - d * 0.34f, hx0 = cx - d * 0.14f, hx1 = cx + d * 0.06f, hy1 = cy - d * 0.58f;
+                c.drawLine(hx0, hy0, hx1, hy1, hook);
+            }
+        };
+    }
+
+    /* ================= 期初建账 / 开账向导 ================= */
+    private void showSetup() {
+        ui.post(() -> {
+            if (needSetup) { } // needSetup 保持 true，顶部导航业务被门禁
+            root.removeAllViews();
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setBackgroundColor(C_BG);
+            // 顶部
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.setPadding(dp(16), dp(12), dp(16), dp(12));
+            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            TextView ttl = t("「" + activeWsName + "」开账引导", 16, C_TXT, true);
+            top.addView(ttl, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView skip = t("退出", 13, C_SUB, false);
+            skip.setPadding(dp(10), dp(6), dp(4), dp(6));
+            skip.setOnClickListener(v -> logout(true));
+            top.addView(skip);
+            col.addView(top);
+
+            ScrollView sc = new ScrollView(this);
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(18), dp(16), dp(18), dp(24));
+
+            // 步骤指示
+            TextView stepT = t("第 1 步 / 4 · 建立仓库", 14, C_RED_HI, true);
+            body.addView(stepT, lp(dp(4)));
+            TextView stepD = t("开账前需至少一个仓库（门店 / 总仓）。仓库用于归集进销存库存。", 12, C_SUB, false);
+            stepD.setLineSpacing(0, 1.4f);
+            body.addView(stepD, lp(dp(6)));
+
+            // 仓库列表 + 新增
+            final LinearLayout whBox = new LinearLayout(this);
+            whBox.setOrientation(LinearLayout.VERTICAL);
+            body.addView(whBox, lp(dp(10)));
+            LinearLayout addRow = row();
+            EditText whName = input("仓库名称", "如：总仓 / 一号库");
+            LinearLayout.LayoutParams inp = new LinearLayout.LayoutParams(0, -2, 1);
+            addRow.addView(whName, inp);
+            TextView addWh = t("＋ 新增", 13, Color.WHITE, true);
+            addWh.setGravity(Gravity.CENTER);
+            addWh.setBackground(roundRect(10, C_RED));
+            addWh.setPadding(dp(16), dp(11), dp(16), dp(11));
+            final EditText fWh = whName;
+            addWh.setOnClickListener(v -> {
+                String nm = text(fWh);
+                if (nm.isEmpty()) { toast("请输入仓库名"); return; }
+                bg(() -> {
+                    try {
+                        JSONObject b = new JSONObject(); b.put("name", nm);
+                        Api.post(this, "/api/warehouses", b);
+                        ui.post(() -> { fWh.setText(""); toast("仓库已建"); loadSetupWarehouses(whBox); });
+                    } catch (Exception e) { ui.post(() -> toastErr(e)); }
+                });
+            });
+            addRow.addView(addWh, lp0(8));
+            body.addView(addRow, lp(dp(4)));
+
+            // 下一步(建商品) / 直接开账
+            TextView next = t("下一步：建立商品档案 →", 14, Color.WHITE, true);
+            next.setGravity(Gravity.CENTER);
+            next.setBackground(roundRect(12, C_RED));
+            next.setPadding(dp(16), dp(13), dp(16), dp(13));
+            next.setOnClickListener(v -> showSetupStep2());
+            body.addView(next, lp(dp(18)));
+            TextView direct = t("跳过，直接开账启用（可稍后补录商品/期初库存）", 13, C_SUB, false);
+            direct.setGravity(Gravity.CENTER);
+            direct.setPadding(0, dp(8), 0, 0);
+            direct.setOnClickListener(v -> confirmOpen());
+            body.addView(direct, lp(dp(6)));
+
+            sc.addView(body);
+            col.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+            root.addView(col, new ViewGroup.LayoutParams(-1, -1));
+            loadSetupWarehouses(whBox);
+        });
+    }
+
+    private LinearLayout.LayoutParams lp0(int left) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        if (left > 0) p.leftMargin = dp(left);
+        return p;
+    }
+    private void loadSetupWarehouses(final LinearLayout box) {
+        bg(() -> {
+            try {
+                JSONObject o = Api.get(this, "/api/warehouses");
+                final JSONArray rows = o.optJSONArray("rows");
+                ui.post(() -> {
+                    box.removeAllViews();
+                    if (rows == null || rows.length() == 0) {
+                        box.addView(t("（暂无仓库，请新建）", 12, C_DIM, false));
+                        return;
+                    }
+                    for (int i = 0; i < rows.length(); i++) {
+                        JSONObject r = rows.optJSONObject(i);
+                        TextView tv = t("✓ " + r.optString("name") + (r.optString("location", "").isEmpty() ? "" : " · " + r.optString("location")), 13, C_GREEN, false);
+                        tv.setPadding(dp(4), dp(4), 0, dp(4));
+                        box.addView(tv);
+                    }
+                });
+            } catch (Exception e) { /* 静默 */ }
+        });
+    }
+
+    /* 第 2 步：可选建商品（快速录入名+售价），然后可直接开账 */
+    private void showSetupStep2() {
+        ui.post(() -> {
+            root.removeAllViews();
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setBackgroundColor(C_BG);
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.setPadding(dp(16), dp(12), dp(16), dp(12));
+            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            TextView ttl = t("「" + activeWsName + "」开账 · 建商品", 16, C_TXT, true);
+            top.addView(ttl, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView skip = t("退出", 13, C_SUB, false);
+            skip.setPadding(dp(10), dp(6), dp(4), dp(6));
+            skip.setOnClickListener(v -> logout(true));
+            top.addView(skip);
+            col.addView(top);
+
+            ScrollView sc = new ScrollView(this);
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(18), dp(16), dp(18), dp(24));
+            body.addView(t("第 2 步 / 4 · 商品档案（可选）", 14, C_RED_HI, true), lp(dp(4)));
+            body.addView(t("录入将上架销售的货品（可稍后在「商品」页补全）。", 12, C_SUB, false), lp(dp(6)));
+
+            // 已添加商品清单（内存暂存，开账时一并提交）
+            final List<JSONObject> pend = new ArrayList<>();
+            final LinearLayout plist = new LinearLayout(this);
+            plist.setOrientation(LinearLayout.VERTICAL);
+            body.addView(plist, lp(dp(8)));
+            final Runnable redrawList = () -> {
+                plist.removeAllViews();
+                for (JSONObject pj : pend) {
+                    TextView tv = t("✓ " + pj.optString("name") + "  ¥" + pj.optDouble("sale_price", 0), 13, C_GREEN, false);
+                    tv.setPadding(dp(4), dp(4), 0, dp(4));
+                    plist.addView(tv);
+                }
+            };
+
+            // 名 + 售价 + 添加按钮
+            LinearLayout r = row();
+            EditText nm = input("商品名", "可乐 330ml");
+            EditText pv = input("售价", "3.5"); pv.setInputType(0x2002);
+            r.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams pvp = new LinearLayout.LayoutParams(dp(86), -2);
+            pvp.leftMargin = dp(8);
+            r.addView(pv, pvp);
+            TextView add = t("添加", 13, Color.WHITE, true);
+            add.setGravity(Gravity.CENTER);
+            add.setBackground(roundRect(10, C_RED));
+            add.setPadding(dp(16), dp(11), dp(16), dp(11));
+            LinearLayout.LayoutParams addp = new LinearLayout.LayoutParams(-2, -2);
+            addp.leftMargin = dp(8);
+            r.addView(add, addp);
+            body.addView(r, lp(dp(6)));
+
+            add.setOnClickListener(v -> {
+                String nmS = text(nm);
+                if (nmS.isEmpty()) { toast("请输入商品名"); return; }
+                try {
+                    JSONObject pj = new JSONObject();
+                    pj.put("name", nmS);
+                    pj.put("sale_price", pv.getText().length() == 0 ? 0 : Double.parseDouble(pv.getText().toString()));
+                    pend.add(pj);
+                    nm.setText(""); pv.setText("");
+                    redrawList.run();
+                    toast("已添加，可继续或进入下一步");
+                } catch (Exception ex) { toast("售价需为数字"); }
+            });
+
+            TextView back = t("← 上一步（仓库）", 13, C_RED_HI, false);
+            back.setPadding(0, dp(10), 0, 0);
+            back.setOnClickListener(v -> showSetup());
+            body.addView(back, lp(dp(10)));
+
+            TextView next = t("提交商品并开账启用 →", 14, Color.WHITE, true);
+            next.setGravity(Gravity.CENTER);
+            next.setBackground(roundRect(12, C_RED));
+            next.setPadding(dp(16), dp(13), dp(16), dp(13));
+            final List<JSONObject> fp = pend;
+            next.setOnClickListener(v -> {
+                bg(() -> {
+                    try {
+                        for (JSONObject pj : fp) Api.post(this, "/api/products", pj);
+                    } catch (Exception e) { /* 单个失败不阻塞开账 */ }
+                    ui.post(() -> confirmOpen());
+                });
+            });
+            body.addView(next, lp(dp(14)));
+            TextView hint = t("期初库存可在开账后通过「库存 / 期初录入」补录。", 11, C_DIM, false);
+            hint.setGravity(Gravity.CENTER);
+            body.addView(hint, lp(dp(4)));
+            sc.addView(body);
+            col.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+            root.addView(col, new ViewGroup.LayoutParams(-1, -1));
+        });
+    }
+
+    /* 开账：校验至少 1 仓库后 POST /api/workspaces/:id/open */
+    private void confirmOpen() {
+        ui.post(() -> {
+            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+            b.setTitle("确认开账");
+            b.setMessage("开账后将锁定期初设置，正式进入日常经营（采购/销售/库存）。确认启用「" + activeWsName + "」？");
+            b.setNegativeButton("再想想", null);
+            b.setPositiveButton("确认开账", (d, w) -> {
+                bg(() -> {
+                    try {
+                        Api.post(this, "/api/workspaces/" + activeWsId + "/open", new JSONObject());
+                        ui.post(() -> { needSetup = false; toast("🎉 开账成功，开始经营！"); buildMain(); });
+                    } catch (Exception e) { ui.post(() -> toastErr(e)); }
+                });
+            });
+            b.show();
+        });
     }
 
     /* ================= 视图构造助手 ================= */

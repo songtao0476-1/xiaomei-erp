@@ -32,6 +32,20 @@ public class Api {
         if (token == null) token = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("token", null);
         return token;
     }
+    // —— 当前账套上下文（SaaS 多账套）——
+    public static void saveWorkspace(Context ctx, long wsid, String wsName, String role, boolean needSetup) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putLong("wsid", wsid).putString("wsName", wsName).putString("role", role)
+            .putBoolean("needSetup", needSetup).apply();
+    }
+    public static void clearWorkspace(Context ctx) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .remove("wsid").remove("wsName").remove("role").remove("needSetup").apply();
+    }
+    public static long wsid(Context ctx) { return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong("wsid", 0); }
+    public static String wsName(Context ctx) { return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("wsName", ""); }
+    public static String role(Context ctx) { return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("role", ""); }
+    public static boolean needSetup(Context ctx) { return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("needSetup", false); }
 
     /** 发起请求；method GET/POST；body 为 JSON 字符串或 null；返回解析后的 JSONObject */
     public static JSONObject call(Context ctx, String method, String path, String bodyJson) throws Exception {
@@ -77,6 +91,11 @@ public class Api {
 
     public static JSONObject get(Context ctx, String path) throws Exception { return call(ctx, "GET", path, null); }
     public static JSONObject post(Context ctx, String path, JSONObject body) throws Exception { return call(ctx, "POST", path, body.toString()); }
+    public static JSONObject postNoBody(Context ctx, String path) throws Exception { return call(ctx, "POST", path, "{}"); }
+    public static JSONObject put(Context ctx, String path, JSONObject body) throws Exception { return call(ctx, "PUT", path, body.toString()); }
+    public static JSONObject del(Context ctx, String path) throws Exception { return call(ctx, "DELETE", path, null); }
+    /** POST 且带可空 body */
+    public static JSONObject postBody(Context ctx, String path, JSONObject body) throws Exception { return call(ctx, "POST", path, body == null ? null : body.toString()); }
 
     /** 解析任意 JSONObject 里的 id 字段 */
     public static long id(JSONObject o) { return o.optLong("id", o.optLong("tokenId", 0)); }
