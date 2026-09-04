@@ -1,32 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 小莓 logo 前景：线稿莓果 + 底部茎叶，红描边白芯，居中 -->
+<!--
+  小莓进销存 · 商务线条启动图标前景
+  与 web favicon.svg 同步：暗底 + 红描边菱形 + 白色递增结存折线 + 顶部增长完成勾
+  viewBox 108，安全区 18-90。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 底部茎叶 -->
-    <path
-        android:pathData="M54,78 C54,70 52,64 48,58"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M48,60 C42,56 37,56 34,60 M48,60 C45,53 50,49 57,50"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
-    <!-- 莓果主体 -->
-    <path
-        android:pathData="M54,78 m-20,0 a20,22 0 1,0 40,0 a20,22 0 1,0 -40,0"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.6"
-        android:fillColor="#00000000" />
-    <!-- 中心种子点（红色圆点，呼应小莓芯） -->
-    <path
-        android:pathData="M54,76 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0"
-        android:fillColor="#FFFFFF" />
+
+  <!-- 主图形：账本 / 进销存平衡菱形（红色描边） -->
+  <path
+      android:pathData="M54,22 L86,54 L54,86 L22,54 Z"
+      android:strokeColor="#E5002B"
+      android:strokeWidth="4.2"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000" />
+
+  <!-- 上升结存折线：进→销→存 递增台阶（白色） -->
+  <path
+      android:pathData="M30,73 H40 V62 H50 V51 H60 V40 H70"
+      android:strokeColor="#FFFFFF"
+      android:strokeWidth="4.0"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000" />
+
+  <!-- 顶部增长完成斜钩（白色） -->
+  <path
+      android:pathData="M64,33 L70,40 L76,33"
+      android:strokeColor="#FFFFFF"
+      android:strokeWidth="4.0"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000" />
 </vector>

@@ -301,7 +301,12 @@ export default {
     }
     if (p === '/api/stream' && method === 'GET') return openStream(request, env, wsid);
     if (p === '/api/upload' && method === 'POST') return upload(request, env, wsid);
-    if (p.startsWith('/api/image/') && method === 'GET') return serveImage(env, p.slice('/api/image/'.length));
+    if (p.startsWith('/api/image/') && method === 'GET') {
+      // 数据隔离：只允许访问本账套（wsid）前缀下的图片，杜绝跨账套读取
+      const key = p.slice('/api/image/'.length);
+      if (!key.startsWith(`products/${wsid}/`)) return fail('forbidden', 403);
+      return serveImage(env, key);
+    }
 
     // ---- 分类 ----
     if (p === '/api/categories' && method === 'GET') return json({ rows: await listCategories(db, wsid) });
