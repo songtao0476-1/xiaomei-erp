@@ -9,9 +9,10 @@
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT UNIQUE NOT NULL,
+  username TEXT UNIQUE,
   name TEXT NOT NULL,
   biz_name TEXT,
-  pass_hash TEXT NOT NULL,           -- PBKDF2: <saltHex>:<hashHex>
+  pass_hash TEXT NOT NULL,           -- sha256:<salt>:<hash>
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   warehouse_id INTEGER NOT NULL,
   status TEXT DEFAULT 'draft',       -- draft | confirmed
   total REAL DEFAULT 0,
+  settle REAL DEFAULT 0,            -- 已付金额
   note TEXT,
   created_at INTEGER NOT NULL,
   FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
@@ -132,6 +134,7 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   total REAL DEFAULT 0,
   profit REAL DEFAULT 0,
   pay_method TEXT,
+  settle REAL DEFAULT 0,            -- 已收/已付金额（收款核销后累加）
   note TEXT,
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
@@ -273,3 +276,54 @@ CREATE TABLE IF NOT EXISTS invite_redemptions (
   FOREIGN KEY(user_id) REFERENCES users(id),
   FOREIGN KEY(workspace_id) REFERENCES workspaces(id)
 );
+
+-- ========== 应收应付资金闭环（v1.2） ==========
+-- 结算流水（收款/付款）：每笔核销记一行；订单余额 = 应收/应付总额 - 已结算
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,            -- workspace_id
+  dir TEXT NOT NULL,                 -- receive(收款-客户付我) | pay(付款-我付供应商)
+  order_kind TEXT,                   -- sale | purchase
+  order_id INTEGER,
+  party_id INTEGER,                  -- customer_id / supplier_id
+  amount REAL NOT NULL,
+  method TEXT DEFAULT '现金',        -- 现金/微信/支付宝/银行转账/其他
+  note TEXT,
+  voided INTEGER DEFAULT 0,          -- 1=已冲销/作废
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pay_owner_dir ON payments(owner, dir);
+CREATE INDEX IF NOT EXISTS idx_pay_order ON payments(order_kind, order_id);
+CREATE INDEX IF NOT EXISTS idx_pay_owner ON payments(owner);
+CREATE INDEX IF NOT EXISTS idx_pay_party ON payments(owner, party_id, dir);
+CREATE INDEX IF NOT EXISTS idx_pay_order ON payments(order_kind, order_id);
+
+-- ========== 库存盘点（v1.3） ==========
+-- 盘点单：锁定某仓库的账面库存快照，逐品录入实盘数，完成后按差异(盘盈/盘亏)过账到 inventory。
+-- 盘点单主表带 owner；明细表 stock_take_items 沿用「明细无 owner 列、靠父单隔离」约定（与 purchase_items 一致）。
+CREATE TABLE IF NOT EXISTS stock_takes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,                -- PD-YYYYMMDD-001
+  warehouse_id INTEGER NOT NULL,     -- 盘点仓库（单仓盘点）
+  status TEXT NOT NULL DEFAULT 'draft',  -- draft | counting | completed | cancelled
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_st_owner ON stock_takes(owner);
+CREATE INDEX IF NOT EXISTS idx_st_status ON stock_takes(owner, status);
+
+-- 盘点明细：建单时快照系统账面数量(expected_qty)，实盘数(counted_qty)录入；差异 = counted - expected
+CREATE TABLE IF NOT EXISTS stock_take_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  take_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  expected_qty REAL DEFAULT 0,       -- 建单时系统账面数量
+  counted_qty REAL DEFAULT NULL,     -- 实盘数量（NULL=未盘）
+  FOREIGN KEY(take_id) REFERENCES stock_takes(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sti_take ON stock_take_items(take_id);
+CREATE INDEX IF NOT EXISTS idx_sti_prod ON stock_take_items(product_id);

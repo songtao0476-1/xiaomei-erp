@@ -5,7 +5,7 @@ import {
   hashPassword, verifyPassword,
 } from './util.js';
 import {
-  getUserById, getUserByEmail, createUser, createWarehouse,
+  getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse,
@@ -19,6 +19,8 @@ import {
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
+  createPayment, voidPayment, listPayments, partyBalance, agingReport,
+  createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
 } from './store.js';
 import { aiAnswer, aiForecast } from './ai.js';
 export { Realtime } from './realtime.js';
@@ -144,8 +146,9 @@ export default {
     }
     if (p === '/api/auth/login' && method === 'POST') {
       const b = await body(request);
-      if (!b.email || !b.password) return fail('邮箱/密码必填');
-      const u = await getUserByEmail(env.DB, b.email);
+      const idt = (b.username || b.email || '').trim();
+      if (!idt || !b.password) return fail('请输入用户名与密码');
+      const u = await getUserByIdentifier(env.DB, idt);
       if (!u) return fail('账号不存在', 401);
       if (!(await verifyPassword(b.password, u.pass_hash))) return fail('密码错误', 401);
       const wsRows = await listMyWorkspaces(env.DB, u.id);
@@ -503,6 +506,105 @@ export default {
     if (p === '/api/reports/sales' && method === 'GET') return json(await reportSalesByDay(db, wsid, +(url.searchParams.get('days') || 14)));
     if (p === '/api/reports/top' && method === 'GET') return json(await reportTopProducts(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/low' && method === 'GET') return json(await reportLowStock(db, wsid, +(url.searchParams.get('limit') || 50)));
+
+    // ---- 应收应付资金闭环 ----
+    // 账龄报表：/api/aging/receive(应收) 或 /api/aging/pay(应付)
+    if (p.startsWith('/api/aging/') && method === 'GET') {
+      const dir = p.slice('/api/aging/'.length);
+      if (dir !== 'receive' && dir !== 'pay') return fail('bad_dir', 400);
+      return json(await agingReport(db, wsid, dir));
+    }
+    // 往来单位余额：/api/party/customer/:id/balance 或 /api/party/supplier/:id/balance
+    {
+      const m = p.match(/^\/api\/party\/(customer|supplier)\/(\d+)\/balance$/);
+      if (m && method === 'GET') {
+        const r = await partyBalance(db, wsid, m[1] === 'customer' ? 'customer' : 'supplier', +m[2]);
+        if (r.error) return fail(r.error === 'not_found' ? 'not_found' : r.error, 404);
+        return json(r);
+      }
+    }
+    // 记收款/付款单
+    if (p === '/api/payments' && method === 'POST') {
+      const b = await body(request);
+      if (!b.order_id || b.amount === undefined) return fail('order_id 与 amount 必填');
+      const r = await createPayment(db, wsid, {
+        dir: b.dir, order_kind: b.order_kind, order_id: +b.order_id,
+        party_id: b.party_id ? +b.party_id : null, amount: Number(b.amount),
+        method: b.method || '', note: b.note || '',
+      });
+      if (r.error) return json({ error: r.error, due: r.due, msg: r.error === 'over_payment' ? '收款金额超过未结金额' : r.error === 'amount_required' ? '金额必须大于 0' : r.error === 'party_not_found' ? '往来单位不存在' : '单据不存在' }, 400);
+      notify(env, wsid, 'payments');
+      return json(r);
+    }
+    // 资金流水列表
+    if (p === '/api/payments' && method === 'GET') {
+      const dir = url.searchParams.get('dir') || '';
+      const pid = url.searchParams.get('party_id') ? +url.searchParams.get('party_id') : 0;
+      const oid = url.searchParams.get('order_id') ? +url.searchParams.get('order_id') : 0;
+      return json({ rows: await listPayments(db, wsid, { dir, party_id: pid || 0, order_id: oid || 0, limit: +(url.searchParams.get('limit') || 200) }) });
+    }
+    // 撤销一笔收款/付款单
+    {
+      const m = p.match(/^\/api\/payments\/(\d+)\/void$/);
+      if (m && method === 'POST') {
+        const r = await voidPayment(db, wsid, +m[1]);
+        if (r.error) return fail(r.error === 'already_voided' ? '已作废' : 'not found', 400);
+        notify(env, wsid, 'payments');
+        return json({ ok: true });
+      }
+    }
+
+    // ---- 库存盘点（账实核对 / 盘盈盘亏）----
+    if (p === '/api/stocktakes' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listStockTakes(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+    }
+    if (p === '/api/stocktakes' && method === 'POST') {
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      const r = await createStockTake(db, wsid, { warehouse_id: b.warehouse_id ? +b.warehouse_id : 0, note: b.note || '' });
+      if (r.error) return fail(r.error === 'warehouse_required' ? '请选择盘点仓库' : (r.error === 'warehouse_not_found' ? '仓库不存在' : r.error), 400);
+      notify(env, wsid, 'stocktakes');
+      return json({ id: r.id, code: r.code, itemCount: r.itemCount });
+    }
+    {
+      const m = p.match(/^\/api\/stocktakes\/(\d+)$/);
+      if (m && method === 'GET') {
+        const t = await getStockTake(db, wsid, +m[1]);
+        if (!t) return fail('not found', 404);
+        t.items = await getStockTakeItems(db, wsid, +m[1]);
+        return json(t);
+      }
+    }
+    {
+      const m = p.match(/^\/api\/stocktakes\/(\d+)\/items\/(\d+)$/);
+      if (m && method === 'PUT') {
+        const b = await body(request);
+        const r = await setStockTakeItemCount(db, wsid, +m[2], b.counted);
+        if (r.error) return fail(r.error === 'locked' ? '盘点单已锁定' : (r.error === 'bad_value' ? '实盘数无效' : 'not found'), 400);
+        notify(env, wsid, 'stocktakes');
+        return json({ ok: true });
+      }
+    }
+    {
+      const m = p.match(/^\/api\/stocktakes\/(\d+)\/complete$/);
+      if (m && method === 'POST') {
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const r = await completeStockTake(db, wsid, +m[1]);
+        if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : 'not found'), 400);
+        notify(env, wsid, 'stocktakes');
+        return json(r);
+      }
+    }
+    {
+      const m = p.match(/^\/api\/stocktakes\/(\d+)\/cancel$/);
+      if (m && method === 'POST') {
+        const r = await cancelStockTake(db, wsid, +m[1]);
+        if (r.error) return fail(r.error === 'completed_cannot_cancel' ? '已完成盘点不可撤销' : (r.error === 'already' ? '已撤销' : 'not found'), 400);
+        notify(env, wsid, 'stocktakes');
+        return json({ ok: true });
+      }
+    }
 
     // ---- AI ----
     if (p === '/api/ai/ask' && method === 'POST') {

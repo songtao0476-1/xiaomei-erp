@@ -57,6 +57,12 @@ export async function createUser(db, { email, name, biz_name, pass_hash }) {
   return lid(id);
 }
 export const getUserByEmail = (db, email) => first(db, `SELECT * FROM users WHERE email=?`, [email]);
+export const getUserByUsername = (db, username) => first(db, `SELECT * FROM users WHERE username=?`, [username]);
+// 登录标识：带 @ 按 email 查，否则按 username 查（也兼容 username 恰好是邮箱前缀）
+export const getUserByIdentifier = (db, idt) =>
+  String(idt).includes('@')
+    ? first(db, `SELECT * FROM users WHERE email=?`, [idt])
+    : first(db, `SELECT * FROM users WHERE username=? OR email=?`, [idt, `${idt}@mbbm.asia`]);
 export const getUserById = (db, id) => first(db, `SELECT id,email,name,biz_name,created_at FROM users WHERE id=?`, [id]);
 
 // ---------- 分类 ----------
@@ -438,7 +444,9 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
     stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`).bind(delta, owner, pid, wid));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`).bind(owner, pid, wid, cancelLogType, -delta, orderId, Date.now()));
   }
-  stmts.push(db.prepare(`UPDATE ${orderTable} SET status='cancelled' WHERE id=? AND owner=?`).bind(orderId, owner));
+  // sales_orders / purchase_orders 有 settle 列（已收/已付缓存），作废时清零；transfers 无此列
+  const hasSettle = orderTable === 'sales_orders' || orderTable === 'purchase_orders';
+  stmts.push(db.prepare(`UPDATE ${orderTable} SET status='cancelled'${hasSettle ? ', settle=0' : ''} WHERE id=? AND owner=?`).bind(orderId, owner));
 
   await db.batch(stmts);
   await bumpRevision(db, owner);
@@ -679,3 +687,224 @@ export async function getWorkspaceInfo(db, workspaceId, userId) {
     [workspaceId]);
   return { workspace: ws, role };
 }
+
+/* ================= 应收应付资金闭环（收款 / 付款 / 账龄） ================= */
+// 未结金额：dir=receive → sale 订单 total - settle（已收）；dir=pay → purchase 订单 total - settle（已付）
+async function unsettled(db, owner, dir, orderKind, orderId) {
+  const tbl = orderKind === 'sale' ? 'sales_orders' : 'purchase_orders';
+  const row = await first(db, `SELECT total, settle, status, customer_id, supplier_id FROM ${tbl} WHERE id=? AND owner=?`, [orderId, owner]);
+  if (!row) return { error: 'not_found' };
+  if (row.status !== 'confirmed') return { error: row.status === 'cancelled' ? 'order_cancelled' : 'not_confirmed' };
+  const total = Number(row.total || 0), settled = Number(row.settle || 0);
+  return { order: row, total, settled, due: Math.max(0, +(total - settled).toFixed(2)) };
+}
+
+// 记录一笔收款/付款单：核销某张已确认订单的部分/全部未结金额
+export async function createPayment(db, owner, { dir, order_kind, order_id, party_id, amount, method = '', note = '' }) {
+  dir = dir === 'pay' ? 'pay' : 'receive';
+  order_kind = order_kind === 'purchase' ? 'purchase' : 'sale';
+  amount = Number(amount);
+  if (!(amount > 0)) return { error: 'amount_required' };
+  const u = await unsettled(db, owner, dir, order_kind, order_id);
+  if (u.error) return u;
+  if (u.due < amount) return { error: 'over_payment', due: u.due };
+  // party_id 未传时自动取订单上的往来单位
+  if (!party_id) party_id = dir === 'receive' ? u.order.customer_id : u.order.supplier_id;
+  // 有往来单位时校验属于本人
+  if (party_id) {
+    const ptab = dir === 'receive' ? 'customers' : 'suppliers';
+    const p = await first(db, `SELECT id FROM ${ptab} WHERE id=? AND owner=?`, [party_id, owner]);
+    if (!p) return { error: 'party_not_found' };
+  }
+  const tbl = order_kind === 'sale' ? 'sales_orders' : 'purchase_orders';
+  const stmts = [
+    db.prepare(`INSERT INTO payments(owner,dir,order_kind,order_id,party_id,amount,method,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .bind(owner, dir, order_kind, order_id, party_id || null, amount, method, note, Date.now()),
+    db.prepare(`UPDATE ${tbl} SET settle = COALESCE(settle,0) + ? WHERE id=? AND owner=?`).bind(amount, order_id, owner),
+  ];
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, dir, order_kind, order_id, amount };
+}
+
+// 撤销一笔收款/付款单（冲销：减订单 settle + 标记流水作废）
+export async function voidPayment(db, owner, paymentId) {
+  const p = await first(db, `SELECT id, dir, order_kind, order_id, amount, voided FROM payments WHERE id=? AND owner=?`, [paymentId, owner]);
+  if (!p) return { error: 'not_found' };
+  if (p.voided) return { error: 'already_voided' };
+  const tbl = p.order_kind === 'sale' ? 'sales_orders' : 'purchase_orders';
+  await db.batch([
+    db.prepare(`UPDATE ${tbl} SET settle = MAX(0, COALESCE(settle,0) - ?) WHERE id=? AND owner=?`).bind(p.amount, p.order_id, owner),
+    db.prepare(`UPDATE payments SET voided=1 WHERE id=?`).bind(paymentId),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+export async function listPayments(db, owner, { dir, party_id, order_id, limit = 100 } = {}) {
+  let sql = `SELECT p.*, COALESCE(pr.name, sup.name) AS party_name, ord.code
+             FROM payments p
+             LEFT JOIN customers pr ON pr.id=p.party_id AND p.order_kind='sale'
+             LEFT JOIN suppliers sup ON sup.id=p.party_id AND p.order_kind='purchase'
+             LEFT JOIN sales_orders ord ON ord.id=p.order_id AND p.order_kind='sale'
+             WHERE p.owner=?`;
+  const args = [owner];
+  if (dir === 'receive' || dir === 'pay') { sql += ` AND p.dir=?`; args.push(dir); }
+  if (party_id) { sql += ` AND p.party_id=?`; args.push(party_id); }
+  if (order_id) { sql += ` AND p.order_id=?`; args.push(order_id); }
+  sql += ` ORDER BY p.id DESC LIMIT ?`;
+  args.push(limit);
+  return all(db, sql, args);
+}
+
+// 某客户/供应商未结余额 + 已结总额
+export async function partyBalance(db, owner, kind, partyId) {
+  const tOrd = kind === 'customer' ? 'sales_orders' : 'purchase_orders';
+  const idCol = kind === 'customer' ? 'customer_id' : 'supplier_id';
+  const p = await first(db, `SELECT id FROM ${kind === 'customer' ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`, [partyId, owner]);
+  if (!p) return { error: 'not_found' };
+  const rows = await all(db, `SELECT total, settle FROM ${tOrd} WHERE owner=? AND ${idCol}=? AND status='confirmed'`, [owner, partyId]);
+  let receivable = 0, settled = 0;
+  for (const r of rows) { receivable += Number(r.total || 0); settled += Number(r.settle || 0); }
+  return { party_id: partyId, total: +receivable.toFixed(2), settled: +settled.toFixed(2), due: +(receivable - settled).toFixed(2) };
+}
+
+// 账龄报表：按往来单位聚合未结金额 + 账龄分桶
+export async function agingReport(db, owner, dir) {
+  const isReceive = dir !== 'pay';
+  const tOrd = isReceive ? 'sales_orders' : 'purchase_orders';
+  const idCol = isReceive ? 'customer_id' : 'supplier_id';
+  const tblParty = isReceive ? 'customers' : 'suppliers';
+  const now = Date.now(), DAY = 86400000;
+  const rows = await all(db,
+    `SELECT o.id AS order_id, o.${idCol} AS party_id, o.total, o.settle, o.created_at,
+            p.name AS party_name, p.phone
+     FROM ${tOrd} o LEFT JOIN ${tblParty} p ON p.id=o.${idCol}
+     WHERE o.owner=? AND o.status='confirmed' AND o.${idCol} IS NOT NULL`,
+    [owner]);
+  const map = new Map();
+  for (const r of rows) {
+    const pid = r.party_id;
+    if (!pid) continue;
+    if (!map.has(pid)) map.set(pid, { party_id: pid, party_name: r.party_name || '', phone: r.phone || '', due_total: 0, b30: 0, b60: 0, b90: 0, b90p: 0 });
+    const m = map.get(pid);
+    const due = +(Number(r.total) - Number(r.settle)).toFixed(2);
+    if (due <= 0) continue;
+    m.due_total += due;
+    const age = now - Number(r.created_at || now);
+    if (age <= 30 * DAY) m.b30 += due;
+    else if (age <= 60 * DAY) m.b60 += due;
+    else if (age <= 90 * DAY) m.b90 += due;
+    else m.b90p += due;
+  }
+  const list = [...map.values()];
+  list.sort((a, b) => b.due_total - a.due_total);
+  for (const m of list) { m.due_total = +m.due_total.toFixed(2); m.b30 = +m.b30.toFixed(2); m.b60 = +m.b60.toFixed(2); m.b90 = +m.b90.toFixed(2); m.b90p = +m.b90p.toFixed(2); }
+  return { dir, rows: list, total_due: +list.reduce((s, m) => s + m.due_total, 0).toFixed(2) };
+}
+
+// 销售确认时若为赊销（有客户）且 pay_method 为空/赊，无需额外动作 —— 应收以 total 为准，收款单核销。
+// 撤销已确认订单时清空 settle，避免残留挂账金额
+export async function resetSettleOnCancel(db, orderTable, orderId, owner) {
+  await run(db, `UPDATE ${orderTable} SET settle=0 WHERE id=? AND owner=?`, [orderId, owner]);
+}
+
+// ========== 库存盘点（v1.3） ==========
+// 建盘点单：锁定某仓库账面库存快照（仅纳入该仓有库存的商品），实盘后按差异(盘盈/盘亏)过账
+export async function createStockTake(db, owner, { warehouse_id, note = '' }) {
+  if (!warehouse_id) return { error: 'warehouse_required' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
+  if (!wh) return { error: 'warehouse_not_found' };
+  const code = await nextCode(db, owner, 'stock_takes', 'PD');
+  const r = await run(db,
+    `INSERT INTO stock_takes(owner,code,warehouse_id,status,note,created_at) VALUES(?,?,?,?,?,?)`,
+    [owner, code, warehouse_id, 'counting', note || '', Date.now()]);
+  const takeId = lid(r);
+  // 快照该仓账面库存≠0 的商品（expected_qty = 当前系统数量）
+  const inv = await all(db,
+    `SELECT product_id, qty FROM inventory WHERE owner=? AND warehouse_id=? AND qty<>0 ORDER BY product_id`,
+    [owner, warehouse_id]);
+  const stmts = inv.map(it => db.prepare(`INSERT INTO stock_take_items(take_id,product_id,expected_qty) VALUES(?,?,?)`).bind(takeId, it.product_id, it.qty));
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { id: takeId, code, itemCount: inv.length };
+}
+
+export async function listStockTakes(db, owner, { status, page = 1, pageSize = 30 } = {}) {
+  const rows = await all(db,
+    `SELECT st.*, w.name AS warehouse_name,
+            (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id) AS item_count,
+            (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id AND counted_qty IS NOT NULL) AS counted_count
+     FROM stock_takes st LEFT JOIN warehouses w ON w.id=st.warehouse_id
+     WHERE st.owner=? ${status ? 'AND st.status=?' : ''} ORDER BY st.id DESC LIMIT ? OFFSET ?`,
+    status ? [owner, status, pageSize, (page - 1) * pageSize] : [owner, pageSize, (page - 1) * pageSize]);
+  return { rows, page, pageSize };
+}
+
+export const getStockTake = (db, id, owner) =>
+  first(db, `SELECT st.*, w.name AS warehouse_name FROM stock_takes st LEFT JOIN warehouses w ON w.id=st.warehouse_id WHERE st.id=? AND st.owner=?`, [id, owner]);
+
+export async function getStockTakeItems(db, id, owner) {
+  return all(db,
+    `SELECT i.*, p.name AS product_name, p.unit, p.sku
+     FROM stock_take_items i
+     JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
+     LEFT JOIN products p ON p.id=i.product_id
+     WHERE i.take_id=?
+     ORDER BY i.id`, [owner, id]);
+}
+
+// 录入实盘数（仅属本账套且未完成的盘点单可改）
+export async function setStockTakeItemCount(db, owner, itemId, counted) {
+  const it = await first(db,
+    `SELECT i.id, i.take_id, t.status, t.owner FROM stock_take_items i
+     JOIN stock_takes t ON t.id=i.take_id AND t.owner=? WHERE i.id=?`, [owner, itemId]);
+  if (!it || it.owner !== owner) return { error: 'not_found' };
+  if (it.status === 'completed' || it.status === 'cancelled') return { error: 'locked' };
+  const c = (counted === '' || counted === null || counted === undefined) ? null : Number(counted);
+  if (c !== null && !(c >= 0)) return { error: 'bad_value' };
+  await run(db, `UPDATE stock_take_items SET counted_qty=? WHERE id=?`, [c, itemId]);
+  return { ok: true };
+}
+
+// 完成盘点：每条已实盘且差异≠0 的商品，按 delta=counted-expected 过账库存 + 记 stock_logs(type=stocktake)
+export async function completeStockTake(db, owner, id) {
+  const t = await getStockTake(db, id, owner);
+  if (!t) return { error: 'not_found' };
+  if (t.status === 'completed') return { error: 'already' };
+  if (t.status === 'cancelled') return { error: 'cancelled' };
+  const items = await all(db,
+    `SELECT i.* FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=? WHERE i.take_id=?`,
+    [owner, id]);
+  const stmts = [];
+  let adjusted = 0, gain = 0, loss = 0;
+  for (const it of items) {
+    if (it.counted_qty === null || it.counted_qty === undefined) continue; // 未盘跳过
+    const expected = Number(it.expected_qty || 0);
+    const counted = Number(it.counted_qty || 0);
+    const delta = +(counted - expected).toFixed(4);
+    if (delta === 0) continue;
+    if (delta > 0) gain += delta; else loss += -delta;
+    adjusted++;
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, t.warehouse_id, delta, delta));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, t.warehouse_id, 'stocktake', delta, id, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE stock_takes SET status='completed', completed_at=? WHERE id=? AND owner=?`).bind(Date.now(), id, owner));
+  if (stmts.length > 1) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2) };
+}
+
+export async function cancelStockTake(db, owner, id) {
+  const t = await getStockTake(db, id, owner);
+  if (!t) return { error: 'not_found' };
+  if (t.status === 'completed') return { error: 'completed_cannot_cancel' };
+  if (t.status === 'cancelled') return { error: 'already' };
+  await run(db, `UPDATE stock_takes SET status='cancelled' WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+

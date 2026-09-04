@@ -185,6 +185,7 @@ tbody tr:last-child td{border-bottom:none}
 .tag-warn{background:rgba(245,158,11,.15);color:var(--amber)}
 .tag-danger{background:rgba(239,68,68,.15);color:var(--danger)}
 .tag-info{background:rgba(96,165,250,.15);color:var(--blue)}
+.tag-muted{background:rgba(148,163,184,.16);color:var(--txt3)}
 
 /* ===== 仪表盘图表 ===== */
 .chart-bars{display:flex;align-items:flex-end;gap:6px;height:180px;padding-top:10px}
@@ -342,22 +343,18 @@ tbody tr:last-child td{border-bottom:none}
       <div class="auth-desc">网页 / 手机 / 平板 多端同步 · Cloudflare 云端一体</div>
     </div>
     <div id="authErr" class="auth-err"></div>
-    <div id="invitePanel" class="auth-invite" style="margin-bottom:14px">
-      <div class="form-row" style="margin:0"><label>企业邀请码</label>
-        <div style="display:flex;gap:8px"><input type="text" id="inviteCode" placeholder="输入邀请码加入企业账套" style="text-transform:uppercase"><button type="button" class="btn btn-ghost" id="inviteGo" onclick="verifyInvite()">校验</button></div>
-      </div>
-      <div class="invite-feedback" id="inviteFb" style="margin-top:6px;font-size:12px;color:var(--txt2)">注册需凭企业邀请码加入账套</div>
-    </div>
     <form id="loginForm" autocomplete="off">
-      <div class="form-row"><label>邮箱</label><input type="email" id="inEmail" placeholder="you@example.com" required></div>
-      <div class="form-row"><label>密码</label>
-        <div class="pw-wrap"><input type="password" id="inPw" placeholder="至少 6 位" required><span class="pw-toggle" onclick="togglePw(this)">👁</span></div>
+      <div class="form-row"><label>用户名</label><input type="text" id="inUser" placeholder="输入用户名" autocomplete="username" required></div>
+      <div class="form-row"><label>登录密码</label>
+        <div class="pw-wrap"><input type="password" id="inPw" placeholder="输入密码" autocomplete="current-password" required><span class="pw-toggle" onclick="togglePw(this)">👁</span></div>
       </div>
-      <div class="form-row" id="regNameRow" style="display:none"><label>你的姓名</label><input type="text" id="inName" placeholder="收银/记账人姓名"></div>
-      <div class="form-row" id="regBizRow" style="display:none"><label>企业名称</label><input type="text" id="inBiz" placeholder="（无邀请码注册时创建企业账套）"></div>
       <button type="submit" class="btn btn-primary btn-block" id="authBtn">登 录</button>
     </form>
-    <div class="auth-switch"><span id="authSwitchTxt">还没有账号？</span> <a onclick="toggleAuth()"><span id="authSwitchLink">立即注册</span></a></div>
+    <div class="auth-tip" style="margin-top:16px;padding:12px 14px;background:var(--bg2);border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--txt2);line-height:1.9">
+      <div style="font-weight:700;color:var(--txt);margin-bottom:2px">演示账号</div>
+      用户名 <b style="color:var(--red-hi)">mbbm</b> · 密码 <b style="color:var(--red-hi)">1234</b><br>
+      直接登录即进入开账好的「松涛商贸中心」演示账套
+    </div>
   </div>
 </div>
 
@@ -421,7 +418,7 @@ tbody tr:last-child td{border-bottom:none}
 const API = location.hostname==='xiaomei-erp.mbbm.asia' ? '' : ''; // 同源部署，CORS 已开
 const ICONS = {
   dash:'📊',products:'📦',inventory:'🗃️',purchase:'⬇️',sale:'🛒',
-  transfer:'🔁',reports:'📈',ai:'🤖',backup:'💾',suppliers:'🏭',customers:'🏪'
+  transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',suppliers:'🏭',customers:'🏪'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   activeWs:null,role:'',wsName:'',
@@ -456,48 +453,17 @@ const put=(p,b)=>api(p,{method:'PUT',body:b});
 const del=p=>api(p,{method:'DELETE'});
 
 /* ================= 登录 / 认证 ================= */
-let isLogin=true;
-function toggleAuth(){
-  isLogin=!isLogin;
-  $('#authSwitchTxt').textContent=isLogin?'没有账号？':'已是成员？';
-  $('#authSwitchLink').textContent=isLogin?'注册/加入':'去登录';
-  $('#regNameRow').style.display=isLogin?'none':'block';
-  $('#regBizRow').style.display=isLogin?'none':'block';
-  $('#invitePanel').style.display=isLogin?'block':'block';
-  $('#authBtn').textContent=isLogin?'登 录':'注 册';
-  $('#authErr').style.display='none';
-}
 function togglePw(el){const i=el.previousElementSibling;i.type=i.type==='password'?'text':'password';}
-// 注册前校验邀请码（展示企业名）
-let verifiedInvite='';
-async function verifyInvite(){
-  const err=$('#authErr');err.style.display='none';
-  const code=$('#inviteCode').value.trim().toUpperCase();const fb=$('#inviteFb');
-  if(!code){fb.innerHTML='请输入邀请码';fb.style.color='var(--warn)';return;}
-  try{
-    const d=await post('/api/auth/peek-invite',{code});
-    fb.innerHTML='✓ 已通过校验：加入 <b>'+esc(d.workspace_name)+'</b>（'+(d.role==='owner'?'老板':d.role==='admin'?'管理员':d.role==='viewer'?'只读':'员工')+'）';
-    fb.style.color='var(--ok)';verifiedInvite=code;
-  }catch(e2){
-    fb.innerHTML='✕ '+(e2&&e2.message||'邀请码无效');fb.style.color='var(--danger)';verifiedInvite='';
-  }
-}
 $('#loginForm').addEventListener('submit',async e=>{
   e.preventDefault();const err=$('#authErr');err.style.display='none';
-  const btn=$('#authBtn');const email=$('#inEmail').value.trim(),pw=$('#inPw').value;
-  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>请稍候';
+  const btn=$('#authBtn');const user=$('#inUser').value.trim(),pw=$('#inPw').value;
+  if(!user||!pw){err.textContent='请输入用户名与密码';err.style.display='block';return;}
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>登录中…';
   try{
-    if(isLogin){
-      const d=await post('/api/auth/login',{email,password:pw});enterApp(d);
-    }else{
-      const name=$('#inName').value.trim(),biz=$('#inBiz').value.trim();
-      const code=$('#inviteCode').value.trim().toUpperCase()||verifiedInvite||'';
-      if(!code&&!biz)throw new Error('请输入企业邀请码，或填写企业名称创建账套');
-      const d=await post('/api/auth/register',{email,password:pw,name:name||'伙伴',biz_name:biz,code:biz?undefined:code});
-      enterApp(d);
-    }
-  }catch(e2){err.textContent=e2&&e2.message?e2.message:(typeof e2==='string'?e2:'操作失败');err.style.display='block';}
-  finally{btn.disabled=false;btn.textContent=isLogin?'登 录':'注 册';}
+    const d=await post('/api/auth/login',{username:user,password:pw});
+    enterApp(d);
+  }catch(e2){err.textContent=e2&&e2.message?e2.message:(typeof e2==='string'?e2:'登录失败');err.style.display='block';}
+  finally{btn.disabled=false;btn.textContent='登 录';}
 });
 async function enterApp(d){
   if(d.token){state.token=d.token;localStorage.setItem('erp_token',d.token);}
@@ -515,7 +481,6 @@ async function logout(silent){
   if(state.token&&!silent){try{await post('/api/auth/logout')}catch(e){}}
   state.token='';state.user=null;localStorage.removeItem('erp_token');
   $('#setupView').style.display='none';$('#appView').style.display='none';$('#authView').style.display='flex';$('#inPw').value='';
-  $('#authSwitchLink').textContent='立即注册';isLogin=true;
 }
 
 /* ================= 期初建账 / 开账 向导 ================= */
@@ -709,6 +674,7 @@ const NAV=[
   {id:'purchase',label:'采购进货',icon:ICONS.purchase},
   {id:'sale',label:'销售开单',icon:ICONS.sale},
   {id:'transfer',label:'调拨',icon:ICONS.transfer},
+  {id:'stocktake',label:'库存盘点',icon:ICONS.stocktake},
   {id:'parties',label:'往来单位',icon:ICONS.suppliers},
   {id:'reports',label:'报表分析',icon:ICONS.reports},
   {id:'ai',label:'AI 助手',icon:ICONS.ai},
@@ -721,6 +687,7 @@ const PAGE_META={
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   transfer:['库存调拨','跨仓调拨'],
+  stocktake:['库存盘点','账实核对 · 盘盈盘亏'],
   parties:['往来单位','供应商 · 客户'],
   reports:['报表分析','销售趋势 · 排行'],
   ai:['AI 助手','自然语言查经营'],
@@ -739,7 +706,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓进销存 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup'};
 async function showPage(id){
   state.page=id;closeSidebar();setTitle(id);renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
@@ -1335,8 +1302,126 @@ function connectStream(){
 /* ================= 初始化 ================= */
 function dirtyNav(){renderNav()}
 window.openModal=openModal;window.closeModal=closeModal;window.openDrawer=openDrawer;window.closeDrawer=closeDrawer;
-window.showPage=showPage;window.toggleSidebar=toggleSidebar;window.logout=logout;window.toggleAuth=toggleAuth;
+window.showPage=showPage;window.toggleSidebar=toggleSidebar;window.logout=logout;
 boot();
+</script>
+
+<script>
+/* ============================================================
+   视图渲染层：库存盘点（v1.3）—— 账实核对 / 盘盈盘亏
+   ============================================================ */
+
+const ST_STATUS={counting:['进行中','tag-warn'],completed:['已完成','tag-done'],cancelled:['已撤销','tag-muted']};
+function stStatusTag(s){const m=ST_STATUS[s]||['—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`}
+
+async function renderStockTake(){
+  await ensureBase();renderNav();
+  let d;
+  try{d=await get('/api/stocktakes')}catch(e){toastErr(e);d={rows:[]}}
+  const rows=d.rows||[];
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">盘点单</b></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openStockTakeModal()">＋ 新建盘点单</button></div></div>
+  ${rows.length?`<div class="panel"><div class="table-wrap"><table>
+    <thead><tr><th>单号</th><th>仓库</th><th>状态</th><th style="text-align:right">已盘/总项</th><th>建单时间</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(t=>`<tr>
+      <td><b>${esc(t.code)}</b></td>
+      <td>${esc(t.warehouse_name||'—')}</td>
+      <td>${stStatusTag(t.status)}</td>
+      <td style="text-align:right">${num(t.counted_count||0)} / ${num(t.item_count||0)}</td>
+      <td>${fmtTime(t.created_at)}</td>
+      <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStockTakeDetail(${t.id})">${t.status==='counting'?'继续盘点':'查看'}</button>
+      ${t.status==='counting'?`<button class="btn btn-danger btn-sm" onclick="stCancel(${t.id})">撤销</button>`:''}</td>
+    </tr>`).join('')}
+    </tbody></table></div></div>`
+  :'<div class="empty"><div class="e-ico">🔍</div><div class="e-t">还没有盘点单</div><div class="e-s">点击右上角「新建盘点单」，选仓库后逐品录入实盘数，系统自动核算盘盈/盘亏并过账</div></div>'}`;
+}
+
+function openStockTakeModal(){
+  const whs=state.cache.warehouses||[];
+  if(!whs.length){toast('请先在「库存」中创建至少一个仓库','err');return;}
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">新建盘点单</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div class="form-grid">
+    <div class="full"><label>盘点仓库 *</label><select id="st_wh">${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>备注</label><input id="st_note" placeholder="如：月底全盘 / 抽盘 A 区"></div>
+  </div>
+  <div style="font-size:12.5px;color:var(--txt3);margin-top:8px">将自动快照该仓库当前账面库存（仅含库存&gt;0 的商品），建单后即可逐品录入实盘数。</div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="stCreate()">生成盘点单</button></div>`;
+  openModal();
+}
+async function stCreate(){
+  const wh=$('#st_wh').value;
+  try{
+    const r=await post('/api/stocktakes',{warehouse_id:Number(wh),note:$('#st_note').value.trim()});
+    toast('已生成盘点单 '+r.code);closeModal();await openStockTakeDetail(r.id);
+  }catch(e){toastErr(e)}
+}
+async function stCancel(id){
+  if(!confirm('撤销该盘点单？尚未过账，不影响库存。'))return;
+  try{await post('/api/stocktakes/'+id+'/cancel',{});toast('已撤销');dirty();await renderStockTake();}catch(e){toastErr(e)}
+}
+
+let _stTake=null;
+async function openStockTakeDetail(id){
+  let t;
+  try{t=await get('/api/stocktakes/'+id)}catch(e){toastErr(e);return;}
+  _stTake=t;
+  const items=t.items||[];
+  const counting=t.status==='counting';
+  const rowsHtml=items.map(it=>{
+    const exp=Number(it.expected_qty||0);
+    const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
+    const diff=(cnt===null)?null:+(cnt-exp).toFixed(2);
+    const diffHtml=cnt===null?'<span style="color:var(--txt3)">未盘</span>'
+      :(diff>0?`<span class="up">盘盈 +${num(diff)}</span>`:diff<0?`<span class="down">盘亏 ${num(diff)}</span>`:'<span class="tag tag-done">相符</span>');
+    return `<tr>
+      <td style="max-width:240px;white-space:normal"><b>${esc(it.product_name||'商品#'+it.product_id)}</b>${it.sku?`<br><span style="color:var(--txt3);font-size:12px">${esc(it.sku)}</span>`:''}</td>
+      <td class="num" style="text-align:right">${num(exp)} <span style="color:var(--txt3)">${esc(it.unit||'')}</span></td>
+      <td style="text-align:right">${counting?`<input id="stc_${it.id}" type="number" step="0.01" min="0" value="${cnt===null?'':cnt}" placeholder="实盘" style="width:92px;text-align:right" onchange="stCount(${it.id},this.value)">`:(cnt===null?'—':num(cnt))}</td>
+      <td style="text-align:right">${diffHtml}</td>
+    </tr>`;
+  }).join('');
+  // 已完成时从明细核算盘盈/盘亏
+  let gain=0,loss=0,adj=0;
+  for(const it of items){
+    if(it.counted_qty===null||it.counted_qty===undefined)continue;
+    const d=+(Number(it.counted_qty)-Number(it.expected_qty)).toFixed(2);
+    if(d>0){gain+=d;adj++}else if(d<0){loss+=-d;adj++}
+  }
+  const done=t.status==='completed';
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <button class="btn btn-ghost btn-sm" onclick="renderStockTake()">← 返回</button>
+    <b style="font-size:15px">${esc(t.code)}</b> ${stStatusTag(t.status)}
+    <span style="color:var(--txt3);font-size:12.5px">仓库：${esc(t.warehouse_name||'—')} · 建单 ${fmtTime(t.created_at)}</span>
+  </div>
+  ${counting?`<div class="toolbar-right"><button class="btn btn-primary" onclick="stComplete(${t.id})">✓ 完成盘点并过账</button></div>`:''}</div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">盘点明细（账面 → 实盘）</div>
+    <div style="font-size:12.5px;color:var(--txt3)">已盘 ${num(items.filter(i=>i.counted_qty!==null&&i.counted_qty!==undefined).length)} / ${num(items.length)} 项</div></div>
+  <div class="panel-body"><div class="table-wrap"><table>
+    <thead><tr><th>商品</th><th style="text-align:right">账面</th><th style="text-align:right">实盘</th><th style="text-align:right">差异</th></tr></thead>
+    <tbody>${rowsHtml||'<tr><td colspan="4" class="empty">该仓库暂无库存商品</td></tr>'}</tbody>
+  </table></div></div></div>
+  ${done?`<div class="panel"><div class="panel-head"><div class="panel-title">过账结果</div></div>
+    <div class="panel-body" style="display:flex;gap:32px">
+      <div><div class="stat-label">调整项数</div><div class="stat-value">${num(adj)}</div></div>
+      <div><div class="stat-label">盘盈合计</div><div class="stat-value up">+${num(gain)}</div></div>
+      <div><div class="stat-label">盘亏合计</div><div class="stat-value down">-${num(loss)}</div></div>
+    </div></div>`:''}`;
+}
+async function stCount(itemId,val){
+  try{await put('/api/stocktakes/'+_stTake.id+'/items/'+itemId,{counted:val===''?null:val});dirty();}catch(e){toastErr(e)}
+}
+async function stComplete(id){
+  if(!confirm('完成盘点将按实盘数调整库存（盘盈入库/盘亏出库）并生成库存流水，完成后不可再修改。确定？'))return;
+  try{
+    const r=await post('/api/stocktakes/'+id+'/complete',{});
+    toast(`盘点完成：调整 ${r.adjusted_items} 项（盘盈 ${num(r.gain)} / 盘亏 ${num(r.loss)}）`);
+    dirty();await openStockTakeDetail(id);
+  }catch(e){toastErr(e)}
+}
 </script>
 
 
