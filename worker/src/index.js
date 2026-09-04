@@ -8,11 +8,11 @@ import {
   getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
-  listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse,
+  listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse, findProductByCode,
   listParties, createParty, updateParty, deleteParty,
   listInventory, adjustInventory,
-  listPurchases, getPurchase, getPurchaseItems, createPurchase, confirmPurchase, cancelPurchase,
-  listSales, getSale, getSaleItems, createSale, confirmSale, cancelSale,
+  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
+  listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
@@ -371,6 +371,12 @@ export default {
       const b = await body(request); if (!b.name) return fail('名称必填');
       const id = await createProduct(db, wsid, b); notify(env, wsid, 'products'); return json({ id });
     }
+    // 扫码精确查商品：?code= 按 barcode/sku 命中（owner 隔离）
+    if (p === '/api/products/by-code' && method === 'GET') {
+      const code = url.searchParams.get('code') || '';
+      const pr = await findProductByCode(db, wsid, code);
+      return json(pr ? { product: pr } : { product: null });
+    }
     {
       const m = p.match(/^\/api\/products\/(\d+)\/stock$/);
       if (m && method === 'GET') return json({ rows: await productStockByWarehouse(db, +m[1]) });
@@ -429,6 +435,11 @@ export default {
         if (method === 'GET') { const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseItems(db, id); return json(o); }
       }
     }
+    // 采购入库单打印数据
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/print$/);
+      if (m && method === 'GET') { const d = await purchasePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
+    }
 
     // ---- 销售单（开单）----
     if (p === '/api/sales' && method === 'GET') {
@@ -455,6 +466,11 @@ export default {
         const id = +m[1];
         if (method === 'GET') { const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleItems(db, id); return json(o); }
       }
+    }
+    // 销售出库单打印数据（含客户/仓库快照 + 明细条码）。confirmed/草稿均可预览打印。
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
+      if (m && method === 'GET') { const d = await salePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
     }
 
     // ---- 调拨单 ----

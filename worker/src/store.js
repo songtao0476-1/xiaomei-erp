@@ -129,6 +129,15 @@ export async function createProduct(db, owner, data) {
   await bumpRevision(db, owner);
   return lid(r);
 }
+// 扫码/条码精确查商品：优先 barcode，其次 sku（owner 隔离）。命中返回带全库总库存。
+export async function findProductByCode(db, owner, code) {
+  const c = String(code || '').trim();
+  if (!c) return null;
+  return first(db,
+    `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
+     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=?) ORDER BY (p.barcode=?) DESC LIMIT 1`,
+    [owner, c, c, c]);
+}
 export async function updateProduct(db, owner, id, data) {
   const fields = [];
   const params = [];
@@ -204,6 +213,32 @@ export async function listPurchases(db, owner, { status, page = 1, pageSize = 30
 export const getPurchase = (db, id, owner) => first(db, `SELECT * FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
 export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS product_name, p.unit FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id WHERE pi.order_id=?`, [orderId]);
 
+// 采购入库单打印数据（供应商 + 仓库 + 明细含条码）。owner 隔离。
+export async function purchasePrintData(db, owner, id) {
+  const o = await first(db,
+    `SELECT po.*, w.name AS warehouse_name, w.location AS warehouse_location,
+            s.name AS supplier_name, s.contact AS supplier_contact, s.phone AS supplier_phone, s.note AS supplier_note
+     FROM purchase_orders po
+     LEFT JOIN warehouses w ON w.id=po.warehouse_id
+     LEFT JOIN suppliers s ON s.id=po.supplier_id
+     WHERE po.id=? AND po.owner=?`, [id, owner]);
+  if (!o) return null;
+  const items = await all(db,
+    `SELECT pi.product_id, p.name AS product_name, p.unit, p.sku, p.barcode, pi.qty, pi.price, (pi.qty*pi.price) AS subtotal
+     FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id
+     WHERE pi.order_id=? ORDER BY pi.id`, [id]);
+  let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
+  return {
+    id: o.id, code: o.code, status: o.status, total: Number(o.total),
+    settle: Number(o.settle || 0), pay_method: o.pay_method, note: o.note, created_at: o.created_at,
+    warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name, warehouse_location: o.warehouse_location,
+    supplier_id: o.supplier_id, supplier_name: o.supplier_name, supplier_contact: o.supplier_contact,
+    supplier_phone: o.supplier_phone, supplier_note: o.supplier_note,
+    due: Number(o.total || 0) - Number(o.settle || 0),
+    qty_total: qtyTotal, items,
+  };
+}
+
 export async function createPurchase(db, owner, data, items) {
   const code = await nextCode(db, owner, 'purchase_orders', 'PR');
   const r = await run(db,
@@ -252,6 +287,34 @@ export async function listSales(db, owner, { status, page = 1, pageSize = 30 } =
 }
 export const getSale = (db, id, owner) => first(db, `SELECT * FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
 export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit FROM sales_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [orderId]);
+
+// 销售出库单打印数据：单头 + 客户/仓库快照 + 明细(含条码/单位) + 收款汇总。owner 隔离。
+export async function salePrintData(db, owner, id) {
+  const o = await first(db,
+    `SELECT so.*, w.name AS warehouse_name, w.location AS warehouse_location,
+            c.name AS customer_name, c.contact AS customer_contact, c.phone AS customer_phone,
+            c.note AS customer_note
+     FROM sales_orders so
+     LEFT JOIN warehouses w ON w.id=so.warehouse_id
+     LEFT JOIN customers c ON c.id=so.customer_id
+     WHERE so.id=? AND so.owner=?`, [id, owner]);
+  if (!o) return null;
+  const items = await all(db,
+    `SELECT si.product_id, p.name AS product_name, p.unit, p.sku, p.barcode, si.qty, si.price, si.cost,
+            (si.qty*si.price) AS subtotal
+     FROM sales_items si LEFT JOIN products p ON p.id=si.product_id
+     WHERE si.order_id=? ORDER BY si.id`, [id]);
+  let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
+  return {
+    id: o.id, code: o.code, status: o.status, total: Number(o.total), profit: Number(o.profit),
+    settle: Number(o.settle || 0), pay_method: o.pay_method, note: o.note, created_at: o.created_at,
+    warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name, warehouse_location: o.warehouse_location,
+    customer_id: o.customer_id, customer_name: o.customer_name, customer_contact: o.customer_contact,
+    customer_phone: o.customer_phone, customer_note: o.customer_note,
+    due: Number(o.total || 0) - Number(o.settle || 0),  // 未收款
+    qty_total: qtyTotal, items,
+  };
+}
 
 export async function createSale(db, owner, data, items) {
   const code = await nextCode(db, owner, 'sales_orders', 'SA');
