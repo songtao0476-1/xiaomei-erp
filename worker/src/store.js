@@ -416,6 +416,58 @@ export async function reportLowStock(db, owner, limit = 50) {
     [owner, limit]);
 }
 
+// 经营利润表（区间聚合，只读不落库）：
+//  - 已确认销售单（sales_orders.status='confirmed'）按销售明细聚合收入/成本/毛利
+//  - 已确认采购单（purchase_orders.status='confirmed'）合计进货额
+//  - 期末库存成本价值（inventory.qty × product.cost_price）
+//  - 按日/按分类的下钻由各明细接口在 index.js 组合，本函数只出区间主表
+export async function reportProfit(db, owner, fromTs = 0, toTs = Date.now()) {
+  const [sales, cost, purchase, inv] = await Promise.all([
+    // 期间已确认销售：金额口径（单价×数量=不含税成交额）
+    first(db, `SELECT COALESCE(SUM(total),0) AS revenue, COUNT(*) AS orders
+               FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<=?`,
+      [owner, fromTs, toTs]),
+    // 期间已确认销售的毛利（按明细 cost 精确算），毛利额 = Σ qty×(price-cost)
+    first(db, `SELECT COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross
+               FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+               WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?`,
+      [owner, fromTs, toTs]),
+    // 期间已确认采购额
+    first(db, `SELECT COALESCE(SUM(total),0) AS purchased
+               FROM purchase_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<=?`,
+      [owner, fromTs, toTs]),
+    // 期末库存成本价值（截至 toTs 的账面成本，近似用当前成本价）
+    first(db, `SELECT COALESCE(SUM(i.qty*p.cost_price),0) AS inv_value
+               FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.owner=?`,
+      [owner]),
+  ]);
+  const revenue = Number(sales.revenue);
+  const gross = Number(cost.gross);
+  return {
+    revenue,
+    orders: Number(sales.orders),
+    cost: Number(revenue) - Number(gross),      // 已售商品成本 = 收入 - 毛利
+    gross,
+    margin: revenue > 0 ? (gross / revenue) * 100 : 0,  // 毛利率 %
+    purchased: Number(purchase.purchased),
+    inventory_value: Number(inv.inv_value),
+    from: fromTs, to: toTs,
+  };
+}
+
+// 利润表按日下钻（确认销售单逐日收入/毛利/订单），复用 reportSalesByDay 口径加毛利
+export async function reportProfitByDay(db, owner, fromTs = 0, toTs = Date.now()) {
+  return all(db,
+    `SELECT date(so.created_at/1000,'unixepoch','localtime') AS day,
+            COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
+            COALESCE(SUM(si.qty*si.price),0) AS revenue,
+            COUNT(DISTINCT so.id) AS orders
+     FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+     WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?
+     GROUP BY day ORDER BY day`,
+    [owner, fromTs, toTs]);
+}
+
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
 // 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
 // 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化

@@ -192,6 +192,7 @@ tbody tr:last-child td{border-bottom:none}
 .chart-bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
 .chart-col{width:100%;background:linear-gradient(180deg,var(--red),var(--red-deep));border-radius:6px 6px 2px 2px;min-height:3px;transition:height .5s ease;position:relative}
 .chart-col.empty{background:#2a2f3a}
+.chart-col.neg{background:linear-gradient(180deg,var(--green),#0d8a5f)}
 .chart-x{font-size:10.5px;color:var(--txt3);white-space:nowrap;transform:scale(.95)}
 .chart-val{font-size:11px;color:var(--txt2);font-weight:600}
 
@@ -1198,22 +1199,40 @@ async function renderSearch(v){
 /* ---------- 报表 ---------- */
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low]=await Promise.all([
+  const [ov,byDay,top,low,profit]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
-    get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20')]);
+    get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
+    get('/api/reports/profit?days='+days).catch(()=>null)]);
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
+  const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
+  const pMax=Math.max(...(p.byDay||[]).map(b=>Number(b.gross)),1);
   const cards=[
     {l:'期间销售额',v:money(totalRevenue),f:'近 '+days+' 天',c:'red'},
     {l:'销售单数',v:num(bars.reduce((s,b)=>s+Number(b.cnt||0),0)),f:'',c:''},
     {l:'毛利(估)',v:money(ov.month_sales||0),f:'',c:'green'},
     {l:'低库存 SKU',v:num(ov.low_stock),f:'需补货',c:ov.low_stock>0?'amber':''},
   ];
+  const profitCards=[
+    {l:'销售收入',v:money(p.revenue),f:'近 '+days+' 天',c:'red'},
+    {l:'销售成本',v:money(p.cost),f:'已售商品成本',c:''},
+    {l:'毛利',v:money(p.gross),f:p.margin>=0?('毛利率 '+p.margin.toFixed(1)+'%'):'',c:p.margin>=0?'red':'green'},
+    {l:'库存货值',v:money(p.inventory_value||0),f:'期末账面成本',c:''},
+  ];
   $('#content').innerHTML=`
   <div class="stat-grid">${cards.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div>
     <div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div>
-  <div class="panel"><div class="panel-head"><div class="panel-title">销售趋势（按日）</div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">🧮 经营利润表</div>
     <div style="display:flex;gap:6px">${[7,14,30].map(n=>`<button class="btn ${days===n?'btn-primary':'btn-ghost'} btn-sm" onclick="setReportDays(${n})">${n}天</button>`).join('')}</div></div>
+    <div class="panel-body"><div class="stat-grid">${profitCards.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div>
+      <div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">毛利趋势（按日）</div></div>
+    <div class="panel-body"><div class="chart-bars" style="height:150px">
+    ${(p.byDay||[]).length?(p.byDay||[]).map(b=>`<div class="chart-bar"><span class="chart-val">${Number(b.gross)?Number(b.gross).toFixed(0):''}</span>
+      <div class="chart-col${Number(b.gross)>=0?'':' neg'}" style="height:${Math.max(Math.abs(Number(b.gross))/pMax*100,Number(b.gross)?4:1)}%"></div>
+      <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">该期间暂无毛利数据</div>'}
+    </div></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">销售趋势（按日）</div></div>
     <div class="panel-body"><div class="chart-bars" style="height:210px">
     ${bars.length?bars.map(b=>`<div class="chart-bar"><span class="chart-val">${Number(b.total)?Number(b.total).toFixed(0):''}</span>
       <div class="chart-col${Number(b.total)?'':' empty'}" style="height:${Math.max(Number(b.total)/maxV*100,Number(b.total)?4:1)}%"></div>

@@ -14,7 +14,7 @@ import {
   listPurchases, getPurchase, getPurchaseItems, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, createSale, confirmSale, cancelSale,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
@@ -506,6 +506,15 @@ export default {
     if (p === '/api/reports/sales' && method === 'GET') return json(await reportSalesByDay(db, wsid, +(url.searchParams.get('days') || 14)));
     if (p === '/api/reports/top' && method === 'GET') return json(await reportTopProducts(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/low' && method === 'GET') return json(await reportLowStock(db, wsid, +(url.searchParams.get('limit') || 50)));
+    if (p === '/api/reports/profit' && method === 'GET') {
+      const now = Date.now();
+      const from = +(url.searchParams.get('from') || 0);
+      const days = +(url.searchParams.get('days') || 0);
+      const fromTs = from || (days > 0 ? now - days * 86400000 : 0);
+      const summary = await reportProfit(db, wsid, fromTs, now);
+      const byDay = fromTs ? await reportProfitByDay(db, wsid, fromTs, now) : [];
+      return json({ ...summary, byDay });
+    }
 
     // ---- 应收应付资金闭环 ----
     // 账龄报表：/api/aging/receive(应收) 或 /api/aging/pay(应付)
