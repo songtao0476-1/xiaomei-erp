@@ -327,3 +327,34 @@ CREATE TABLE IF NOT EXISTS stock_take_items (
 );
 CREATE INDEX IF NOT EXISTS idx_sti_take ON stock_take_items(take_id);
 CREATE INDEX IF NOT EXISTS idx_sti_prod ON stock_take_items(product_id);
+
+-- 电子单据分享：出库方生成短链 + token，邀请客户/经手/复核三方在线签字
+-- owner=出库账套 workspace_id；token_raw 只在创建瞬间回明文给生成者；DB 只存 hash 防泄漏
+CREATE TABLE IF NOT EXISTS shared_docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,                -- 出库账套 workspace_id
+  order_kind TEXT NOT NULL,              -- sales / purchases
+  order_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,       -- SHA-256(raw_token)
+  note TEXT,                             -- 生成时备注（可选）
+  created_by INTEGER,                    -- 创建人 user_id
+  created_at INTEGER NOT NULL,
+  revoked INTEGER DEFAULT 0,             -- 1=撤销分享（不删历史签字，便于审计）
+  expires_at INTEGER                    -- 可选过期时间（NULL=长期有效）
+);
+CREATE INDEX IF NOT EXISTS idx_sd_owner ON shared_docs(owner);
+CREATE INDEX IF NOT EXISTS idx_sd_order ON shared_docs(order_kind, order_id);
+
+-- 三方签字（按角色单一）：customer / handler / reviewer；每角色至多一份最新签字
+CREATE TABLE IF NOT EXISTS shared_signatures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  share_id INTEGER NOT NULL,
+  role TEXT NOT NULL,                    -- customer | handler | reviewer
+  signer_name TEXT NOT NULL,             -- 签字人姓名（自填）
+  image_data TEXT NOT NULL,              -- PNG base64（画板签名，控制 < ~80KB）
+  signed_at INTEGER NOT NULL,
+  ip TEXT,
+  UNIQUE(share_id, role),
+  FOREIGN KEY(share_id) REFERENCES shared_docs(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sig_share ON shared_signatures(share_id);

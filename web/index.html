@@ -6,6 +6,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="theme-color" content="#0A0B0E">
 <title>小莓进销存 · ERP</title>
+<script src="/qrcode.js"></script>
 <style>
 :root{
   --bg:#0A0B0E; --bg2:#111318; --panel:#171A21; --panel2:#1E222B;
@@ -1101,6 +1102,7 @@ async function openOrderDetail(type,id){
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
+    ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
     ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();confirmOrder('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
@@ -1632,6 +1634,108 @@ function printSaveCfg(){
   const c={co:$('#pc_co').value.trim(),tel:$('#pc_tel').value.trim(),addr:$('#pc_addr').value.trim(),foot:$('#pc_foot').value.trim(),size:$('#pc_size').value,showPrice:$('#pc_price').value==='1'};
   if(!c.co)c.co=state.wsName||'';
   printCfgSave(c);toast('打印模板已保存');closeModal();
+}
+
+/* ================= 电子单据分享（在线签字） ================= */
+async function openShareDialog(type,id){
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">📤 电子单据分享 · 在线签字</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" id="shareBody">
+    <div style="text-align:center;color:var(--txt2);padding:24px">加载中…</div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+  try{
+    let r=await get('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share');
+    // 若从未分享过，自动创建一次
+    if(!r.rows||!r.rows.length){
+      await post('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share',{});
+      r=await get('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share');
+    }
+    const rows=r.rows||[];
+    if(!rows.length){$('#shareBody').innerHTML='<div style="text-align:center;color:var(--danger);padding:24px">未生成分享链接</div>';return;}
+    const sh=rows[0]; // 取最新
+    const baseUrl=location.origin+'/share/';
+    // token 只能在我们创建瞬间拿到——如分享是别人（或刷新后）查到的，没有 token 明文，不能直接显示完整链接
+    // 设计：分享永远走 POST 创建一次获取 token+url；之后只能看状态不能拿 token；恢复链接需"重新生成分享"
+    // 这里为便利：若已存在则让用户"重新生成"
+    const isNew = !!sh.url || false;
+    $('#shareBody').innerHTML = renderShareModalHtml(sh, type, id, isNew);
+    bindShareModalEvents(type,id);
+  }catch(e){toastErr(e)}
+}
+function renderShareModalHtml(sh, type, id, isNew){
+  const created=sh.created_at?new Date(sh.created_at).toLocaleString('zh-CN'):'—';
+  const expired=sh.expires_at?new Date(sh.expires_at).toLocaleString('zh-CN'):'永不过期';
+  const revoked=!!sh.revoked;
+  const sigs=sh.signatures||[];
+  const sigLabels={customer:'客户签字',handler:'经手人',reviewer:'复核'};
+  const sigsHtml=sigs.length?sigs.map(s=>`<div class="share-sig ${s.role}"><b>${sigLabels[s.role]||s.role}</b> 已签：${esc(s.signer_name)}（${new Date(s.signed_at).toLocaleString('zh-CN')}）</div>`).join(''):'<div style="color:var(--txt3);font-size:13px">暂未签字</div>';
+  const url=sh.url||'（已生成但 token 明文仅创建瞬间可见，请重新生成获取完整链接）';
+  return `
+    <div class="share-grid">
+      <div>
+        <div class="form-row"><label>分享链接</label></div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input id="shareUrl" value="${esc(url)}" readonly style="flex:1;font-family:monospace">
+          <button class="btn btn-ghost btn-sm" onclick="copyShareUrl()">复制</button>
+        </div>
+        <div style="font-size:12px;color:var(--txt3);margin-top:6px">链接含 48 位 token，删除链接即失效。</div>
+        <div style="display:flex;gap:6px;margin-top:14px">
+          <button class="btn btn-primary btn-sm" onclick="regenShare('${type}',${id})">🔄 重新生成（新 token，旧链接立即失效）</button>
+          ${!revoked?`<button class="btn btn-ghost btn-sm" onclick="revokeShare('${type}',${id},${sh.id})">⛔ 撤销分享</button>`:'<span class="tag tag-cancel">已撤销</span>'}
+        </div>
+        <div style="margin-top:18px;font-size:13px;color:var(--txt2)">创建：${esc(created)}<br>过期：${esc(expired)}<br>订单：${esc(type==='sale'?'销售':'采购')}单 #${id}</div>
+      </div>
+      <div style="text-align:center">
+        <div id="qrBox" class="qr-box"></div>
+        <div style="font-size:12px;color:var(--txt3);margin-top:6px">微信/浏览器扫一扫即可签字</div>
+      </div>
+    </div>
+    <div style="margin-top:18px">
+      <div style="font-size:14px;font-weight:600;margin-bottom:8px">✍ 在线签字状态</div>
+      ${sigsHtml}
+    </div>
+  `;
+}
+function bindShareModalEvents(type,id){
+  // 仅在新建时 url 有值，才渲染 QR；老分享 url 为占位时生成空 QR
+  const url=$('#shareUrl').value;
+  if(url && url.startsWith('http')){
+    try{
+      const qr=qrcode(0,'M'); qr.addData(url); qr.make();
+      // 创建 svg
+      const moduleCount=qr.getModuleCount();
+      const cell=4; const size=moduleCount*cell;
+      let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+(size+8)+' '+(size+8)+'" width="'+(size+8)+'" height="'+(size+8)+'">';
+      svg+='<rect width="100%" height="100%" fill="#fff"/>';
+      for(let r=0;r<moduleCount;r++) for(let c=0;c<moduleCount;c++)
+        if(qr.isDark(r,c)) svg+=`<rect x="${4+c*cell}" y="${4+r*cell}" width="${cell}" height="${cell}" fill="#111"/>`;
+      svg+='</svg>';
+      $('#qrBox').innerHTML=svg;
+    }catch(e){$('#qrBox').innerHTML='<div style="font-size:11px;color:var(--danger)">二维码生成失败</div>'}
+  } else {
+    $('#qrBox').innerHTML='<div style="font-size:12px;color:var(--txt3);padding:18px">重新生成后生成二维码</div>';
+  }
+}
+function copyShareUrl(){
+  const el=$('#shareUrl');el.select();el.setSelectionRange(0,99999);
+  try{ navigator.clipboard.writeText(el.value).then(()=>toast('链接已复制'));}
+  catch(_){ document.execCommand('copy'); toast('链接已复制'); }
+}
+async function regenShare(type,id){
+  if(!confirm('重新生成将立即让旧链接失效（已签字保留），确认？'))return;
+  // 后端目前是"已存在则复用"——为重新生成，先 revoke 旧的再 POST
+  try{
+    const cur=await get('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share');
+    for(const s of (cur.rows||[])) if(!s.revoked) await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share/'+s.id+'/revoke',{});
+  }catch(e){}
+  try{ await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share',{}); openShareDialog(type,id); }
+  catch(e){toastErr(e)}
+}
+async function revokeShare(type,id,sid){
+  if(!confirm('撤销后该链接将无法访问，但历史签字仍可查。确认？'))return;
+  try{ await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share/'+sid+'/revoke',{}); toast('已撤销'); openShareDialog(type,id); }
+  catch(e){toastErr(e)}
 }
 
 </script>

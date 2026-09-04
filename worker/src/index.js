@@ -13,6 +13,7 @@ import {
   listInventory, adjustInventory,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
+  createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
@@ -22,6 +23,7 @@ import {
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
 } from './store.js';
+import { renderShareHtml, renderShareError } from './shareRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
 export { Realtime } from './realtime.js';
 
@@ -90,13 +92,37 @@ export default {
     const method = request.method;
     if (method === 'OPTIONS') return corsPreflight();
     if (p === '/api' || p === '/api/') return json({ name: '小莓进销存 API', ok: true });
-    // 静态前端由 ASSETS 提供（同域一体：xiaomei-erp.mbbm.asia/ 即 SPA，/api/* 走下方业务）
-    if (!p.startsWith('/api/')) {
+    // 静态前端由 ASSETS 提供（同域一体：xiaomei-erp.mbbm.asia/ 即 SPA，/api/* 与 /share/* 走下方业务）
+    if (!p.startsWith('/api/') && !p.startsWith('/share/')) {
       if (method === 'GET' || method === 'HEAD') {
-        try { return await env.ASSETS.fetch(request); } catch (e) { /* fallthrough */ }
+        try {
+          const a = await env.ASSETS.fetch(request);
+          // ASSETS 找不到资源（404）就 fallthrough 走业务路由（如 /share/:token 等）
+          if (a && a.status !== 404) return a;
+        } catch (e) { /* fallthrough */ }
       }
     }
     if (p === '/api/health') return json({ ok: true, ts: Date.now() });
+
+    // ---- 免鉴权：电子单据分享（按 token 取公开快照 / 在线签字）----
+    {
+      const m = p.match(/^\/share\/([a-f0-9]+)$/);
+      if (m) {
+        const token = m[1];
+        if (method === 'GET') {
+          const r = await getShareByToken(env.DB, token);
+          if (r.error) return new Response(renderShareError(r.error), { status: r.error === 'not_found' ? 404 : 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
+          return new Response(renderShareHtml(r), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        }
+        if (method === 'POST') {
+          const b = await body(request);
+          const ip = request.headers.get('cf-connecting-ip') || '';
+          const r = await signShare(env.DB, token, { role: String(b.role || ''), signerName: b.name, imageData: b.image_data, ip });
+          if (r.error) return json({ error: r.error }, 400);
+          return json({ ok: true });
+        }
+      }
+    }
 
     // ---- 免鉴权：注册 / 登录 / 登出 / 校验邀请码 ----
     // 校验邀请码有效性（注册第一道门，不消费码）
@@ -471,6 +497,52 @@ export default {
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await salePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
+    }
+    // 销售单分享与签字状态：生成短链、查状态、撤销（仅 owner/admin 可操作）
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/share$/);
+      if (m) {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        const id = +m[1];
+        if (method === 'POST') {
+          const b = await body(request).catch(()=>({}));
+          const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404);
+          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'sales', orderId: id, createdBy: uid, note: b.note || '' });
+          const url = r.token ? `${url.origin}/share/${r.token}` : null;
+          return json({ share_id: r.share.id, url, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+        }
+        if (method === 'GET') return json(await listShareForOrder(db, wsid, 'sales', id));
+      }
+    }
+    {
+      const m = p.match(/^\/api\/sales\/\d+\/share\/(\d+)\/revoke$/);
+      if (m && method === 'POST') {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        await revokeShare(db, wsid, +m[1]); return json({ ok: true });
+      }
+    }
+    // 采购单分享（对称支持）
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/share$/);
+      if (m) {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        const id = +m[1];
+        if (method === 'POST') {
+          const b = await body(request).catch(()=>({}));
+          const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404);
+          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'purchases', orderId: id, createdBy: uid, note: b.note || '' });
+          const url = r.token ? `${url.origin}/share/${r.token}` : null;
+          return json({ share_id: r.share.id, url, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+        }
+        if (method === 'GET') return json(await listShareForOrder(db, wsid, 'purchases', id));
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchases\/\d+\/share\/(\d+)\/revoke$/);
+      if (m && method === 'POST') {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        await revokeShare(db, wsid, +m[1]); return json({ ok: true });
+      }
     }
 
     // ---- 调拨单 ----

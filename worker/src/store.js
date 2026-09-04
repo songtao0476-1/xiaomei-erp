@@ -1,6 +1,6 @@
 // 小莓进销存 —— 数据访问层（全部走 D1）
 // 约定：所有写操作结束调用 bumpRevision 触发多端实时同步
-import { genToken } from './util.js';
+import { genToken, bytesToHex } from './util.js';
 
 async function all(db, sql, params = []) {
   return (await db.prepare(sql).bind(...params).all()).results;
@@ -1023,3 +1023,90 @@ export async function cancelStockTake(db, owner, id) {
   return { ok: true };
 }
 
+
+// ---------- 电子单据分享（公开签字）----------
+// token 用 24 字节随机；DB 仅存 sha256(token) 防泄漏；公开接口按 token_hash 查 shared_docs
+async function hashTokenHex(token) {
+  const enc = new TextEncoder();
+  const buf = await crypto.subtle.digest('SHA-256', enc.encode(token));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+// 同一订单不重复创建：返回旧 share 或新建。返回 { share, token } —— token 仅此瞬间可见，DB 仅存 hash
+export async function createOrReuseShare(db, { owner, orderKind, orderId, createdBy, expiresAt = null, note = '' }) {
+  const rows = await all(db,
+    `SELECT * FROM shared_docs WHERE owner=? AND order_kind=? AND order_id=? AND revoked=0 ORDER BY id DESC LIMIT 1`,
+    [owner, orderKind, orderId]);
+  if (rows.length) {
+    // 已有：返回既有 share（token 不再可恢复，故仅作状态展示；如需新链则走 revoke 后创建）
+    return { share: rows[0], token: null, reused: true };
+  }
+  const token = bytesToHex(crypto.getRandomValues(new Uint8Array(24)));
+  const tokenHash = await hashTokenHex(token);
+  const r = await run(db,
+    `INSERT INTO shared_docs(owner,order_kind,order_id,token_hash,note,created_by,created_at,expires_at)
+     VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, orderKind, orderId, tokenHash, note || '', createdBy || null, Date.now(), expiresAt || null]);
+  const id = lid(r);
+  const share = await first(db, `SELECT * FROM shared_docs WHERE id=?`, [id]);
+  return { share, token, reused: false };
+}
+
+// 公开：用 token 取单据快照（公开版：脱敏不暴露内部 id/owner/token），并包含"是否已签字"
+export async function getShareByToken(db, token) {
+  const tokenHash = await hashTokenHex(token);
+  const s = await first(db, `SELECT * FROM shared_docs WHERE token_hash=?`, [tokenHash]);
+  if (!s) return { error: 'not_found' };
+  if (s.revoked) return { error: 'revoked' };
+  if (s.expires_at && Date.now() > Number(s.expires_at)) return { error: 'expired' };
+  // 拉订单快照（按 order_kind 分支）
+  let snap = null;
+  if (s.order_kind === 'sales') snap = await salePrintData(db, s.owner, s.order_id);
+  else if (s.order_kind === 'purchases') snap = await purchasePrintData(db, s.owner, s.order_id);
+  if (!snap) return { error: 'order_missing' };
+  const sigs = await all(db,
+    `SELECT role, signer_name, signed_at FROM shared_signatures WHERE share_id=?`, [s.id]);
+  return { doc: snap, share: { id: s.id, order_kind: s.order_kind, created_at: s.created_at, note: s.note }, signatures: sigs };
+}
+
+// 公开：保存签字（限 < ~120KB base64 防滥用）
+export async function signShare(db, token, { role, signerName, imageData, ip }) {
+  if (!['customer', 'handler', 'reviewer'].includes(role)) return { error: 'bad_role' };
+  const t = (signerName || '').trim();
+  const img = imageData || '';
+  if (!t) return { error: 'name_required' };
+  if (!img.startsWith('data:image/png;base64,') || img.length > 120000) return { error: 'bad_signature' };
+  const tokenHash = await hashTokenHex(token);
+  const s = await first(db, `SELECT * FROM shared_docs WHERE token_hash=?`, [tokenHash]);
+  if (!s) return { error: 'not_found' };
+  if (s.revoked) return { error: 'revoked' };
+  if (s.expires_at && Date.now() > Number(s.expires_at)) return { error: 'expired' };
+  await run(db,
+    `INSERT INTO shared_signatures(share_id,role,signer_name,image_data,signed_at,ip)
+     VALUES(?,?,?,?,?,?)
+     ON CONFLICT(share_id,role) DO UPDATE SET signer_name=excluded.signer_name, image_data=excluded.image_data, signed_at=excluded.signed_at, ip=excluded.ip`,
+    [s.id, role, t, img, Date.now(), ip || '']);
+  return { ok: true };
+}
+
+// 内部：列出某订单的分享与签字汇总（出库方查看）
+export async function listShareForOrder(db, owner, orderKind, orderId) {
+  const shares = await all(db,
+    `SELECT * FROM shared_docs WHERE owner=? AND order_kind=? AND order_id=? ORDER BY id DESC`,
+    [owner, orderKind, orderId]);
+  if (!shares.length) return { rows: [] };
+  const ids = shares.map(s => s.id);
+  // 简化：签名靠逐 share 拉，列表场景分享数有限（一般 1 个订单 1 个分享）
+  const out = [];
+  for (const s of shares) {
+    const sigs = await all(db, `SELECT role, signer_name, signed_at, image_data FROM shared_signatures WHERE share_id=?`, [s.id]);
+    out.push({ ...s, signatures: sigs });
+  }
+  return { rows: out };
+}
+
+// 内部：撤销分享（不删数据，仅 revoked=1）
+export async function revokeShare(db, owner, shareId) {
+  await run(db, `UPDATE shared_docs SET revoked=1 WHERE id=? AND owner=?`, [shareId, owner]);
+  return { ok: true };
+}
