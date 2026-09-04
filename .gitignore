@@ -1,0 +1,14 @@
+# 排除安装包与构建产物
+*.apk
+*.keystore
+local.properties
+node_modules/
+.gradle/
+build/
+.wrangler/
+*.elf
+*.bin
+*.o
+*.class
+shots/
+*.log

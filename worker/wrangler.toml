@@ -1,0 +1,51 @@
+name = "xiaomei-erp"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+# 纯 Web Crypto（crypto.subtle / getRandomValues）属 Workers 原生能力，无需 nodejs_compat
+
+# 前端 SPA 静态资源（web/index.html 等），与 API 同域一体，免跨域
+assets = { directory = "../web", binding = "ASSETS" }
+
+# 自有域名避 workers.dev 的 GFW SNI 阻断；放 [[d1_databases]] 之前
+routes = [
+  { pattern = "xiaomei-erp.mbbm.asia", custom_domain = true }
+]
+
+# Workers AI：自然语言查数 / 销售洞察 / 智能补货（直跑 Workers AI，不绕第三方）
+# ai 属顶层特殊绑定，必须位于任何 [[table]]/[vars] 之前
+ai = { binding = "AI" }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "xiaomei-erp-d1"
+database_id = "2ddf854b-814b-45fb-bae7-509ca2861eef"
+
+# 商品图片 / 单据附件二进制存储
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "xiaomei-erp-files"
+
+# Durable Objects：网页↔手机实时同步网关（手机开单→网页仪表盘秒级跳动）
+[[durable_objects.bindings]]
+name = "REALTIME"
+class_name = "Realtime"
+
+[[migrations]]
+tag = "v1-realtime"
+new_sqlite_classes = ["Realtime"]
+
+[vars]
+# 开发态 JWT 密钥；生产用 `wrangler secret put JWT_SECRET` 覆盖（secret 优先级高于 vars）
+JWT_SECRET = "dev-only-xiaomei-erp-9f3c2a1b-replace-in-prod"
+# Workers AI 模型（账号需 Workers Paid；失败自动降级到 fallback）
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+AI_FALLBACK = "@cf/meta/llama-3.1-8b-instruct"
+# 每日自动备份保留份数（R2 backups/ 前缀）
+BACKUP_RETAIN = "14"
+# 低库存预警阈值（按商品 safety_stock 字段；全局兜底值）
+LOW_STOCK_DEFAULT = "10"
+
+# 注：Free 账户 cron 额度(5)已满，改为按需手动备份端点 /api/backup（详见 index.js），
+# 升级 Workers Paid 后可在此恢复每日自动备份：
+# [triggers]
+# crons = ["0 3 * * *"]

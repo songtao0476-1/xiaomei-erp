@@ -1,0 +1,542 @@
+// 小莓进销存 —— Cloudflare Worker 入口
+// 路由：/api/auth/* 免鉴权；其余 /api/* 需 Bearer JWT；D1 存数据、R2 存图、AI 智能、DO 实时同步
+import {
+  json, fail, corsPreflight, bearer,
+  hashPassword, verifyPassword,
+} from './util.js';
+import {
+  getUserById, getUserByEmail, createUser, createWarehouse,
+  listCategories, createCategory, updateCategory, deleteCategory,
+  listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
+  listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse,
+  listParties, createParty, updateParty, deleteParty,
+  listInventory, adjustInventory,
+  listPurchases, getPurchase, getPurchaseItems, createPurchase, confirmPurchase, cancelPurchase,
+  listSales, getSale, getSaleItems, createSale, confirmSale, cancelSale,
+  listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, getRevision,
+  createSession, getSession, deleteSession, updateSessionWorkspace,
+  systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
+  bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
+  peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
+} from './store.js';
+import { aiAnswer, aiForecast } from './ai.js';
+export { Realtime } from './realtime.js';
+
+async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
+
+async function requireAuth(req, env) {
+  const token = bearer(req);
+  const session = token ? await getSession(env.DB, token) : null;
+  if (!session) return { error: true, response: fail('unauthorized', 401) };
+  const u = await getUserById(env.DB, session.owner);
+  if (!u) return { error: true, response: fail('unauthorized', 401) };
+  // 校验 active workspace 仍是成员（防止被踢出后仍能操作）
+  const role = await getMemberRole(env.DB, session.activeWorkspaceId, session.owner);
+  if (!role) return { error: true, response: fail('workspace_access_denied', 403) };
+  return { error: false, user: u, activeWorkspaceId: session.activeWorkspaceId, role };
+}
+
+function notify(env, owner, table) {
+  try {
+    const id = env.REALTIME.idFromName(String(owner));
+    const hub = env.REALTIME.get(id);
+    hub.fetch(new Request('https://do/broadcast', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-owner': String(owner) },
+      body: JSON.stringify({ type: 'update', table, ts: Date.now() }),
+    })).catch(() => {});
+  } catch (e) {}
+}
+
+function openStream(request, env, owner) {
+  const id = env.REALTIME.idFromName(String(owner));
+  const hub = env.REALTIME.get(id);
+  return hub.fetch(new Request(request.url, { method: 'GET', headers: { 'x-owner': String(owner) } }));
+}
+
+async function upload(request, env, owner) {
+  try {
+    const form = await request.formData();
+    const file = form.get('file');
+    if (!file || typeof file.arrayBuffer !== 'function') return fail('no file');
+    const buf = await file.arrayBuffer();
+    const ct = file.type || 'image/jpeg';
+    const ext = (ct.split('/')[1] || 'jpg').replace('+xml', '').replace('jpeg', 'jpg');
+    const key = `products/${owner}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    await env.FILES.put(key, buf, { httpMetadata: { contentType: ct } });
+    return json({ key, url: `/api/image/${key}` });
+  } catch (e) { return fail('upload failed: ' + e.message); }
+}
+
+async function serveImage(env, key) {
+  const obj = await env.FILES.get(key);
+  if (!obj) return fail('not found', 404);
+  return new Response(obj.body, {
+    headers: {
+      'content-type': obj.httpMetadata?.contentType || 'image/jpeg',
+      'cache-control': 'public, max-age=86400',
+      'access-control-allow-origin': '*',
+    },
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    const method = request.method;
+    if (method === 'OPTIONS') return corsPreflight();
+    if (p === '/api' || p === '/api/') return json({ name: '小莓进销存 API', ok: true });
+    // 静态前端由 ASSETS 提供（同域一体：xiaomei-erp.mbbm.asia/ 即 SPA，/api/* 走下方业务）
+    if (!p.startsWith('/api/')) {
+      if (method === 'GET' || method === 'HEAD') {
+        try { return await env.ASSETS.fetch(request); } catch (e) { /* fallthrough */ }
+      }
+    }
+    if (p === '/api/health') return json({ ok: true, ts: Date.now() });
+
+    // ---- 免鉴权：注册 / 登录 / 登出 / 校验邀请码 ----
+    // 校验邀请码有效性（注册第一道门，不消费码）
+    if (p === '/api/auth/peek-invite' && method === 'POST') {
+      const b = await body(request);
+      if (!b.code) return fail('请输入邀请码');
+      const r = await peekInvite(env.DB, String(b.code).toUpperCase().trim());
+      if (r.error) return fail(r.error === 'invalid_code' ? '邀请码不存在' : (r.error === 'expired' ? '邀请码已过期' : (r.error === 'revoked' ? '邀请码已被撤销' : '邀请码已使用完')), 400);
+      return json({ ok: true, workspace_name: r.workspace_name, role: r.role });
+    }
+    // 纯邀请制注册：注册后直接加入邀请码对应的企业账套
+    if (p === '/api/auth/register' && method === 'POST') {
+      const b = await body(request);
+      if (!b.email || !b.password || !b.name) return fail('邮箱/密码/姓名必填');
+      if (String(b.password).length < 6) return fail('密码至少 6 位');
+      if (await getUserByEmail(env.DB, b.email)) return fail('邮箱已注册', 409);
+      const hasWS = await systemHasWorkspaces(env.DB);
+      const code = b.code ? String(b.code).toUpperCase().trim() : '';
+      // 非首用户（系统已有账套）必须凭邀请码注册（纯邀请制门禁）
+      if (hasWS && !code) return fail('请输入企业邀请码', 400);
+      const id = await createUser(env.DB, {
+        email: b.email, name: b.name, biz_name: b.biz_name || '',
+        pass_hash: await hashPassword(b.password),
+      });
+      let wsid, role = 'operator';
+      if (code) {
+        // 凭码加入既有企业账套
+        const rr = await redeemInvite(env.DB, id, code);
+        if (rr.error) return fail(rr.error === 'invalid_code' ? '邀请码不存在' : (rr.error === 'already_member' ? '你已在该账套中' : '邀请码无效或已用完'), 400);
+        wsid = rr.workspace_id; role = rr.role;
+      } else {
+        // 系统首个用户：建企业账套成为老板（进入期初建账向导）
+        const cw = await createWorkspaceOfType(env.DB, id, { name: b.biz_name || (b.name + '的企业'), type: 'company', contact: b.contact || b.name, phone: b.phone || '', industry: b.industry || '' });
+        if (cw.error) return fail(cw.error, 400);
+        wsid = cw.id; role = 'owner';
+      }
+      const token = await createSession(env.DB, id, wsid);
+      const u = await getUserById(env.DB, id);
+      const wsRows = await listMyWorkspaces(env.DB, id);
+      const active = wsRows.find(w => w.id === wsid);
+      return json({
+        token, user: u, active_workspace_id: wsid, role,
+        workspace: active || { id: wsid, name: '', status: 'initial', role },
+        workspaces: wsRows,
+        need_setup: !(active && active.status === 'opened'),
+      });
+    }
+    if (p === '/api/auth/login' && method === 'POST') {
+      const b = await body(request);
+      if (!b.email || !b.password) return fail('邮箱/密码必填');
+      const u = await getUserByEmail(env.DB, b.email);
+      if (!u) return fail('账号不存在', 401);
+      if (!(await verifyPassword(b.password, u.pass_hash))) return fail('密码错误', 401);
+      const wsRows = await listMyWorkspaces(env.DB, u.id);
+      let wsid, active;
+      if (wsRows.length === 0) {
+        // 老账号保底：补个人账套
+        const bw = await bootstrapLegacyWorkspace(env.DB, u.id, u.name);
+        wsid = bw.workspaceId;
+      } else {
+        active = wsRows[0]; // 默认进最近/第一个账套
+        wsid = active.id;
+      }
+      const token = await createSession(env.DB, u.id, wsid);
+      const refreshed = (await listMyWorkspaces(env.DB, u.id)).find(w => w.id === wsid) || active;
+      return json({
+        token, user: await getUserById(env.DB, u.id),
+        active_workspace_id: wsid,
+        role: refreshed ? refreshed.role : 'operator',
+        workspace: refreshed,
+        workspaces: await listMyWorkspaces(env.DB, u.id),
+        need_setup: !(refreshed && refreshed.status === 'opened'),
+      });
+    }
+    if (p === '/api/auth/logout' && method === 'POST') {
+      const t = bearer(request);
+      if (t) await deleteSession(env.DB, t);
+      return json({ ok: true });
+    }
+
+    // ---- 鉴权 ----
+    const auth = await requireAuth(request, env);
+    if (auth.error) return auth.response;
+    const uid = auth.user.id;
+    const wsid = auth.activeWorkspaceId;
+    const db = env.DB;
+    // 账套开账状态（业务门禁用）：initial=未开账，业务操作应被拦截，引导期初建账
+    const wsGate = await getWorkspaceStatus(db, wsid, uid);
+    const wsOpened = !!(wsGate && wsGate.status === 'opened');
+    const isOwner = !!(wsGate && wsGate.role === 'owner');
+
+    if (p === '/api/me' && method === 'GET') {
+      const wsRows = await listMyWorkspaces(db, uid);
+      const act = wsRows.find(w => w.id === wsid);
+      return json({ user: auth.user, active_workspace_id: wsid, role: act ? act.role : wsGate && wsGate.role, workspace: act, need_setup: !(act && act.status === 'opened') });
+    }
+    if (p === '/api/sync' && method === 'GET') return json({ revision: await getRevision(db, wsid) });
+
+    // ---- 多账套：list/create/invite/redeem/switch/members ----
+    if (p === '/api/workspaces' && method === 'GET') return json({ rows: await listMyWorkspaces(db, uid) });
+    if (p === '/api/workspaces' && method === 'POST') {
+      const b = await body(request);
+      const r = await createWorkspace(db, uid, { name: b.name, type: b.type || 'personal' });
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'workspaces');
+      return json({ id: r.id, active_workspace_id: r.id });
+    }
+    if (p === '/api/workspaces/switch' && method === 'POST') {
+      const b = await body(request);
+      if (!b.workspace_id) return fail('workspace_id required');
+      const role = await getMemberRole(db, +b.workspace_id, uid);
+      if (!role) return fail('not_member', 403);
+      const t = bearer(request);
+      await updateSessionWorkspace(db, t, +b.workspace_id);
+      return json({ ok: true, active_workspace_id: +b.workspace_id, role });
+    }
+    if (p === '/api/workspaces/redeem' && method === 'POST') {
+      const b = await body(request);
+      if (!b.code) return fail('invite_code required');
+      const r = await redeemInvite(db, uid, String(b.code).toUpperCase());
+      if (r.error) return fail(r.error, 400);
+      return json({ ok: true, workspace_id: r.workspace_id, role: r.role });
+    }
+    // /api/workspaces/:id/invite  生成邀请码
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/invite$/);
+      if (m && method === 'POST') {
+        const wid = +m[1];
+        const b = await body(request);
+        const r = await createInvite(db, wid, uid, { role: b.role || 'operator', max_uses: b.max_uses || 1, ttl_days: b.ttl_days || 7 });
+        if (r.error) return fail(r.error, 403);
+        return json(r);
+      }
+    }
+    // /api/workspaces/:id/invites  列出邀请码
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/invites$/);
+      if (m && method === 'GET') {
+        const r = await listActiveInvites(db, +m[1], uid);
+        if (r.error) return fail(r.error, 403);
+        return json({ rows: r });
+      }
+    }
+    // /api/workspaces/:id/invites/:iid DELETE  撤销邀请码
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/invites\/(\d+)$/);
+      if (m && method === 'DELETE') {
+        const r = await revokeInvite(db, +m[1], uid, +m[2]);
+        if (r.error) return fail(r.error, 403);
+        return json({ ok: true });
+      }
+    }
+    // /api/workspaces/:id/members  列出成员
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/members$/);
+      if (m && method === 'GET') {
+        const r = await listWorkspaceMembers(db, +m[1], uid);
+        if (r.error) return fail(r.error, 403);
+        return json({ rows: r });
+      }
+    }
+    // /api/workspaces/:id/leave  退出账套
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/leave$/);
+      if (m && method === 'POST') {
+        const r = await leaveWorkspace(db, +m[1], uid);
+        if (r.error) return fail(r.error, 400);
+        return json({ ok: true });
+      }
+    }
+    // /api/workspaces/:id  账套详情
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)$/);
+      if (m) {
+        const wid = +m[1];
+        if (method === 'GET') {
+          const r = await getWorkspaceInfo(db, wid, uid);
+          if (r.error) return fail(r.error, 403);
+          return json(r);
+        }
+        if (method === 'PUT') {
+          // owner/admin 更新账套资料（期初建账向导第 1 步）
+          const r = await getWorkspaceStatus(db, wid, uid);
+          if (!r) return fail('not_member', 403);
+          if (r.role !== 'owner' && r.role !== 'admin') return fail('forbidden', 403);
+          const b = await body(request);
+          await updateWorkspaceProfile(db, wid, {
+            name: b.name, contact: b.contact, phone: b.phone, address: b.address, industry: b.industry,
+          });
+          notify(env, wsid, 'workspaces');
+          return json({ ok: true });
+        }
+      }
+    }
+    // /api/workspaces/:id/open  开账（owner）：置 status=opened，锁定期初，业务放行
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/open$/);
+      if (m && method === 'POST') {
+        const r = await openWorkspace(db, +m[1], uid);
+        if (r.error) return fail(r.error === 'owner_only' ? '仅账套所有者可开账' : (r.error === 'need_warehouse' ? '请先至少创建一个仓库再开账' : (r.error === 'already_opened' ? '账套已开账' : '无权操作')), 400);
+        notify(env, wsid, 'workspaces');
+        return json({ ok: true, opened: true });
+      }
+    }
+    if (p === '/api/stream' && method === 'GET') return openStream(request, env, wsid);
+    if (p === '/api/upload' && method === 'POST') return upload(request, env, wsid);
+    if (p.startsWith('/api/image/') && method === 'GET') return serveImage(env, p.slice('/api/image/'.length));
+
+    // ---- 分类 ----
+    if (p === '/api/categories' && method === 'GET') return json({ rows: await listCategories(db, wsid) });
+    if (p === '/api/categories' && method === 'POST') {
+      const b = await body(request); if (!b.name) return fail('名称必填');
+      const id = await createCategory(db, wsid, b.name, b.sort || 0); notify(env, wsid, 'categories'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/categories\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { const b = await body(request); await updateCategory(db, wsid, id, b.name, b.sort || 0); notify(env, wsid, 'categories'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteCategory(db, wsid, id); notify(env, wsid, 'categories'); return json({ ok: true }); }
+      }
+    }
+
+    // ---- 仓库 ----
+    if (p === '/api/warehouses' && method === 'GET') return json({ rows: await listWarehouses(db, wsid) });
+    if (p === '/api/warehouses' && method === 'POST') {
+      const b = await body(request); if (!b.name) return fail('名称必填');
+      const id = await createWH(db, wsid, b.name, b.location || ''); notify(env, wsid, 'warehouses'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/warehouses\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { const b = await body(request); await updateWarehouse(db, wsid, id, b.name, b.location || ''); notify(env, wsid, 'warehouses'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteWarehouse(db, wsid, id); notify(env, wsid, 'warehouses'); return json({ ok: true }); }
+      }
+    }
+
+    // ---- 供应商 / 客户 ----
+    for (const t of ['suppliers', 'customers']) {
+      if (p === `/api/${t}` && method === 'GET') return json({ rows: await listParties(db, t, wsid) });
+      if (p === `/api/${t}` && method === 'POST') {
+        const b = await body(request); if (!b.name) return fail('名称必填');
+        const id = await createParty(db, t, wsid, b); notify(env, wsid, t); return json({ id });
+      }
+      const m = p.match(new RegExp(`^/api/${t}/(\\d+)$`));
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
+      }
+    }
+
+    // ---- 商品 ----
+    if (p === '/api/products' && method === 'GET') {
+      const q = url.searchParams;
+      const res = await listProducts(db, wsid, {
+        categoryId: q.get('categoryId') ? +q.get('categoryId') : null,
+        warehouseId: q.get('warehouseId') ? +q.get('warehouseId') : null,
+        q: q.get('q') || '', lowStock: q.get('lowStock') === '1',
+        page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 50),
+      });
+      return json(res);
+    }
+    if (p === '/api/products' && method === 'POST') {
+      const b = await body(request); if (!b.name) return fail('名称必填');
+      const id = await createProduct(db, wsid, b); notify(env, wsid, 'products'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/products\/(\d+)\/stock$/);
+      if (m && method === 'GET') return json({ rows: await productStockByWarehouse(db, +m[1]) });
+    }
+    {
+      const m = p.match(/^\/api\/products\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const prod = await getProduct(db, wsid, id); if (!prod) return fail('not found', 404); prod.stock = await productStockByWarehouse(db, id); return json(prod); }
+        if (method === 'PUT') { await updateProduct(db, wsid, id, await body(request)); notify(env, wsid, 'products'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteProduct(db, wsid, id); notify(env, wsid, 'products'); return json({ ok: true }); }
+      }
+    }
+
+    // ---- 库存 ----
+    if (p === '/api/inventory' && method === 'GET') {
+      const q = url.searchParams;
+      const res = await listInventory(db, wsid, {
+        warehouseId: q.get('warehouseId') ? +q.get('warehouseId') : null,
+        lowStock: q.get('lowStock') === '1', q: q.get('q') || '', page: +(q.get('page') || 1),
+      });
+      return json(res);
+    }
+    if (p === '/api/inventory/adjust' && method === 'POST') {
+      const b = await body(request);
+      if (!b.product_id || !b.warehouse_id || b.delta === undefined) return fail('参数缺失');
+      const isOpening = b.initial === true || b.initial === 1; // 期初建账专用通道（未开账也可录期初库存）
+      if (!wsOpened && !isOpening) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账，请先完成期初建账并开账' }, 400);
+      await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
+      notify(env, wsid, 'inventory'); return json({ ok: true });
+    }
+
+    // ---- 采购单 ----
+    if (p === '/api/purchases' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listPurchases(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+    }
+    if (p === '/api/purchases' && method === 'POST') {
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+      const id = await createPurchase(db, wsid, b, b.items); notify(env, wsid, 'purchases'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
+    }
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/cancel$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true, reverted: r.reverted }); }
+    }
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseItems(db, id); return json(o); }
+      }
+    }
+
+    // ---- 销售单（开单）----
+    if (p === '/api/sales' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listSales(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+    }
+    if (p === '/api/sales' && method === 'POST') {
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+      const id = await createSale(db, wsid, b, b.items); notify(env, wsid, 'sales'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
+    }
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, reverted: r.reverted }); }
+    }
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleItems(db, id); return json(o); }
+      }
+    }
+
+    // ---- 调拨单 ----
+    if (p === '/api/transfers' && method === 'GET') return json(await listTransfers(db, wsid, { page: +(url.searchParams.get('page') || 1) }));
+    if (p === '/api/transfers' && method === 'POST') {
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!b.from_wh || !b.to_wh || !Array.isArray(b.items) || !b.items.length) return fail('调出/调入仓与明细必填');
+      const id = await createTransfer(db, wsid, b, b.items); notify(env, wsid, 'transfers'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/transfers\/(\d+)\/confirm$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true }); }
+    }
+    {
+      const m = p.match(/^\/api\/transfers\/(\d+)\/cancel$/);
+      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true, reverted: r.reverted }); }
+    }
+    {
+      const m = p.match(/^\/api\/transfers\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const o = await getTransfer(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getTransferItems(db, id); return json(o); }
+      }
+    }
+
+    // ---- 手动备份（Free 计划可用，导出本人数据到 R2）----
+    if (p === '/api/backup' && method === 'POST') {
+      // 明细表(purchase_items/sales_items/transfer_items)无 owner 列：由外层单据按 owner 隔离，故对其全量导出；
+      // 其余主表带 owner 列，按本人 wsid 过滤。owner 是否存在的探测用 pragma_table_info 一次完成。
+      const tables = ['categories', 'warehouses', 'products', 'inventory', 'suppliers', 'customers',
+        'purchase_orders', 'purchase_items', 'sales_orders', 'sales_items', 'transfers', 'transfer_items', 'stock_logs'];
+      const noOwner = new Set(['purchase_items', 'sales_items', 'transfer_items']);
+      const dump = {};
+      for (const t of tables) {
+        const sql = noOwner.has(t) ? `SELECT * FROM ${t}` : `SELECT * FROM ${t} WHERE owner=?`;
+        const args = noOwner.has(t) ? [] : [wsid];
+        dump[t] = (await db.prepare(sql).bind(...args).all()).results;
+      }
+      const date = new Date().toISOString().slice(0, 10);
+      const key = `backups/u${wsid}-${date}.json`;
+      const payload = JSON.stringify(dump);
+      await env.FILES.put(key, payload, { httpMetadata: { contentType: 'application/json' } });
+      return json({ ok: true, key, bytes: payload.length });
+    }
+
+    // ---- 报表 ----
+    if (p === '/api/reports/overview' && method === 'GET') return json(await reportOverview(db, wsid));
+    if (p === '/api/reports/sales' && method === 'GET') return json(await reportSalesByDay(db, wsid, +(url.searchParams.get('days') || 14)));
+    if (p === '/api/reports/top' && method === 'GET') return json(await reportTopProducts(db, wsid, +(url.searchParams.get('limit') || 10)));
+    if (p === '/api/reports/low' && method === 'GET') return json(await reportLowStock(db, wsid, +(url.searchParams.get('limit') || 50)));
+
+    // ---- AI ----
+    if (p === '/api/ai/ask' && method === 'POST') {
+      const b = await body(request); if (!b.question) return fail('问题必填');
+      const r = await aiAnswer(db, wsid, b.question, env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      return json(r);
+    }
+    if (p === '/api/ai/forecast' && method === 'GET') {
+      const r = await aiForecast(db, wsid, env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      return json(r);
+    }
+
+    return fail('not_found', 404);
+  },
+
+  // 每日自动备份 D1 → R2（升级 Workers Paid 恢复 cron 触发后可用）
+  async scheduled(controller, env) {
+    try {
+      const db = env.DB;
+      const owners = (await db.prepare('SELECT id FROM users').all()).results.map(u => u.id);
+      const tables = ['categories', 'warehouses', 'products', 'inventory', 'suppliers', 'customers',
+        'purchase_orders', 'purchase_items', 'sales_orders', 'sales_items', 'transfers', 'transfer_items', 'stock_logs'];
+      const noOwner = new Set(['purchase_items', 'sales_items', 'transfer_items']);
+      const dump = {};
+      for (const o of owners) {
+        const ud = {};
+        for (const t of tables) {
+          const sql = noOwner.has(t) ? `SELECT * FROM ${t}` : `SELECT * FROM ${t} WHERE owner=?`;
+          const args = noOwner.has(t) ? [] : [o];
+          ud[t] = (await db.prepare(sql).bind(...args).all()).results;
+        }
+        dump[o] = ud;
+      }
+      const date = new Date().toISOString().slice(0, 10);
+      await env.FILES.put(`backups/${date}.json`, JSON.stringify(dump), { httpMetadata: { contentType: 'application/json' } });
+      const retain = parseInt(env.BACKUP_RETAIN || '14', 10);
+      const listed = await env.FILES.list({ prefix: 'backups/' });
+      const keys = listed.objects.map(o => o.key).sort();
+      if (keys.length > retain) for (const k of keys.slice(0, keys.length - retain)) await env.FILES.delete(k);
+    } catch (e) {}
+  },
+};

@@ -1,0 +1,2 @@
+// 小莓进销存 —— MBBM 纯源码安卓客户端（红黑主题 · 零二进制资源）
+plugins { id 'com.android.application' version '8.5.2' apply false }

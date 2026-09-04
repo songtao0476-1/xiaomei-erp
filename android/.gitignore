@@ -1,0 +1,23 @@
+# 运行时数据（用户播放列表 / 我喜欢 / 最近播放 / 配置），不入库（仅根级，避免误伤 com/mbbm/music/data 源码包）
+/data/
+# 曲库挂载点（真实音乐在 QNAP，不入库；仅限项目根级 music 目录，避免误伤 com/mbbm/music 包路径）
+/music/
+# 日志
+log.out
+log.err
+*.log
+
+# 密钥与本地配置（绝不入库）
+*.keystore
+*.jks
+local.properties
+keystore/
+release/
+
+# Gradle / 构建产物
+.gradle/
+build/
+app/build/
+.cxx/
+*.iml
+.idea/

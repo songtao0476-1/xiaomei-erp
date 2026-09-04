@@ -1,0 +1,681 @@
+// 小莓进销存 —— 数据访问层（全部走 D1）
+// 约定：所有写操作结束调用 bumpRevision 触发多端实时同步
+import { genToken } from './util.js';
+
+async function all(db, sql, params = []) {
+  return (await db.prepare(sql).bind(...params).all()).results;
+}
+async function first(db, sql, params = []) {
+  return await db.prepare(sql).bind(...params).first();
+}
+async function run(db, sql, params = []) {
+  return await db.prepare(sql).bind(...params).run();
+}
+// D1 run() 返回的 lastRowId 在不同运行时字段名可能是 lastRowId 或 last_row_id，统一兜底
+function lid(r) {
+  return (r && r.meta && (r.meta.lastRowId ?? r.meta.last_row_id)) ?? 0;
+}
+
+// ---------- 会话（D1 随机令牌，免每请求 HMAC）----------
+export async function createSession(db, owner, activeWorkspaceId = null, ttlDays = 30) {
+  const token = genToken();
+  const expires = Date.now() + ttlDays * 86400000;
+  await run(db, `INSERT INTO sessions(token, owner, active_workspace_id, expires, created_at) VALUES(?,?,?,?,?)`, [token, owner, activeWorkspaceId, expires, Date.now()]);
+  return token;
+}
+export async function getSession(db, token) {
+  if (!token || typeof token !== 'string') return null;
+  const row = await first(db, `SELECT owner, active_workspace_id FROM sessions WHERE token=? AND expires>?`, [token, Date.now()]);
+  if (!row) return null;
+  // 兼容：未存 active_workspace_id 时用 user.id 作默认个人账套（老会话）
+  return { owner: row.owner, activeWorkspaceId: row.active_workspace_id || row.owner };
+}
+export async function deleteSession(db, token) {
+  await run(db, `DELETE FROM sessions WHERE token=?`, [token]);
+}
+export async function updateSessionWorkspace(db, token, activeWorkspaceId) {
+  await run(db, `UPDATE sessions SET active_workspace_id=? WHERE token=?`, [activeWorkspaceId, token]);
+}
+
+export async function bumpRevision(db, owner) {
+  const t = Date.now();
+  await db.prepare(
+    `INSERT INTO sync_meta(owner, revision, updated_at) VALUES(?,1,?)
+     ON CONFLICT(owner) DO UPDATE SET revision = revision + 1, updated_at = ?`
+  ).bind(owner, t, t).run();
+}
+export async function getRevision(db, owner) {
+  const r = await first(db, `SELECT revision FROM sync_meta WHERE owner=?`, [owner]);
+  return r ? r.revision : 0;
+}
+
+// ---------- 用户 ----------
+export async function createUser(db, { email, name, biz_name, pass_hash }) {
+  const id = await run(db,
+    `INSERT INTO users(email, name, biz_name, pass_hash, created_at) VALUES(?,?,?,?,?)`,
+    [email, name, biz_name || '', pass_hash, Date.now()]);
+  return lid(id);
+}
+export const getUserByEmail = (db, email) => first(db, `SELECT * FROM users WHERE email=?`, [email]);
+export const getUserById = (db, id) => first(db, `SELECT id,email,name,biz_name,created_at FROM users WHERE id=?`, [id]);
+
+// ---------- 分类 ----------
+export const listCategories = (db, owner) => all(db, `SELECT * FROM categories WHERE owner=? ORDER BY sort,id`, [owner]);
+export async function createCategory(db, owner, name, sort = 0) {
+  const r = await run(db, `INSERT INTO categories(owner,name,sort) VALUES(?,?,?)`, [owner, name, sort]);
+  await bumpRevision(db, owner);
+  return lid(r);
+}
+export async function updateCategory(db, owner, id, name, sort) {
+  await run(db, `UPDATE categories SET name=?, sort=? WHERE id=? AND owner=?`, [name, sort, id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deleteCategory(db, owner, id) {
+  await run(db, `DELETE FROM categories WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+
+// ---------- 仓库 ----------
+export const listWarehouses = (db, owner) => all(db, `SELECT * FROM warehouses WHERE owner=? ORDER BY id`, [owner]);
+export async function createWarehouse(db, owner, name, location = '') {
+  const r = await run(db, `INSERT INTO warehouses(owner,name,location) VALUES(?,?,?)`, [owner, name, location]);
+  await bumpRevision(db, owner);
+  return lid(r);
+}
+export async function updateWarehouse(db, owner, id, name, location) {
+  await run(db, `UPDATE warehouses SET name=?, location=? WHERE id=? AND owner=?`, [name, location, id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deleteWarehouse(db, owner, id) {
+  await run(db, `DELETE FROM warehouses WHERE id=? AND owner?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+
+// ---------- 商品 ----------
+export async function listProducts(db, owner, opts = {}) {
+  const { categoryId, warehouseId, q, lowStock, page = 1, pageSize = 50 } = opts;
+  const where = ['p.owner = ?'];
+  const params = [owner];
+  if (categoryId) { where.push('p.category_id = ?'); params.push(categoryId); }
+  if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  let sql = `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
+             FROM products p WHERE ${where.join(' AND ')}`;
+  if (lowStock) { sql += ` HAVING total_qty <= p.safety_stock`; }
+  sql += ` ORDER BY p.id DESC LIMIT ? OFFSET ?`;
+  params.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, params);
+  const total = (await first(db, `SELECT COUNT(*) c FROM products p WHERE ${where.join(' AND ')}`, params.slice(0, params.length - 2))).c;
+  return { rows, total, page, pageSize };
+}
+export const getProduct = (db, owner, id) => first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, owner]);
+export async function productStockByWarehouse(db, productId) {
+  return all(db, `SELECT w.id AS warehouse_id, w.name AS warehouse_name, COALESCE(i.qty,0) AS qty
+                  FROM warehouses w LEFT JOIN inventory i ON i.warehouse_id=w.id AND i.product_id=?
+                  WHERE w.owner=(SELECT owner FROM products WHERE id=?) ORDER BY w.id`, [productId, productId]);
+}
+export async function createProduct(db, owner, data) {
+  const r = await run(db,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, data.sku || '', data.name, data.category_id || null, data.spec || '', data.unit || '个',
+     data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0, Date.now()]);
+  await bumpRevision(db, owner);
+  return lid(r);
+}
+export async function updateProduct(db, owner, id, data) {
+  const fields = [];
+  const params = [];
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock']) {
+    if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
+  }
+  if (!fields.length) return;
+  params.push(id, owner);
+  await run(db, `UPDATE products SET ${fields.join(',')} WHERE id=? AND owner=?`, params);
+  await bumpRevision(db, owner);
+}
+export async function deleteProduct(db, owner, id) {
+  await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+
+// ---------- 供应商 / 客户 ----------
+export const listParties = (db, table, owner) => all(db, `SELECT * FROM ${table} WHERE owner=? ORDER BY id`, [owner]);
+export async function createParty(db, table, owner, data) {
+  const r = await run(db,
+    `INSERT INTO ${table}(owner,name,contact,phone,note) VALUES(?,?,?,?,?)`,
+    [owner, data.name, data.contact || '', data.phone || '', data.note || '']);
+  await bumpRevision(db, owner);
+  return lid(r);
+}
+export async function updateParty(db, table, owner, id, data) {
+  await run(db,
+    `UPDATE ${table} SET name=?, contact=?, phone=?, note=? WHERE id=? AND owner=?`,
+    [data.name, data.contact || '', data.phone || '', data.note || '', id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deleteParty(db, table, owner, id) {
+  await run(db, `DELETE FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+
+// ---------- 库存 ----------
+export async function listInventory(db, owner, { warehouseId, lowStock, q, page = 1, pageSize = 50 } = {}) {
+  const where = ['p.owner = ?'];
+  const params = [owner];
+  if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ?)'); const like = `%${q}%`; params.push(like, like); }
+  let sql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.safety_stock,
+                    (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
+             FROM products p WHERE ${where.join(' AND ')}`;
+  if (lowStock) sql += ` HAVING total_qty <= p.safety_stock`;
+  sql += ` ORDER BY p.name LIMIT ? OFFSET ?`;
+  params.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, params);
+  return { rows, page, pageSize };
+}
+export async function adjustInventory(db, owner, productId, warehouseId, delta, note = '') {
+  await db.batch([
+    db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+                ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, productId, warehouseId, delta, delta),
+    db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,0,?)`)
+      .bind(owner, productId, warehouseId, 'adjust', delta, Date.now()),
+  ]);
+  await bumpRevision(db, owner);
+}
+
+// ---------- 采购单 ----------
+export async function listPurchases(db, owner, { status, page = 1, pageSize = 30 } = {}) {
+  const where = ['owner = ?'];
+  const params = [owner];
+  if (status) { where.push('status = ?'); params.push(status); }
+  const rows = await all(db,
+    `SELECT * FROM purchase_orders WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { rows, page, pageSize };
+}
+export const getPurchase = (db, id, owner) => first(db, `SELECT * FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
+export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS product_name, p.unit FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id WHERE pi.order_id=?`, [orderId]);
+
+export async function createPurchase(db, owner, data, items) {
+  const code = await nextCode(db, owner, 'purchase_orders', 'PR');
+  const r = await run(db,
+    `INSERT INTO purchase_orders(owner,code,supplier_id,warehouse_id,status,total,note,created_at)
+     VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, code, data.supplier_id || null, data.warehouse_id, 'draft', 0, data.note || '', Date.now()]);
+  const orderId = lid(r);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price']);
+  await recomputePurchase(db, orderId);
+  await bumpRevision(db, owner);
+  return orderId;
+}
+async function recomputePurchase(db, orderId) {
+  const items = await all(db, `SELECT qty, price FROM purchase_items WHERE order_id=?`, [orderId]);
+  const total = items.reduce((s, it) => s + (Number(it.qty) * Number(it.price)), 0);
+  await run(db, `UPDATE purchase_orders SET total=? WHERE id=?`, [total, orderId]);
+}
+export async function confirmPurchase(db, owner, orderId) {
+  const o = await getPurchase(db, orderId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'confirmed') return { error: 'already' };
+  const items = await all(db, `SELECT * FROM purchase_items WHERE order_id=?`, [orderId]);
+  const stmts = [];
+  for (const it of items) {
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.warehouse_id, it.qty, it.qty));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, 'purchase', it.qty, orderId, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE purchase_orders SET status='confirmed' WHERE id=?`).bind(orderId));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 销售单（开单）----------
+export async function listSales(db, owner, { status, page = 1, pageSize = 30 } = {}) {
+  const where = ['owner = ?'];
+  const params = [owner];
+  if (status) { where.push('status = ?'); params.push(status); }
+  const rows = await all(db,
+    `SELECT * FROM sales_orders WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { rows, page, pageSize };
+}
+export const getSale = (db, id, owner) => first(db, `SELECT * FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
+export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit FROM sales_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [orderId]);
+
+export async function createSale(db, owner, data, items) {
+  const code = await nextCode(db, owner, 'sales_orders', 'SA');
+  const r = await run(db,
+    `INSERT INTO sales_orders(owner,code,customer_id,warehouse_id,status,total,profit,pay_method,note,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '', Date.now()]);
+  const orderId = lid(r);
+  await writeSaleItems(db, owner, orderId, items);
+  await recomputeSale(db, orderId);
+  await bumpRevision(db, owner);
+  return orderId;
+}
+async function writeSaleItems(db, owner, orderId, items) {
+  for (const it of items) {
+    const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    const cost = p ? Number(p.cost_price) : 0;
+    await run(db,
+      `INSERT INTO sales_items(order_id,product_id,qty,price,cost) VALUES(?,?,?,?,?)`,
+      [orderId, it.product_id, it.qty, it.price, cost]);
+  }
+}
+async function recomputeSale(db, orderId) {
+  const items = await all(db, `SELECT qty, price, cost FROM sales_items WHERE order_id=?`, [orderId]);
+  let total = 0, profit = 0;
+  for (const it of items) { total += Number(it.qty) * Number(it.price); profit += Number(it.qty) * (Number(it.price) - Number(it.cost)); }
+  await run(db, `UPDATE sales_orders SET total=?, profit=? WHERE id=?`, [total, profit, orderId]);
+}
+export async function confirmSale(db, owner, orderId) {
+  const o = await getSale(db, orderId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'confirmed') return { error: 'already' };
+  // 库存校验
+  const items = await all(db, `SELECT * FROM sales_items WHERE order_id=?`, [orderId]);
+  for (const it of items) {
+    const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.warehouse_id]);
+    if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+  }
+  const stmts = [];
+  for (const it of items) {
+    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+      .bind(it.qty, owner, it.product_id, o.warehouse_id));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, 'sale', -Number(it.qty), orderId, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 调拨单 ----------
+export async function listTransfers(db, owner, { page = 1, pageSize = 30 } = {}) {
+  const rows = await all(db,
+    `SELECT * FROM transfers WHERE owner=? ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [owner, pageSize, (page - 1) * pageSize]);
+  return { rows, page, pageSize };
+}
+export const getTransfer = (db, id, owner) => first(db, `SELECT * FROM transfers WHERE id=? AND owner=?`, [id, owner]);
+export const getTransferItems = (db, id) => all(db, `SELECT ti.*, p.name AS product_name, p.unit FROM transfer_items ti LEFT JOIN products p ON p.id=ti.product_id WHERE ti.transfer_id=?`, [id]);
+export async function createTransfer(db, owner, data, items) {
+  const code = await nextCode(db, owner, 'transfers', 'TR');
+  const r = await run(db,
+    `INSERT INTO transfers(owner,code,from_wh,to_wh,status,note,created_at) VALUES(?,?,?,?,?,?,?)`,
+    [owner, code, data.from_wh, data.to_wh, 'draft', data.note || '', Date.now()]);
+  const tid = lid(r);
+  await writeItems(db, 'transfer_items', tid, items, ['product_id', 'qty']);
+  await bumpRevision(db, owner);
+  return tid;
+}
+export async function confirmTransfer(db, owner, tid) {
+  const o = await getTransfer(db, tid, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'confirmed') return { error: 'already' };
+  const items = await all(db, `SELECT * FROM transfer_items WHERE transfer_id=?`, [tid]);
+  const stmts = [];
+  for (const it of items) {
+    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+      .bind(it.qty, owner, it.product_id, o.from_wh));
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.to_wh, it.qty, it.qty));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.from_wh, 'transfer_out', -Number(it.qty), tid, Date.now()));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.to_wh, 'transfer_in', Number(it.qty), tid, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE transfers SET status='confirmed' WHERE id=?`).bind(tid));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 通用：写入明细
+async function writeItems(db, table, orderId, items, cols) {
+  for (const it of items) {
+    const vals = [orderId, ...cols.map(c => it[c])];
+    const ph = vals.map(() => '?').join(',');
+    await db.prepare(`INSERT INTO ${table}(order_id,${cols.join(',')}) VALUES(${ph})`).bind(...vals).run();
+  }
+}
+
+// 单号自增序号
+async function nextCode(db, owner, table, prefix) {
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const like = `${prefix}-${ymd}-%`;
+  const row = await first(db, `SELECT COUNT(*) c FROM ${table} WHERE code LIKE ?`, [like]);
+  const seq = (row ? row.c : 0) + 1;
+  return `${prefix}-${ymd}-${String(seq).padStart(3, '0')}`;
+}
+
+// ---------- 报表 ----------
+export async function reportOverview(db, owner) {
+  const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+  const t0 = today0.getTime();
+  const month0 = new Date(today0.getFullYear(), today0.getMonth(), 1).getTime();
+  const [counts, todaySales, monthSales, low] = await Promise.all([
+    first(db, `SELECT
+      (SELECT COUNT(*) FROM products WHERE owner=?) AS products,
+      (SELECT COUNT(*) FROM categories WHERE owner=?) AS categories,
+      (SELECT COUNT(*) FROM warehouses WHERE owner=?) AS warehouses,
+      (SELECT COUNT(*) FROM suppliers WHERE owner=?) AS suppliers,
+      (SELECT COUNT(*) FROM customers WHERE owner=?) AS customers`, [owner, owner, owner, owner, owner]),
+    first(db, `SELECT COALESCE(SUM(total),0) s FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=?`, [owner, t0]),
+    first(db, `SELECT COALESCE(SUM(total),0) s FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=?`, [owner, month0]),
+    first(db, `SELECT COUNT(*) c FROM products p WHERE p.owner=? AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock`, [owner]),
+  ]);
+  const payable = (await first(db, `SELECT COALESCE(SUM(total),0) s FROM purchase_orders WHERE owner=? AND status='confirmed'`, [owner])).s;
+  const receivable = (await first(db, `SELECT COALESCE(SUM(total),0) s FROM sales_orders WHERE owner=? AND status='confirmed' AND customer_id IS NOT NULL`, [owner])).s;
+  const invValue = (await first(db, `SELECT COALESCE(SUM(i.qty * p.cost_price),0) v
+      FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.owner=?`, [owner])).v;
+  return {
+    products: counts.products, categories: counts.categories, warehouses: counts.warehouses,
+    suppliers: counts.suppliers, customers: counts.customers,
+    today_sales: Number(todaySales.s), month_sales: Number(monthSales.s),
+    low_stock: low.c, payable: Number(payable), receivable: Number(receivable),
+    inventory_value: Number(invValue),
+  };
+}
+export async function reportSalesByDay(db, owner, days = 14) {
+  const rows = await all(db,
+    `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(total),0) AS total, COUNT(*) AS cnt
+     FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at >= ?
+     GROUP BY day ORDER BY day`,
+    [owner, Date.now() - days * 86400000]);
+  return rows;
+}
+export async function reportTopProducts(db, owner, limit = 10) {
+  return all(db,
+    `SELECT p.id, p.name, p.unit, SUM(si.qty) AS qty, SUM(si.qty*si.price) AS revenue, SUM(si.qty*(si.price-si.cost)) AS profit
+     FROM sales_items si JOIN sales_orders so ON so.id=si.order_id JOIN products p ON p.id=si.product_id
+     WHERE so.owner=? AND so.status='confirmed'
+     GROUP BY p.id ORDER BY revenue DESC LIMIT ?`,
+    [owner, limit]);
+}
+export async function reportLowStock(db, owner, limit = 50) {
+  return all(db,
+    `SELECT p.id, p.name, p.sku, p.safety_stock, COALESCE((SELECT SUM(qty) FROM inventory WHERE product_id=p.id),0) AS total_qty
+     FROM products p WHERE p.owner=? AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock
+     ORDER BY total_qty ASC LIMIT ?`,
+    [owner, limit]);
+}
+
+// ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
+// 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
+// 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化
+// 2) 按 (product_id, warehouse_id) GROUP SUM qty_change 得到每 (商品,仓库) 的总净影响
+// 3) 反号 UPDATE inventory（不能简单"删"原 qty，因为之后可能还有 adjust/sale 等，已累计的 qty 是被这些操作叠加后的状态——减净影响 = 还原到下单前）
+// 4) 追加 type='cancel_*' 反向 stock_logs（与正向一一对应，反号）
+export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancelLogType) {
+  const order = await first(db, `SELECT id, status FROM ${orderTable} WHERE id=? AND owner=?`, [orderId, owner]);
+  if (!order) return { error: 'not_found' };
+  if (order.status === 'cancelled') return { error: 'already_cancelled' };
+  if (order.status !== 'confirmed') return { error: 'not_confirmed' };
+
+  const logs = await all(db,
+    `SELECT product_id, warehouse_id, qty_change FROM stock_logs WHERE ref_id=? AND owner=?`,
+    [orderId, owner]);
+  void refCol; // transfer 的 ref_id 字段存的就是 transfer_id，与 cancelOrder 复用同一 ref_id 语义
+
+  const stmts = [];
+  const sum = new Map();
+  for (const l of logs) {
+    const k = `${l.product_id}|${l.warehouse_id}`;
+    sum.set(k, (sum.get(k) || 0) + Number(l.qty_change || 0));
+  }
+  for (const [k, delta] of sum.entries()) {
+    const [pid, wid] = k.split('|').map(Number);
+    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`).bind(delta, owner, pid, wid));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`).bind(owner, pid, wid, cancelLogType, -delta, orderId, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE ${orderTable} SET status='cancelled' WHERE id=? AND owner=?`).bind(orderId, owner));
+
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, reverted: sum.size };
+}
+
+export async function cancelPurchase(db, owner, orderId) {
+  return cancelOrder(db, owner, orderId, 'purchase_orders', 'order_id', 'cancel_purchase');
+}
+export async function cancelSale(db, owner, orderId) {
+  return cancelOrder(db, owner, orderId, 'sales_orders', 'order_id', 'cancel_sale');
+}
+export async function cancelTransfer(db, owner, orderId) {
+  return cancelOrder(db, owner, orderId, 'transfers', 'transfer_id', 'cancel_transfer');
+}
+
+// ========== SaaS 多账套 / 邀请码 ==========
+// 兼容说明：v1.0 单租户期间，业务表 owner 列 = user.id；v1.1 自动给每个 user 建一个 workspace(id=user.id)，原数据无缝沿用。
+
+// 生成 8 位邀请码（大写字母+数字，去掉易混淆的 I/O/0/1）
+function genInviteCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  const buf = new Uint8Array(8);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < 8; i++) s += chars[buf[i] % chars.length];
+  return s;
+}
+
+// 注册后调用：为 user 建一个默认个人账套（id=user.id）+ 成员=owner
+// 单租户兼容：workspace.id 直接 = user.id，老业务数据 owner 列无感
+// ---- 纯邀请制 SaaS 入驻 / 账套生命周期 ----
+
+// 系统当前是否有任何账套（空系统=首个用户可建企业账套成为老板）
+export async function systemHasWorkspaces(db) {
+  const r = await first(db, `SELECT COUNT(*) AS c FROM workspaces`);
+  return (r && r.c > 0);
+}
+
+// 建账套（type=company/personal），status 默认 initial（期初建账中，业务被门禁）
+export async function createWorkspaceOfType(db, userId, { name, type = 'company', contact = '', phone = '', address = '', industry = '' }) {
+  if (!name) return { error: 'name_required' };
+  const now = Date.now();
+  const r = await run(db,
+    `INSERT INTO workspaces(name, type, owner_user_id, status, contact, phone, address, industry, created_at)
+     VALUES(?,?,?,?,?,?,?,?,?)`,
+    [name, type, userId, 'initial', contact, phone, address, industry, now]);
+  const wid = lid(r);
+  await run(db,
+    `INSERT INTO workspace_members(workspace_id, user_id, role, joined_at) VALUES(?,?,?,?)`,
+    [wid, userId, 'owner', now]);
+  return { id: wid };
+}
+
+// 已登录用户另建新账套（owner 为多分支/多账套扩展用），status=initial 需再走开账
+export async function createWorkspace(db, userId, { name, type = 'company', contact = '', phone = '', address = '', industry = '' }) {
+  return createWorkspaceOfType(db, userId, { name, type, contact, phone, address, industry });
+}
+
+// 查账套状态（null=无此账套/非成员）
+export async function getWorkspaceStatus(db, workspaceId, userId) {
+  const r = await first(db,
+    `SELECT w.status, w.owner_user_id, m.role FROM workspaces w
+     JOIN workspace_members m ON m.workspace_id=w.id
+     WHERE w.id=? AND m.user_id=?`, [workspaceId, userId]);
+  return r ? r : null;
+}
+
+// 校验账套是否已开账（业务门禁）：未开账返回 {needOpen:true}；已开账返回 {opened:true}
+export async function ensureOpened(db, workspaceId, userId) {
+  const st = await getWorkspaceStatus(db, workspaceId, userId);
+  if (!st) return { error: 'not_member' };
+  if (st.status !== 'opened') return { needOpen: true };
+  return { opened: true };
+}
+
+// 开账：owner 将账套从 initial 置为 opened，锁定期初。须存在至少 1 个仓库。
+export async function openWorkspace(db, workspaceId, userId) {
+  const st = await getWorkspaceStatus(db, workspaceId, userId);
+  if (!st) return { error: 'not_member' };
+  if (st.role !== 'owner') return { error: 'owner_only' };
+  if (st.status === 'opened') return { error: 'already_opened' };
+  // 至少一个仓库
+  const wh = await first(db, `SELECT COUNT(*) AS c FROM warehouses WHERE owner=?`, [workspaceId]);
+  if (!wh || wh.c === 0) return { error: 'need_warehouse' };
+  await run(db, `UPDATE workspaces SET status='opened', opened_at=? WHERE id=?`, [Date.now(), workspaceId]);
+  return { ok: true };
+}
+
+// 更新账套资料（期初建账向导）
+export async function updateWorkspaceProfile(db, workspaceId, { name, contact, phone, address, industry }) {
+  const cur = await first(db, `SELECT name, contact, phone, address, industry FROM workspaces WHERE id=?`, [workspaceId]);
+  const merged = {
+    name: name ?? cur?.name,
+    contact: contact ?? cur?.contact ?? '',
+    phone: phone ?? cur?.phone ?? '',
+    address: address ?? cur?.address ?? '',
+    industry: industry ?? cur?.industry ?? '',
+  };
+  await run(db,
+    `UPDATE workspaces SET name=?, contact=?, phone=?, address=?, industry=? WHERE id=?`,
+    [merged.name, merged.contact, merged.phone, merged.address, merged.industry, workspaceId]);
+  return { ok: true };
+}
+
+// 兼容旧账号（v1.0 遗留或异常账号）：登录时若该用户尚无任何账套成员关系，则补一个个人账套，保证能进入系统。
+// 注意：纯邀请制新注册用户不经过此路径；此函数只给老账号/极端情况保底。
+export async function bootstrapLegacyWorkspace(db, userId, userName) {
+  const cnt = await first(db, `SELECT COUNT(*) AS c FROM workspace_members WHERE user_id=?`, [userId]);
+  if (cnt && cnt.c > 0) return { workspaceId: null, skipped: true };
+  // 复用 id=userId 的个人账套，便于老数据兼容
+  const exist = await first(db, `SELECT id FROM workspaces WHERE id=?`, [userId]);
+  if (exist) return { workspaceId: userId, skipped: true };
+  const now = Date.now();
+  await run(db,
+    `INSERT INTO workspaces(id, name, type, owner_user_id, status, created_at) VALUES(?,?,?,?,?,?)`,
+    [userId, `${userName}的个人账套`, 'personal', userId, 'opened', now]);
+  await run(db,
+    `INSERT INTO workspace_members(workspace_id, user_id, role, joined_at) VALUES(?,?,?,?)`,
+    [userId, userId, 'owner', now]);
+  return { workspaceId: userId, skipped: false };
+}
+
+// 列出我的所有账套
+export async function listMyWorkspaces(db, userId) {
+  return all(db,
+    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at, m.role
+     FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
+     WHERE m.user_id=? ORDER BY w.id`,
+    [userId]);
+}
+
+// 查询成员角色（鉴权用）
+export async function getMemberRole(db, workspaceId, userId) {
+  const r = await first(db, `SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=?`, [workspaceId, userId]);
+  return r ? r.role : null;
+}
+
+// 生成邀请码（owner/admin）
+export async function createInvite(db, workspaceId, userId, { role = 'operator', max_uses = 1, ttl_days = 7 }) {
+  const callerRole = await getMemberRole(db, workspaceId, userId);
+  if (callerRole !== 'owner' && callerRole !== 'admin') return { error: 'forbidden' };
+  // 生成唯一 8 位 code（极少数情况冲突时重试）
+  let code = genInviteCode();
+  for (let i = 0; i < 5; i++) {
+    const exist = await first(db, `SELECT id FROM invite_codes WHERE code=?`, [code]);
+    if (!exist) break;
+    code = genInviteCode();
+  }
+  const expires_at = Date.now() + ttl_days * 86400000;
+  const r = await run(db,
+    `INSERT INTO invite_codes(code, workspace_id, role, created_by, max_uses, expires_at, created_at) VALUES(?,?,?,?,?,?,?)`,
+    [code, workspaceId, role, userId, max_uses, expires_at, Date.now()]);
+  return { id: lid(r), code, role, max_uses, expires_at, url: `https://xiaomei-erp.mbbm.asia/?invite=${code}` };
+}
+
+// 用邀请码加入账套（注册新用户后调用：校验码 + 加入 + 计数 + 记录）
+export async function redeemInvite(db, userId, code) {
+  const inv = await first(db,
+    `SELECT i.id, i.workspace_id, i.role, i.max_uses, i.used_count, i.expires_at, i.revoked, w.name AS workspace_name
+     FROM invite_codes i JOIN workspaces w ON w.id=i.workspace_id WHERE i.code=?`,
+    [code]);
+  if (!inv) return { error: 'invalid_code' };
+  if (inv.revoked) return { error: 'revoked' };
+  if (inv.expires_at && inv.expires_at < Date.now()) return { error: 'expired' };
+  if (inv.used_count >= inv.max_uses) return { error: 'exhausted' };
+  // 已加入？
+  const already = await first(db, `SELECT id FROM workspace_members WHERE workspace_id=? AND user_id=?`, [inv.workspace_id, userId]);
+  if (already) return { error: 'already_member', workspace_id: inv.workspace_id };
+  // 加入 + 计数 + 记录
+  const stmts = [
+    db.prepare(`INSERT INTO workspace_members(workspace_id, user_id, role, joined_at) VALUES(?,?,?,?)`).bind(inv.workspace_id, userId, inv.role, Date.now()),
+    db.prepare(`UPDATE invite_codes SET used_count = used_count + 1 WHERE id=?`).bind(inv.id),
+    db.prepare(`INSERT INTO invite_redemptions(code_id, user_id, workspace_id, created_at) VALUES(?,?,?,?)`).bind(inv.id, userId, inv.workspace_id, Date.now()),
+  ];
+  await db.batch(stmts);
+  return { ok: true, workspace_id: inv.workspace_id, role: inv.role, workspace_name: inv.workspace_name };
+}
+
+// 校验邀请码有效性（注册前：告知账套信息以便展示，不消费码）
+export async function peekInvite(db, code) {
+  const inv = await first(db,
+    `SELECT i.id, i.workspace_id, i.role, i.max_uses, i.used_count, i.expires_at, i.revoked, w.name AS workspace_name
+     FROM invite_codes i JOIN workspaces w ON w.id=i.workspace_id WHERE i.code=?`, [code]);
+  if (!inv) return { error: 'invalid_code' };
+  if (inv.revoked) return { error: 'revoked' };
+  if (inv.expires_at && inv.expires_at < Date.now()) return { error: 'expired' };
+  if (inv.used_count >= inv.max_uses) return { error: 'exhausted' };
+  return { ok: true, workspace_name: inv.workspace_name, role: inv.role, workspace_id: inv.workspace_id };
+}
+
+// 列出账套成员（owner/admin）
+export async function listWorkspaceMembers(db, workspaceId, userId) {
+  const role = await getMemberRole(db, workspaceId, userId);
+  if (role !== 'owner' && role !== 'admin') return { error: 'forbidden' };
+  return all(db,
+    `SELECT m.user_id, m.role, m.joined_at, u.email, u.name, u.biz_name
+     FROM workspace_members m JOIN users u ON u.id=m.user_id
+     WHERE m.workspace_id=? ORDER BY m.role, m.user_id`,
+    [workspaceId]);
+}
+
+// 列出账套下的活跃邀请码（owner/admin）
+export async function listActiveInvites(db, workspaceId, userId) {
+  const role = await getMemberRole(db, workspaceId, userId);
+  if (role !== 'owner' && role !== 'admin') return { error: 'forbidden' };
+  return all(db,
+    `SELECT id, code, role, max_uses, used_count, expires_at, created_at, revoked FROM invite_codes WHERE workspace_id=? ORDER BY created_at DESC`,
+    [workspaceId]);
+}
+
+// 撤销邀请码
+export async function revokeInvite(db, workspaceId, userId, codeId) {
+  const role = await getMemberRole(db, workspaceId, userId);
+  if (role !== 'owner' && role !== 'admin') return { error: 'forbidden' };
+  await run(db, `UPDATE invite_codes SET revoked=1 WHERE id=? AND workspace_id=?`, [codeId, workspaceId]);
+  return { ok: true };
+}
+
+// 退出账套（不能退出 owner 账套）
+export async function leaveWorkspace(db, workspaceId, userId) {
+  const role = await getMemberRole(db, workspaceId, userId);
+  if (!role) return { error: 'not_member' };
+  if (role === 'owner') return { error: 'owner_cannot_leave' };
+  await run(db, `DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?`, [workspaceId, userId]);
+  return { ok: true };
+}
+
+// 查询账套详情（含 owner 信息 + 当前用户角色）
+export async function getWorkspaceInfo(db, workspaceId, userId) {
+  const role = await getMemberRole(db, workspaceId, userId);
+  if (!role) return { error: 'not_member' };
+  const ws = await first(db,
+    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at,
+            w.contact, w.phone, w.address, w.industry,
+            u.name AS owner_name, u.email AS owner_email
+     FROM workspaces w JOIN users u ON u.id=w.owner_user_id WHERE w.id=?`,
+    [workspaceId]);
+  return { workspace: ws, role };
+}

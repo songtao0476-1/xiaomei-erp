@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小莓进销存</string>
+    <!-- MBBM 红黑主题 -->
+    <color name="bg_black">#0A0B0E</color>
+    <color name="bg_panel">#171A21</color>
+    <color name="bg_panel2">#1E222B</color>
+    <color name="line_dark">#262B36</color>
+    <color name="accent_red">#E53935</color>
+    <color name="accent_red_hi">#FF5A52</color>
+    <color name="accent_red_deep">#A3001D</color>
+    <color name="text_main">#EDEFF4</color>
+    <color name="text_sub">#A2A9B8</color>
+    <color name="text_dim">#6B7280</color>
+    <color name="white">#FFFFFF</color>
+    <color name="ok_green">#34D399</color>
+    <color name="warn_amber">#FBBF24</color>
+    <color name="danger_red">#EF4444</color>
+    <color name="transparent">#00000000</color>
+</resources>
