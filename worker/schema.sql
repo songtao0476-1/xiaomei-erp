@@ -90,9 +90,11 @@ CREATE TABLE IF NOT EXISTS customers (
   name TEXT NOT NULL,
   contact TEXT,
   phone TEXT,
-  note TEXT
+  note TEXT,
+  tier_id INTEGER               -- 价格等级（价格带）：NULL=默认售价。见 price_tiers
 );
 CREATE INDEX IF NOT EXISTS idx_cus_owner ON customers(owner);
+CREATE INDEX IF NOT EXISTS idx_cus_tier ON customers(tier_id);
 
 -- 采购单
 CREATE TABLE IF NOT EXISTS purchase_orders (
@@ -396,3 +398,30 @@ CREATE TABLE IF NOT EXISTS sales_return_items (
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
 CREATE INDEX IF NOT EXISTS idx_sritem_ret ON sales_return_items(return_id);
+
+-- ========== 销售价目表（价格带 v1.6）==========
+-- 价格等级/价格带（零售/批发/代理A…）：客户绑定某等级后，开单按其等级价自动带价；未设档价则回落默认售价 sale_price。
+CREATE TABLE IF NOT EXISTS price_tiers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  name TEXT NOT NULL,               -- 等级名（如：零售/批发/代理A/代理B）
+  sort INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, name)
+);
+CREATE INDEX IF NOT EXISTS idx_pt_owner ON price_tiers(owner);
+
+-- 每商品每价格带的档价：缺省时回落 products.sale_price；UNIQUE 防重复设价
+CREATE TABLE IF NOT EXISTS product_prices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  tier_id INTEGER NOT NULL,
+  price REAL DEFAULT 0,
+  UNIQUE(owner, product_id, tier_id),
+  FOREIGN KEY(product_id) REFERENCES products(id),
+  FOREIGN KEY(tier_id) REFERENCES price_tiers(id)
+);
+CREATE INDEX IF NOT EXISTS idx_pp_owner ON product_prices(owner);
+CREATE INDEX IF NOT EXISTS idx_pp_prod ON product_prices(product_id);
+CREATE INDEX IF NOT EXISTS idx_pp_tier ON product_prices(tier_id);

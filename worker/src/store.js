@@ -155,23 +155,153 @@ export async function deleteProduct(db, owner, id) {
 }
 
 // ---------- 供应商 / 客户 ----------
-export const listParties = (db, table, owner) => all(db, `SELECT * FROM ${table} WHERE owner=? ORDER BY id`, [owner]);
+// 客户支持绑定价格等级(tier_id，仅 customers 表有该列)；供应商保持原样。
+export const listParties = (db, table, owner) =>
+  table === 'customers'
+    ? all(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.owner=? ORDER BY c.id`, [owner])
+    : all(db, `SELECT * FROM ${table} WHERE owner=? ORDER BY id`, [owner]);
 export async function createParty(db, table, owner, data) {
+  const isCus = table === 'customers';
   const r = await run(db,
-    `INSERT INTO ${table}(owner,name,contact,phone,note) VALUES(?,?,?,?,?)`,
-    [owner, data.name, data.contact || '', data.phone || '', data.note || '']);
+    isCus
+      ? `INSERT INTO ${table}(owner,name,contact,phone,note,tier_id) VALUES(?,?,?,?,?,?)`
+      : `INSERT INTO ${table}(owner,name,contact,phone,note) VALUES(?,?,?,?,?)`,
+    isCus ? [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.tier_id || null]
+          : [owner, data.name, data.contact || '', data.phone || '', data.note || '']);
   await bumpRevision(db, owner);
   return lid(r);
 }
 export async function updateParty(db, table, owner, id, data) {
+  const isCus = table === 'customers';
   await run(db,
-    `UPDATE ${table} SET name=?, contact=?, phone=?, note=? WHERE id=? AND owner=?`,
-    [data.name, data.contact || '', data.phone || '', data.note || '', id, owner]);
+    isCus
+      ? `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, tier_id=? WHERE id=? AND owner=?`
+      : `UPDATE ${table} SET name=?, contact=?, phone=?, note=? WHERE id=? AND owner=?`,
+    isCus ? [data.name, data.contact || '', data.phone || '', data.note || '', data.tier_id || null, id, owner]
+          : [data.name, data.contact || '', data.phone || '', data.note || '', id, owner]);
   await bumpRevision(db, owner);
 }
 export async function deleteParty(db, table, owner, id) {
   await run(db, `DELETE FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
+}
+// 客户详情（含价格等级名 + 该客户价目快照）；非客户表返回裸行
+export async function getPartyProfile(db, table, owner, id) {
+  if (table === 'customers') {
+    const row = await first(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.id=? AND c.owner=?`, [id, owner]);
+    if (!row) return null;
+    const pm = await customerPriceMap(db, owner, id);
+    return { ...row, prices: pm };
+  }
+  return first(db, `SELECT * FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
+}
+
+// ---------- 销售价目表（价格带 v1.6）----------
+export async function listPriceTiers(db, owner) {
+  return all(db,
+    `SELECT t.id, t.name, t.sort, t.created_at,
+            (SELECT COUNT(*) FROM customers c WHERE c.tier_id=t.id) AS customer_count
+     FROM price_tiers t WHERE t.owner=? ORDER BY t.sort, t.id`, [owner]);
+}
+export async function createPriceTier(db, owner, name, sort = 0) {
+  // 同级同名防重
+  const dup = await first(db, `SELECT id FROM price_tiers WHERE owner=? AND name=?`, [owner, name]);
+  if (dup) return { error: 'duplicate', id: dup.id };
+  const r = await run(db, `INSERT INTO price_tiers(owner,name,sort,created_at) VALUES(?,?,?,?)`, [owner, name, sort || 0, Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export async function updatePriceTier(db, owner, id, { name, sort }) {
+  await run(db, `UPDATE price_tiers SET name=?, sort=? WHERE id=? AND owner=?`, [name, sort || 0, id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deletePriceTier(db, owner, id) {
+  // 删除等级：解除客户绑定 + 清档价
+  await run(db, `UPDATE customers SET tier_id=NULL WHERE tier_id=? AND owner=?`, [id, owner]);
+  await run(db, `DELETE FROM product_prices WHERE tier_id=? AND owner=?`, [id, owner]);
+  await run(db, `DELETE FROM price_tiers WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+// 某等级对某商品的档价：0/无则回落默认售价
+export async function priceFor(db, owner, tierId, productId) {
+  const p = await first(db,
+    `SELECT pp.price, (SELECT sale_price FROM products WHERE id=? AND owner=?) AS fallback
+     FROM product_prices pp WHERE pp.owner=? AND pp.tier_id=? AND pp.product_id=?`,
+    [productId, owner, owner, tierId, productId]);
+  if (!p) return 0;
+  const v = Number(p.price);
+  return v > 0 ? v : Number(p.fallback || 0);
+}
+// 某客户(按 tier)对各商品的价目快照 map:{product_id: price}；供开单自动带价/展示
+export async function customerPriceMap(db, owner, customerId) {
+  const c = await first(db, `SELECT c.tier_id, c.name AS customer_name FROM customers c WHERE c.id=? AND c.owner=?`, [customerId, owner]);
+  if (!c || !c.tier_id) return { customer_id: customerId, customer_name: c ? c.customer_name : '', tier_id: null, map: {} };
+  const rows = await all(db,
+    `SELECT p.id AS product_id, p.name, p.sale_price,
+            COALESCE((SELECT pp.price FROM product_prices pp WHERE pp.product_id=p.id AND pp.tier_id=?) , p.sale_price) AS tier_price
+     FROM products p WHERE p.owner=? ORDER BY p.name`,
+    [c.tier_id, owner]);
+  const map = {};
+  for (const r of rows) map[r.product_id] = Number(r.tier_price || 0);
+  return { customer_id: customerId, customer_name: c.customer_name, tier_id: c.tier_id, map };
+}
+// 设某商品在若干等级的价格：prices = [{tier_id, price}]
+export async function setProductTierPrices(db, owner, productId, prices) {
+  const stmts = [];
+  for (const { tier_id, price } of (prices || [])) {
+    if (!tier_id) continue;
+    const v = Number(price) || 0;
+    stmts.push(db.prepare(
+      `INSERT INTO product_prices(owner,product_id,tier_id,price) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,tier_id) DO UPDATE SET price=excluded.price`)
+      .bind(owner, productId, tier_id, v));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 整档批量调价：把某等级所有商品价统一设为「默认售价×factor」或「绝对覆盖乘子」；
+// mode='factor' 用 base*factor；mode='set' 用 base+delta。落库后默认售价改档价即刷新。
+export async function batchPriceTier(db, owner, tierId, { mode = 'factor', factor = 1, delta = 0 }) {
+  // 先为该等级每个有默认售价的商品生成/更新档价（覆盖规则由 mode 决定）
+  const prods = await all(db, `SELECT id, sale_price FROM products WHERE owner=? AND sale_price>0`, [owner]);
+  const stmts = [];
+  for (const p of prods) {
+    const base = Number(p.sale_price) || 0;
+    let target = 0;
+    if (mode === 'factor') target = +(base * Number(factor)).toFixed(2);
+    else if (mode === 'set') target = +(base + Number(delta)).toFixed(2);
+    if (target <= 0) continue;
+    stmts.push(db.prepare(
+      `INSERT INTO product_prices(owner,product_id,tier_id,price) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,tier_id) DO UPDATE SET price=excluded.price`)
+      .bind(owner, p.id, tierId, target));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, updated: stmts.length };
+}
+// 价目总表：每商品各档价(供价格管理页网格)
+export async function priceGrid(db, owner, { page = 1, pageSize = 200, q = '' } = {}) {
+  const tiers = await all(db, `SELECT id, name FROM price_tiers WHERE owner=? ORDER BY sort, id`, [owner]);
+  const where = ['p.owner = ?']; const params = [owner];
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ?)'); const l = `%${q}%`; params.push(l, l); }
+  const rows = await all(db,
+    `SELECT p.id, p.name, p.sku, p.unit, p.sale_price
+     FROM products p WHERE ${where.join(' AND ')} ORDER BY p.name LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  // 拉该页商品的各档价
+  const ids = rows.map(r => r.id);
+  let priceMap = {}; // product_id -> {tier_id: price}
+  if (ids.length) {
+    const ph = ids.map(() => '?').join(',');
+    const pp = await all(db,
+      `SELECT product_id, tier_id, price FROM product_prices WHERE owner=? AND product_id IN (${ph})`,
+      [owner, ...ids]);
+    for (const r of pp) { (priceMap[r.product_id] = priceMap[r.product_id] || {})[r.tier_id] = Number(r.price); }
+  }
+  const items = rows.map(r => ({ ...r, tier_prices: priceMap[r.id] || {} }));
+  return { rows: items, tiers, page, pageSize };
 }
 
 // ---------- 库存 ----------

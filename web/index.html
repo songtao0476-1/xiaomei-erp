@@ -788,6 +788,7 @@ async function renderProducts(){
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
+    <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
     <thead><tr><th>商品</th><th>SKU</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
@@ -926,6 +927,27 @@ state.lowOnly=false;state.curWh='';
    视图渲染层 2：采购 / 销售 / 调拨 / 往来单位
    ============================================================ */
 let supList=[],cusList=[],orderItems=[];
+let orderPriceMap=null; // 当前销售单客户的价格带 map {product_id: tier_price}（null=未选客户/默认价）
+// 销售开单选中客户 → 拉取其价格带 map 并应用到已加明细（仅当明细价仍是默认自动价时替换）
+async function onPartyChange(sel){
+  const v=Number(sel.value);orderPriceMap=null;
+  if(v){
+    try{const c=await get('/api/customers/'+v);if(c&&c.prices&&c.prices.map&&Object.keys(c.prices.map).length)orderPriceMap=c.prices.map;}
+    catch(e){orderPriceMap=null;}
+  }
+  // 对已存在明细重算价：价 == 默认售价(即自动带出)的行替换为档价
+  if(orderPriceMap&&orderItems.length){
+    orderItems=orderItems.map(it=>{
+      if(!it.product_id)return it;
+      const def=Number((state.cache.products.find(p=>Number(p.id)===Number(it.product_id))||{}).sale_price||0);
+      const cur=Number(it.price||0);
+      // 当前价是空/默认售价 → 应用档价；否则保留手动价
+      if((!cur||Math.abs(cur-def)<0.001)&&orderPriceMap[it.product_id]!=null){return {...it,price:orderPriceMap[it.product_id]};}
+      return it;
+    });
+    renderOrderItems();
+  }
+}
 
 async function loadParties(){
   const [s,c]=await Promise.all([get('/api/suppliers'),get('/api/customers')]);
@@ -958,7 +980,10 @@ function oiChange(i){
   const prod=Number(box.querySelector('.oi-prod').value);
   const sel=box.querySelector('.oi-prod').selectedOptions[0];
   let price=Number(box.querySelector('.oi-price').value||0);
-  if(prod&&!price&&sel)price=Number(sel.dataset.price||sel.dataset.cost||0);
+  if(prod&&!price&&sel){
+    // 客户价格带优先，其次默认售价/成本
+    price=(orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0);
+  }
   orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price};
   box.querySelector('.oi-price').value=price||'';
   renderOrderItems();
@@ -1014,13 +1039,14 @@ let curOrderType='sale'; // 当前新建弹窗类型（决定是否启用扫码�
 function openOrderModal(type){
   curOrderType=type||'sale';
   orderItems=[{product_id:'',qty:'',price:''}];
+  orderPriceMap=null;
   const isP=type==='purchase';
   const partyOpts=(isP?supList:cusList).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${isP?'新增采购单':'销售开单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
     <div class="form-grid" style="margin-bottom:16px">
-      <div><label>${isP?'供应商':'客户'}</label><select id="o_party"><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
+      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
       <div><label>入库/出库仓库</label><select id="o_wh">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
     </div>
     ${!isP?`<div class="scan-bar"><span class="scan-ico">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`:''}
@@ -1042,7 +1068,8 @@ async function oiScanInput(){
     if(!p){$('#scanHint').textContent='⚠ 未找到该条码/SKU 的商品';toast('未找到条码 '+code,'err');return;}
     let row=orderItems.findIndex(it=>!it.product_id);
     if(row<0){orderItems.push({product_id:'',qty:'',price:''});row=orderItems.length-1;}
-    orderItems[row]={product_id:p.id,qty:1,price:Number(p.sale_price||p.cost_price||0)};
+    const tp=(orderPriceMap&&orderPriceMap[p.id]!=null)?Number(orderPriceMap[p.id]):Number(p.sale_price||p.cost_price||0);
+    orderItems[row]={product_id:p.id,qty:1,price:tp};
     $('#scanCode').value='';$('#scanHint').textContent='已添加 '+p.name;
     renderOrderItems();
     // 聚焦该行数量便于直接输入/连续扫码
@@ -1297,8 +1324,10 @@ async function renderParties(){
   ${tabs.map(tb=>`
     <div class="panel"><div class="panel-head"><div class="panel-title">${tb.t} (${tb.arr.length})</div></div>
     ${tb.arr.length?`<div class="table-wrap"><table>
-      <thead><tr><th>名称</th><th>联系人</th><th>电话</th><th>地址</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${tb.arr.map(x=>`<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.contact||'—')}</td>
+      <thead><tr><th>名称</th>${tb.k==='customer'?'<th>价格等级</th>':''}<th>联系人</th><th>电话</th><th>地址</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${tb.arr.map(x=>`<tr><td><b>${esc(x.name)}</b></td>
+        ${tb.k==='customer'?`<td>${x.tier_name?`<span class="tag" style="background:var(--red-bg,#fbe9eb);color:var(--red,#e5002b);padding:1px 8px;border-radius:10px;font-size:12px">${esc(x.tier_name)}</span>`:'<span style="color:var(--txt2)">默认价</span>'}</td>`:''}
+        <td>${esc(x.contact||'—')}</td>
         <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td><td>${esc(x.note||'')}</td>
         <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="editParty('${tb.k}',${x.id})">编辑</button>
         <button class="btn btn-danger btn-sm" onclick="delParty('${tb.k}',${x.id})">删</button></td></tr>`).join('')}
@@ -1308,12 +1337,20 @@ async function renderParties(){
 function partyCache(ps){return ps==='supplier'?supList:cusList}
 async function openPartyModal(type,p){
   p=p||{};
+  // 客户可绑价格等级
+  let tierOpts='';
+  if(type==='customer'){
+    try{const tr=await get('/api/price-tiers');const ts=tr.rows||[];
+      tierOpts=`<div><label>价格等级</label><select id="pa_tier"><option value="">默认售价</option>${ts.map(t=>`<option value="${t.id}" ${Number(p.tier_id)===Number(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>`;}
+    catch(e){tierOpts='';}
+  }
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${type==='supplier'?'编辑供应商':'编辑客户'} ${p.id?'':'（新建）'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <form onsubmit="saveParty(event,'${type}')"><div class="modal-body"><div class="form-grid">
     <div class="full"><label>名称 *</label><input id="pa_name" value="${esc(p.name||'')}" required></div>
     <div><label>联系人</label><input id="pa_contact" value="${esc(p.contact||'')}"></div>
     <div><label>电话</label><input id="pa_phone" value="${esc(p.phone||'')}"></div>
+    ${type==='customer'?tierOpts:''}
     <div class="full"><label>地址</label><input id="pa_addr" value="${esc(p.address||'')}"></div>
     <div class="full"><label>备注</label><input id="pa_note" value="${esc(p.note||'')}"></div>
   </div></div>
@@ -1324,6 +1361,7 @@ async function openPartyModal(type,p){
 async function saveParty(e,type){
   e.preventDefault();
   const body={name:$('#pa_name').value.trim(),contact:$('#pa_contact').value.trim(),phone:$('#pa_phone').value.trim(),address:$('#pa_addr').value.trim(),note:$('#pa_note').value.trim()};
+  if(type==='customer'){const ti=$('#pa_tier');body.tier_id=ti&&ti.value?Number(ti.value):null;}
   const ep=type==='supplier'?'suppliers':'customers';
   try{if(state.partyId)await put(`/api/${ep}/${state.partyId}`,body);else await post(`/api/${ep}`,body);
     toast('已保存');closeModal();await renderParties();dirty()}catch(err){toastErr(err)}
@@ -1333,6 +1371,85 @@ async function delParty(type,id){
   if(!confirm('删除该单位？关联单据不受影响。'))return;
   const ep=type==='supplier'?'suppliers':'customers';
   try{await del(`/api/${ep}/${id}`);toast('已删除');await renderParties();dirty()}catch(e){toastErr(e)}
+}
+
+/* ================= 销售价目表 · 价格管理（v1.6） ================= */
+let ptierRows=[],ptGrid=[],ptTiers=[];
+// 打开价格管理抽屉：等级列表 + 商品×档价网格
+async function openPriceManager(){
+  try{
+    const g=await get('/api/price-grid?pageSize=500');
+    ptGrid=g.rows||[];ptTiers=g.tiers||[];
+    ptierRows=ptGrid.map(r=>({id:r.id,name:r.name,sku:r.sku,unit:r.unit,sale_price:r.sale_price,tier_prices:{...(r.tier_prices||{})}}));
+    renderPriceManager();
+  }catch(e){toastErr(e)}
+}
+function renderPriceManager(){
+  openDrawer();
+  const tiersHtml=ptTiers.map(t=>`<span class="pt-tier-chip ${state.activeTier&&Number(state.activeTier)===Number(t.id)?'on':''}" onclick="ptSetActive(${t.id})">${esc(t.name)}</span>`).join('')||'<span style="color:var(--txt3);font-size:13px">（先新建价格等级，如“零售/批发/代理A”）</span>';
+  $('#drawerBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🏷️ 价格管理 · 按客户等级卖货</div><div class="modal-x" onclick="closeDrawer()">×</div></div>
+  <div class="modal-body">
+    <div class="panel"><div class="panel-head"><div class="panel-title">价格等级 <button class="btn btn-ghost btn-sm" onclick="ptAddTier()" style="margin-left:6px">＋ 新建等级</button></div></div>
+    <div class="panel-body" style="padding:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      ${tiersHtml}
+    </div></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">商品档价</div><div class="panel-sub" style="font-size:12px;color:var(--txt3)">未设档价的商品 = 使用默认售价；点击单元格直接改该客户档位单价</div></div>
+    <div class="table-wrap"><table class="pt-grid">
+      <thead><tr><th style="width:34%">商品</th><th>默认售价</th>${ptTiers.map(t=>`<th>${esc(t.name)}</th>`).join('')}</tr></thead>
+      <tbody>${ptierRows.map((r,i)=>`<tr><td style="max-width:200px;white-space:normal"><b>${esc(r.name)}</b>${r.sku?' <span style="color:var(--txt3);font-size:11px">'+esc(r.sku)+'</span>':''}</td>
+        <td class="money">${money(r.sale_price)}</td>
+        ${ptTiers.map(t=>{const v=r.tier_prices[t.id];return `<td><input type="number" step="0.01" min="0" class="pt-price" data-i="${i}" data-tier="${t.id}" value="${v!=null&&Number(v)>0?v:''}" placeholder="${money(r.sale_price)}" style="width:86px"></td>`}).join('')}
+        </tr>`).join('')}
+      </tbody></table></div></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">整档批量调价</div><div class="panel-sub" style="font-size:12px;color:var(--txt3)">按“默认售价”为基准，一键生成/刷新某一档所有商品价</div></div>
+    <div class="panel-body" style="padding:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <select id="pt_batch_tier" style="width:140px"><option value="">选择等级…</option>${ptTiers.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
+      <span style="font-size:13px;color:var(--txt2)">= 默认售价 ×</span>
+      <input id="pt_batch_factor" type="number" step="0.01" value="1" style="width:80px" placeholder="系数">
+      <button class="btn btn-primary btn-sm" onclick="ptBatchGo()">生成档价</button>
+      <span style="font-size:12px;color:var(--txt3)">例：批发×0.85=85折；代理A×0.7</span></div></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeDrawer()">关闭</button>
+  <button class="btn btn-primary" onclick="ptSaveAll()">保存全部档价</button></div>`;
+  if(!state.activeTier)state.activeTier=null;
+}
+async function ptAddTier(){
+  const name=prompt('新价格等级名称（如：批发 / 代理A / 会员价）：','批发');
+  if(!name)return;
+  try{await post('/api/price-tiers',{name});toast('已新建等级 '+name);await openPriceManager();}catch(e){toastErr(e)}
+}
+async function ptDeleteTier(id){
+  const t=ptTiers.find(x=>Number(x.id)===Number(id));
+  if(!t||!confirm(`删除等级「${t.name}」？其下所有客户将回退默认售价。`))return;
+  try{await del('/api/price-tiers/'+id);toast('已删除');await openPriceManager();}catch(e){toastErr(e)}
+}
+function ptSetActive(id){state.activeTier=id;renderPriceManager()}
+async function ptBatchGo(){
+  const tier=Number($('#pt_batch_tier').value);
+  const factor=Number($('#pt_batch_factor').value);
+  if(!tier)return toast('请先选择要批量调价的等级','err');
+  if(!factor||factor<=0)return toast('请输入有效的调价系数','err');
+  if(!confirm(`按 默认售价 × ${factor} 批量生成该等级的全部商品价？将覆盖该档已设单价。`))return;
+  try{const r=await post(`/api/price-tiers/${tier}/batch`,{mode:'factor',factor});
+    toast(`✅ 已更新 ${r.updated||0} 个商品档价`);await openPriceManager();}catch(e){toastErr(e)}
+}
+async function ptSaveAll(){
+  // 收集所有已填写档价改动
+  const inputs=document.querySelectorAll('.pt-price');
+  const byProd={};
+  inputs.forEach(inp=>{
+    const i=Number(inp.dataset.i),tier=Number(inp.dataset.tier);
+    if(!ptierRows[i]||!tier)return;
+    const raw=inp.value;if(raw===''||raw==null)return;
+    (byProd[ptierRows[i].id]=byProd[ptierRows[i].id]||[]).push({tier_id:tier,price:Number(raw)});
+  });
+  const prods=Object.keys(byProd);if(!prods.length)return toast('没有要保存的档价','err');
+  let n=0;
+  try{
+    for(const pid of prods){await post(`/api/products/${pid}/prices`,{prices:byProd[pid]});n++;}
+    toast(`✅ 已保存 ${n} 个商品的档价`);await openPriceManager();dirty();
+  }catch(e){toastErr(e)}
 }
 /* 搜索结果渲染（全局搜索按钮进入） */
 async function renderSearch(v){

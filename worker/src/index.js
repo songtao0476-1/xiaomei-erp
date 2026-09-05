@@ -9,7 +9,8 @@ import {
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse, findProductByCode,
-  listParties, createParty, updateParty, deleteParty,
+  listParties, createParty, updateParty, deleteParty, getPartyProfile,
+  listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
@@ -378,9 +379,54 @@ export default {
       const m = p.match(new RegExp(`^/api/${t}/(\\d+)$`));
       if (m) {
         const id = +m[1];
+        if (method === 'GET') {
+          const row = await getPartyProfile(db, t, wsid, id);
+          if (!row) return fail('not found', 404);
+          return json(row);
+        }
         if (method === 'PUT') { await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
         if (method === 'DELETE') { await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
       }
+    }
+
+    // ---- 销售价目表（价格带 v1.6）----
+    if (p === '/api/price-tiers' && method === 'GET') return json({ rows: await listPriceTiers(db, wsid) });
+    if (p === '/api/price-tiers' && method === 'POST') {
+      const b = await body(request); if (!b.name) return fail('等级名必填');
+      const r = await createPriceTier(db, wsid, b.name, b.sort || 0);
+      if (r.error) return fail('同名等级已存在');
+      notify(env, wsid, 'price-tiers'); return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/price-tiers\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { const b = await body(request); await updatePriceTier(db, wsid, id, b); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deletePriceTier(db, wsid, id); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
+      }
+    }
+    // 整档批量调价：POST {mode:'factor'|'set', factor, delta}
+    {
+      const m = p.match(/^\/api\/price-tiers\/(\d+)\/batch$/);
+      if (m && method === 'POST') {
+        const b = await body(request);
+        const r = await batchPriceTier(db, wsid, +m[1], b);
+        notify(env, wsid, 'products'); return json(r);
+      }
+    }
+    // 设某商品的多档价格：POST /api/products/:id/prices {prices:[{tier_id,price}]}
+    {
+      const m = p.match(/^\/api\/products\/(\d+)\/prices$/);
+      if (m && method === 'POST') {
+        const b = await body(request);
+        const r = await setProductTierPrices(db, wsid, +m[1], b.prices || []);
+        notify(env, wsid, 'products'); return json(r);
+      }
+    }
+    // 价目总表网格：?q= 含各档价
+    if (p === '/api/price-grid' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await priceGrid(db, wsid, { q: q.get('q') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 200) }));
     }
 
     // ---- 商品 ----
