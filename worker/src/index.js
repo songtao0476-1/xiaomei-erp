@@ -11,7 +11,7 @@ import {
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse, findProductByCode,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
-  listInventory, adjustInventory,
+  listInventory, adjustInventory, recomputeAllCosts,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
@@ -522,6 +522,13 @@ export default {
       if (!wsOpened && !isOpening) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账，请先完成期初建账并开账' }, 400);
       await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
       notify(env, wsid, 'inventory'); return json({ ok: true });
+    }
+    // 全量移动加权平均成本重算（修复历史毛利漂移）。仅 owner/admin。
+    if (p === '/api/costs/recompute' && method === 'POST') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const r = await recomputeAllCosts(db, wsid);
+      notify(env, wsid, 'products');
+      return json(r);
     }
 
     // ---- 采购单 ----

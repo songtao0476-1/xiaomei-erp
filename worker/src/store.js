@@ -396,17 +396,66 @@ export async function confirmPurchase(db, owner, orderId) {
   if (o.status === 'confirmed') return { error: 'already' };
   const items = await all(db, `SELECT * FROM purchase_items WHERE order_id=?`, [orderId]);
   const stmts = [];
+  // 移动加权平均成本（v2.0）：入库后 product 成本 = (旧总库存×旧成本 + 本次购×本次价) / (旧总库存+本次购)
   for (const it of items) {
+    const oldQty = await first(db,
+      `SELECT COALESCE(SUM(qty),0) AS q FROM inventory WHERE owner=? AND product_id=?`, [owner, it.product_id]);
+    const oldStockQty = Number(oldQty?.q || 0);
+    const newQty = Number(it.qty || 0), newPrice = Number(it.price || 0);
     stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
       .bind(owner, it.product_id, o.warehouse_id, it.qty, it.qty));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, o.warehouse_id, 'purchase', it.qty, orderId, Date.now()));
+    // 计算移动加权平均成本并回写 product（毛利/货值据此）
+    if (newQty > 0 && newPrice >= 0) {
+      const cur = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+      const curCost = Number(cur?.cost_price || 0);
+      let newCost;
+      if (oldStockQty <= 0) newCost = newPrice; // 无旧库存，直接取本次进价
+      else newCost = (oldStockQty * curCost + newQty * newPrice) / (oldStockQty + newQty);
+      newCost = Math.round(newCost * 10000) / 10000;
+      stmts.push(db.prepare(`UPDATE products SET cost_price=? WHERE id=? AND owner=?`).bind(newCost, it.product_id, owner));
+    }
   }
   stmts.push(db.prepare(`UPDATE purchase_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+// 全量成本重算（移动加权平均，v2.0）：按已确认采购单时间顺序回放入库，重建每个商品成本
+// 用于修复历史漂移（曾手动改价/库存调整导致毛利失真）。起始成本以当前库存货值为基数再叠加后续入库。
+export async function recomputeAllCosts(db, owner) {
+  // 1) 当前各商品总库存 & 现值 -> 作为重算起点成本（保证当前库存货值不突变）
+  const stock = await all(db,
+    `SELECT p.id AS product_id, p.cost_price AS cur_cost,
+            (SELECT COALESCE(SUM(i.qty),0) FROM inventory i WHERE i.product_id=p.id AND i.owner=?) AS total_qty
+     FROM products p WHERE p.owner=?`, [owner, owner]);
+  const basis = new Map();
+  for (const s of stock) basis.set(s.product_id, { qty: Number(s.total_qty || 0), cost: Number(s.cur_cost || 0) });
+  // 2) 按时间顺序取所有已确认采购明细
+  const pur = await all(db,
+    `SELECT pi.product_id, pi.qty, pi.price, po.created_at, po.status
+     FROM purchase_items pi JOIN purchase_orders po ON po.id=pi.order_id
+     WHERE po.owner=? AND po.status='confirmed' ORDER BY po.created_at ASC, po.id ASC`, [owner]);
+  const stmts = [];
+  // 3) 模拟每笔入库：新成本 = (现库存量×现成本 + 本次qty×本次价)/(现库存量+本次qty)，并更新到商品
+  for (const it of pur) {
+    const key = it.product_id;
+    const b = basis.get(key) || { qty: 0, cost: 0 };
+    const qty = Number(it.qty || 0), price = Number(it.price || 0);
+    const totalQty = b.qty + qty;
+    if (qty > 0 && totalQty > 0) {
+      b.cost = totalQty === qty ? price : (b.qty * b.cost + qty * price) / totalQty;
+      b.qty = totalQty;
+      b.cost = Math.round(b.cost * 10000) / 10000;
+      stmts.push(db.prepare(`UPDATE products SET cost_price=? WHERE id=? AND owner=?`).bind(b.cost, key, owner));
+    }
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, updated: stmts.length };
 }
 
 // ---------- 销售单（开单）----------

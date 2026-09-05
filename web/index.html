@@ -501,6 +501,15 @@ async function exportInventory(){
     toast('已导出库存');
   }catch(e){toastErr(e)}
 }
+// 全量移动加权平均成本重算（库存页工具栏）
+async function recomputeCosts(){
+  if(!confirm('将按已确认采购单重算所有商品的移动加权平均成本？\n用于修复历史毛利/货值漂移，已出库单利润不回改。'))return;
+  try{
+    const r=await post('/api/costs/recompute',{});
+    toast('✅ 成本重算完成，更新 '+r.updated+' 个商品成本');
+    dirty();
+  }catch(e){toastErr(e)}
+}
 // 盘点单列表导出 Excel
 async function exportStockTakes(){
   try{
@@ -954,7 +963,7 @@ async function renderInventory(){
   let html=`<div class="toolbar"><div class="toolbar-left">
     <select id="invWh" onchange="renderInventory()" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
     <button class="btn btn-ghost ${q.get('low')?'active':''}" onclick="toggleLow()">⚠ 仅看低库存</button></div>
-    <div class="toolbar-right"><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const wh=state.curWh||'';
   const d=await get('/api/inventory'+(wh?`?warehouseId=${wh}`:''));
   const rows=d.rows||[];
