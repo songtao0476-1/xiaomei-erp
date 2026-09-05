@@ -332,11 +332,15 @@ export async function adjustInventory(db, owner, productId, warehouseId, delta, 
 
 // ---------- 采购单 ----------
 export async function listPurchases(db, owner, { status, page = 1, pageSize = 30 } = {}) {
-  const where = ['owner = ?'];
+  const where = ['po.owner = ?'];
   const params = [owner];
-  if (status) { where.push('status = ?'); params.push(status); }
+  if (status) { where.push('po.status = ?'); params.push(status); }
   const rows = await all(db,
-    `SELECT * FROM purchase_orders WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name
+     FROM purchase_orders po
+     LEFT JOIN suppliers s ON s.id=po.supplier_id
+     LEFT JOIN warehouses w ON w.id=po.warehouse_id
+     WHERE ${where.join(' AND ')} ORDER BY po.id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
 }
@@ -407,11 +411,15 @@ export async function confirmPurchase(db, owner, orderId) {
 
 // ---------- 销售单（开单）----------
 export async function listSales(db, owner, { status, page = 1, pageSize = 30 } = {}) {
-  const where = ['owner = ?'];
+  const where = ['so.owner = ?'];
   const params = [owner];
-  if (status) { where.push('status = ?'); params.push(status); }
+  if (status) { where.push('so.status = ?'); params.push(status); }
   const rows = await all(db,
-    `SELECT * FROM sales_orders WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    `SELECT so.*, c.name AS customer_name, w.name AS warehouse_name
+     FROM sales_orders so
+     LEFT JOIN customers c ON c.id=so.customer_id
+     LEFT JOIN warehouses w ON w.id=so.warehouse_id
+     WHERE ${where.join(' AND ')} ORDER BY so.id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
 }

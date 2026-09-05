@@ -437,6 +437,83 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function money(n){return '¥'+Number(n||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function num(n){return Number(n||0).toLocaleString('zh-CN')}
 function fmtDay(ts){const d=new Date(Number(ts));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+/* ---------- 导出 Excel/CSV（通用，v1.8） ---------- */
+// 下载 Blob（UTF-8 BOM 保证 Excel 中文不乱码）
+function downloadBlob(filename, content, mime){
+  const blob=(content instanceof Blob)?content:new Blob(['\ufeff'+content],{type:(mime||'text/csv;charset=utf-8')});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=filename.replace(/[:/\\]/g,'-');document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},400);
+}
+// csv 转义单格
+function csvCell(v){
+  let s=v===null||v===undefined?'':String(v);
+  if(/[",\n\r]/.test(s)) s='"'+s.replace(/"/g,'""')+'"';
+  return s;
+}
+// 导出二维数组为 CSV：headers:Array, rows:Array<Array>
+function exportRowsCsv(filename, headers, rows){
+  const lines=[headers.map(csvCell).join(',')];
+  (rows||[]).forEach(r=>lines.push(r.map(csvCell).join(',')));
+  downloadBlob(filename, lines.join('\r\n'));
+}
+// 从当前列表 data 导出：cols:[{k,label,type}] type 支持 money/num/day/plain
+function exportListCsv(filename, data, cols, filter){
+  const list=(data&&(data.rows||data))||[];
+  const rows=list.filter(filter||(()=>true)).map(o=>cols.map(c=>{
+    let v=o[c.k];
+    if(c.type==='money') v=Number(v||0).toFixed(2);
+    else if(c.type==='num') v=Number(v||0);
+    else if(c.type==='day'&&v) v=fmtDay(v);
+    else if(v===null||v===undefined) v='';
+    return v;
+  }));
+  exportRowsCsv(filename, cols.map(c=>c.label), rows);
+}
+// 采购/销售单列表导出 Excel
+async function exportOrders(type){
+  try{
+    const isP=type==='purchase';
+    const d=await get('/api/'+(isP?'purchases':'sales')+'?page=1&pageSize=5000');
+    const stamp=new Date().toISOString().slice(0,10);
+    const cols=[
+      {k:'code',label:'单号'},{k:'created_at',label:'日期',type:'day'},
+      {k:(isP?'supplier_name':'customer_name'),label:(isP?'供应商':'客户')},
+      {k:'warehouse_name',label:'仓库'},{k:'total',label:(isP?'金额':'金额'),type:'money'},
+      {k:'settle',label:(isP?'已付':'已收'),type:'money'},
+      {k:'status',label:'状态'},
+    ];
+    exportListCsv((isP?'采购单-':'销售单-')+stamp+'.csv', d, cols, o=>o.status!=='cancelled');
+    toast('已导出 '+(d.rows||[]).length+' 条'+(isP?'采购':'销售')+'单');
+  }catch(e){toastErr(e)}
+}
+// 库存导出 Excel（商品维度聚合库存）
+async function exportInventory(){
+  try{
+    const wh=state.curWh||'';
+    const d=await get('/api/inventory'+(wh?`?warehouseId=${wh}`:'')+'&pageSize=5000');
+    const stamp=new Date().toISOString().slice(0,10);
+    exportListCsv('库存-'+stamp+'.csv', d, [
+      {k:'name',label:'商品'},{k:'sku',label:'SKU'},{k:'unit',label:'单位'},
+      {k:'total_qty',label:'总库存',type:'num'},{k:'sale_price',label:'售价',type:'money'},
+      {k:'safety_stock',label:'预警值',type:'num'},
+    ]);
+    toast('已导出库存');
+  }catch(e){toastErr(e)}
+}
+// 盘点单列表导出 Excel
+async function exportStockTakes(){
+  try{
+    const d=await get('/api/stocktakes?page=1');
+    const stamp=new Date().toISOString().slice(0,10);
+    exportListCsv('盘点单-'+stamp+'.csv', d, [
+      {k:'code',label:'单号'},{k:'warehouse_name',label:'仓库'},{k:'status',label:'状态'},
+      {k:'created_at',label:'建单时间',type:'day'},{k:'note',label:'备注'},
+    ]);
+    toast('已导出盘点单');
+  }catch(e){toastErr(e)}
+}
+
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
 function toastErr(e){toast((e&&e.error)||e||'操作失败','err')}
@@ -877,7 +954,7 @@ async function renderInventory(){
   let html=`<div class="toolbar"><div class="toolbar-left">
     <select id="invWh" onchange="renderInventory()" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
     <button class="btn btn-ghost ${q.get('low')?'active':''}" onclick="toggleLow()">⚠ 仅看低库存</button></div>
-    <div class="toolbar-right"><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const wh=state.curWh||'';
   const d=await get('/api/inventory'+(wh?`?warehouseId=${wh}`:''));
   const rows=d.rows||[];
@@ -998,6 +1075,7 @@ async function renderPurchase(){
   const rows=d.rows||[];
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="exportOrders('purchase')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openPurReturnsDrawer()">↩️ 进货退货</button>
     <button class="btn btn-primary" onclick="openOrderModal('purchase')">＋ 新增采购单</button></div></div>
   ${rows.length?`<div class="panel"><div class="table-wrap"><table>
@@ -1021,6 +1099,7 @@ async function renderSale(){
   const rows=d.rows||[];
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="exportOrders('sale')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openReturnsDrawer()">↩️ 退货记录</button>
     <button class="btn btn-primary" onclick="openOrderModal('sale')">＋ 销售开单</button></div></div>
   ${rows.length?`<div class="panel"><div class="table-wrap"><table>
@@ -1601,6 +1680,7 @@ async function renderReports(){
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
   const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
   const pMax=Math.max(...(p.byDay||[]).map(b=>Number(b.gross)),1);
+  state.lastReport={days,ov:ov||{},byDay:bars,totalRevenue,profit:p,top:top||[],low:low||[]}; // 供导出复用
   const cards=[
     {l:'期间销售额',v:money(totalRevenue),f:'近 '+days+' 天',c:'red'},
     {l:'销售单数',v:num(bars.reduce((s,b)=>s+Number(b.cnt||0),0)),f:'',c:''},
@@ -1617,7 +1697,8 @@ async function renderReports(){
   <div class="stat-grid">${cards.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div>
     <div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div>
   <div class="panel"><div class="panel-head"><div class="panel-title">🧮 经营利润表</div>
-    <div style="display:flex;gap:6px">${[7,14,30].map(n=>`<button class="btn ${days===n?'btn-primary':'btn-ghost'} btn-sm" onclick="setReportDays(${n})">${n}天</button>`).join('')}</div></div>
+    <div style="display:flex;gap:6px">${[7,14,30].map(n=>`<button class="btn ${days===n?'btn-primary':'btn-ghost'} btn-sm" onclick="setReportDays(${n})">${n}天</button>`).join('')}
+    <button class="btn btn-ghost btn-sm" onclick="exportReportSheets()">📤 导出Excel</button></div></div>
     <div class="panel-body"><div class="stat-grid">${profitCards.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div>
       <div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div></div></div>
   <div class="panel"><div class="panel-head"><div class="panel-title">毛利趋势（按日）</div></div>
@@ -1645,6 +1726,34 @@ async function renderReports(){
   </div>`;
 }
 function setReportDays(n){state.reportDays=n;renderReports()}
+// 报表整体导出（Excel）：逐块生成 CSV 并下载（文件名带日期，避免浏览器批量下载冲突时略间隔）
+async function exportReportSheets(){
+  if(!state.lastReport){toast('暂无报表数据','err');return}
+  const r=state.lastReport,stamp=new Date().toISOString().slice(0,10);
+  // 1) 经营利润表
+  const p=r.profit;
+  exportRowsCsv('经营利润表-'+stamp+'.csv',
+    ['指标','数值'],[[`销售收入(近${r.days}天)`,p.revenue.toFixed(2)],['销售成本',(p.cost||0).toFixed(2)],
+    ['毛利',(p.gross||0).toFixed(2)],['毛利率%',p.margin!=null?(p.margin*100).toFixed(2):''],['销售单数',p.orders||0],
+    ['库存货值',(p.inventory_value||0).toFixed(2)]]);
+  setTimeout(()=>{
+    // 2) 毛利趋势(按日)
+    exportRowsCsv('毛利趋势-'+stamp+'.csv',['日期','毛利'],(r.profit.byDay||[]).map(b=>[b.day,Number(b.gross||0).toFixed(2)]));
+    setTimeout(()=>{
+      // 3) 销售趋势(按日)
+      exportRowsCsv('销售趋势-'+stamp+'.csv',['日期','单数','销售额'],(r.byDay||[]).map(b=>[b.day,Number(b.cnt||0),Number(b.total||0).toFixed(2)]));
+      setTimeout(()=>{
+        // 4) 热销商品TOP
+        exportRowsCsv('热销商品TOP-'+stamp+'.csv',['商品','销量','销售额','毛利'],(r.top||[]).map(x=>[x.name,Number(x.qty||0),Number(x.revenue||0).toFixed(2),Number(x.profit||0).toFixed(2)]));
+        setTimeout(()=>{
+          // 5) 低库存预警
+          exportRowsCsv('低库存预警-'+stamp+'.csv',['商品','当前库存','预警值','建议'],(r.low||[]).map(x=>[x.name,Number(x.qty||x.stock||0),Number(x.safety_stock||0),'建议补货']));
+        },350);
+      },350);
+    },350);
+  },350);
+  toast('已开始导出报表 Excel');
+}
 
 /* ---------- AI 助手 ---------- */
 async function renderAI(){
@@ -1734,7 +1843,7 @@ async function renderStockTake(){
   const rows=d.rows||[];
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">盘点单</b></div>
-    <div class="toolbar-right"><button class="btn btn-primary" onclick="openStockTakeModal()">＋ 新建盘点单</button></div></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="exportStockTakes()">📤 导出Excel</button><button class="btn btn-primary" onclick="openStockTakeModal()">＋ 新建盘点单</button></div></div>
   ${rows.length?`<div class="panel"><div class="table-wrap"><table>
     <thead><tr><th>单号</th><th>仓库</th><th>状态</th><th style="text-align:right">已盘/总项</th><th>建单时间</th><th style="text-align:right">操作</th></tr></thead>
     <tbody>${rows.map(t=>`<tr>

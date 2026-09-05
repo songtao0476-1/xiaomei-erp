@@ -471,6 +471,7 @@ export default {
       const res = await listInventory(db, wsid, {
         warehouseId: q.get('warehouseId') ? +q.get('warehouseId') : null,
         lowStock: q.get('lowStock') === '1', q: q.get('q') || '', page: +(q.get('page') || 1),
+        pageSize: +(q.get('pageSize') || 50),
       });
       return json(res);
     }
@@ -486,7 +487,7 @@ export default {
     // ---- 采购单 ----
     if (p === '/api/purchases' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listPurchases(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+      return json(await listPurchases(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/purchases' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
@@ -518,7 +519,7 @@ export default {
     // ---- 销售单（开单）----
     if (p === '/api/sales' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listSales(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+      return json(await listSales(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/sales' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
@@ -553,7 +554,7 @@ export default {
     // ---- 销售退货单：列表 / 创建 ----
     if (p === '/api/returns' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listSaleReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+      return json(await listSaleReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/returns' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
@@ -612,7 +613,7 @@ export default {
     }
     if (p === '/api/purchase-returns' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listPurchaseReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+      return json(await listPurchaseReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/purchase-returns' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
@@ -820,7 +821,7 @@ export default {
     // ---- 库存盘点（账实核对 / 盘盈盘亏）----
     if (p === '/api/stocktakes' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listStockTakes(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+      return json(await listStockTakes(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/stocktakes' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
