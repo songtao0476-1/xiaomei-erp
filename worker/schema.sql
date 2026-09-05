@@ -358,3 +358,41 @@ CREATE TABLE IF NOT EXISTS shared_signatures (
   FOREIGN KEY(share_id) REFERENCES shared_docs(id)
 );
 CREATE INDEX IF NOT EXISTS idx_sig_share ON shared_signatures(share_id);
+
+-- 销售退货单：从已确认销售单原单红冲发起，确认后回补库存 + 冲减应收 + 回冲毛利
+CREATE TABLE IF NOT EXISTS sales_returns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,                -- RT-YYYYMMDD-001
+  source_sale_id INTEGER,            -- 原销售单（可空：支持直接退货）
+  customer_id INTEGER,
+  warehouse_id INTEGER NOT NULL,     -- 退回仓库
+  status TEXT DEFAULT 'draft',       -- draft | confirmed | cancelled
+  total REAL DEFAULT 0,              -- 退货商品金额（应退客户/冲减应收额）
+  refund REAL DEFAULT 0,             -- 实际退款金额（已通过退款登记核销，<=total）
+  reason TEXT,                       -- 退货原因（质量问题/拒收/多发/其他）
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  confirmed_at INTEGER,
+  created_by INTEGER,
+  FOREIGN KEY(customer_id) REFERENCES customers(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sr_owner ON sales_returns(owner);
+CREATE INDEX IF NOT EXISTS idx_sr_src ON sales_returns(source_sale_id);
+CREATE INDEX IF NOT EXISTS idx_sr_customer ON sales_returns(customer_id);
+CREATE INDEX IF NOT EXISTS idx_sr_status ON sales_returns(status);
+
+-- 退货明细：qty 为正（回补数量）；cost 取原出库成本用于毛利回冲
+CREATE TABLE IF NOT EXISTS sales_return_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  return_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty REAL NOT NULL,
+  price REAL DEFAULT 0,              -- 退货单价（通常=原销售单价）
+  cost REAL DEFAULT 0,               -- 原出库单位成本
+  src_item_id INTEGER,               -- 关联原 sales_items 行（溯源）
+  FOREIGN KEY(return_id) REFERENCES sales_returns(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sritem_ret ON sales_return_items(return_id);

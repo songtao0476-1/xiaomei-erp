@@ -485,7 +485,7 @@ export async function reportLowStock(db, owner, limit = 50) {
 //  - 期末库存成本价值（inventory.qty × product.cost_price）
 //  - 按日/按分类的下钻由各明细接口在 index.js 组合，本函数只出区间主表
 export async function reportProfit(db, owner, fromTs = 0, toTs = Date.now()) {
-  const [sales, cost, purchase, inv] = await Promise.all([
+  const [sales, cost, purchase, inv, ret] = await Promise.all([
     // 期间已确认销售：金额口径（单价×数量=不含税成交额）
     first(db, `SELECT COALESCE(SUM(total),0) AS revenue, COUNT(*) AS orders
                FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<=?`,
@@ -503,12 +503,21 @@ export async function reportProfit(db, owner, fromTs = 0, toTs = Date.now()) {
     first(db, `SELECT COALESCE(SUM(i.qty*p.cost_price),0) AS inv_value
                FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.owner=?`,
       [owner]),
+    // 期间已确认销售退货：金额与毛利回冲（退货使收入与毛利减少）
+    first(db, `SELECT COALESCE(SUM(sri.qty*sri.price),0) AS revenue,
+                      COALESCE(SUM(sri.qty*(sri.price-sri.cost)),0) AS gross,
+                      COUNT(*) AS orders
+               FROM sales_return_items sri JOIN sales_returns sr ON sr.id=sri.return_id
+               WHERE sr.owner=? AND sr.status='confirmed' AND sr.confirmed_at>=? AND sr.confirmed_at<=?`,
+      [owner, fromTs, toTs]),
   ]);
-  const revenue = Number(sales.revenue);
-  const gross = Number(cost.gross);
+  const retRev = Number(ret.revenue), retGross = Number(ret.gross);
+  const revenue = Number(sales.revenue) - retRev;
+  const gross = Number(cost.gross) - retGross;
   return {
     revenue,
-    orders: Number(sales.orders),
+    orders: Number(sales.orders) - Number(ret.orders),
+    returns: { revenue: +retRev.toFixed(2), gross: +retGross.toFixed(2), orders: Number(ret.orders) },
     cost: Number(revenue) - Number(gross),      // 已售商品成本 = 收入 - 毛利
     gross,
     margin: revenue > 0 ? (gross / revenue) * 100 : 0,  // 毛利率 %
@@ -518,17 +527,36 @@ export async function reportProfit(db, owner, fromTs = 0, toTs = Date.now()) {
   };
 }
 
-// 利润表按日下钻（确认销售单逐日收入/毛利/订单），复用 reportSalesByDay 口径加毛利
+// 利润表按日下钻（确认销售单逐日收入/毛利/订单，扣减当日确认退货），复用 reportSalesByDay 口径加毛利
 export async function reportProfitByDay(db, owner, fromTs = 0, toTs = Date.now()) {
-  return all(db,
+  const rows = await all(db,
     `SELECT date(so.created_at/1000,'unixepoch','localtime') AS day,
             COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
             COALESCE(SUM(si.qty*si.price),0) AS revenue,
             COUNT(DISTINCT so.id) AS orders
      FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
      WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?
-     GROUP BY day ORDER BY day`,
-    [owner, fromTs, toTs]);
+     GROUP BY day`, [owner, fromTs, toTs]);
+  // 扣减当日确认的销售退货（同一 day 归并）
+  const rets = await all(db,
+    `SELECT date(sr.confirmed_at/1000,'unixepoch','localtime') AS day,
+            COALESCE(SUM(sri.qty*(sri.price-sri.cost)),0) AS gross,
+            COALESCE(SUM(sri.qty*sri.price),0) AS revenue,
+            COUNT(DISTINCT sr.id) AS orders
+     FROM sales_return_items sri JOIN sales_returns sr ON sr.id=sri.return_id
+     WHERE sr.owner=? AND sr.status='confirmed' AND sr.confirmed_at>=? AND sr.confirmed_at<=?
+     GROUP BY day`, [owner, fromTs, toTs]);
+  const map = new Map(rows.map(r => [r.day, r]));
+  for (const rt of rets) {
+    if (!map.has(rt.day)) map.set(rt.day, { day: rt.day, gross: 0, revenue: 0, orders: 0 });
+    const m = map.get(rt.day);
+    m.gross = +(Number(m.gross) - Number(rt.gross)).toFixed(2);
+    m.revenue = +(Number(m.revenue) - Number(rt.revenue)).toFixed(2);
+    m.orders = Math.max(0, Number(m.orders) - Number(rt.orders));
+  }
+  const out = [...map.values()];
+  out.sort((a, b) => a.day < b.day ? -1 : 1);
+  return out;
 }
 
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
@@ -873,14 +901,24 @@ export async function listPayments(db, owner, { dir, party_id, order_id, limit =
 }
 
 // 某客户/供应商未结余额 + 已结总额
+// 客户应收口径：确认销售单应计(+total) - 确认销售退货应冲(-total)；已收 settle 不变。
 export async function partyBalance(db, owner, kind, partyId) {
-  const tOrd = kind === 'customer' ? 'sales_orders' : 'purchase_orders';
-  const idCol = kind === 'customer' ? 'customer_id' : 'supplier_id';
-  const p = await first(db, `SELECT id FROM ${kind === 'customer' ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`, [partyId, owner]);
+  const isCus = kind === 'customer';
+  const tOrd = isCus ? 'sales_orders' : 'purchase_orders';
+  const idCol = isCus ? 'customer_id' : 'supplier_id';
+  const p = await first(db, `SELECT id FROM ${isCus ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`, [partyId, owner]);
   if (!p) return { error: 'not_found' };
   const rows = await all(db, `SELECT total, settle FROM ${tOrd} WHERE owner=? AND ${idCol}=? AND status='confirmed'`, [owner, partyId]);
   let receivable = 0, settled = 0;
   for (const r of rows) { receivable += Number(r.total || 0); settled += Number(r.settle || 0); }
+  if (isCus) {
+    // 冲减该客户已确认的销售退货金额
+    const ret = await first(db,
+      `SELECT COALESCE(SUM(total),0) AS t FROM sales_returns WHERE owner=? AND customer_id=? AND status='confirmed'`,
+      [owner, partyId]);
+    receivable -= Number(ret?.t || 0);
+  }
+  if (receivable < 0) receivable = 0;
   return { party_id: partyId, total: +receivable.toFixed(2), settled: +settled.toFixed(2), due: +(receivable - settled).toFixed(2) };
 }
 
@@ -913,6 +951,16 @@ export async function agingReport(db, owner, dir) {
     else m.b90p += due;
   }
   const list = [...map.values()];
+  if (isReceive) {
+    // 冲减应收账龄：各客户已确认退货金额从 overdue 中扣（不从单桶扣，退货视为对该客户的整体冲减）
+    const rets = await all(db,
+      `SELECT customer_id AS pid, COALESCE(SUM(total),0) AS t FROM sales_returns
+       WHERE owner=? AND status='confirmed' AND customer_id IS NOT NULL GROUP BY customer_id`, [owner]);
+    for (const rt of rets) {
+      const m = map.get(rt.pid);
+      if (m) { m.due_total -= Number(rt.t || 0); if (m.due_total < 0) m.due_total = 0; }
+    }
+  }
   list.sort((a, b) => b.due_total - a.due_total);
   for (const m of list) { m.due_total = +m.due_total.toFixed(2); m.b30 = +m.b30.toFixed(2); m.b60 = +m.b60.toFixed(2); m.b90 = +m.b90.toFixed(2); m.b90p = +m.b90p.toFixed(2); }
   return { dir, rows: list, total_due: +list.reduce((s, m) => s + m.due_total, 0).toFixed(2) };
@@ -1108,5 +1156,184 @@ export async function listShareForOrder(db, owner, orderKind, orderId) {
 // 内部：撤销分享（不删数据，仅 revoked=1）
 export async function revokeShare(db, owner, shareId) {
   await run(db, `UPDATE shared_docs SET revoked=1 WHERE id=? AND owner=?`, [shareId, owner]);
+  return { ok: true };
+}
+
+// ========== 销售退货（v1.5：原单红冲）==========
+// 从已确认销售单发起退货；确认后回补库存 + 冲减应收 + 回冲毛利。
+// 退货单自身留痕，不改原销售单，避免破坏审计链。
+
+// 查询某已确认销售单"可退"明细（含已退数量累计，用于限量退货）
+export async function returnableOfSale(db, owner, saleId) {
+  const o = await getSale(db, saleId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'confirmed') return { error: 'not_confirmed' };
+  const items = await all(db,
+    `SELECT si.id AS src_item_id, si.product_id, si.qty AS sold_qty, si.price, si.cost,
+            p.name AS product_name, p.unit,
+            (SELECT COALESCE(SUM(sri.qty),0) FROM sales_return_items sri
+               JOIN sales_returns sr ON sr.id=sri.return_id
+               WHERE sri.src_item_id=si.id AND sr.owner=? AND sr.status='confirmed') AS returned_qty
+     FROM sales_items si LEFT JOIN products p ON p.id=si.product_id
+     WHERE si.order_id=? ORDER BY si.id`, [owner, saleId]);
+  const list = items.map(it => {
+    const sold = Number(it.sold_qty) || 0, ret = Number(it.returned_qty) || 0;
+    const returnable = Math.max(0, +(sold - ret).toFixed(3));
+    return { src_item_id: it.src_item_id, product_id: it.product_id, product_name: it.product_name || '',
+             unit: it.unit || '', sold_qty: sold, returned_qty: ret, returnable,
+             price: Number(it.price), cost: Number(it.cost) };
+  });
+  return { sale: { id: o.id, code: o.code, customer_id: o.customer_id, customer_name: o.customer_name || '',
+                    warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name || '', total: Number(o.total) },
+           returnable_total: list.reduce((s, x) => s + x.returnable * x.price, 0), items: list };
+}
+
+// 创建退货单（草稿）：saleId 可为空（无源直退）；warehouse_id 退回仓库
+export async function createSaleReturn(db, owner, { source_sale_id = null, warehouse_id, customer_id = null, reason = '', note = '', created_by = null }, items) {
+  if (!warehouse_id) return { error: 'warehouse_required' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  // 无源直退也必须指定客户（否则应收无法归集）
+  if (!source_sale_id && !customer_id) return { error: 'customer_required_for_direct' };
+  // 有源退货：校验源单存在且已确认，客户自动取源单
+  let autoCus = customer_id;
+  if (source_sale_id) {
+    const o = await getSale(db, source_sale_id, owner);
+    if (!o) return { error: 'source_not_found' };
+    if (o.status !== 'confirmed') return { error: 'source_not_confirmed' };
+    if (!autoCus) autoCus = o.customer_id;
+  }
+  if (autoCus) {
+    const c = await first(db, `SELECT id FROM customers WHERE id=? AND owner=?`, [autoCus, owner]);
+    if (!c) return { error: 'bad_customer' };
+  }
+  const code = await nextCode(db, owner, 'sales_returns', 'RT');
+  const r = await run(db,
+    `INSERT INTO sales_returns(owner,code,source_sale_id,customer_id,warehouse_id,status,total,reason,note,created_at,created_by)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, source_sale_id, autoCus || null, warehouse_id, 'draft', 0, reason || '', note || '', Date.now(), created_by || null]);
+  const rid = lid(r);
+  // 写明细并做限量校验（有源时：累计已退 + 本次 ≤ 原售数量）
+  await writeReturnItems(db, owner, rid, items, source_sale_id);
+  await recomputeReturn(db, rid);
+  await bumpRevision(db, owner);
+  return { id: rid, code };
+}
+
+async function writeReturnItems(db, owner, rid, items, sourceSaleId) {
+  let itemsArr = items || [];
+  for (const it of itemsArr) {
+    const product_id = +it.product_id;
+    const qty = +it.qty;
+    if (!product_id || !(qty > 0)) continue;
+    // 成本与价格：有源则从该商品源单行继承，无源则查商品现成本
+    let price = +it.price || 0, cost = +it.cost || 0;
+    if (sourceSaleId) {
+      const src = await first(db,
+        `SELECT si.price, si.cost, si.qty AS orig_qty, si.id AS src_id
+         FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+         WHERE si.order_id=? AND si.product_id=? AND so.owner=?`, [sourceSaleId, product_id, owner]);
+      if (src) { price = +it.price || Number(src.price); cost = Number(src.cost); }
+    } else {
+      const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [product_id, owner]);
+      if (!p) continue;
+      cost = Number(p.cost_price) || 0;
+    }
+    // 有源限量：确保已确认退货 + 本次 ≤ 原售
+    if (sourceSaleId) {
+      const sold = await first(db,
+        `SELECT COALESCE(SUM(si.qty),0) AS n FROM sales_items si
+         JOIN sales_orders so ON so.id=si.order_id WHERE si.product_id=? AND si.order_id=? AND so.owner=?`,
+        [product_id, sourceSaleId, owner]);
+      const already = await first(db,
+        `SELECT COALESCE(SUM(sri.qty),0) AS n FROM sales_return_items sri
+         JOIN sales_returns sr ON sr.id=sri.return_id
+         WHERE sri.product_id=? AND sr.source_sale_id=? AND sr.owner=? AND sr.status='confirmed'`,
+        [product_id, sourceSaleId, owner]);
+      const left = (Number(sold?.n || 0)) - (Number(already?.n || 0));
+      if (qty > left) throw new Error('over_return:' + product_id);
+    }
+    await run(db,
+      `INSERT INTO sales_return_items(return_id,product_id,qty,price,cost,src_item_id) VALUES(?,?,?,?,?,?)`,
+      [rid, product_id, qty, price, cost, it.src_item_id || null]);
+  }
+}
+
+async function recomputeReturn(db, rid) {
+  const items = await all(db, `SELECT qty, price FROM sales_return_items WHERE return_id=?`, [rid]);
+  let total = 0;
+  for (const it of items) total += Number(it.qty) * Number(it.price);
+  await run(db, `UPDATE sales_returns SET total=? WHERE id=?`, [total, rid]);
+}
+
+export async function getSaleReturn(db, id, owner) {
+  return first(db, `SELECT * FROM sales_returns WHERE id=? AND owner=?`, [id, owner]);
+}
+// 退货单详情（含客户/仓库/源单名，供前端展示）
+export async function getSaleReturnDetail(db, id, owner) {
+  return first(db,
+    `SELECT sr.*, c.name AS customer_name, w.name AS warehouse_name, s.code AS source_code
+     FROM sales_returns sr
+     LEFT JOIN customers c ON c.id=sr.customer_id
+     LEFT JOIN warehouses w ON w.id=sr.warehouse_id
+     LEFT JOIN sales_orders s ON s.id=sr.source_sale_id
+     WHERE sr.id=? AND sr.owner=?`, [id, owner]);
+}
+export async function getSaleReturnItems(db, rid) {
+  return all(db, `SELECT sri.*, p.name AS product_name, p.unit
+                  FROM sales_return_items sri LEFT JOIN products p ON p.id=sri.product_id
+                  WHERE sri.return_id=? ORDER BY sri.id`, [rid]);
+}
+export async function listSaleReturns(db, owner, { status = '', page = 1, pageSize = 30 } = {}) {
+  let sql = `SELECT sr.*, c.name AS customer_name, w.name AS warehouse_name, s.code AS source_code
+             FROM sales_returns sr
+             LEFT JOIN customers c ON c.id=sr.customer_id
+             LEFT JOIN warehouses w ON w.id=sr.warehouse_id
+             LEFT JOIN sales_orders s ON s.id=sr.source_sale_id
+             WHERE sr.owner=?`;
+  const args = [owner];
+  if (status) { sql += ` AND sr.status=?`; args.push(status); }
+  sql += ` ORDER BY sr.id DESC LIMIT ? OFFSET ?`;
+  args.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, args);
+  return { rows, page, pageSize };
+}
+
+// 确认退货：回补库存 + 记 stock_logs(sale_return, +qty) + 冲减原销售单毛利语义（原单不改）
+export async function confirmSaleReturn(db, owner, rid) {
+  const o = await getSaleReturn(db, rid, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'confirmed') return { error: 'already' };
+  if (o.status === 'cancelled') return { error: 'cancelled' };
+  const items = await all(db, `SELECT product_id, qty FROM sales_return_items WHERE return_id=?`, [rid]);
+  if (!items.length) return { error: 'no_items' };
+  // 仓库必须存在
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [o.warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  const stmts = [];
+  for (const it of items) {
+    stmts.push(db.prepare(
+      `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.warehouse_id, Number(it.qty), Number(it.qty)));
+    stmts.push(db.prepare(
+      `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, 'sale_return', Number(it.qty), rid, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE sales_returns SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`)
+    .bind(Date.now(), rid, owner));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 撤销未确认退货单（回补前撤销，无库存影响）
+export async function cancelSaleReturn(db, owner, rid) {
+  const o = await getSaleReturn(db, rid, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'cancelled') return { error: 'already_cancelled' };
+  if (o.status === 'confirmed') return { error: 'already_confirmed' };
+  await run(db, `UPDATE sales_returns SET status='cancelled' WHERE id=? AND owner=?`, [rid, owner]);
+  await bumpRevision(db, owner);
   return { ok: true };
 }

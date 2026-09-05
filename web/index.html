@@ -994,6 +994,7 @@ async function renderSale(){
   const rows=d.rows||[];
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="openReturnsDrawer()">↩️ 退货记录</button>
     <button class="btn btn-primary" onclick="openOrderModal('sale')">＋ 销售开单</button></div></div>
   ${rows.length?`<div class="panel"><div class="table-wrap"><table>
   <thead><tr><th>单号</th><th>客户</th><th>仓库</th><th style="text-align:right">金额</th><th>状态</th><th>日期</th><th style="text-align:right">操作</th></tr></thead>
@@ -1078,6 +1079,128 @@ async function cancelOrder(type,id){
   catch(e){toastErr(e)}
 }
 
+/* ---------- 销售退货（原单红冲 v1.5） ---------- */
+const RETURN_REASONS=['质量/破损','客户拒收','多发/错发','客户退换','未按期交付','其他'];
+let returnLines=[]; // 待提交退货明细 [{src_item_id,product_id,product_name,unit,qty(退),price,cost,sold_qty,returnable}]
+// 销售详情/列表发起退货：拉取该已确认销售单可退明细
+async function openSaleReturn(saleId){
+  try{
+    const r=await get('/api/sales/'+saleId+'/returnable');
+    if(r.error){toast(r.error==='not_confirmed'?'仅已出库销售单可退货':'无法退货','err');return;}
+    const avail=r.items.filter(x=>x.returnable>0);
+    if(!avail.length){toast('该单全部商品均已退完或不可退','err');return;}
+    returnLines=avail.map(x=>({src_item_id:x.src_item_id,product_id:x.product_id,product_name:x.product_name,unit:x.unit,qty:x.returnable,price:x.price,cost:x.cost,sold_qty:x.sold_qty,returnable:x.returnable}));
+    renderReturnModal(r);
+  }catch(e){toastErr(e)}
+}
+function renderReturnModal(r){
+  const sale=r.sale;
+  const whOpts=state.cache.warehouses.map(w=>`<option value="${w.id}"${Number(w.id)===Number(sale.warehouse_id)?' selected':''}>${esc(w.name)}</option>`).join('');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">↩️ 销售退货 · ${esc(sale.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div style="font-size:12px;color:var(--txt2);margin-bottom:10px">客户：<b style="color:var(--txt)">${esc(sale.customer_name||'—')}</b>　共 <b>${r.items.length}</b> 项商品，可退金额 <b style="color:var(--red-hi)">${money(r.returnable_total)}</b>（退多少由下方数量决定）</div>
+    <div class="form-grid" style="margin-bottom:12px">
+      <div><label>退回仓库</label><select id="rt_wh">${whOpts}</select></div>
+      <div><label>退货原因</label><select id="rt_reason">${RETURN_REASONS.map(x=>`<option>${x}</option>`).join('')}<option>其他</option></select></div>
+    </div>
+    <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:560px">
+      <thead><tr><th>商品</th><th style="text-align:right;width:60px">原售</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
+      <tbody>${returnLines.map((it,i)=>`
+        <tr>
+          <td>${esc(it.product_name||('#'+it.product_id))}</td>
+          <td class="num" style="text-align:right;color:var(--txt3)">${num(it.sold_qty)}</td>
+          <td class="num" style="text-align:right;color:var(--txt3)">${num(it.sold_qty-it.returnable)}</td>
+          <td style="text-align:right"><input type="number" min="0" step="any" value="${it.returnable}" max="${it.returnable}" data-i="${i}" class="rt-qty" style="width:74px;text-align:right" onchange="rtUpdate(${i},this.value)"></td>
+          <td class="money" style="text-align:right">${money(it.price)}</td>
+          <td class="money rt-sub" data-i="${i}" style="text-align:right;font-weight:700">${money(it.qty*it.price)}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table></div>
+    <div style="display:flex;justify-content:flex-end;gap:6px;align-items:center;margin-top:12px;font-size:13px">
+      <span style="color:var(--txt2)">共退 <b id="rtCnt" style="color:var(--txt)">0</b> 件，应退金额</span>
+      <span id="rtTotal" style="color:var(--red-hi);font-weight:800;font-size:17px">¥0.00</span>
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" onclick="submitReturn('${sale.id}')">确认退货（回补库存·冲减应收）</button></div>`;
+  openModal();rtRecalc();
+}
+function rtUpdate(i,v){const it=returnLines[i];const max=it.returnable;let n=Math.max(0,Math.min(Number(v)||0,max));it.qty=n;const el=$(`input.rt-qty[data-i="${i}"]`);if(el&&Number(el.value)!==n)el.value=n;rtRecalc();}
+function rtRecalc(){let cnt=0,total=0;returnLines.forEach((it,i)=>{const amt=it.qty*it.price;total+=amt;cnt+=it.qty;const s=$(`.rt-sub[data-i="${i}"]`);if(s)s.textContent=money(amt);});const c=$('#rtCnt'),t=$('#rtTotal');if(c)c.textContent=num(cnt);if(t)t.textContent=money(total);}
+async function submitReturn(saleId){
+  const items=returnLines.filter(it=>it.qty>0).map(it=>({src_item_id:it.src_item_id,product_id:it.product_id,qty:it.qty,price:it.price}));
+  if(!items.length)return toast('请先填写退货数量','err');
+  const wh=Number($('#rt_wh').value),reason=$('#rt_reason').value;
+  if(!confirm('确认退货并回补库存？\n商品将退回仓库，应收/毛利同步冲减，操作可追溯。'))return;
+  try{
+    const r=await post('/api/returns',{source_sale_id:saleId,warehouse_id:wh,reason,items});
+    // 确认（若接口默认建为草稿，则立即确认过账）
+    await post('/api/returns/'+r.id+'/confirm');
+    toast('✅ 退货成功：'+r.code+' 库存已回补、应收已冲减');closeModal();
+    await renderSale();dirty();
+  }catch(e){toastErr(e)}
+}
+// 退货记录：抽屉列表（含草稿可确认项）
+async function openReturnsDrawer(){
+  try{
+    const d=await get('/api/returns?page=1');
+    $('#drawerBox').innerHTML=`
+    <div class="drawer-head"><div class="page-title" style="font-size:17px">↩️ 退货记录</div>
+      <div style="margin-top:4px;font-size:12px;color:var(--txt3)">确认后自动回补库存 · 冲减应收与毛利</div></div>
+    <div class="drawer-body">
+      ${d.rows.length?`<div class="table-wrap"><table>
+        <thead><tr><th>单号</th><th>客户</th><th>原因</th><th style="text-align:right">退额</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody>${d.rows.map(o=>`<tr>
+          <td><b>${esc(o.code||('#'+o.id))}</b>${o.source_code?`<div style="font-size:11px;color:var(--txt3)">源自 ${esc(o.source_code)}</div>`:''}</td>
+          <td>${esc(o.customer_name||'—')}</td><td style="font-size:12px">${esc(o.reason||'—')}</td>
+          <td class="money" style="text-align:right">${money(o.total)}</td>
+          <td>${o.status==='confirmed'?'<span class="tag tag-done">已退货</span>':o.status==='cancelled'?'<span class="tag tag-cancel">已撤销</span>':'<span class="tag tag-draft">待确认</span>'}</td>
+          <td style="text-align:right">${o.status==='draft'?`<button class="btn btn-primary btn-sm" onclick="confirmReturnRow(${o.id})">确认退货</button><button class="btn btn-ghost btn-sm" onclick="cancelReturnRow(${o.id})">撤销</button>`:`<button class="btn btn-ghost btn-sm" onclick="openReturnDetail(${o.id})">详情</button>`}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>`:'<div class="empty"><div class="e-ico">↩️</div><div class="e-t">暂无退货记录</div><div class="e-s">从已出库销售单可发起退货</div></div>'}
+    </div>
+    <div class="drawer-foot"><button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
+    openDrawer();
+  }catch(e){toastErr(e)}
+}
+async function openReturnDetail(id){
+  try{
+    const o=await get('/api/returns/'+id);
+    $('#drawerBox').innerHTML=`
+    <div class="drawer-head"><div class="page-title" style="font-size:17px">↩️ ${esc(o.code)}</div>
+      <div style="margin-top:4px">${o.status==='confirmed'?'<span class="tag tag-done">已退货</span>':o.status==='cancelled'?'<span class="tag tag-cancel">已撤销</span>':'<span class="tag tag-draft">待确认</span>'}</div></div>
+    <div class="drawer-body">
+      <div class="kv-grid" style="margin-bottom:16px">
+        <div class="kv"><div class="k">客户</div><div class="v">${esc(o.customer_name||'—')}</div></div>
+        <div class="kv"><div class="k">退回仓库</div><div class="v">${esc(o.warehouse_name||whName(o.warehouse_id))}</div></div>
+        <div class="kv"><div class="k">原因</div><div class="v">${esc(o.reason||'—')}</div></div>
+        <div class="kv"><div class="k">金额</div><div class="v" style="color:var(--red-hi)">${money(o.total)}</div></div>
+      </div>
+      ${o.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:12px">备注：${esc(o.note)}</div>`:''}
+      <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
+      <thead><tr><th>商品</th><th style="text-align:right">退货数</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
+      <tbody>${(o.items||[]).map(it=>`<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
+        <td class="num" style="text-align:right">${num(it.qty)}</td>
+        <td class="money" style="text-align:right">${money(it.price)}</td>
+        <td class="money" style="text-align:right">${money(it.qty*it.price)}</td></tr>`).join('')}
+      </tbody></table></div></div>
+    </div>
+    <div class="drawer-foot">${o.status==='draft'?`<button class="btn btn-primary" onclick="confirmReturnRow(${o.id})">确认退货</button>`:''}<button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
+    openDrawer();
+  }catch(e){toastErr(e)}
+}
+async function confirmReturnRow(id){
+  if(!confirm('确认退货并回补库存？\n库存将增加、应收与毛利同步冲减，可追溯。'))return;
+  try{await post('/api/returns/'+id+'/confirm');toast('✅ 已确认退货，库存回补');openReturnsDrawer();renderSale&&dirty();}
+  catch(e){toastErr(e)}
+}
+async function cancelReturnRow(id){
+  if(!confirm('撤销该退货单？(未过账，不影响库存)'))return;
+  try{await post('/api/returns/'+id+'/cancel');toast('已撤销');openReturnsDrawer();dirty();}
+  catch(e){toastErr(e)}
+}
+
 /* ---------- 订单详情抽屉 ---------- */
 async function openOrderDetail(type,id){
   try{const d=await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}`);
@@ -1103,6 +1226,7 @@ async function openOrderDetail(type,id){
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
     ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
+    ${d.status==='confirmed'&&type==='sale'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openSaleReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
     ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();confirmOrder('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
