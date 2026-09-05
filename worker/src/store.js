@@ -1884,3 +1884,80 @@ export async function createBulkProducts(db, owner, rows, catName2Id) {
   await bumpRevision(db, owner);
   return { ok: true, created, skipped, created_count: created.length, skipped_count: skipped.length };
 }
+
+
+// ================= 3D货架 / 库位（v2.2）=================
+const RACK_ROW = 4, RACK_COL = 6, RACK_LEVEL = 4, RACK_ZONE = 1; // 货架几何：区/排/列/层 规格
+function rackCode(z, r, c, l) { return z + '-' + r + '-' + c + '-' + l; }
+
+// 列出某仓(或全部)每个有库存货品的货位（未排布返回 rack=null）
+export async function listRacks(db, owner, { warehouseId = null } = {}) {
+  const where = ['p.owner = ?'];
+  const params = [owner];
+  if (warehouseId) { where.push('i.warehouse_id = ?'); params.push(+warehouseId); }
+  const rows = await all(db, `
+    SELECT i.warehouse_id, w.name AS warehouse_name,
+           p.id AS product_id, p.name, p.sku, p.unit, p.cost_price,
+           COALESCE(i.qty,0) AS qty,
+           r.zone, r.row, r.col, r.level,
+           CASE WHEN r.id IS NULL THEN NULL ELSE (r.zone||'-'||r.row||'-'||r.col||'-'||r.level) END AS rack_code
+    FROM inventory i
+    JOIN products p ON p.id = i.product_id AND p.owner = ?
+    JOIN warehouses w ON w.id = i.warehouse_id AND w.owner = ?
+    LEFT JOIN racks r ON r.owner=? AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id
+    WHERE ${where.join(' AND ')} AND COALESCE(i.qty,0) <> 0
+    ORDER BY w.id, r.zone, r.row, r.col, r.level, p.name`, [owner, owner, owner, ...params]);
+  return rows;
+}
+
+// 自动排布：为该仓(或全部)无货位的货品分配空位。owner 隔离。返回 { assigned, total }
+export async function autoRack(db, owner, { warehouseId = null } = {}) {
+  const base = 'SELECT i.warehouse_id, i.product_id, COALESCE(i.qty,0) AS qty FROM inventory i JOIN products p ON p.id=i.product_id AND p.owner=? WHERE COALESCE(i.qty,0)<>0 AND p.owner=? AND NOT EXISTS (SELECT 1 FROM racks r WHERE r.owner=? AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id)';
+  const whSql = ' AND i.warehouse_id=?';
+  const unracked = await all(db,
+    base + (warehouseId ? whSql : '') + ' ORDER BY i.warehouse_id, qty DESC, i.product_id',
+    warehouseId ? [owner, owner, owner, +warehouseId] : [owner, owner, owner]);
+  if (!unracked.length) return { assigned: 0, total: 0 };
+  const whIds = [...new Set(unracked.map(r => r.warehouse_id))];
+  const usedByWh = {};
+  for (const wh of whIds) {
+    const occ = await all(db, `SELECT zone,row,col,level FROM racks WHERE owner=? AND warehouse_id=?`, [owner, wh]);
+    usedByWh[wh] = new Set(occ.map(o => rackCode(o.zone, o.row, o.col, o.level)));
+  }
+  const zones = [];
+  for (let zi = 0; zi < RACK_ZONE; zi++) zones.push(String.fromCharCode(65 + zi));
+  const ins = [];
+  let assigned = 0;
+  for (const it of unracked) {
+    const used = usedByWh[it.warehouse_id];
+    let placed = false;
+    for (const z of zones) for (let l = 1; l <= RACK_LEVEL && !placed; l++)
+      for (let r = 1; r <= RACK_ROW && !placed; r++)
+        for (let c = 1; c <= RACK_COL && !placed; c++) {
+          const code = rackCode(z, r, c, l);
+          if (!used.has(code)) { used.add(code); ins.push([owner, it.warehouse_id, it.product_id, z, r, c, l]); placed = true; }
+        }
+    if (placed) assigned++;
+  }
+  for (const v of ins) await run(db,
+    `INSERT INTO racks(owner,warehouse_id,product_id,zone,row,col,level) VALUES(?,?,?,?,?,?,?)`, v);
+  await bumpRevision(db, owner);
+  return { assigned, total: unracked.length };
+}
+
+// 手动设置/调整某仓某货品货位（upsert）
+export async function setRack(db, owner, warehouseId, productId, { zone='A', row=1, col=1, level=1 }) {
+  await run(db,
+    `INSERT INTO racks(owner,warehouse_id,product_id,zone,row,col,level) VALUES(?,?,?,?,?,?,?)
+     ON CONFLICT(owner,warehouse_id,product_id) DO UPDATE SET zone=excluded.zone,row=excluded.row,col=excluded.col,level=excluded.level`,
+    [owner, +warehouseId, +productId, String(zone||'A').toUpperCase().slice(0,1), (+row)||1, (+col)||1, (+level)||1]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 清空某仓货位
+export async function clearRacks(db, owner, warehouseId) {
+  await run(db, `DELETE FROM racks WHERE owner=? AND warehouse_id=?`, [owner, +warehouseId]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}

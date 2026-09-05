@@ -9,6 +9,7 @@ import {
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, createBulkProducts, productStockByWarehouse, findProductByCode,
+  listRacks, autoRack, setRack, clearRacks,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
@@ -533,6 +534,32 @@ export default {
       if (!wsOpened && !isOpening) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账，请先完成期初建账并开账' }, 400);
       await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
       notify(env, wsid, 'inventory'); return json({ ok: true });
+    }
+    // ---- 3D货架 / 库位 ----
+    if (p === '/api/rack' && method === 'GET') {
+      const wh = url.searchParams.get('warehouseId');
+      const rows = await listRacks(db, wsid, { warehouseId: wh ? +wh : null });
+      return json({ rows });
+    }
+    if (p === '/api/rack/auto' && method === 'POST') {
+      const b = await body(request).catch(() => ({}));
+      const r = await autoRack(db, wsid, { warehouseId: b.warehouse_id ? +b.warehouse_id : null });
+      notify(env, wsid, 'products');
+      return json(r);
+    }
+    if (p === '/api/rack' && method === 'POST') { // 手动设/改货位 {warehouse_id,product_id,zone,row,col,level}
+      const b = await body(request);
+      if (!b.warehouse_id || !b.product_id) return fail('参数缺失');
+      await setRack(db, wsid, +b.warehouse_id, +b.product_id, b);
+      notify(env, wsid, 'products');
+      return json({ ok: true });
+    }
+    if (p === '/api/rack' && method === 'DELETE') { // 清空某仓货位 ?warehouse_id=
+      const wh = url.searchParams.get('warehouse_id');
+      if (!wh) return fail('参数缺失');
+      await clearRacks(db, wsid, +wh);
+      notify(env, wsid, 'products');
+      return json({ ok: true });
     }
     // 全量移动加权平均成本重算（修复历史毛利漂移）。仅 owner/admin。
     if (p === '/api/costs/recompute' && method === 'POST') {

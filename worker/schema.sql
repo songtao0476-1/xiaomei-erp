@@ -481,3 +481,22 @@ CREATE TABLE IF NOT EXISTS statement_links (
 );
 CREATE INDEX IF NOT EXISTS idx_sl_owner ON statement_links(owner);
 CREATE INDEX IF NOT EXISTS idx_sl_party ON statement_links(party_kind, party_id);
+
+-- ========== 3D货架 / 库位（v2.2）==========
+-- 每个(仓库×货品)一个物理货位。zone=货架区字母; row=排号; col=该排内列位; level=层号(1底层)。
+-- rack_code 展示形如 A-2-1-3 (区-排-列-层)。自动排布 + 手动可调。
+CREATE TABLE IF NOT EXISTS racks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  warehouse_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  zone TEXT DEFAULT 'A',
+  row INTEGER DEFAULT 1,
+  col INTEGER DEFAULT 1,
+  level INTEGER DEFAULT 1,
+  UNIQUE(owner, warehouse_id, product_id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_racks_owner_wh ON racks(owner, warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_racks_prod ON racks(product_id);

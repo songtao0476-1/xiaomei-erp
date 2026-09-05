@@ -45,7 +45,11 @@ BACKUP_RETAIN = "14"
 # 低库存预警阈值（按商品 safety_stock 字段；全局兜底值）
 LOW_STOCK_DEFAULT = "10"
 
-# 注：Free 账户 cron 额度(5)已满，改为按需手动备份端点 /api/backup（详见 index.js），
-# 升级 Workers Paid 后可在此恢复每日自动备份：
-# [triggers]
-# crons = ["0 3 * * *"]
+# ✅ 2026-09-05 已升级 Workers Standard(Paid) —— cron 上限已提升，恢复每日自动备份：
+# scheduled() 全量 D1→R2（按 owner 导出全部业务表 + 保留 14 份）。每日 03:30 UTC，错开生态其余备份。
+[triggers]
+crons = ["30 3 * * *"]
+
+# ✅ 2026-09-05 已升级 Workers Standard(Paid)：解除 Free 10ms CPU 墙（仅 Standard/Paid 生效）
+[limits]
+cpu_ms = 300000

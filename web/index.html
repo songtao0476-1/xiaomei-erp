@@ -1031,7 +1031,7 @@ async function renderInventory(){
   let html=`<div class="toolbar"><div class="toolbar-left">
     <select id="invWh" onchange="renderInventory()" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
     <button class="btn btn-ghost ${q.get('low')?'active':''}" onclick="toggleLow()">⚠ 仅看低库存</button></div>
-    <div class="toolbar-right"><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-ghost" onclick="Rack3D.open()">🧊 3D货架定位</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const wh=state.curWh||'';
   const d=await get('/api/inventory'+(wh?`?warehouseId=${wh}`:''));
   const rows=d.rows||[];
@@ -2407,3 +2407,495 @@ async function revokeShare(type,id,sid){
 
 
 
+
+<script>
+/* ============================================================
+   3D货架定位 (Rack3D) —— 原生 Canvas 等距投影，零依赖
+   查货品 → 在 3D 货架里高亮定位其真实货位
+   ============================================================ */
+window.Rack3D = (() => {
+  const RACK_ROW = 4, RACK_COL = 6, RACK_LEVEL = 4;   // 排/列/层 规格（与后端一致）
+  const SLOT = 1;               // 每格单位尺寸
+  const YSCALE = 0.9;           // 层高相对缩比
+  let cv, ctx, W, H, dpr;
+  let dragYaw, curYaw = -0.8, targetYaw = -0.8;  // 相机水平角(rad)
+  let zoom = 1, targetZoom = 1;
+  let dragging = false, lx = 0, ly = 0, moved = 0;
+  let data = [];                // rack 行 {warehouse_id,...,row,col,level,product_id,name,qty,unit,rack_code}
+  let occupied = new Map();     // key `${row}|${col}|${level}` -> product cell
+  let selCell = null;           // 选中的格
+  let focusCell = null;         // 搜索定位的高亮格
+  let focusName = '';
+  let selProduct = null;        // 选中商品(用于调位)
+  let raf = 0;
+  let rAF = null;
+  let warehouseId = null;
+  let lowId = 0;
+  let anim = null;              // 相机飞行动画
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // ---- 3D → 2D 等距投影（可绕 Y 旋转）----
+  function project(x, y, z) {
+    // 旋转 x,z（行绕水平）
+    const ca = Math.cos(curYaw), sa = Math.sin(curYaw);
+    const rx = x * ca - z * sa, rz = x * sa + z * ca;
+    // 等距：x' 往右，z' 往里(上)，y 向上(减)
+    const sx = (rx - rz) * 0.866;
+    const sy = (rx + rz) * 0.5 - y;
+    return { sx, sy };
+  }
+  // 世界网格中心偏移
+  function gridCx() { return (RACK_ROW + RACK_COL) * 0.28; }
+  function gridCy() { return -RACK_LEVEL * 0.5 * YSCALE + 0.4; }
+
+  // ---- 颜色：按货品名哈希到稳定色相（区分直观）----
+  const PALETTE = [
+    ['#e53935','#c62828'],['#fb8c00','#ef6c00'],['#fdd835','#f9a825'],['#43a047','#2e7d32'],
+    ['#1e88e5','#1565c0'],['#8e24aa','#6a1b9a'],['#00897b','#00695c'],['#d81b60','#ad1457'],
+    ['#5e35b1','#4527a0'],['#00acc1','#00838f'],['#6d4c41','#4e342e'],['#78909c','#546e7a'],
+    ['#ff7043','#d84315'],['#9ccc65','#689f38'],['#26a69a','#00897b'],['#ec407a','#c2185b']
+  ];
+  function nameHash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+  function colorFor(name) { return PALETTE[nameHash(name) % PALETTE.length]; }
+
+  // ---- 判定货品形体（罐/瓶/盒/袋/箱），纯程序化几何 ----
+  function shapeFor(name, qty) {
+    const n = (name || '').toLowerCase();
+    const big = qty >= 800;                       // 大库存 → 大号箱形
+    if (/可乐|汽水|雪碧|芬达|饮料|罐|啤酒|energy|红牛/.test(n)) return { kind: 'can',   c: 0.62 };
+    if (/水|矿泉水|纯净|苏打/.test(n))             return { kind: 'bottle', c: 0.58 };
+    if (/片|薯|饼干|奥利奥|零食|乐事|膨化/.test(n)) return { kind: 'bag',    c: 0.8 };
+    if (/酱油|油|醋|调味|瓶/.test(n))              return { kind: 'bottle', c: 0.6 };
+    if (/纸巾|纸|抽纸|洗|洗衣|洁|大/.test(n) || big) return { kind: 'box',    c: big ? 1 : 0.72 };
+    return { kind: 'box', c: 0.7 };
+  }
+
+  // ---- 绘制一个带简单明暗的体积方块 / 罐 ----
+  function drawProduct(ctx, px, py, kind, col, size, w, h, isSel, isFocus, name) {
+    const s = SLOT;
+    const alpha = (isSel || isFocus) ? 1 : 0.96;
+    const [light, dark] = col;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const iso = 0.5;                      // 顶面在 iso 投影里的高度
+    if (kind === 'can') {
+      // 圆柱近似：顶椭圆 + 侧身
+      const r = s * 0.36 * size, hh = s * 0.8 * size;
+      // 侧身（两条边 + 渐变）
+      const g = ctx.createLinearGradient(px - r, py, px + r, py);
+      g.addColorStop(0, shade(dark, -12)); g.addColorStop(.5, light); g.addColorStop(1, shade(dark, -22));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(px - r, py - hh); ctx.lineTo(px + r, py - hh);
+      ctx.lineTo(px + r, py); ctx.lineTo(px - r, py); ctx.closePath(); ctx.fill();
+      // 顶椭圆
+      ctx.fillStyle = light;
+      ctx.beginPath(); ctx.ellipse(px, py - hh, r, r * iso, 0, 0, Math.PI * 2); ctx.fill();
+      // 顶缘高光
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(px, py - hh, r * 0.72, r * iso * 0.7, 0, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    } else if (kind === 'bottle') {
+      const rw = s * 0.3 * size, hh = s * 0.9 * size;
+      const g = ctx.createLinearGradient(px - rw, py, px + rw, py);
+      g.addColorStop(0, shade(dark, -10)); g.addColorStop(.5, light); g.addColorStop(1, shade(dark, -20));
+      ctx.fillStyle = g;
+      roundRect(ctx, px - rw, py - hh, rw * 2, hh, rw * 0.5); ctx.fill();
+      // 盖
+      ctx.fillStyle = shade(dark, -15);
+      roundRect(ctx, px - rw * 0.32, py - hh - rw * 0.4, rw * 0.64, rw * 0.45, rw * 0.2); ctx.fill();
+    } else if (kind === 'bag') {
+      const bw = s * 0.42 * size, bh = s * 0.55 * size;
+      const g = ctx.createLinearGradient(px - bw, py, px + bw, py);
+      g.addColorStop(0, shade(dark, -8)); g.addColorStop(.5, light); g.addColorStop(1, shade(dark, -18));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(px - bw, py); ctx.quadraticCurveTo(px, py - bh * 1.4, px + bw, py);
+      ctx.quadraticCurveTo(px + bw * 0.6, py + bh * 0.35, px, py + bh * 0.5);
+      ctx.quadraticCurveTo(px - bw * 0.6, py + bh * 0.35, px - bw, py);
+      ctx.closePath(); ctx.fill();
+    } else {
+      // 盒/箱：真正 3D 体（顶面+两个侧面），程序化明暗
+      const bw = s * 0.4 * size, bd = s * 0.38 * size, bh = s * 0.4 * size;
+      const c = 0.5;
+      // 四角
+      const p0 = { x: px - bw,            y: py - bh };           // 前面左上(已 y 上)
+      // 前脸(屏幕平)
+      ctx.fillStyle = shade(light, -4);
+      roundRect(ctx, p0.x, p0.y + bh * (1 - c) + 0, bw * 2, bh * c, 1); ctx.fill();
+      // 顶 + 侧（示意体感：顶面用浅色细框 + 前面 logo 色块）
+      ctx.fillStyle = light;
+      roundRect(ctx, p0.x, p0.y + bh * (1 - c), bw * 2, bh * c, 1); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.28)';
+      roundRect(ctx, p0.x + bw * 0.15, p0.y + bh * (1 - c) + bh * c * 0.2, bw * 1.7, bh * c * 0.5, 1); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,.12)';
+      ctx.fillRect(p0.x, p0.y + bh * (1 - c) + bh * c * 0.5, bw * 2, bh * c * 0.5);
+    }
+    ctx.restore();
+  }
+  function shade(hex, amt) {
+    const n = parseInt(hex.slice(1), 16);
+    let r = (n >> 16) + amt, g = ((n >> 8) & 255) + amt, b = (n & 255) + amt;
+    r = Math.max(0, Math.min(255, r)); g = Math.max(0, Math.min(255, g)); b = Math.max(0, Math.min(255, b));
+    return `rgb(${r},${g},${b})`;
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  // ---- 主绘制 ----
+  function draw() {
+    if (!cv || !ctx) return;
+    dpr = window.devicePixelRatio || 1;
+    W = cv.clientWidth; H = cv.clientHeight;
+    if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const ox = W / 2 + (gridCx() * 0) , oy = H / 2;
+    const sc = Math.min(W, H) * 0.08 * zoom;
+
+    // 地平面（淡）
+    ctx.save();
+    ctx.translate(ox, oy); ctx.scale(sc, sc);
+    // 地板格（示意仓库地面）(row,col) 平面
+    for (let r = 1; r <= RACK_ROW; r++) for (let c = 1; c <= RACK_COL; c++) {
+      const cx = c, cz = r;
+      const pts = [[cx,0,cz],[cx,0,cz-1],[cx-1,0,cz-1],[cx-1,0,cz]].map(p=>project(p[0],p[1],p[2]));
+      ctx.fillStyle = (r + c) % 2 ? 'rgba(148,163,184,.07)' : 'rgba(148,163,184,.12)';
+      ctx.beginPath(); ctx.moveTo(pts[0].sx,pts[0].sy);
+      for (let i=1;i<pts.length;i++) ctx.lineTo(pts[i].sx,pts[i].sy);
+      ctx.closePath(); ctx.fill();
+    }
+    // 库位轴标（行/列 编号放在货架外围，避免与货品重叠）
+    ctx.fillStyle = 'rgba(100,116,139,.6)';
+    ctx.font = '500 0.5px sans-serif'; ctx.textAlign='center';
+    for (let c=1;c<=RACK_COL;c++){const p=project(c-0.5,0,RACK_ROW+0.7);ctx.fillText('C'+c,p.sx,p.sy+0.1);}
+    for (let r=1;r<=RACK_ROW;r++){const p=project(-0.7,0,r-0.5);ctx.fillText('排'+r,p.sx-0.1,p.sy+0.1);}
+    ctx.restore();
+
+    // 收集所有格(含空)按 (row,col,level) → 世界 (x=c,z=r,y=lv)
+    const cells = [];
+    occupied.forEach((cell, key) => { const [r,c,l] = key.split('|').map(Number); cells.push({...cell,row:r,col:c,level:l}); });
+    // 层架骨架：把占位显示成层架
+    drawRacks(ox, oy, sc);
+    // 依深度排序绘制货品（保证遮挡正确：大 z(靠内) 先画）
+    cells.sort((a,b)=> (b.row) - (a.row));
+    for (const cell of cells) drawCellProduct(ox, oy, sc, cell);
+    // 屏幕空间高亮（不受缩放影响，恒定 px）：定位/选中格发光 + 货位牌
+    const hi = focusCell || (selCell && { r: selCell.r, c: selCell.c, l: selCell.l });
+    if (hi) {
+      const key = hi.r + '|' + hi.c + '|' + hi.l;
+      const it = occupied.get(key);
+      if (it) {
+        const hx = ox + project(it.col - 0.5, (it.level - 0.5) * 0.5 + 0.25, it.row - 0.5).sx * sc;
+        const hy = oy + project(it.col - 0.5, (it.level - 0.5) * 0.5 + 0.25, it.row - 0.5).sy * sc;
+        ctx.save();
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 240);
+        ctx.strokeStyle = 'rgba(255,59,48,.95)'; ctx.lineWidth = 3;
+        ctx.shadowColor = '#ff3b30'; ctx.shadowBlur = 18 + 10 * pulse;
+        ctx.beginPath(); ctx.arc(hx, hy, 14 + 3 * pulse, 0, Math.PI * 2); ctx.stroke();
+        ctx.shadowBlur = 0;
+        // 定位货位牌
+        const lvTxt = 'A' + it.zone + '-' + it.row + '-' + it.col + '-' + it.level;
+        ctx.font = '700 13px -apple-system,Segoe UI,sans-serif';
+        const tw = ctx.measureText(lvTxt).width;
+        const bx = hx, by = hy - 30;
+        ctx.fillStyle = 'rgba(0,0,0,.8)';
+        roundRect(ctx, bx - tw / 2 - 10, by - 16, tw + 20, 20, 9); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(lvTxt, bx, by - 5);
+        // 顶部引导：货品名 + 方向
+        if (focusCell && !selCell) {
+          ctx.font = '700 15px -apple-system,Segoe UI,sans-serif';
+          ctx.fillStyle = '#ff3b30';
+          ctx.fillText('● ' + it.name, hx, by - 24);
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawRacks(ox, oy, sc) {
+    ctx.save(); ctx.translate(ox, oy); ctx.scale(sc, sc);
+    // 每根竖直立柱 + 层板线：沿每个 (row=1..4,col=1..6) 画到顶
+    for (let r = 1; r <= RACK_ROW; r++) for (let c = 1; c <= RACK_COL; c++) {
+      const x = c - 0.5, z = r - 0.5;
+      const base = project(x, 0, z);
+      const top = project(x, RACK_LEVEL * 0.5, z);   // 货架顶(略高于最高层)
+      ctx.strokeStyle = 'rgba(100,116,139,.35)'; ctx.lineWidth = 1 / sc * 0.5;
+      ctx.beginPath(); ctx.moveTo(base.sx, base.sy); ctx.lineTo(top.sx, top.sy); ctx.stroke();
+      // 层板线 (level 分隔)
+      for (let lv = 1; lv < RACK_LEVEL; lv++) {
+        const a = project(x - 0.5, lv * 0.5, z - 0.5), b = project(x + 0.5, lv * 0.5, z - 0.5);
+        ctx.strokeStyle = 'rgba(100,116,139,.18)'; ctx.lineWidth = 1 / sc * 0.4;
+        ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 单格内货品绘制（含空槽线框、选中态）—— 在 ox,oy,sc 世界坐标系内
+  function drawCellProduct(ox, oy, sc, cell) {
+    const { row:r, col:c, level:lv, product_id, name, qty } = cell;
+    const x = c - 0.5, z = r - 0.5, y = (lv - 0.5) * 0.5 + 0.25;   // 货品底面在层上
+    const col = colorFor(name);
+    const shp = shapeFor(name, qty);
+    const isSel = selCell && selCell.r === r && selCell.c === c && selCell.l === lv;
+    const isFocus = focusCell && focusCell.r === r && focusCell.c === c && focusCell.l === lv;
+    ctx.save(); ctx.translate(ox, oy); ctx.scale(sc, sc);
+    const p = project(x, y, z);
+    drawProduct(ctx, p.sx, p.sy, shp.kind, col, shp.c * 0.95, 0, 0, isSel, isFocus, name);
+    ctx.restore();
+    // 数据锚点（屏幕坐标）供点击检测
+    const t = project(x, y + 0.2, z);
+    anchors.push({ x: ox + t.sx * sc, y: oy + t.sy * sc, it: cell, w: sc * 0.9, h: sc * 0.9 });
+  }
+
+  // 点击检测 + 相机控制
+  function pick(tx, ty) {
+    let best = null, bd = 1e9;
+    for (const a of anchors) {
+      const dx = a.x - tx, dy = a.y - ty;
+      const d = Math.hypot(dx, dy);
+      if (d < bd && d < a.w) { bd = d; best = a; }
+    }
+    if (best && best.it) {
+      const it = best.it;
+      selCell = { r: it.row, c: it.col, l: it.level };
+      selProduct = { product_id: it.product_id, name: it.name, qty: it.qty, row: it.row, col: it.col, level: it.level };
+      focusCell = null; focusName = '';
+      showInfo(it); renderList();
+    } else { selCell = null; selProduct = null; hideInfo(); renderList(); }
+    render();
+  }
+
+  // 主循环
+  function tick() {
+    if (Math.abs(curYaw - targetYaw) > 1e-4) curYaw += (targetYaw - curYaw) * 0.14;
+    if (Math.abs(zoom - targetZoom) > 1e-4) zoom += (targetZoom - zoom) * 0.12;
+    anchors = [];
+    draw();
+    if (raf) { raf = 0; if (rAF) rAF = requestAnimationFrame(tick); }
+  }
+  let anchors = [];
+
+  function render() { anchors = []; draw(); }
+  function startLoop() { stopLoop(); raf = 1; if (rAF) rAF = requestAnimationFrame(tick); }
+  function stopLoop(){ if (rAF) { cancelAnimationFrame(rAF); rAF = null; } raf = 0; }
+
+  // ---- 界面 ----
+  async function load() {
+    if (!warehouseId) {
+      const ws = await get('/api/warehouses');
+      const list = ws.rows || [];
+      if (list.length) warehouseId = list[0].id;
+      fillWh(list);
+    }
+    await refreshData();
+  }
+  async function refreshData() {
+    const sel = $('#r3wh');
+    if (sel && sel.value) warehouseId = +sel.value;
+    const q = warehouseId ? ('?warehouseId=' + warehouseId) : '';
+    const r = await get('/api/rack' + q);
+    data = r.rows || [];
+    occupied.clear();
+    for (const it of data) occupied.set(`${it.row}|${it.col}|${it.level}`, it);
+    // 只对当前仓建 occupied；数据已按仓过滤
+    renderList();
+    render();
+    updateCount();
+  }
+  function updateCount() {
+    const n = $('#r3count');
+    if (n) {
+      const total = data.reduce((s, x) => s + (x.qty || 0), 0);
+      n.textContent = `已上架 ${data.length} 品 / ${total} 件`;
+    }
+  }
+  async function auto() {
+    if (!warehouseId) return toast('请先选仓库');
+    const r = await post('/api/rack/auto', { warehouse_id: warehouseId });
+    toast(`自动排布完成：新上架 ${r.assigned} 品`);
+    await refreshData();
+  }
+  async function savePos() {
+    if (!selProduct) return;
+    const row = +$('#e_row').value, col = +$('#e_col').value, level = +$('#e_level').value;
+    if (!row || !col || !level) return toast('请填写完整货位');
+    // 冲突检测：目标格被其它货品占用
+    const key = `${row}|${col}|${level}`;
+    const oc = occupied.get(key);
+    if (oc && oc.product_id !== selProduct.product_id) { toast(`该格已被 ${oc.name} 占用`,'err'); return; }
+    await post('/api/rack', { warehouse_id: warehouseId, product_id: selProduct.product_id, zone: 'A', row, col, level });
+    selProduct.row = row; selProduct.col = col; selProduct.level = level;
+    selCell = { r: row, c: col, l: level };
+    toast('货位已更新');
+    await refreshData();
+  }
+  function open() {
+    const mask = $('#modalMask');
+    $('#modalBox').style.maxWidth = '1180px';
+    $('#modalBox').innerHTML = `
+      <div class="modal-head"><div class="modal-title">🧊 3D 货架定位</div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <select id="r3wh" onchange="Rack3D.refreshData()" style="min-width:130px"></select>
+          <button class="btn btn-ghost btn-sm" onclick="Rack3D.auto()">↻ 自动排布</button>
+          <div class="modal-x" onclick="Rack3D.close()">×</div></div></div>
+      <div class="modal-body" style="padding:0">
+        <div style="display:flex;height:min(68vh,660px)">
+          <!-- 左：3D 画布 -->
+          <div style="flex:1;position:relative;border-right:1px solid var(--line)">
+            <canvas id="r3cv" style="width:100%;height:100%;display:block;cursor:grab"></canvas>
+            <div style="position:absolute;top:12px;left:14px;display:flex;gap:8px;flex-wrap:wrap;max-width:60%">
+              <input id="r3search" placeholder="🔍 输入货品名定位…" onkeydown="if(event.key==='Enter')Rack3D.locate()"
+                style="flex:1;min-width:180px;padding:8px 12px;border:1px solid var(--line2);border-radius:9px;background:var(--bg);color:var(--txt)">
+              <button class="btn btn-ghost btn-sm" onclick="Rack3D.locate()">定位</button>
+            </div>
+            <div style="position:absolute;bottom:10px;left:12px;font-size:12px;color:var(--txt3)">
+              🖱 拖拽旋转 · 滚轮缩放 · 点货品看详情/改货位</div>
+            <div style="position:absolute;top:12px;right:14px;text-align:right;font-size:12.5px;color:var(--txt2)">
+              <div id="r3count">加载中…</div></div>
+          </div>
+          <!-- 右：列表 / 详情 -->
+          <div style="width:300px;display:flex;flex-direction:column;border-left:1px solid var(--line)">
+            <div style="padding:10px 14px;font-weight:600;font-size:13.5px;border-bottom:1px solid var(--line);color:var(--txt2)">本仓上架货品</div>
+            <div id="r3list" style="flex:1;overflow-y:auto;padding:6px"></div>
+            <div id="r3info" style="border-top:1px solid var(--line);display:none;padding:12px 14px"></div>
+          </div>
+        </div>
+      </div>`;
+    openModal();
+    cv = $('#r3cv'); ctx = cv.getContext('2d');
+    const redraw = () => { if (cv && cv.width) { render(); } };
+    // 交互
+    cv.addEventListener('pointerdown', e => {
+      dragging = true; lx = e.clientX; ly = e.clientY; moved = 0; cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+      if (Math.abs(dx) + Math.abs(dy) > 1) moved++;
+      targetYaw += dx * 0.008;
+      startLoop();
+    });
+    const up = e => {
+      if (!dragging) return; dragging = false;
+      if (moved <= 2) {
+        const rect = cv.getBoundingClientRect();
+        pick(e.clientX - rect.left, e.clientY - rect.top);
+      }
+    };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', e => {
+      e.preventDefault(); targetZoom = Math.max(0.4, Math.min(2.6, targetZoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+      startLoop();
+    }, { passive: false });
+    // 初始自动把已排布的纳入 + 尝试聚焦
+    load().then(() => { resize(); startLoop(); }).catch(e => toastErr(e));
+  }
+  function close() {
+    stopLoop();
+    $('#modalBox').style.maxWidth = '';
+    closeModal();
+  }
+  function resize() { if (cv) { render(); } }
+  function fillWh(list) {
+    const sel = $('#r3wh'); if (!sel) return;
+    sel.innerHTML = list.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    if (!warehouseId && list.length) warehouseId = list[0].id;
+    else if (warehouseId) sel.value = warehouseId;
+  }
+  // 列表渲染（右栏）
+  function renderList() {
+    const box = $('#r3list'); if (!box) return;
+    const list = [...data].sort((a, b) => (a.zone||'').localeCompare(b.zone||'') || (a.row - b.row) || (a.col - b.col) || (a.level - b.level));
+    box.innerHTML = list.length ? list.map(it => {
+      const [lc, ld] = colorFor(it.name);
+      const hit = focusName && String(it.name).toLowerCase().includes(focusName);
+      return `<div class="r3item" data-k="${it.row}|${it.col}|${it.level}" style="display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;background:${hit ? 'var(--accent-soft,#fff3f4)' : 'transparent'}"
+        onclick="Rack3D.pickCell(${it.row},${it.col},${it.level})">
+        <span style="width:12px;height:12px;border-radius:3px;background:${ld};flex:none"></span>
+        <span style="flex:1;font-size:13px">${esc(it.name)}</span>
+        <span style="font-size:11.5px;color:var(--txt3)">${it.zone||''}${it.row}·${it.col}·${it.level}</span></div>`;
+    }).join('') : '<div style="padding:20px;color:var(--txt3);font-size:13px">该仓库暂无上架货品。<br>点右上角「↻ 自动排布」自动铺货，或从库存调整入库。</div>';
+  }
+  function pickCell(r, c, l) {
+    const key = r + '|' + c + '|' + l;
+    const it = occupied.get(key);
+    if (it) { selCell = { r, c, l }; selProduct = { product_id: it.product_id, name: it.name, qty: it.qty, row: r, col: c, level: l }; showInfo(it); focusTo(r, c, l, it.name); }
+    render();
+  }
+  // 搜索定位：动画飞到该格 + 高亮
+  function locate() {
+    const inp = $('#r3search'); if (!inp || !inp.value.trim()) return;
+    const kw = inp.value.trim().toLowerCase();
+    const hit = data.find(x => String(x.name || '').toLowerCase().includes(kw)) || data.find(x => String(x.sku || '').toLowerCase().includes(kw));
+    if (!hit) { toast('未找到该货品在本仓的货位','err'); return; }
+    focusName = kw;
+    focusCell = { r: hit.row, c: hit.col, l: hit.level };
+    showInfo(hit);
+    focusTo(hit.row, hit.col, hit.level, hit.name);
+    renderList();
+  }
+  function focusTo(r, c, l, name) {
+    // 计算朝向该格的角度
+    const x = c - 0.5, z = r - 0.5;
+    const ang = Math.atan2(-x, z);          // 目标角度
+    const same = focusCell && focusCell.r === r && focusCell.c === c && focusCell.l === l;
+    focusCell = { r, c, l };                // 立即更新焦点（保证画布定位一致）
+    if (!same) { targetYaw = ang; targetZoom = Math.max(targetZoom, 1.7); }
+    startLoop();
+  }
+  function showInfo(it) {
+    const box = $('#r3info'); if (!box) return;
+    const [lc, ld] = colorFor(it.name);
+    const now = new Date();
+    box.style.display = 'block';
+    box.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start">
+      <span style="width:38px;height:38px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;color:#fff;background:${ld}">${(it.name||'?').slice(0,1)}</span>
+      <div style="flex:1">
+        <div style="font-weight:700;font-size:14.5px">${esc(it.name)}</div>
+        <div style="font-size:12px;color:var(--txt3);margin:2px 0 8px">SKU ${esc(it.sku||'—')} · 库存 <b>${it.qty}</b> ${esc(it.unit||'')}</div>
+        <div style="font-size:12.5px;color:var(--txt2);background:var(--bg);padding:8px 10px;border-radius:8px">
+          📍 <b>${esc(it.warehouse_name||'')}</b> · ${it.zone||''}区 第<b>${it.row}</b>排 · 第<b>${it.col}</b>列 · 第<b>${it.level}</b>层
+          <span style="color:var(--txt3)">（货位 ${it.row}-${it.col}-${it.level}）</span></div>
+        <div class="form-grid" style="margin-top:10px;gap:6px;grid-template-columns:1fr 1fr 1fr">
+          <div><label style="font-size:11px">排</label><input id="e_row" type="number" value="${it.row}" min="1" max="4"></div>
+          <div><label style="font-size:11px">列</label><input id="e_col" type="number" value="${it.col}" min="1" max="6"></div>
+          <div><label style="font-size:11px">层</label><input id="e_level" type="number" value="${it.level}" min="1" max="4"></div>
+        </div>
+        <div style="text-align:right;margin-top:8px"><button class="btn btn-primary btn-sm" onclick="Rack3D.savePos()">保存货位</button></div>
+      </div></div>`;
+  }
+  function hideInfo() { const b = $('#r3info'); if (b) b.style.display = 'none'; }
+
+  // 复用应用全局 get/post（顶层 const → 全局词法绑定，跨 classic script 可见）与 toast
+  // （get/post/toast/esc/state 均取应用全局；本模块不重复定义以避免遮蔽）
+
+  // CSS 注入
+  (function injectCss() {
+    const css = `
+      #r3list .r3item:hover{background:var(--line,#f1f1f1)}
+      #r3list::-webkit-scrollbar{width:8px} #r3list::-webkit-scrollbar-thumb{background:var(--line2,#ddd);border-radius:4px}`;
+    let s = document.getElementById('r3style'); if (s) return;
+    s = document.createElement('style'); s.id = 'r3style'; s.textContent = css;
+    document.head.appendChild(s);
+  })();
+
+  // 兜底：容器尺寸变化重绘
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => { if (cv && cv.width) render(); });
+    document.addEventListener('DOMContentLoaded', () => {
+      const c = $('#modalBox'); if (c) ro.observe(c);
+    });
+  }
+
+  return { open, close, load, refreshData, auto, savePos, locate, pickCell, render, _cv: () => cv };
+})();
+
+</script>
