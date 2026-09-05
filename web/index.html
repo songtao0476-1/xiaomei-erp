@@ -2040,6 +2040,7 @@ async function openStockTakeDetail(id){
     <button class="btn btn-ghost btn-sm" onclick="renderStockTake()">← 返回</button>
     <b style="font-size:15px">${esc(t.code)}</b> ${stStatusTag(t.status)}
     <span style="color:var(--txt3);font-size:12.5px">仓库：${esc(t.warehouse_name||'—')} · 建单 ${fmtTime(t.created_at)}</span>
+    <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="printStockTakeSheet(${t.id})">🖨 打印盘点表</button>
   </div>
   ${counting?`<div class="toolbar-right"><button class="btn btn-primary" onclick="stComplete(${t.id})">✓ 完成盘点并过账</button></div>`:''}</div>
   <div class="panel"><div class="panel-head"><div class="panel-title">盘点明细（账面 → 实盘）</div>
@@ -2065,6 +2066,74 @@ async function stComplete(id){
     toast(`盘点完成：调整 ${r.adjusted_items} 项（盘盈 ${num(r.gain)} / 盘亏 ${num(r.loss)}）`);
     dirty();await openStockTakeDetail(id);
   }catch(e){toastErr(e)}
+}
+
+/* ---------- 盘点表打印（空表供实盘填写 / 已完成作盘盈盘亏记录） ---------- */
+async function printStockTakeSheet(id){
+  let t;
+  try{ t=await get('/api/stocktakes/'+id); }
+  catch(e){toastErr(e);return}
+  const items=t.items||[];
+  const counting=t.status==='counting';
+  const cfg=printCfg();
+  const rows=items.map((it,i)=>{
+    const exp=Number(it.expected_qty||0);
+    const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
+    const diff=(cnt===null)?'':((cnt-exp)>0?'盘盈 +'+num(cnt-exp):(cnt-exp)<0?'盘亏 '+num(cnt-exp):'相符');
+    return `<tr>
+      <td class="c">${i+1}</td>
+      ${cfg.showPrice?`<td class="c">${esc(it.sku||it.barcode||'')}</td>`:''}
+      <td class="l">${esc(it.product_name||'商品#'+it.product_id)}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
+      <td class="c">${esc(it.unit||'')}</td>
+      <td class="r">${num(exp)}</td>
+      <td class="r">${counting?'':(cnt===null?'—':num(cnt))}</td>
+      ${t.status==='completed'?`<td class="r">${diff}</td>`:''}
+    </tr>`;
+  }).join('');
+  // 汇总(已完成时显示盘盈/盘亏)
+  let gain=0,loss=0,adj=0;
+  if(!counting){ for(const it of items){ if(it.counted_qty===null||it.counted_qty===undefined)continue;
+    const d=+(Number(it.counted_qty)-Number(it.expected_qty)).toFixed(2);
+    if(d>0){gain+=d;adj++}else if(d<0){loss+=-d;adj++} } }
+  const doc=`<!doctype html><html><head><meta charset="utf-8">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111}
+    @page{margin:12mm}
+    .sheet{width:100%;max-width:190mm;margin:0 auto}
+    h1.co{font-size:20px;text-align:center;letter-spacing:2px}
+    .meta-co{text-align:center;font-size:12px;color:#555;margin:4px 0 2px}
+    h2.title{text-align:center;font-size:17px;margin:6px 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
+    .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}
+    .kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
+    table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+    th,td{border:1px solid #444;padding:5px 6px;text-align:left}
+    th{background:#eee;font-weight:600}
+    .c{text-align:center}.r{text-align:right}.l{text-align:left}
+    .mut{color:#888;font-size:11px;margin-left:4px}
+    tr.emptyRow td{height:22px}
+    .sums{margin-top:8px;font-size:13px}
+    .foot{margin-top:24px;display:flex;justify-content:space-between;font-size:13px}
+    .foot .bl{width:45%}
+    .foot .underline{display:inline-block;min-width:150px;border-bottom:1px solid #444;height:18px}
+    @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
+  </style></head><body><div class="sheet">
+    <h1 class="co">${esc(cfg.co||'')}</h1>
+    ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
+    <h2 class="title">库 存 盘 点 表</h2>
+    <div class="row"><span>单据编号：${esc(t.code||'')}</span><span>日期：${printFmtDate(t.created_at)}</span></div>
+    <div class="kv"><span>仓库：<b>${esc(t.warehouse_name||'')}</b></span><span>盘点人：<span class="mut">＿＿＿＿＿＿</span></span><span>复核：<span class="mut">＿＿＿＿＿＿</span></span></div>
+    <table>
+      <thead><tr><th style="width:26px">#</th>${cfg.showPrice?`<th style="width:11%">条码/SKU</th>`:''}<th>商品名称</th><th style="width:36px">单位</th><th class="r" style="width:60px">账面数</th><th class="r" style="width:66px">实盘数</th>${t.status==='completed'?`<th class="r" style="width:80px">差异</th>`:''}</tr></thead>
+      <tbody>${rows}
+      ${counting?'':''}</tbody>
+    </table>
+    ${!counting?`<div class="sums">共 ${num(items.length)} 项 · 调整 ${num(adj)} 项 · 盘盈 +${num(gain)} · 盘亏 -${num(loss)}</div>`:''}
+    ${t.note?`<div class="row" style="margin-top:8px">备注：${esc(t.note)}</div>`:''}
+    <div class="foot"><div class="bl">盘点人签字：<span class="underline"></span></div><div class="bl">复核人签字：<span class="underline"></span></div></div>
+    <div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${esc(cfg.foot||'')}</div>
+  </div></body></html>`;
+  buildPrintFrame(doc);
 }
 
 /* ================= 单据打印引擎（iframe 独立打印，不干扰主 UI） ================= */
