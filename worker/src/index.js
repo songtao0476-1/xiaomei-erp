@@ -15,6 +15,7 @@ import {
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
+  returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
@@ -598,6 +599,64 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getSaleReturnDetail(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleReturnItems(db, id); return json(o); }
+      }
+    }
+    // ---- 采购退货 / 进货退货（v1.7）----
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/returnable$/);
+      if (m && method === 'GET') {
+        const r = await returnableOfPurchase(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400);
+        return json(r);
+      }
+    }
+    if (p === '/api/purchase-returns' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listPurchaseReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1) }));
+    }
+    if (p === '/api/purchase-returns' && method === 'POST') {
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!Array.isArray(b.items) || !b.items.length) return fail('退货明细必填');
+      try {
+        const r = await createPurchaseReturn(db, wsid, {
+          source_purchase_id: b.source_purchase_id ? +b.source_purchase_id : null,
+          warehouse_id: +b.warehouse_id, supplier_id: b.supplier_id ? +b.supplier_id : null,
+          reason: b.reason || '', note: b.note || '', created_by: uid,
+        }, b.items);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'purchase-returns');
+        return json(r);
+      } catch (e) {
+        if (/over_return/.test(String(e.message || ''))) return fail('退货数量超过可退数量', 400);
+        throw e;
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-returns\/(\d+)\/confirm$/);
+      if (m && method === 'POST') {
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const r = await confirmPurchaseReturn(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'purchase-returns'); notify(env, wsid, 'inventory');
+        return json({ ok: true });
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-returns\/(\d+)\/cancel$/);
+      if (m && method === 'POST') {
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const r = await cancelPurchaseReturn(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'purchase-returns');
+        return json({ ok: true });
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-returns\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const o = await getPurchaseReturnDetail(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseReturnItems(db, id); return json(o); }
       }
     }
     // 销售出库单打印数据（含客户/仓库快照 + 明细条码）。confirmed/草稿均可预览打印。

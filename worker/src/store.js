@@ -1343,8 +1343,14 @@ export async function createSaleReturn(db, owner, { source_sale_id = null, wareh
      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, code, source_sale_id, autoCus || null, warehouse_id, 'draft', 0, reason || '', note || '', Date.now(), created_by || null]);
   const rid = lid(r);
-  // 写明细并做限量校验（有源时：累计已退 + 本次 ≤ 原售数量）
-  await writeReturnItems(db, owner, rid, items, source_sale_id);
+  // 写明细并做限量校验（有源时：累计已退 + 本次 ≤ 原售数量）；失败回滚草稿主行避免残留空单
+  try {
+    await writeReturnItems(db, owner, rid, items, source_sale_id);
+  } catch (e) {
+    await run(db, `DELETE FROM sales_return_items WHERE return_id=?`, [rid]);
+    await run(db, `DELETE FROM sales_returns WHERE id=? AND owner=?`, [rid, owner]);
+    throw e;
+  }
   await recomputeReturn(db, rid);
   await bumpRevision(db, owner);
   return { id: rid, code };
@@ -1464,6 +1470,187 @@ export async function cancelSaleReturn(db, owner, rid) {
   if (o.status === 'cancelled') return { error: 'already_cancelled' };
   if (o.status === 'confirmed') return { error: 'already_confirmed' };
   await run(db, `UPDATE sales_returns SET status='cancelled' WHERE id=? AND owner=?`, [rid, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ================= 采购退货 / 进货退货（v1.7）=================
+// 镜像销售退货：把不合格/多发/错发退回供应商。确认时扣减库存(type='purchase_return', 负向)。
+
+// 某已确认采购单的可退清单：sold→purchased，returnable = 已购 - 已确认退货
+export async function returnableOfPurchase(db, owner, purchaseId) {
+  const o = await getPurchase(db, purchaseId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'confirmed') return { error: 'not_confirmed' };
+  const items = await all(db,
+    `SELECT pi.id AS src_item_id, pi.product_id, pi.qty AS bought_qty, pi.price,
+            p.name AS product_name, p.unit,
+            (SELECT COALESCE(SUM(pri.qty),0) FROM purchase_return_items pri
+               JOIN purchase_returns pr ON pr.id=pri.return_id
+               WHERE pri.src_item_id=pi.id AND pr.owner=? AND pr.status='confirmed') AS returned_qty
+     FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id
+     WHERE pi.order_id=? ORDER BY pi.id`, [owner, purchaseId]);
+  const list = items.map(it => {
+    const bought = Number(it.bought_qty) || 0, ret = Number(it.returned_qty) || 0;
+    const returnable = Math.max(0, +(bought - ret).toFixed(3));
+    return { src_item_id: it.src_item_id, product_id: it.product_id, product_name: it.product_name || '',
+             unit: it.unit || '', bought_qty: bought, returned_qty: ret, returnable,
+             price: Number(it.price) };
+  });
+  return { purchase: { id: o.id, code: o.code, supplier_id: o.supplier_id,
+                    warehouse_id: o.warehouse_id, total: Number(o.total) },
+           returnable_total: list.reduce((s, x) => s + x.returnable * x.price, 0), items: list };
+}
+
+// 创建进货退货单(草稿)：source_purchase_id 可为空(无源直退需供应商)；warehouse_id 退货出库仓
+export async function createPurchaseReturn(db, owner, { source_purchase_id = null, warehouse_id, supplier_id = null, reason = '', note = '', created_by = null }, items) {
+  if (!warehouse_id) return { error: 'warehouse_required' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  if (!source_purchase_id && !supplier_id) return { error: 'supplier_required_for_direct' };
+  let autoSup = supplier_id;
+  if (source_purchase_id) {
+    const o = await getPurchase(db, source_purchase_id, owner);
+    if (!o) return { error: 'source_not_found' };
+    if (o.status !== 'confirmed') return { error: 'source_not_confirmed' };
+    if (!autoSup) autoSup = o.supplier_id;
+  }
+  if (autoSup) {
+    const s = await first(db, `SELECT id FROM suppliers WHERE id=? AND owner=?`, [autoSup, owner]);
+    if (!s) return { error: 'bad_supplier' };
+  }
+  const code = await nextCode(db, owner, 'purchase_returns', 'PRT');
+  const r = await run(db,
+    `INSERT INTO purchase_returns(owner,code,source_purchase_id,supplier_id,warehouse_id,status,total,reason,note,created_at,created_by)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, source_purchase_id, autoSup || null, warehouse_id, 'draft', 0, reason || '', note || '', Date.now(), created_by || null]);
+  const rid = lid(r);
+  try {
+    await writePurReturnItems(db, owner, rid, items, source_purchase_id);
+  } catch (e) {
+    // 限量校验失败(over_return)等：回滚已插入的草稿主行，避免残留空单
+    await run(db, `DELETE FROM purchase_return_items WHERE return_id=?`, [rid]);
+    await run(db, `DELETE FROM purchase_returns WHERE id=? AND owner=?`, [rid, owner]);
+    throw e;
+  }
+  await recomputePurReturn(db, rid);
+  await bumpRevision(db, owner);
+  return { id: rid, code };
+}
+
+async function writePurReturnItems(db, owner, rid, items, srcPurId) {
+  items = items || [];
+  for (const it of items) {
+    const product_id = +it.product_id;
+    const qty = +it.qty;
+    if (!product_id || !(qty > 0)) continue;
+    let price = +it.price || 0;
+    if (srcPurId) {
+      const src = await first(db,
+        `SELECT pi.price, pi.qty AS orig_qty, pi.id AS src_id
+         FROM purchase_items pi JOIN purchase_orders po ON po.id=pi.order_id
+         WHERE pi.order_id=? AND pi.product_id=? AND po.owner=?`, [srcPurId, product_id, owner]);
+      if (src) price = +it.price || Number(src.price);
+    } else {
+      // 无源直退：价格用传入值，若空则查商品成本
+      if (!price) {
+        const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [product_id, owner]);
+        price = Number(p?.cost_price) || 0;
+      }
+    }
+    if (srcPurId) {
+      const bought = await first(db,
+        `SELECT COALESCE(SUM(pi.qty),0) AS n FROM purchase_items pi
+         JOIN purchase_orders po ON po.id=pi.order_id WHERE pi.product_id=? AND pi.order_id=? AND po.owner=?`,
+        [product_id, srcPurId, owner]);
+      const already = await first(db,
+        `SELECT COALESCE(SUM(pri.qty),0) AS n FROM purchase_return_items pri
+         JOIN purchase_returns pr ON pr.id=pri.return_id
+         WHERE pri.product_id=? AND pr.source_purchase_id=? AND pr.owner=? AND pr.status='confirmed'`,
+        [product_id, srcPurId, owner]);
+      const left = (Number(bought?.n || 0)) - (Number(already?.n || 0));
+      if (qty > left) throw new Error('over_return:' + product_id);
+    }
+    await run(db,
+      `INSERT INTO purchase_return_items(return_id,product_id,qty,price,src_item_id) VALUES(?,?,?,?,?)`,
+      [rid, product_id, qty, price, it.src_item_id || null]);
+  }
+}
+
+async function recomputePurReturn(db, rid) {
+  const items = await all(db, `SELECT qty, price FROM purchase_return_items WHERE return_id=?`, [rid]);
+  let total = 0;
+  for (const it of items) total += Number(it.qty) * Number(it.price);
+  await run(db, `UPDATE purchase_returns SET total=? WHERE id=?`, [total, rid]);
+}
+
+export async function getPurchaseReturn(db, id, owner) {
+  return first(db, `SELECT * FROM purchase_returns WHERE id=? AND owner=?`, [id, owner]);
+}
+export async function getPurchaseReturnDetail(db, id, owner) {
+  return first(db,
+    `SELECT pr.*, s.name AS supplier_name, w.name AS warehouse_name, po.code AS source_code
+     FROM purchase_returns pr
+     LEFT JOIN suppliers s ON s.id=pr.supplier_id
+     LEFT JOIN warehouses w ON w.id=pr.warehouse_id
+     LEFT JOIN purchase_orders po ON po.id=pr.source_purchase_id
+     WHERE pr.id=? AND pr.owner=?`, [id, owner]);
+}
+export async function getPurchaseReturnItems(db, rid) {
+  return all(db, `SELECT pri.*, p.name AS product_name, p.unit
+                  FROM purchase_return_items pri LEFT JOIN products p ON p.id=pri.product_id
+                  WHERE pri.return_id=? ORDER BY pri.id`, [rid]);
+}
+export async function listPurchaseReturns(db, owner, { status = '', page = 1, pageSize = 30 } = {}) {
+  let sql = `SELECT pr.*, s.name AS supplier_name, w.name AS warehouse_name, po.code AS source_code
+             FROM purchase_returns pr
+             LEFT JOIN suppliers s ON s.id=pr.supplier_id
+             LEFT JOIN warehouses w ON w.id=pr.warehouse_id
+             LEFT JOIN purchase_orders po ON po.id=pr.source_purchase_id
+             WHERE pr.owner=?`;
+  const args = [owner];
+  if (status) { sql += ` AND pr.status=?`; args.push(status); }
+  sql += ` ORDER BY pr.id DESC LIMIT ? OFFSET ?`;
+  args.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, args);
+  return { rows, page, pageSize };
+}
+
+// 确认退货：扣减库存 + stock_logs(purchase_return, -qty)
+export async function confirmPurchaseReturn(db, owner, rid) {
+  const o = await getPurchaseReturn(db, rid, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'confirmed') return { error: 'already' };
+  if (o.status === 'cancelled') return { error: 'cancelled' };
+  const items = await all(db, `SELECT product_id, qty FROM purchase_return_items WHERE return_id=?`, [rid]);
+  if (!items.length) return { error: 'no_items' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [o.warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  const stmts = [];
+  for (const it of items) {
+    const neg = -Number(it.qty);
+    stmts.push(db.prepare(
+      `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.warehouse_id, neg, neg));
+    stmts.push(db.prepare(
+      `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, 'purchase_return', neg, rid, Date.now()));
+  }
+  stmts.push(db.prepare(`UPDATE purchase_returns SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`)
+    .bind(Date.now(), rid, owner));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 撤销未确认进货退货单（未过账，无库存影响）
+export async function cancelPurchaseReturn(db, owner, rid) {
+  const o = await getPurchaseReturn(db, rid, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'cancelled') return { error: 'already_cancelled' };
+  if (o.status === 'confirmed') return { error: 'already_confirmed' };
+  await run(db, `UPDATE purchase_returns SET status='cancelled' WHERE id=? AND owner=?`, [rid, owner]);
   await bumpRevision(db, owner);
   return { ok: true };
 }

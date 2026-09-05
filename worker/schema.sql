@@ -425,3 +425,42 @@ CREATE TABLE IF NOT EXISTS product_prices (
 CREATE INDEX IF NOT EXISTS idx_pp_owner ON product_prices(owner);
 CREATE INDEX IF NOT EXISTS idx_pp_prod ON product_prices(product_id);
 CREATE INDEX IF NOT EXISTS idx_pp_tier ON product_prices(tier_id);
+
+-- ========== 采购退货 / 进货退货（v1.7）==========
+-- 镜像销售退货：把不合格/多发/错发的货退回供应商。确认时扣减仓库库存(type='purchase_return' 负向)。
+-- 主表带 owner；明细表 purchase_return_items 沿用「明细无 owner、靠父单隔离」约定。
+CREATE TABLE IF NOT EXISTS purchase_returns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,                -- PRT-YYYYMMDD-001
+  source_purchase_id INTEGER,        -- 原采购单（可空：支持直接退货）
+  supplier_id INTEGER,
+  warehouse_id INTEGER NOT NULL,     -- 退货出库仓
+  status TEXT DEFAULT 'draft',       -- draft | confirmed | cancelled
+  total REAL DEFAULT 0,              -- 退货商品金额（应退货款/冲减应付额）
+  refund REAL DEFAULT 0,             -- 实际退款金额(供应商退回，<=total)
+  reason TEXT,                       -- 退货原因（质量问题/退换/多发/其他）
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  confirmed_at INTEGER,
+  created_by INTEGER,
+  FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_pr_owner ON purchase_returns(owner);
+CREATE INDEX IF NOT EXISTS idx_pr_src ON purchase_returns(source_purchase_id);
+CREATE INDEX IF NOT EXISTS idx_pr_supplier ON purchase_returns(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_pr_status ON purchase_returns(status);
+
+-- 退货明细：qty 为正（退回数量），price=原采购单价
+CREATE TABLE IF NOT EXISTS purchase_return_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  return_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty REAL NOT NULL,
+  price REAL DEFAULT 0,              -- 退货单价（通常=原采购单价）
+  src_item_id INTEGER,               -- 关联原 purchase_items 行（溯源）
+  FOREIGN KEY(return_id) REFERENCES purchase_returns(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_pritem_ret ON purchase_return_items(return_id);
