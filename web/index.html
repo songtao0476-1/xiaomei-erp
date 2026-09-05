@@ -1530,7 +1530,8 @@ async function renderParties(){
         ${tb.k==='customer'?`<td>${x.tier_name?`<span class="tag" style="background:var(--red-bg,#fbe9eb);color:var(--red,#e5002b);padding:1px 8px;border-radius:10px;font-size:12px">${esc(x.tier_name)}</span>`:'<span style="color:var(--txt2)">默认价</span>'}</td>`:''}
         <td>${esc(x.contact||'—')}</td>
         <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td><td>${esc(x.note||'')}</td>
-        <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="editParty('${tb.k}',${x.id})">编辑</button>
+        <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStatement('${tb.k}',${x.id},'${esc(x.name||'')}')">对账</button>
+        <button class="btn btn-ghost btn-sm" onclick="editParty('${tb.k}',${x.id})">编辑</button>
         <button class="btn btn-danger btn-sm" onclick="delParty('${tb.k}',${x.id})">删</button></td></tr>`).join('')}
       </tbody></table></div>`:'<div class="empty"><div class="e-ico">🏭</div><div class="e-t">暂无'+(tb.t)+'</div></div>'}
     </div>`).join('')}`;
@@ -1572,6 +1573,50 @@ async function delParty(type,id){
   if(!confirm('删除该单位？关联单据不受影响。'))return;
   const ep=type==='supplier'?'suppliers':'customers';
   try{await del(`/api/${ep}/${id}`);toast('已删除');await renderParties();dirty()}catch(e){toastErr(e)}
+}
+
+/* ---------- 往来对账单 / 对账门户（v1.9） ---------- */
+async function openStatement(kind,id,name){
+  try{
+    const st=await get('/api/parties/'+kind+'/'+id+'/statement');
+    if(!st||st.error){toast('暂无对账数据','err');return}
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">📋 往来对账单 · ${esc(st.party.name||name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--txt2);margin-bottom:12px">${kind==='customer'?'客户(应收)':'供应商(应付)'} ${kind==='customer'?'应收余额':'应付余额'}
+        <b style="font-size:18px;color:${st.due>0?'var(--red-hi)':'var(--red)'};margin-left:6px">¥ ${money(st.due)}</b>
+        <span style="color:var(--txt3)">　往来总额 ¥ ${money(st.total)} · 已${kind==='customer'?'收':'付'} ¥ ${money(st.settled)}${st.return_total>0?(' · 退货冲减 ¥ '+money(st.return_total)):''}</span></div>
+      <div class="table-wrap" style="max-height:40vh;overflow:auto"><table>
+        <thead><tr><th>单号</th><th style="text-align:right">金额</th><th style="text-align:right">已${kind==='customer'?'收':'付'}</th><th style="text-align:right">余额</th></tr></thead>
+        <tbody>${(st.orders||[]).map(o=>`<tr><td><b>${esc(o.code)}</b></td>
+          <td class="money" style="text-align:right">${money(o.total)}</td><td class="money" style="text-align:right">${money(o.settle)}</td>
+          <td class="money" style="text-align:right;color:${o.due>0?'var(--red-hi)':'var(--txt2)'}">${money(o.due)}</td></tr>`).join('')||'<tr><td colspan="4" style="text-align:center;color:#999;padding:14px">暂无单据</td></tr>'}
+        </tbody></table></div>
+      ${(st.payments||[]).length?`<div style="margin-top:10px;font-size:13px;color:var(--txt2)">收${kind==='customer'?'款':'付款'}记录 ${(st.payments||[]).length} 笔</div>`:''}
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-ghost" onclick="copyStatementLink('${kind}',${id})">🔗 生成对账短链</button>
+      <button class="btn btn-primary" onclick="openStatementPrint('${kind}',${id})">🖨 预览/打印对账单</button></div>`;
+    openModal();
+  }catch(e){toastErr(e)}
+}
+async function copyStatementLink(kind,id){
+  try{
+    const r=await post('/api/parties/'+kind+'/'+id+'/statement-link',{});
+    if(r.url){
+      try{navigator.clipboard.writeText(r.url);}catch(e){}
+      toast('✅ 对账链接已复制：\n'+r.url);
+    } else if(r.reused){ toast('该单位已存在对账链接(请先在浏览器打开后收藏)','err'); }
+  }catch(e){toastErr(e)}
+}
+async function openStatementPrint(kind,id){
+  try{
+    const r=await post('/api/parties/'+kind+'/'+id+'/statement-link',{});
+    if(!r.url){toast('生成链接失败','err');return}
+    const w=window.open(r.url,'_blank');
+    if(!w)location.href=r.url;
+  }catch(e){toastErr(e)}
 }
 
 /* ================= 销售价目表 · 价格管理（v1.6） ================= */

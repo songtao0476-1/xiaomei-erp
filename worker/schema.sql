@@ -464,3 +464,20 @@ CREATE TABLE IF NOT EXISTS purchase_return_items (
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
 CREATE INDEX IF NOT EXISTS idx_pritem_ret ON purchase_return_items(return_id);
+
+-- ========== 往来对账单 / 对账门户（v1.9）==========
+-- 出库方为某客户/供应商生成对账短链，对方免登录打开即见自己账上的往来明细与结余，可打印/导出。
+-- party_kind: customer(客户-应收) | supplier(供应商-应付)；party_id 指向对应表。
+CREATE TABLE IF NOT EXISTS statement_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  party_kind TEXT NOT NULL,           -- customer | supplier
+  party_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,    -- SHA-256(raw_token)
+  note TEXT,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  revoked INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sl_owner ON statement_links(owner);
+CREATE INDEX IF NOT EXISTS idx_sl_party ON statement_links(party_kind, party_id);

@@ -17,6 +17,7 @@ import {
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare,
+  createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
@@ -27,6 +28,7 @@ import {
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
 } from './store.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
+import { renderStatementHtml, renderStatementError } from './statementRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
 export { Realtime } from './realtime.js';
 
@@ -124,6 +126,16 @@ export default {
           if (r.error) return json({ error: r.error }, 400);
           return json({ ok: true });
         }
+      }
+    }
+
+    // ---- 免鉴权：往来对账单自助门户（/share/s/:token）----
+    {
+      const m = p.match(/^\/share\/s\/([a-f0-9]+)$/);
+      if (m && method === 'GET') {
+        const st = await getStatementByToken(env.DB, m[1]);
+        if (st.error) return new Response(renderStatementError(st.error), { status: st.error === 'not_found' ? 404 : 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        return new Response(renderStatementHtml(st), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       }
     }
 
@@ -388,6 +400,34 @@ export default {
         if (method === 'PUT') { await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
         if (method === 'DELETE') { await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
       }
+    }
+
+    // ---- 往来对账单（v1.9）：预览 / 生成对账短链 / 撤销 ----
+    {
+      const m = p.match(/^\/api\/parties\/(customer|supplier)\/(\d+)\/statement$/);
+      if (m) {
+        const kind = m[1], pid = +m[2];
+        if (method === 'GET') { const st = await statementForParty(db, wsid, kind, pid); if (st.error) return fail('单位不存在', 404); return json(st); }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/parties\/(customer|supplier)\/(\d+)\/statement-link$/);
+      if (m) {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        const kind = m[1], pid = +m[2];
+        if (method === 'POST') {
+          const b = await body(request);
+          const r = await createStatementLink(db, { owner: wsid, partyKind: kind, partyId: pid, createdBy: uid, note: b.note || '' });
+          if (r.error) return fail(r.error === 'not_found' ? '单位不存在' : r.error, 400);
+          const linkUrl = r.token ? `${url.origin}/share/s/${r.token}` : null;
+          notify(env, wsid, 'statement-links');
+          return json({ id: r.id, url: linkUrl, reused: r.reused });
+        }
+      }
+    }
+    if (p === '/api/statement-links' && method === 'DELETE') {
+      const b = await body(request);
+      await revokeStatementLink(db, wsid, +b.id); notify(env, wsid, 'statement-links'); return json({ ok: true });
     }
 
     // ---- 销售价目表（价格带 v1.6）----

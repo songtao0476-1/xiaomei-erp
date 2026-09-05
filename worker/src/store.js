@@ -1662,3 +1662,105 @@ export async function cancelPurchaseReturn(db, owner, rid) {
   await bumpRevision(db, owner);
   return { ok: true };
 }
+
+// ================= 往来对账单 / 对账门户（v1.9）=================
+
+// 生成/复用某往来单位的对账短链（出库方内部用，需 owner）。返回 { id, token }
+// 对账以"当前有效链"为准：若已有未撤销链，自动作废旧链并新发一条，保证始终返回可用的原始 token。
+export async function createStatementLink(db, { owner, partyKind, partyId, createdBy = null, note = '' }) {
+  if (!['customer', 'supplier'].includes(partyKind)) return { error: 'bad_kind' };
+  // 校验单位存在
+  const tbl = partyKind === 'customer' ? 'customers' : 'suppliers';
+  const p = await first(db, `SELECT id FROM ${tbl} WHERE id=? AND owner=?`, [partyId, owner]);
+  if (!p) return { error: 'not_found' };
+  // 作废旧链（该单位对账以最新链为准）
+  await run(db,
+    `UPDATE statement_links SET revoked=1 WHERE owner=? AND party_kind=? AND party_id=? AND revoked=0`,
+    [owner, partyKind, partyId]);
+  const token = bytesToHex(crypto.getRandomValues(new Uint8Array(24)));
+  const tokenHash = await hashTokenHex(token);
+  const r = await run(db,
+    `INSERT INTO statement_links(owner,party_kind,party_id,token_hash,note,created_by,created_at,revoked)
+     VALUES(?,?,?,?,?,?,?,0)`,
+    [owner, partyKind, partyId, tokenHash, note || '', createdBy || null, Date.now()]);
+  return { id: lid(r), token, reused: false };
+}
+
+// 某往来单位的对账数据（内部/公共复用）。kind=customer(应收) | supplier(应付)
+export async function statementForParty(db, owner, kind, partyId) {
+  const isCus = kind === 'customer';
+  const tblParty = isCus ? 'customers' : 'suppliers';
+  const tOrd = isCus ? 'sales_orders' : 'purchase_orders';
+  const idCol = isCus ? 'customer_id' : 'supplier_id';
+  const p = await first(db, `SELECT * FROM ${tblParty} WHERE id=? AND owner=?`, [partyId, owner]);
+  if (!p) return { error: 'not_found' };
+  // 结余：confirmed 单 total 累加 - settle 累加
+  const agg = await first(db,
+    `SELECT COALESCE(SUM(total),0) AS total, COALESCE(SUM(settle),0) AS settled FROM ${tOrd}
+     WHERE owner=? AND ${idCol}=? AND status='confirmed'`, [owner, partyId]);
+  let total = Number(agg?.total || 0), settled = Number(agg?.settled || 0);
+  let retTotal = 0;
+  if (isCus) {
+    const ret = await first(db,
+      `SELECT COALESCE(SUM(total),0) AS t FROM sales_returns WHERE owner=? AND customer_id=? AND status='confirmed'`,
+      [owner, partyId]);
+    retTotal = Number(ret?.t || 0);
+    total = Math.max(0, total - retTotal);
+  }
+  // 单据明细（confirmed，含已收/已付与欠款）
+  const orders = await all(db,
+    `SELECT o.id, o.code, o.total, o.settle, o.created_at, o.note
+     FROM ${tOrd} o WHERE o.owner=? AND o.${idCol}=? AND o.status='confirmed' ORDER BY o.id`,
+    [owner, partyId]);
+  const orderRows = orders.map(o => ({
+    id: o.id, code: o.code, date: o.created_at, total: Number(o.total || 0),
+    settle: Number(o.settle || 0), due: +(Number(o.total || 0) - Number(o.settle || 0)).toFixed(2), note: o.note || '',
+  }));
+  // 收/付款历史（未作废）
+  const payRows = await all(db,
+    `SELECT id, dir, amount, method, note, created_at FROM payments
+     WHERE owner=? AND party_id=? AND voided=0 AND dir=? ORDER BY id`,
+    [owner, partyId, isCus ? 'receive' : 'pay']);
+  // 退货（客户为销售退货冲应收；供应商无进货退货冲销在此体现为应付减少，故单列不冲应付）
+  let returns = [];
+  if (isCus) {
+    returns = await all(db,
+      `SELECT r.id, r.code, r.total, r.created_at, r.reason FROM sales_returns r
+       WHERE r.owner=? AND r.customer_id=? AND r.status='confirmed' ORDER BY r.id`,
+      [owner, partyId]);
+  }
+  const due = Math.max(0, total - settled);
+  return {
+    owner_ws: null, // 不向外部暴露
+    kind,
+    party: { id: p.id, name: p.name || '', contact: p.contact || '', phone: p.phone || '',
+             address: p.address || '', tier_name: p.tier_name || '' },
+    total: +total.toFixed(2), settled: +settled.toFixed(2), return_total: +retTotal.toFixed(2),
+    due: +due.toFixed(2), direction: isCus ? '应收' : '应付',
+    order_count: orderRows.length, orders: orderRows, payments: payRows.map(r => ({ id: r.id, dir: r.dir,
+      amount: Number(r.amount), method: r.method || '', note: r.note || '', date: r.created_at })), returns,
+    generated_at: Date.now(),
+  };
+}
+
+// 用 token 取某单位对账快照（公开：脱敏，不带 owner）。返回 statement 或 {error}
+export async function getStatementByToken(db, token) {
+  const tokenHash = await hashTokenHex(token);
+  const s = await first(db, `SELECT * FROM statement_links WHERE token_hash=?`, [tokenHash]);
+  if (!s) return { error: 'not_found' };
+  if (s.revoked) return { error: 'revoked' };
+  const st = await statementForParty(db, s.owner, s.party_kind, s.party_id);
+  if (st.error) return st;
+  return { ...st, generated_at: Date.now() };
+}
+
+// 出库方列出某单位的对账链接（内部用）
+export async function listStatementLinks(db, owner, partyKind, partyId) {
+  return all(db, `SELECT * FROM statement_links WHERE owner=? AND party_kind=? AND party_id=? ORDER BY id DESC`,
+    [owner, partyKind, partyId]);
+}
+// 撤销对账链接
+export async function revokeStatementLink(db, owner, linkId) {
+  await run(db, `UPDATE statement_links SET revoked=1 WHERE id=? AND owner=?`, [linkId, owner]);
+  return { ok: true };
+}
