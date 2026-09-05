@@ -8,7 +8,7 @@ import {
   getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
-  listProducts, getProduct, createProduct, updateProduct, deleteProduct, productStockByWarehouse, findProductByCode,
+  listProducts, getProduct, createProduct, updateProduct, deleteProduct, createBulkProducts, productStockByWarehouse, findProductByCode,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
@@ -485,6 +485,17 @@ export default {
       const b = await body(request); if (!b.name) return fail('名称必填');
       const id = await createProduct(db, wsid, b); notify(env, wsid, 'products'); return json({ id });
     }
+    // 商品批量导入（CSV/Excel 粘贴，可带期初库存）
+    if (p === '/api/products/bulk' && method === 'POST') {
+      const b = await body(request);
+      const rows = b.rows || [];
+      if (!rows.length) return fail('没有可导入的行');
+      const cap = Math.min(rows.length, 2000);
+      const res = await createBulkProducts(db, wsid, rows.slice(0, cap), b.catName2Id || null);
+      notify(env, wsid, 'products');
+      return json({ ok: res.ok, created: res.created, created_count: res.created_count,
+        skipped: res.skipped, skipped_count: res.skipped_count });
+    }
     // 扫码精确查商品：?code= 按 barcode/sku 命中（owner 隔离）
     if (p === '/api/products/by-code' && method === 'GET') {
       const code = url.searchParams.get('code') || '';
@@ -501,7 +512,7 @@ export default {
         const id = +m[1];
         if (method === 'GET') { const prod = await getProduct(db, wsid, id); if (!prod) return fail('not found', 404); prod.stock = await productStockByWarehouse(db, id); return json(prod); }
         if (method === 'PUT') { await updateProduct(db, wsid, id, await body(request)); notify(env, wsid, 'products'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteProduct(db, wsid, id); notify(env, wsid, 'products'); return json({ ok: true }); }
+        if (method === 'DELETE') { const dr = await deleteProduct(db, wsid, id); if (dr && dr.error) return fail('in_use' === dr.error ? '该商品已被销售/采购/调拨单据引用，不能删除' : '删除失败', 400); notify(env, wsid, 'products'); return json({ ok: true }); }
       }
     }
 

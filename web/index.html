@@ -874,6 +874,7 @@ async function renderProducts(){
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
+    <button class="btn btn-ghost" onclick="openBulkImport()">📥 批量导入</button>
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
@@ -954,6 +955,73 @@ async function saveProduct(e){
 /* 让 editProduct 能设置 state.editing（覆盖前面的简单版） */
 async function editProduct(id){
   try{const p=await get('/api/products/'+id);state.editing=id;openProductModal(p)}catch(e){toastErr(e)}
+}
+
+/* ---------- 商品批量导入（CSV/Excel 粘贴） ---------- */
+function openBulkImport(){
+  const whs=state.cache.warehouses||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📥 批量导入商品</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:520px">
+    <div style="font-size:12px;color:var(--txt3);line-height:1.7;margin-bottom:8px">
+      每行一个商品，<b>列顺序</b>：名称*, SKU, 分类, 单位, 进价, 售价, 预警值, 期初数量<br>
+      支持逗号/制表符分隔（从 Excel 复制粘贴可直接用）。<button class="btn btn-link" style="padding:0" onclick="loadImportTemplate()">载入示例</button>
+    </div>
+    <textarea id="impText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="可乐,COLA330,饮料,瓶,2.5,3.5,24,120&#10;薯片,POTATO,零食,包,4,6,10,60"></textarea>
+    <div style="display:flex;gap:12px;margin-top:10px;align-items:center;flex-wrap:wrap">
+      <label style="font-size:13px;color:var(--txt2)">期初库存入库到仓库：
+        <select id="impWh" style="min-width:140px"><option value="">不入库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
+      <span style="font-size:12px;color:var(--txt3)">选仓库后，每行「期初数量」会作为该仓期初库存导入</span>
+    </div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="doBulkImport()">开始导入</button></div>`;
+  openModal();
+}
+function loadImportTemplate(){
+  const t=$('#impText'); if(!t)return;
+  t.value='百事可乐500ml,PEP500,饮料,瓶,2.5,3.5,24,120\n统一冰红茶500ml,TEA500,饮料,瓶,2.2,3.0,24,96\n乐事原味薯片,LYS,零食,包,4.5,6.0,10,40';
+  toast('已填入示例，可自行修改');
+}
+async function doBulkImport(){
+  const raw=($('#impText').value||'').trim();
+  if(!raw){toast('请先粘贴商品数据');return}
+  const rows=parseImportRows(raw);
+  if(!rows.length){toast('未解析到有效行，请检查格式');return}
+  const wh=$('#impWh')?$('#impWh').value:'';
+  if(!confirm(`解析到 ${rows.length} 个商品行，开始批量导入？`))return;
+  try{
+    const res=await post('/api/products/bulk',{rows:rows.map(r=>({...r,warehouseId:wh?Number(wh):null})),catName2Id:{}});
+    closeModal();
+    const ok=res.created_count||0,skip=res.skipped_count||0;
+    let msg=`✅ 成功导入 ${ok} 个商品`;
+    if(skip){msg+=`，跳过 ${skip} 个`;const sk=res.skipped||[];msg+='\n'+sk.map(s=>`· ${s.name}: ${s.reason}`).join('\n')}
+    alert(msg);
+    state.cache.products=[];await renderProducts();dirty();
+  }catch(err){toastErr(err)}
+}
+// 解析逗号/制表符分隔文本（支持引号包裹含分隔符的字段）
+function parseImportRows(raw){
+  const lines=raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const out=[];
+  for(const ln of lines){
+    const cells=splitCsvLine(ln);
+    if(!cells.length||!cells[0])continue;
+    const c=cells.map(x=>(x||'').trim());
+    out.push({ name:c[0], sku:c[1]||'', category:c[2]||'', unit:c[3]||'个',
+      cost_price:+c[4]||0, sale_price:+c[5]||0, safety_stock:+c[6]||0, initQty:+c[7]||0 });
+  }
+  return out;
+}
+function splitCsvLine(line){
+  const out=[];let cur='',inQ=false;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(ch==='"'){ if(inQ&&line[i+1]==='"'){cur+='"';i++} else inQ=!inQ; }
+    else if((ch===','||ch==='\t')&&!inQ){ out.push(cur);cur=''; }
+    else cur+=ch;
+  }
+  out.push(cur);return out;
 }
 
 /* ---------- 库存 ---------- */

@@ -150,8 +150,24 @@ export async function updateProduct(db, owner, id, data) {
   await bumpRevision(db, owner);
 }
 export async function deleteProduct(db, owner, id) {
-  await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
+  // 级联清理本商品的非历史库存类数据（owner 隔离）
+  await run(db, `DELETE FROM stock_logs WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM inventory WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM product_prices WHERE owner=? AND product_id=?`, [owner, id]);
+  // 若商品已被销售/采购/调拨/退货明细引用（历史台账，无 owner），不可物理删除 → 返回 in_use
+  const refTables = ['sales_items', 'purchase_items', 'transfer_items', 'sales_return_items', 'purchase_return_items'];
+  let used = false;
+  for (const tb of refTables) {
+    const hit = await first(db, `SELECT 1 AS u FROM ${tb} WHERE product_id=? LIMIT 1`, [id]);
+    if (hit) { used = true; break; }
+  }
+  if (!used) {
+    await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
+    await bumpRevision(db, owner);
+    return { ok: true };
+  }
   await bumpRevision(db, owner);
+  return { error: 'in_use' };
 }
 
 // ---------- 供应商 / 客户 ----------
@@ -1812,4 +1828,59 @@ export async function listStatementLinks(db, owner, partyKind, partyId) {
 export async function revokeStatementLink(db, owner, linkId) {
   await run(db, `UPDATE statement_links SET revoked=1 WHERE id=? AND owner=?`, [linkId, owner]);
   return { ok: true };
+}
+
+// ================= 商品 CSV/批量导入（v2.1）=================
+// rows: [{name, sku, spec, unit, cost_price, sale_price, safety_stock, barcode, category, initQty, warehouseId}]
+// 返回 { ok, created, items:[{name,id}], skipped:[{name,reason}] }
+export async function createBulkProducts(db, owner, rows, catName2Id) {
+  const created = [], skipped = [];
+  if (!Array.isArray(rows)) return { ok: false, error: 'bad_rows', created, skipped };
+  // catName2Id: 可选预建分类映射(名称->id)，缺省按需自建
+  for (const r of rows) {
+    const name = String(r.name || '').trim();
+    if (!name) { skipped.push({ name: r.raw || '(空行)', reason: '缺少商品名称' }); continue; }
+    const sku = String(r.sku || '').trim();
+    // 去重：同 owner 下同 SKU（或同名）跳过
+    if (sku) {
+      const dup = await first(db, `SELECT id,name FROM products WHERE owner=? AND sku=?`, [owner, sku]);
+      if (dup) { skipped.push({ name, reason: `SKU 已存在(${dup.name})` }); continue; }
+    } else {
+      const dup = await first(db, `SELECT id,name FROM products WHERE owner=? AND name=?`, [owner, name]);
+      if (dup) { skipped.push({ name, reason: `同名商品已存在(${dup.name})` }); continue; }
+    }
+    // 分类：按名称取/建
+    let catId = null;
+    const catName = String(r.category || '').trim();
+    if (catName) {
+      if (catName2Id && catName2Id[catName]) catId = catName2Id[catName];
+      else {
+        const c = await first(db, `SELECT id FROM categories WHERE owner=? AND name=? COLLATE NOCASE`, [owner, catName]);
+        if (c) catId = c.id;
+        else catId = await createCategory(db, owner, catName, 0);
+      }
+    }
+    const now = Date.now();
+    const pid = lid(await run(db,
+      `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, sku, name, catId, String(r.spec || '').trim(), String(r.unit || '').trim() || '个',
+       +r.cost_price || 0, +r.sale_price || 0, null, String(r.barcode || '').trim(),
+       +r.safety_stock || 0, now]));
+    // 期初库存（可选）
+    const iq = +r.initQty || 0;
+    if (iq && r.warehouseId) {
+      await run(db,
+        `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+         ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`,
+        [owner, pid, r.warehouseId, iq, iq]);
+      await run(db,
+        `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at)
+         VALUES(?,?,?,?,?,0,?)`,
+        [owner, pid, r.warehouseId, 'initial', iq, now]);
+    }
+    created.push({ name, id: pid });
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, created, skipped, created_count: created.length, skipped_count: skipped.length };
 }
