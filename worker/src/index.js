@@ -20,7 +20,7 @@ import {
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
@@ -963,6 +963,28 @@ export default {
     }
     if (p === '/api/ai/forecast' && method === 'GET') {
       const r = await aiForecast(db, wsid, env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      return json(r);
+    }
+    // 智能补货建议（按仓库）：只读建议清单，供前端勾选后一键生成采购单草稿
+    if (p === '/api/ai/reorder' && method === 'GET') {
+      const whId = +(url.searchParams.get('warehouse_id') || 0);
+      if (!whId) return fail('请选择仓库');
+      const rows = await reportReorderSuggestions(db, wsid, whId);
+      return json({ rows, ts: Date.now() });
+    }
+    if (p === '/api/logs/stock' && method === 'GET') {
+      const r = await listStockLogs(db, wsid, {
+        product_id: url.searchParams.get('product_id') || 0,
+        warehouse_id: url.searchParams.get('warehouse_id') || 0,
+        type: url.searchParams.get('type') || '',
+        days: url.searchParams.get('days') || 90,
+        page: url.searchParams.get('page') || 1,
+        pageSize: url.searchParams.get('pageSize') || 100
+      });
+      return json(r);
+    }
+    if (p === '/api/reports/cash' && method === 'GET') {
+      const r = await reportCashFlow(db, wsid, url.searchParams.get('days') || 30);
       return json(r);
     }
 

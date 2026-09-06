@@ -3,6 +3,7 @@
 import { reportOverview, reportSalesByDay, reportTopProducts, reportLowStock } from './store.js';
 
 const KEYWORDS = {
+  forecast: ['预测', '未来', '下周', '预估', '备货', '趋势预测', '还会卖'],
   today: ['今日', '今天', '当天'],
   month: ['本月', '这个月', '当月'],
   low: ['低库存', '缺货', '补货', '不够', '预警', '库存不足'],
@@ -25,6 +26,11 @@ export async function aiAnswer(db, owner, question, AI, model, fallback) {
   let data;
   const ov = await reportOverview(db, owner);
   switch (intent.intent) {
+    case 'forecast': {
+      // 销售预测：直接复用 aiForecast（近14天趋势外推 + AI 备货建议）
+      const fc = await aiForecast(db, owner, AI, model, fallback);
+      return { intent: 'forecast', answer: fc.advice, data: fc, forecast: true };
+    }
     case 'today': data = { today_sales: ov.today_sales }; break;
     case 'month': data = { month_sales: ov.month_sales }; break;
     case 'low': data = await reportLowStock(db, owner, 20); break;

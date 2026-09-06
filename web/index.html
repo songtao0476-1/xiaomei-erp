@@ -890,9 +890,6 @@ async function renderProducts(){
     </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">📦</div><div class="e-t">还没有商品</div><div class="e-s">点击右上角「新增商品」开始建立货品档案</div></div>'}`;
 }
 
-async function editProduct(id){
-  try{const p=await get('/api/products/'+id);openProductModal(p)}catch(e){toastErr(e)}
-}
 async function delProduct(id){
   if(!confirm('确认删除该商品？关联的库存记录会被清理。'))return;
   try{await del('/api/products/'+id);toast('已删除');state.cache.products=[];await renderProducts();dirty()}
@@ -1031,7 +1028,7 @@ async function renderInventory(){
   let html=`<div class="toolbar"><div class="toolbar-left">
     <select id="invWh" onchange="renderInventory()" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
     <button class="btn btn-ghost ${q.get('low')?'active':''}" onclick="toggleLow()">⚠ 仅看低库存</button></div>
-    <div class="toolbar-right"><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-ghost" onclick="Rack3D.open()">🧊 3D货架定位</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="openStockLedger()">📜 流水台账</button><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-ghost" onclick="Rack3D.open()">🧊 3D货架定位</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const wh=state.curWh||'';
   const d=await get('/api/inventory'+(wh?`?warehouseId=${wh}`:''));
   const rows=d.rows||[];
@@ -1054,6 +1051,59 @@ async function renderInventory(){
   </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">🗃️</div><div class="e-t">库存为空</div><div class="e-s">先建立商品，再通过采购入库或库存调整录入期初</div></div>'}`;
 }
 function toggleLow(){showPage('inventory')}
+/* ---------- 出入库流水台账抽屉（全量审计，可筛选可翻页） ---------- */
+state.ledgerF={product_id:'',warehouse_id:'',type:'',days:90,page:1};
+async function openStockLedger(){
+  await ensureBase();
+  const F=state.ledgerF={product_id:'',warehouse_id:'',type:'',days:90,page:1};
+  $('#drawerBox').innerHTML=`
+  <div class="drawer-head"><div class="page-title" style="font-size:17px">📜 出入库流水台账</div>
+    <div style="margin-top:4px;font-size:12px;color:var(--txt3)">全量审计流水：采购/销售/调拨/盘点/退货/调整，逐单可溯源</div></div>
+  <div class="drawer-body" style="padding-top:12px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <select id="ldgProd" style="width:170px" onchange="ledgerSet('product_id',this.value)"><option value="">全部商品</option>${state.cache.products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+      <select id="ldgWh" style="width:130px" onchange="ledgerSet('warehouse_id',this.value)"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+      <select id="ldgType" style="width:125px" onchange="ledgerSet('type',this.value)"><option value="">全部类型</option><option value="purchase">采购入库</option><option value="sale">销售出库</option><option value="transfer_in">调拨入库</option><option value="transfer_out">调拨出库</option><option value="sale_return">销售退货</option><option value="purchase_return">采购退货</option><option value="stocktake">盘点调整</option><option value="adjust">库存调整</option></select>
+      <select id="ldgDays" style="width:105px" onchange="ledgerSet('days',this.value)"><option value="7">近7天</option><option value="30">近30天</option><option value="90" selected>近90天</option><option value="365">近一年</option><option value="3650">全部</option></select>
+      <span id="ldgCount" style="font-size:12px;color:var(--txt3)"></span>
+    </div>
+    <div id="ldgBody" style="margin-top:10px"></div>
+  </div>
+  <div class="drawer-foot" style="justify-content:space-between">
+    <button class="btn btn-ghost btn-sm" id="ldgPrev" onclick="ledgerPage(-1)">‹ 上一页</button>
+    <span id="ldgPageInfo" style="font-size:12px;color:var(--txt3)"></span>
+    <button class="btn btn-ghost btn-sm" id="ldgNext" onclick="ledgerPage(1)">下一页 ›</button>
+  </div>`;
+  openDrawer();
+  await loadLedger();
+}
+function ledgerSet(k,v){if(!state.ledgerF)return;state.ledgerF[k]=v;state.ledgerF.page=1;loadLedger()}
+function ledgerPage(d){if(!state.ledgerF)return;state.ledgerF.page=Math.max(1,(Number(state.ledgerF.page)||1)+d);loadLedger()}
+function ldgFmt(ts){const d=new Date(Number(ts));const p=x=>String(x).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
+async function loadLedger(){
+  const F=state.ledgerF,box=$('#ldgBody');if(!F||!box)return;
+  box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载流水…</div>';
+  try{
+    const d=await get('/api/logs/stock?product_id='+F.product_id+'&warehouse_id='+F.warehouse_id+'&type='+F.type+'&days='+F.days+'&page='+F.page+'&pageSize=60');
+    const rows=d.rows||[],lb=d.labels||{};
+    const tName=t=>lb[t]||t;
+    const tTag=t=>({purchase:'tag-done',sale_return:'tag-done',transfer_in:'tag-done',sale:'tag-cancel',purchase_return:'tag-cancel',transfer_out:'tag-cancel',stocktake:'tag-warn',adjust:'tag-warn'}[t]||'');
+    const pages=Math.max(1,Math.ceil((d.total||0)/60));
+    $('#ldgCount').textContent='共 '+(d.total||0)+' 条';
+    $('#ldgPageInfo').textContent='第 '+F.page+' / '+pages+' 页';
+    $('#ldgPrev').disabled=F.page<=1;$('#ldgNext').disabled=F.page>=pages;
+    box.innerHTML=rows.length?`<div class="table-wrap"><table>
+      <thead><tr><th style="white-space:nowrap">时间</th><th>类型</th><th>单号</th><th>商品</th><th>仓库</th><th style="text-align:right">变动</th></tr></thead>
+      <tbody>${rows.map(l=>{const q=Number(l.qty_change||0);
+        return `<tr><td style="white-space:nowrap;font-size:12px">${ldgFmt(l.created_at)}</td>
+        <td><span class="tag ${tTag(l.type)}">${tName(l.type)}</span></td>
+        <td style="font-size:12px">${esc(l.ref_code||('#'+(l.ref_id||'')))}</td>
+        <td><b>${esc(l.product_name||('#P'+l.product_id))}</b>${l.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(l.sku)}</div>`:''}</td>
+        <td style="font-size:12px">${esc(l.warehouse_name||'—')}</td>
+        <td style="text-align:right;white-space:nowrap"><b style="color:${q>=0?'#c62828':'#1e8e3e'}">${q>=0?'+':'−'}${num(Math.abs(q))}</b></td></tr>`}).join('')}
+      </tbody></table></div>`:'<div class="empty"><div class="e-ico">📜</div><div class="e-t">该条件下暂无流水</div><div class="e-s">采购入库/销售出库/调拨/盘点/退货会自动记录于此</div></div>';
+  }catch(e){box.innerHTML='<div class="empty"><div class="e-t">加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>'}
+}
 function openAdjustModal(){
   const inputSel=id=>state.cache.products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   $('#modalBox').innerHTML=`
@@ -1794,10 +1844,11 @@ async function renderSearch(v){
 /* ---------- 报表 ---------- */
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low,profit]=await Promise.all([
+  const [ov,byDay,top,low,profit,cash]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
     get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
-    get('/api/reports/profit?days='+days).catch(()=>null)]);
+    get('/api/reports/profit?days='+days).catch(()=>null),
+    get('/api/reports/cash?days='+days).catch(()=>null)]);
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
   const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
@@ -1845,7 +1896,31 @@ async function renderReports(){
     ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
-  </div>`;
+  </div>${cashHtml(cash)}`;
+}
+function cashHtml(c){
+  if(!c)return '';
+  const bd=c.byDay||[],bm=c.byMethod||[];
+  if(!bd.length&&!bm.length)return '<div class="panel"><div class="panel-head"><div class="panel-title">💰 资金收支</div></div><div class="empty"><div class="e-ico">💰</div><div class="e-t">暂无收付款记录</div><div class="e-s">在「往来单位」→ 对账单登记收款/付款后自动汇总</div></div></div>';
+  const netMax=Math.max(1,...bd.map(b=>Math.abs(Number(b.income)-Number(b.expense))));
+  const bars=bd.map(b=>{const n=Number(b.income)-Number(b.expense);const a=Math.abs(n);
+    return `<div class="chart-bar"><span class="chart-val">${a>=1000?(a/1000).toFixed(1)+'k':Number(n)?a.toFixed(0):''}</span>
+      <div class="chart-col${n<0?' neg':''}" style="height:${Math.max(a/netMax*100,Number(n)?4:1)}%"></div>
+      <span class="chart-x">${(b.day||'').slice(5)}</span></div>`}).join('');
+  const cards=[
+    {l:'期间收款',v:money(c.income),f:'客户付入',c:'red'},
+    {l:'期间付款',v:money(c.expense),f:'付给供应商',c:''},
+    {l:'净流入',v:(c.net>=0?'+':'−')+money(Math.abs(c.net)),f:c.net>=0?'收款多于付款':'付款多于收款',c:c.net>=0?'red':'green'},
+    {l:'收支合计',v:money(c.income+c.expense),f:'近 '+c.days+' 天',c:''}];
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">💰 资金收支（近 ${c.days} 天）</div></div>
+    <div class="panel-body">
+    <div class="stat-grid">${cards.map(x=>`<div class="stat-card"><div class="stat-label">${x.l}</div><div class="stat-value ${x.c}">${x.v}</div><div class="stat-foot">${x.f}</div></div>`).join('')}</div>
+    ${bd.length?`<div style="font-size:12px;color:var(--txt3);margin:12px 0 4px">每日净流入（正柱=收款＞付款 · 负柱=付款＞收款）</div>
+    <div class="chart-bars" style="height:140px">${bars}</div>`:''}
+    ${bm.length?`<div style="font-size:12px;color:var(--txt3);margin:12px 0 4px">收付方式分布</div>
+    <div class="table-wrap"><table><thead><tr><th>方式</th><th style="text-align:right">收款</th><th style="text-align:right">付款</th></tr></thead>
+    <tbody>${bm.map(r=>`<tr><td>${esc(r.method||'—')}</td><td class="money" style="text-align:right">${money(r.income)}</td><td class="money" style="text-align:right">${money(r.expense)}</td></tr>`).join('')}</tbody></table></div>`:''}
+    </div></div>`;
 }
 function setReportDays(n){state.reportDays=n;renderReports()}
 // 报表整体导出（Excel）：逐块生成 CSV 并下载（文件名带日期，避免浏览器批量下载冲突时略间隔）
@@ -1877,21 +1952,28 @@ async function exportReportSheets(){
   toast('已开始导出报表 Excel');
 }
 
-/* ---------- AI 助手 ---------- */
+/* ---------- AI 助手（v2.3：问答 + 销售预测 + 智能补货闭环） ---------- */
 async function renderAI(){
+  await ensureBase();
+  const whs=state.cache.warehouses||[];
   $('#content').innerHTML=`
   <div class="ai-card"><div class="ai-head">🤖 小莓 AI · 经营问答</div>
     <div style="font-size:13px;color:var(--txt3);margin-bottom:14px;line-height:1.8">用大白话提问，小莓结合你 D1 里的真实经营数据智能作答。<br>
-    <span style="color:var(--txt2)">试试：</span>“最近卖得最好的是啥” · “哪些商品该补货” · “给我一份经营概览”</div>
+    <span style="color:var(--txt2)">试试：</span>“最近卖得最好的是啥” · “哪些商品该补货” · “预测未来销量” · “给我一份经营概览”</div>
     <div class="ai-input-row"><input id="aiQ" placeholder="例如：分析一下最近的销售情况和库存健康度…" onkeydown="if(event.key==='Enter')askAI()">
     <button class="btn btn-primary" onclick="askAI()">提问</button></div>
     <div id="aiAns" class="ai-ans"></div>
     <div id="aiLoading" style="display:none" class="loading-wrap"><span class="spinner"></span>小莓思考中…</div>
   </div>
-  <div class="panel"><div class="panel-head"><div class="panel-title">快捷指令</div></div>
-    <div class="panel-body"><div style="display:flex;flex-wrap:wrap;gap:8px">
-      ${['给一份今天的经营概览','哪些商品库存不足需要补货','本月销售额和利润怎么样','预测接下来7天的销量趋势'].map(q=>`<button class="btn btn-ghost btn-sm" onclick="quickAI('${q.replace(/'/g,"\\'")}')">${q}</button>`).join('')}
-    </div></div></div>`;
+  <div class="panel"><div class="panel-head"><div class="panel-title">📈 销售预测（近14天 → 未来7天）</div>
+    <div style="display:flex;gap:6px"><button class="btn btn-primary btn-sm" onclick="runForecast()">🔄 生成预测</button></div></div>
+    <div class="panel-body" id="fcBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">点击「生成预测」——小莓基于近14天真实销售趋势外推未来7天销量，并给出备货/促销建议。</div></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">🛒 智能补货建议</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <select id="reoWh" style="min-width:130px"><option value="">选择仓库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+      <button class="btn btn-primary btn-sm" onclick="runReorder()">🔄 生成建议</button></div></div>
+    <div class="panel-body" id="reoBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">选择仓库后点击「生成建议」——按「安全库存 与 近30天日均销量×14天」取目标库存，缺多少补多少，可勾选后一键生成采购单。</div></div></div>`;
+  state.reoRows=[];state.reoWh=0;state.reoDone=false;
 }
 async function askAI(){
   const q=$('#aiQ').value.trim();if(!q)return;
@@ -1900,6 +1982,82 @@ async function askAI(){
   catch(e){load.style.display='none';toastErr(e)}
 }
 function quickAI(q){$('#aiQ').value=q;askAI()}
+/* ---------- AI：销售预测面板（修复断链：直连 /api/ai/forecast） ---------- */
+async function runForecast(){
+  const box=$('#fcBody');if(!box)return;
+  box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>小莓预测中（约几秒）…</div>';
+  try{
+    const r=await get('/api/ai/forecast');
+    const rec=r.recent||[];
+    const maxV=Math.max(...rec.map(b=>Number(b.total||0)),1);
+    const trend=Number(r.trend_daily||0);
+    box.innerHTML=`
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-label">近14天日均销售</div><div class="stat-value">${money(r.avg_daily||0)}</div><div class="stat-foot">有销售的日均</div></div>
+      <div class="stat-card"><div class="stat-label">末日销售</div><div class="stat-value">${money(r.last_day||0)}</div><div class="stat-foot">最近一天</div></div>
+      <div class="stat-card"><div class="stat-label">日趋势</div><div class="stat-value" style="font-size:15px">${trend>=0?'📈 +':'📉 '}${money(Math.abs(trend))}</div><div class="stat-foot">线性外推斜率</div></div>
+      <div class="stat-card"><div class="stat-label">未来7天预估</div><div class="stat-value">${money(r.forecast_next7||0)}</div><div class="stat-foot">按当前趋势外推</div></div>
+    </div>
+    <div style="font-size:13px;color:var(--txt2);margin:14px 0 4px">近14天销售趋势</div>
+    <div class="chart-bars" style="height:90px">
+    ${rec.length?rec.map(b=>`<div class="chart-bar"><span class="chart-val">${Number(b.total)?Number(b.total).toFixed(0):''}</span>
+      <div class="chart-col${Number(b.total)?'':' empty'}" style="height:${Math.max(Number(b.total)/maxV*100,Number(b.total)?4:1)}%"></div>
+      <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">近14天暂无销售数据，先录入几笔销售单再来预测吧</div>'}
+    </div>
+    ${r.advice?`<div class="ai-ans" style="margin-top:12px;display:block">💡 ${esc(r.advice)}</div>`:''}`;
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">预测失败：'+esc(e.error||e)+'</div>';}
+}
+/* ---------- AI：智能补货面板 ---------- */
+async function runReorder(){
+  const wh=$('#reoWh').value;
+  if(!wh)return toast('请先选择仓库','err');
+  state.reoWh=Number(wh);
+  const box=$('#reoBody');if(!box)return;
+  box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>计算补货建议…</div>';
+  try{
+    const r=await get('/api/ai/reorder?warehouse_id='+state.reoWh);
+    const rows=r.rows||[];
+    state.reoRows=rows;
+    if(!rows.length){box.innerHTML='<div class="empty" style="padding:18px"><div class="e-t">🎉 该仓库库存健康</div><div class="e-s">暂无商品低于安全库存，或不足以覆盖未来14天预估销量</div></div>';return;}
+    box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div style="font-size:12px;color:var(--txt3)">建议量 = 目标库存 − 当前库存；目标 = max(安全库存, 近30天日均销量×14天)。取消勾选可排除、数量可改，改后自动重算。</div>
+      <div style="font-size:13px;color:var(--txt2)">已选金额：<b id="reoTotal">${money(0)}</b></div></div>
+    <div class="table-wrap"><table><thead><tr>
+      <th style="width:32px"></th><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">安全库存</th>
+      <th style="text-align:right">近30天销量</th><th style="text-align:right">建议采购量</th><th style="text-align:right">参考进价</th><th style="text-align:right">预计金额</th></tr></thead>
+    <tbody>${rows.map((x,i)=>`
+      <tr><td><input type="checkbox" checked data-i="${i}" onchange="reoCalc()"></td>
+      <td><b>${esc(x.name)}</b>${x.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(x.sku)}</span>`:''}</td>
+      <td class="num" style="text-align:right">${num(x.stock)}${esc(x.unit||'')}</td>
+      <td class="num" style="text-align:right">${num(x.safety_stock)}</td>
+      <td class="num" style="text-align:right">${num(x.sold_days)}<span style="color:var(--txt3);font-size:11px;margin-left:4px">日均 ${num(x.daily_avg)}</span></td>
+      <td style="text-align:right"><input type="number" min="0" step="0.01" value="${x.suggest_qty}" data-i="${i}" onchange="reoCalc()" style="width:86px;text-align:right;padding:4px 6px"></td>
+      <td class="num" style="text-align:right">${money(x.price)}</td>
+      <td class="num money" style="text-align:right" id="reoEst${i}">${money(Number(x.price)*Number(x.suggest_qty))}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div style="margin-top:10px;text-align:right"><button class="btn btn-primary" id="reoCreateBtn" onclick="createReorderPO()">📄 生成采购单草稿</button></div>`;
+    reoCalc();
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(e.error||e)+'</div>';}
+}
+function reoQty(i){const el=document.querySelector('#reoBody input[type=number][data-i="'+i+'"]');const v=el?parseFloat(el.value):0;return isFinite(v)&&v>0?v:0;}
+function reoSelected(){return state.reoRows.map((r,i)=>{const cb=document.querySelector('#reoBody input[type=checkbox][data-i="'+i+'"]');return {r,i,on:!!(cb&&cb.checked)};}).filter(x=>x.on&&reoQty(x.i)>0);}
+function reoTotal(){return reoSelected().reduce((s,x)=>s+reoQty(x.i)*Number(x.r.price||0),0);}
+function reoCalc(){
+  const sel=reoSelected();
+  const t=$('#reoTotal');if(t)t.textContent=money(reoTotal());
+  state.reoRows.forEach((x,i)=>{const e=$('#reoEst'+i);if(e)e.textContent=money(reoQty(i)*Number(x.price||0));});
+  const b=$('#reoCreateBtn');if(b)b.textContent='📄 生成采购单草稿（已选 '+sel.length+' 项）';
+}
+async function createReorderPO(){
+  const sel=reoSelected();
+  if(!sel.length)return toast('请至少勾选一项且采购量>0','err');
+  if(!confirm('将为所选 '+sel.length+' 项商品创建采购单草稿（参考进价，确认后可在「采购进货」页核对入库）。是否继续？'))return;
+  try{
+    const res=await post('/api/purchases',{warehouse_id:state.reoWh,items:sel.map(x=>({product_id:x.r.product_id,qty:reoQty(x.i),price:x.r.price}))});
+    toast('✅ 已生成采购单草稿 #'+res.id);dirty();
+    showPage('purchase');
+  }catch(e){toastErr(e)}
+}
 
 /* ---------- 备份 ---------- */
 async function renderBackup(){

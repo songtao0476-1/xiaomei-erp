@@ -762,6 +762,104 @@ export async function reportProfitByDay(db, owner, fromTs = 0, toTs = Date.now()
   return out;
 }
 
+// 智能补货建议（v2.3）：按仓库计算建议采购量
+// 目标库存 = max(安全库存, 近30天日均销量 × 覆盖天数leadDays)；建议量 = 目标库存 - 当前库存(>0 才入选)
+// 全部 owner=? 隔离；只读不落库。price 取商品参考进价(cost_price)用于估算采购金额。
+export async function reportReorderSuggestions(db, owner, whId, leadDays = 14, windowDays = 30, limit = 50) {
+  const from = Date.now() - windowDays * 86400000;
+  const rows = await all(db,
+    `SELECT p.id, p.name, p.sku, p.unit, p.safety_stock, p.cost_price,
+            COALESCE((SELECT SUM(i.qty) FROM inventory i WHERE i.product_id=p.id AND i.owner=? AND i.warehouse_id=?),0) AS stock,
+            COALESCE((SELECT SUM(si.qty) FROM sales_items si
+                      JOIN sales_orders so ON so.id=si.order_id
+                      WHERE si.product_id=p.id AND so.owner=? AND so.status='confirmed' AND so.created_at>=?),0) AS sold
+     FROM products p WHERE p.owner=?`,
+    [owner, whId, owner, from, owner]);
+  const out = [];
+  for (const r of rows) {
+    const stock = Number(r.stock || 0), safety = Number(r.safety_stock || 0), sold = Number(r.sold || 0);
+    const daily = sold / windowDays;
+    const need = Math.ceil(daily * leadDays);          // 覆盖期内预估销量
+    const target = Math.max(safety, need);             // 目标库存
+    const suggest = Math.round((target - stock) * 100) / 100;
+    if (suggest <= 0) continue;
+    out.push({
+      product_id: r.id, name: r.name, sku: r.sku || '', unit: r.unit || '个',
+      stock, safety_stock: safety, sold_days: sold, daily_avg: +daily.toFixed(2),
+      target_stock: target, suggest_qty: suggest,
+      price: Number(r.cost_price || 0), est_amount: +(suggest * Number(r.cost_price || 0)).toFixed(2),
+    });
+    if (out.length >= limit) break;
+  }
+  // 紧急性排序：低于安全库存的（stock-safety 越负）越靠前；同为安全线以上则按建议量降序
+  out.sort((a, b) => {
+    const da = a.stock - a.safety_stock, db2 = b.stock - b.safety_stock;
+    if (da < 0 || db2 < 0) return da - db2;             // 有缺货的排前
+    return b.suggest_qty - a.suggest_qty;
+  });
+  return out;
+}
+
+// ---- 出入库流水台账（审计全量 stock_logs，JOIN 单据号溯源）----
+const LOG_TYPE_LABEL = {
+  purchase:'采购入库', purchase_cancel:'采购作废', purchase_return:'采购退货',
+  sale:'销售出库', sale_cancel:'销售作废', sale_return:'销售退货',
+  transfer_in:'调拨入库', transfer_out:'调拨出库',
+  adjust:'库存调整', stocktake:'盘点调整', initial:'期初建账'
+};
+export async function listStockLogs(db, owner, f = {}) {
+  const pid = Number(f.product_id) || 0, wid = Number(f.warehouse_id) || 0, typ = (f.type || '').trim();
+  const days = Math.min(Math.max(Number(f.days) || 90, 1), 3650);
+  const page = Math.max(Number(f.page) || 1, 1), pageSize = Math.min(Math.max(Number(f.pageSize) || 100, 1), 500);
+  const cut = Date.now() - days * 86400000;
+  const where = ['l.owner=?', 'l.created_at>=?']; const args = [owner, cut];
+  if (pid) { where.push('l.product_id=?'); args.push(pid); }
+  if (wid) { where.push('l.warehouse_id=?'); args.push(wid); }
+  if (typ) { where.push('l.type=?'); args.push(typ); }
+  const W = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) c FROM stock_logs l WHERE ${W}`, args);
+  const rows = await all(db, `
+    SELECT l.id,l.type,l.qty_change,l.ref_id,l.created_at,
+      p.name AS product_name, p.sku AS sku,
+      w.name AS warehouse_name,
+      COALESCE(so.code, po.code, tr.code, st.code, sr.code, pr.code) AS ref_code
+    FROM stock_logs l
+    LEFT JOIN products p ON p.id=l.product_id
+    LEFT JOIN warehouses w ON w.id=l.warehouse_id
+    LEFT JOIN sales_orders so ON so.id=l.ref_id AND so.owner=l.owner AND l.type IN ('sale','sale_cancel')
+    LEFT JOIN purchase_orders po ON po.id=l.ref_id AND po.owner=l.owner AND l.type IN ('purchase','purchase_cancel')
+    LEFT JOIN transfers tr ON tr.id=l.ref_id AND tr.owner=l.owner AND l.type IN ('transfer_in','transfer_out')
+    LEFT JOIN stock_takes st ON st.id=l.ref_id AND st.owner=l.owner AND l.type='stocktake'
+    LEFT JOIN sales_returns sr ON sr.id=l.ref_id AND sr.owner=l.owner AND l.type='sale_return'
+    LEFT JOIN purchase_returns pr ON pr.id=l.ref_id AND pr.owner=l.owner AND l.type='purchase_return'
+    WHERE ${W}
+    ORDER BY l.created_at DESC, l.id DESC
+    LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]);
+  return { rows, total: total ? total.c : 0, page, pageSize, labels: LOG_TYPE_LABEL };
+}
+
+// ---- 资金收支报表（payments 收付款聚合，作废记录不计）----
+export async function reportCashFlow(db, owner, days = 30) {
+  days = Math.min(Math.max(Number(days) || 30, 1), 3650);
+  const cut = Date.now() - days * 86400000;
+  const sum = await first(db, `
+    SELECT COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
+           COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
+    FROM payments WHERE owner=? AND created_at>=?`, [owner, cut]);
+  const byDay = await all(db, `
+    SELECT date(created_at/1000,'unixepoch','localtime') AS day,
+      COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
+      COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
+    FROM payments WHERE owner=? AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut]);
+  const byMethod = await all(db, `
+    SELECT method,
+      COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
+      COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
+    FROM payments WHERE owner=? AND created_at>=? GROUP BY method ORDER BY (income+expense) DESC`, [owner, cut]);
+  const income = Number(sum.income || 0), expense = Number(sum.expense || 0);
+  return { days, income, expense, net: income - expense, byDay, byMethod };
+}
+
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
 // 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
 // 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化
