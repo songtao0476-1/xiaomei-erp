@@ -111,6 +111,31 @@ export function renderShareHtml(r) {
     </div>`;
   };
 
+  // ---- 流转状态 / 进度 / 时间线 ----
+  const statusMap = { sent: ['待签字', '#5B7CFA'], partial: ['部分签字', '#F59E0B'], signed: ['签署完成', '#10B981'] };
+  const stKey = (r.share && r.share.status) || 'sent';
+  const [stLabel, stColor] = statusMap[stKey] || statusMap.sent;
+  const signedN = sg.length, totalN = 3, pct = Math.round(signedN / totalN * 100);
+  const stepDefs = [{ role: 'customer', label: '客户' }, { role: 'handler', label: '经手人' }, { role: 'reviewer', label: '复核' }];
+  let firstUnsigned = -1;
+  for (let i = 0; i < totalN; i++) if (!sigMap[stepDefs[i].role]) { firstUnsigned = i; break; }
+  const flowSteps = stepDefs.map((sd, i) => {
+    const done = !!sigMap[sd.role];
+    const line = i === 0 ? '' : `<span class="flow-line${sigMap[stepDefs[i - 1].role] ? ' done' : ''}"></span>`;
+    const cls = done ? 'done' : (i === firstUnsigned && stKey !== 'signed' ? 'on' : '');
+    return `${line}<div class="flow-step ${cls}"><span class="dot"></span><br>${sd.label}${done ? ' ✓' : ''}</div>`;
+  }).join('');
+  const fdt = (ts) => { const x = new Date(ts); const p = n => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`; };
+  const evtLabels = { create: '创建分享', regen: '重新生成分享', sign: '三方签字', revoke: '撤销分享' };
+  const evtRoles = { customer: '客户', handler: '经手人', reviewer: '复核' };
+  const tlItems = (r.events || []).map(e => {
+    const who = e.actor_name || (e.role ? `「${evtRoles[e.role] || e.role}」` : '');
+    return `<div class="tl-item"><div>${escHtml(evtLabels[e.event] || e.event)}${who ? ` · ${escHtml(who)}` : ''}${e.detail ? `（${escHtml(e.detail)}）` : ''}</div><div class="tl-time">${fdt(e.created_at)}</div></div>`;
+  }).join('');
+  const underSignHint = stKey === 'signed'
+    ? '<div style="margin-top:12px"><b style="color:#10B981">✅ 三方已全部签署完成，本单电子签署完结。</b></div>'
+    : `<div style="color:#666">当前等待 <b>${stepDefs[firstUnsigned >= 0 ? firstUnsigned : 0].label}</b> 签字</div>`;
+
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escHtml(title)} ${escHtml(d.code || '')} · 在线确认</title>
   <style>
@@ -144,6 +169,22 @@ export function renderShareHtml(r) {
     .sig-btn:disabled{background:#aaa;cursor:not-allowed}
     .meta-foot{display:flex;justify-content:space-between;font-size:12px;color:#888;margin-top:14px;border-top:1px dashed #eee;padding-top:8px}
     .tip{background:#FFF8E1;border-left:3px solid #FBBF24;padding:10px 14px;font-size:13px;color:#555;border-radius:6px;margin-bottom:14px}
+    .flow-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .flow-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:20px;font-size:12px;font-weight:700;color:#fff}
+    .flow-steps{display:flex;align-items:center;gap:0;margin-top:12px}
+    .flow-step{flex:1;text-align:center;font-size:12px;color:#999}
+    .flow-step .dot{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #ccc;background:#fff;vertical-align:middle}
+    .flow-step.done .dot{background:#10B981;border-color:#10B981}
+    .flow-step.on .dot{background:#FBBF24;border-color:#FBBF24}
+    .flow-step.done, .flow-step.on{color:#444;font-weight:600}
+    .flow-line{flex:0 0 40px;height:2px;background:#ccc;margin:0 4px}
+    .flow-line.done{background:#10B981}
+    .tl{position:relative;padding-left:18px}
+    .tl::before{content:'';position:absolute;left:5px;top:6px;bottom:6px;width:2px;background:#eee}
+    .tl-item{position:relative;margin:10px 0}
+    .tl-item::before{content:'';position:absolute;left:-17px;top:6px;width:8px;height:8px;border-radius:50%;background:#c7d2fe}
+    .tl-item:first-child::before{background:#6366F1}
+    .tl-time{font-size:11px;color:#aaa;margin-top:2px}
     @media (max-width:540px){.sign-block{grid-template-columns:1fr}}
   </style></head><body><div class="wrap">
   <div class="tip">📨 出库方邀请您在线确认 ${escHtml(title)} <b>${escHtml(d.code || '')}</b>。请在下方对应角色区域完成签字确认。</div>
@@ -170,6 +211,15 @@ export function renderShareHtml(r) {
     <div class="meta-foot"><span>分享时间：${fmtTs(r.share.created_at)}</span><span>共 ${items.length} 项 · ${escHtml(d.code || '')}</span></div>
   </div>
   <div class="sheet">
+    <div class="flow-head">
+      <div style="font-size:14px;font-weight:600">📋 单据流转状态</div>
+      <span class="flow-pill" style="background:${stColor}">${stLabel}</span>
+      <span style="font-size:13px;color:#666">已完成 <b>${signedN}/${totalN}</b>（${pct}%）</span>
+    </div>
+    <div class="flow-steps">${flowSteps}</div>
+    ${underSignHint}
+  </div>
+  <div class="sheet">
     <div style="font-size:14px;font-weight:600;margin-bottom:10px">✍ 在线签字确认（三方独立签名）</div>
     <div class="sign-block">
       ${sigPanel('customer', '客户签字')}
@@ -177,7 +227,11 @@ export function renderShareHtml(r) {
       ${sigPanel('reviewer', '复核')}
     </div>
   </div>
-  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓进销存 · xiaomei-erp.mbbm.asia 在线生成</div>
+  <div class="sheet">
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px">📅 流转记录</div>
+    <div class="tl">${tlItems || '<div style="color:#999;font-size:13px">暂无记录</div>'}</div>
+  </div>
+  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓进销存 · erp.mbbm.asia 在线生成</div>
   </div>
   <script>
   (function(){

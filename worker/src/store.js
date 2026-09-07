@@ -110,11 +110,19 @@ export async function listProducts(db, owner, opts = {}) {
   if (lowStock) { sql += ` HAVING total_qty <= p.safety_stock`; }
   sql += ` ORDER BY p.id DESC LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);
-  const rows = await all(db, sql, params);
+  const rows = (await all(db, sql, params)).map(r => ({ ...r, convertRatio: multiRatio(r) }));
   const total = (await first(db, `SELECT COUNT(*) c FROM products p WHERE ${where.join(' AND ')}`, params.slice(0, params.length - 2))).c;
   return { rows, total, page, pageSize };
 }
-export const getProduct = (db, owner, id) => first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, owner]);
+// 多单位换算比（v2.7）：未启用大单位（big_unit 为空或 big_ratio<=0）时视为 1
+function multiRatio(r) {
+  const ratio = Number(r?.big_ratio || 0);
+  return (r?.big_unit && ratio > 0) ? ratio : 1;
+}
+export async function getProduct(db, owner, id) {
+  const p = await first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, owner]);
+  return p ? { ...p, convertRatio: multiRatio(p) } : p;
+}
 export async function productStockByWarehouse(db, productId) {
   return all(db, `SELECT w.id AS warehouse_id, w.name AS warehouse_name, COALESCE(i.qty,0) AS qty
                   FROM warehouses w LEFT JOIN inventory i ON i.warehouse_id=w.id AND i.product_id=?
@@ -122,10 +130,11 @@ export async function productStockByWarehouse(db, productId) {
 }
 export async function createProduct(db, owner, data) {
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, data.sku || '', data.name, data.category_id || null, data.spec || '', data.unit || '个',
-     data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0, Date.now()]);
+     data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
+     data.big_unit || '', data.big_ratio || 1, Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -141,7 +150,7 @@ export async function findProductByCode(db, owner, code) {
 export async function updateProduct(db, owner, id, data) {
   const fields = [];
   const params = [];
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock']) {
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;
@@ -361,7 +370,7 @@ export async function listPurchases(db, owner, { status, page = 1, pageSize = 30
   return { rows, page, pageSize };
 }
 export const getPurchase = (db, id, owner) => first(db, `SELECT * FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
-export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS product_name, p.unit FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id WHERE pi.order_id=?`, [orderId]);
+export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id WHERE pi.order_id=?`, [orderId]);
 
 // 采购入库单打印数据（供应商 + 仓库 + 明细含条码）。owner 隔离。
 export async function purchasePrintData(db, owner, id) {
@@ -374,7 +383,7 @@ export async function purchasePrintData(db, owner, id) {
      WHERE po.id=? AND po.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
-    `SELECT pi.product_id, p.name AS product_name, p.unit, p.sku, p.barcode, pi.qty, pi.price, (pi.qty*pi.price) AS subtotal
+    `SELECT pi.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, pi.qty, pi.price, pi.unit, (pi.qty*pi.price) AS subtotal
      FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id
      WHERE pi.order_id=? ORDER BY pi.id`, [id]);
   let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
@@ -396,7 +405,8 @@ export async function createPurchase(db, owner, data, items) {
      VALUES(?,?,?,?,?,?,?,?)`,
     [owner, code, data.supplier_id || null, data.warehouse_id, 'draft', 0, data.note || '', Date.now()]);
   const orderId = lid(r);
-  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price']);
+  await normalizeItemsUnit(db, owner, items);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit']);
   await recomputePurchase(db, orderId);
   await bumpRevision(db, owner);
   return orderId;
@@ -489,7 +499,7 @@ export async function listSales(db, owner, { status, page = 1, pageSize = 30 } =
   return { rows, page, pageSize };
 }
 export const getSale = (db, id, owner) => first(db, `SELECT * FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
-export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit FROM sales_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [orderId]);
+export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio FROM sales_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [orderId]);
 
 // 销售出库单打印数据：单头 + 客户/仓库快照 + 明细(含条码/单位) + 收款汇总。owner 隔离。
 export async function salePrintData(db, owner, id) {
@@ -503,8 +513,7 @@ export async function salePrintData(db, owner, id) {
      WHERE so.id=? AND so.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
-    `SELECT si.product_id, p.name AS product_name, p.unit, p.sku, p.barcode, si.qty, si.price, si.cost,
-            (si.qty*si.price) AS subtotal
+    `SELECT si.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, si.qty, si.price, si.cost, si.unit, (si.qty*si.price) AS subtotal
      FROM sales_items si LEFT JOIN products p ON p.id=si.product_id
      WHERE si.order_id=? ORDER BY si.id`, [id]);
   let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
@@ -526,6 +535,7 @@ export async function createSale(db, owner, data, items) {
      VALUES(?,?,?,?,?,?,?,?,?,?)`,
     [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '', Date.now()]);
   const orderId = lid(r);
+  await normalizeItemsUnit(db, owner, items);
   await writeSaleItems(db, owner, orderId, items);
   await recomputeSale(db, orderId);
   await bumpRevision(db, owner);
@@ -536,8 +546,8 @@ async function writeSaleItems(db, owner, orderId, items) {
     const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
     const cost = p ? Number(p.cost_price) : 0;
     await run(db,
-      `INSERT INTO sales_items(order_id,product_id,qty,price,cost) VALUES(?,?,?,?,?)`,
-      [orderId, it.product_id, it.qty, it.price, cost]);
+      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit) VALUES(?,?,?,?,?,?)`,
+      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '']);
   }
 }
 async function recomputeSale(db, orderId) {
@@ -609,6 +619,21 @@ export async function confirmTransfer(db, owner, tid) {
   await db.batch(stmts);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+// 多单位换算（v2.7）：若明细行 unit === 商品大单位名且 big_ratio>0，把 qty(用户录入数) 换算为基准数量写回 it.qty；
+// unit 落库为录入单位，缺省时取商品基准单位。仅采购/销售单调用，其余单据（调拨/盘点/库存调整/退货）不调用，仍按基准单位。
+async function normalizeItemsUnit(db, owner, items) {
+  for (const it of items) {
+    if (!it || !it.product_id) continue;
+    const p = await first(db, `SELECT unit, big_unit, big_ratio FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (!p) continue;
+    const ratio = Number(p.big_ratio || 0);
+    const isBig = p.big_unit && it.unit && it.unit === p.big_unit && ratio > 0;
+    if (isBig) it.qty = Math.round((Number(it.qty) || 0) * ratio);
+    if (!it.unit) it.unit = isBig ? p.big_unit : (p.unit || '个');
+  }
+  return items;
 }
 
 // 通用：写入明细
@@ -1044,7 +1069,7 @@ export async function createInvite(db, workspaceId, userId, { role = 'operator',
   const r = await run(db,
     `INSERT INTO invite_codes(code, workspace_id, role, created_by, max_uses, expires_at, created_at) VALUES(?,?,?,?,?,?,?)`,
     [code, workspaceId, role, userId, max_uses, expires_at, Date.now()]);
-  return { id: lid(r), code, role, max_uses, expires_at, url: `https://xiaomei-erp.mbbm.asia/?invite=${code}` };
+  return { id: lid(r), code, role, max_uses, expires_at, url: `https://erp.mbbm.asia/?invite=${code}` };
 }
 
 // 用邀请码加入账套（注册新用户后调用：校验码 + 加入 + 计数 + 记录）
@@ -1381,8 +1406,26 @@ async function hashTokenHex(token) {
   return bytesToHex(new Uint8Array(buf));
 }
 
+// ---- 分享流转状态机 ----
+// status: sent=待签字 / partial=部分签字 / signed=三方已签完成 / （撤销沿用 revoked=1）
+const SHARE_ROLES = ['customer', 'handler', 'reviewer'];
+const SHARE_ROLE_LABEL = { customer: '客户', handler: '经手人', reviewer: '复核' };
+function shareRoleLabel(r) { return SHARE_ROLE_LABEL[r] || r; }
+function shareStatusOfCount(n) { return n >= SHARE_ROLES.length ? 'signed' : (n > 0 ? 'partial' : 'sent'); }
+async function shareSigCount(db, shareId) {
+  const row = await first(db, `SELECT COUNT(*) AS c FROM shared_signatures WHERE share_id=?`, [shareId]);
+  return row ? Number(row.c) : 0;
+}
+// 流转事件留痕：create / sign / revoke / regen
+async function logShareEvent(db, shareId, event, role, actorName, detail, ip) {
+  await run(db,
+    `INSERT INTO shared_events(share_id,event,role,actor_name,detail,created_at,ip)
+     VALUES(?,?,?,?,?,?,?)`,
+    [shareId, event, role || null, actorName || '', detail || '', Date.now(), ip || '']);
+}
+
 // 同一订单不重复创建：返回旧 share 或新建。返回 { share, token } —— token 仅此瞬间可见，DB 仅存 hash
-export async function createOrReuseShare(db, { owner, orderKind, orderId, createdBy, expiresAt = null, note = '' }) {
+export async function createOrReuseShare(db, { owner, orderKind, orderId, createdBy, expiresAt = null, note = '', ip = '' }) {
   const rows = await all(db,
     `SELECT * FROM shared_docs WHERE owner=? AND order_kind=? AND order_id=? AND revoked=0 ORDER BY id DESC LIMIT 1`,
     [owner, orderKind, orderId]);
@@ -1393,11 +1436,18 @@ export async function createOrReuseShare(db, { owner, orderKind, orderId, create
   const token = bytesToHex(crypto.getRandomValues(new Uint8Array(24)));
   const tokenHash = await hashTokenHex(token);
   const r = await run(db,
-    `INSERT INTO shared_docs(owner,order_kind,order_id,token_hash,note,created_by,created_at,expires_at)
-     VALUES(?,?,?,?,?,?,?,?)`,
+    `INSERT INTO shared_docs(owner,order_kind,order_id,token_hash,note,created_by,created_at,expires_at,status)
+     VALUES(?,?,?,?,?,?,?,?,'sent')`,
     [owner, orderKind, orderId, tokenHash, note || '', createdBy || null, Date.now(), expiresAt || null]);
   const id = lid(r);
   const share = await first(db, `SELECT * FROM shared_docs WHERE id=?`, [id]);
+  // 流转留痕：此前有被撤销的旧分享 -> regen（重新生成），否则 create
+  const prev = await first(db,
+    `SELECT COUNT(*) AS c FROM shared_docs WHERE owner=? AND order_kind=? AND order_id=? AND revoked=1`,
+    [owner, orderKind, orderId]);
+  const isRegen = Number(prev ? prev.c : 0) > 0;
+  await logShareEvent(db, id, isRegen ? 'regen' : 'create', null, '',
+    isRegen ? '重新生成分享链接（旧链接已失效）' : '创建分享链接', ip);
   return { share, token, reused: false };
 }
 
@@ -1415,7 +1465,14 @@ export async function getShareByToken(db, token) {
   if (!snap) return { error: 'order_missing' };
   const sigs = await all(db,
     `SELECT role, signer_name, signed_at FROM shared_signatures WHERE share_id=?`, [s.id]);
-  return { doc: snap, share: { id: s.id, order_kind: s.order_kind, created_at: s.created_at, note: s.note }, signatures: sigs };
+  const events = await all(db,
+    `SELECT event, role, actor_name, detail, created_at, ip FROM shared_events WHERE share_id=? ORDER BY id DESC`, [s.id]);
+  return {
+    doc: snap,
+    share: { id: s.id, order_kind: s.order_kind, created_at: s.created_at, note: s.note, status: shareStatusOfCount(sigs.length), revoked: !!s.revoked },
+    signatures: sigs,
+    events,
+  };
 }
 
 // 公开：保存签字（限 < ~120KB base64 防滥用）
@@ -1430,11 +1487,19 @@ export async function signShare(db, token, { role, signerName, imageData, ip }) 
   if (!s) return { error: 'not_found' };
   if (s.revoked) return { error: 'revoked' };
   if (s.expires_at && Date.now() > Number(s.expires_at)) return { error: 'expired' };
+  const existing = await first(db, `SELECT id FROM shared_signatures WHERE share_id=? AND role=?`, [s.id, role]);
   await run(db,
     `INSERT INTO shared_signatures(share_id,role,signer_name,image_data,signed_at,ip)
      VALUES(?,?,?,?,?,?)
      ON CONFLICT(share_id,role) DO UPDATE SET signer_name=excluded.signer_name, image_data=excluded.image_data, signed_at=excluded.signed_at, ip=excluded.ip`,
     [s.id, role, t, img, Date.now(), ip || '']);
+  // 状态推进：按当前已签角色数自动推进 sent -> partial -> signed（覆盖重签角色数不变，状态保持）
+  const c = await shareSigCount(db, s.id);
+  const next = shareStatusOfCount(c);
+  await run(db, `UPDATE shared_docs SET status=? WHERE id=?`, [next, s.id]);
+  // 留痕：首次签字与覆盖重签都记录事件（重签不改已签状态，但仍写入时间线便于审计）
+  await logShareEvent(db, s.id, 'sign', role, t,
+    existing ? `更新签字（${shareRoleLabel(role)}重签）` : `提交「${shareRoleLabel(role)}」签字`, ip);
   return { ok: true };
 }
 
@@ -1449,14 +1514,16 @@ export async function listShareForOrder(db, owner, orderKind, orderId) {
   const out = [];
   for (const s of shares) {
     const sigs = await all(db, `SELECT role, signer_name, signed_at, image_data FROM shared_signatures WHERE share_id=?`, [s.id]);
-    out.push({ ...s, signatures: sigs });
+    const events = await all(db, `SELECT event, role, actor_name, detail, created_at, ip FROM shared_events WHERE share_id=? ORDER BY id DESC`, [s.id]);
+    out.push({ ...s, status: shareStatusOfCount(sigs.length), signatures: sigs, events });
   }
   return { rows: out };
 }
 
 // 内部：撤销分享（不删数据，仅 revoked=1）
-export async function revokeShare(db, owner, shareId) {
+export async function revokeShare(db, owner, shareId, actorName = '') {
   await run(db, `UPDATE shared_docs SET revoked=1 WHERE id=? AND owner=?`, [shareId, owner]);
+  await logShareEvent(db, shareId, 'revoke', null, actorName, '撤销分享链接', '');
   return { ok: true };
 }
 
@@ -2058,4 +2125,177 @@ export async function clearRacks(db, owner, warehouseId) {
   await run(db, `DELETE FROM racks WHERE owner=? AND warehouse_id=?`, [owner, +warehouseId]);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+// ========== v2.5 全模块数据导出中心（UTF-8 BOM CSV / Excel 兼容）==========
+// 所有模块严格按 owner=wsid 隔离（鉴权在 index.js 统一 Bearer 验权，与 /api/* 一致）。
+// 明细表(purchase_items/sales_items 等)无 owner 列，靠 JOIN 父单(owner) 过滤，与全站隔离范式一致。
+// 返回 { filename, content, count }；content 不含 BOM，index.js 响应时统一加 \ufeff 保证 Excel 中文不乱码。
+function csvCell(v){
+  let s=(v===null||v===undefined)?'':String(v);
+  if(/[",\n\r]/.test(s)) s='"'+s.replace(/"/g,'""')+'"';
+  return s;
+}
+function toCsv(headers, rows){
+  const lines=[headers.map(csvCell).join(',')];
+  for(const r of rows||[]) lines.push(r.map(csvCell).join(','));
+  return lines.join('\r\n');
+}
+const num2=n=>Number(n||0).toFixed(2);
+const EX_STATUS_LBL={draft:'草稿',confirmed:'已确认',cancelled:'已作废'};
+const EX_DT=t=>`datetime(${t}.created_at/1000,'unixepoch','localtime')`;
+
+export async function exportModuleCsv(db, owner, type){
+  let filename='', headers=[], rows=[];
+  switch(type){
+    // 商品
+    case 'products': {
+      const rs=await all(db,
+        `SELECT p.id,p.sku,p.name,p.spec,p.unit,p.cost_price,p.sale_price,p.barcode,p.safety_stock,
+                c.name AS category_name,
+                (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty,
+                ${EX_DT('p')} AS created_at_str
+         FROM products p LEFT JOIN categories c ON c.id=p.category_id
+         WHERE p.owner=? ORDER BY p.id`,[owner]);
+      filename='商品档案.csv';
+      headers=['ID','SKU','商品名称','分类','规格','单位','进价(成本)','售价','条码','安全库存','全库库存','创建时间'];
+      rows=rs.map(r=>[r.id,r.sku||'',r.name,r.category_name||'',r.spec||'',r.unit||'个',num2(r.cost_price),num2(r.sale_price),r.barcode||'',Number(r.safety_stock||0),Number(r.total_qty||0),r.created_at_str||'']);
+      break;
+    }
+    // 库存款（含仓库/货位）
+    case 'inventory': {
+      const rs=await all(db,
+        `SELECT p.id AS product_id,p.sku,p.name AS product_name,p.unit,p.cost_price,p.sale_price,
+                w.name AS warehouse_name,
+                COALESCE(i.qty,0) AS qty,
+                rk.zone AS rk_zone,rk.row AS rk_row,rk.col AS rk_col,rk.level AS rk_level
+         FROM inventory i
+         JOIN products p ON p.id=i.product_id
+         JOIN warehouses w ON w.id=i.warehouse_id
+         LEFT JOIN racks rk ON rk.owner=p.owner AND rk.warehouse_id=w.id AND rk.product_id=p.id
+         WHERE p.owner=? AND w.owner=? ORDER BY w.id,p.id`,[owner,owner]);
+      filename='库存款.csv';
+      headers=['商品ID','SKU','商品名称','单位','仓库','货位','当前数量','成本价','售价','库存货值(数量×成本)'];
+      rows=rs.map(r=>[r.product_id,r.sku||'',r.product_name,r.unit||'个',r.warehouse_name||'',
+        (r.rk_row==null?'':[String(r.rk_zone||'A'),r.rk_row,r.rk_col,r.rk_level].join('-')),
+        Number(r.qty||0),num2(r.cost_price),num2(r.sale_price),num2(r.qty*r.cost_price)]);
+      break;
+    }
+    // 采购单（含明细行）
+    case 'purchases': {
+      const rs=await all(db,
+        `SELECT po.code,po.status,po.total,po.settle,po.note,
+                ${EX_DT('po')} AS created_at_str,
+                s.name AS supplier_name,w.name AS warehouse_name,
+                p.name AS product_name,p.sku,p.unit,pi.qty,pi.price
+         FROM purchase_orders po
+         JOIN purchase_items pi ON pi.order_id=po.id
+         LEFT JOIN suppliers s ON s.id=po.supplier_id
+         LEFT JOIN warehouses w ON w.id=po.warehouse_id
+         LEFT JOIN products p ON p.id=pi.product_id
+         WHERE po.owner=? ORDER BY po.id DESC,pi.id`,[owner]);
+      filename='采购单明细.csv';
+      headers=['采购单号','日期','供应商','仓库','状态','商品','SKU','单位','数量','单价','行小计','单总金额','已付金额','备注'];
+      rows=rs.map(r=>[r.code,r.created_at_str||'',r.supplier_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
+        r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.qty*r.price),
+        num2(r.total),num2(r.settle),r.note||'']);
+      break;
+    }
+    // 销售单（含明细行与毛利）
+    case 'sales': {
+      const rs=await all(db,
+        `SELECT so.code,so.status,so.total,so.profit,so.settle,so.pay_method,so.note,
+                ${EX_DT('so')} AS created_at_str,
+                c.name AS customer_name,w.name AS warehouse_name,
+                p.name AS product_name,p.sku,p.unit,si.qty,si.price,si.cost
+         FROM sales_orders so
+         JOIN sales_items si ON si.order_id=so.id
+         LEFT JOIN customers c ON c.id=so.customer_id
+         LEFT JOIN warehouses w ON w.id=so.warehouse_id
+         LEFT JOIN products p ON p.id=si.product_id
+         WHERE so.owner=? ORDER BY so.id DESC,si.id`,[owner]);
+      filename='销售单明细.csv';
+      headers=['销售单号','日期','客户','仓库','状态','商品','SKU','单位','数量','单价','单位成本','行小计','行毛利','单总金额','单毛利','已收金额','付款方式','备注'];
+      rows=rs.map(r=>[r.code,r.created_at_str||'',r.customer_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
+        r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.cost),
+        num2(r.qty*r.price),num2(r.qty*(r.price-r.cost)),
+        num2(r.total),num2(r.profit),num2(r.settle),r.pay_method||'',r.note||'']);
+      break;
+    }
+    // 客户
+    case 'customers': {
+      const rs=await all(db,
+        `SELECT c.id,c.name,c.contact,c.phone,c.note,pt.name AS tier_name
+         FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id
+         WHERE c.owner=? ORDER BY c.id`,[owner]);
+      filename='客户.csv';
+      headers=['ID','名称','联系人','电话','价格等级','备注'];
+      rows=rs.map(r=>[r.id,r.name,r.contact||'',r.phone||'',r.tier_name||'',r.note||'']);
+      break;
+    }
+    // 供应商
+    case 'suppliers': {
+      const rs=await all(db,`SELECT id,name,contact,phone,note FROM suppliers WHERE owner=? ORDER BY id`,[owner]);
+      filename='供应商.csv';
+      headers=['ID','名称','联系人','电话','备注'];
+      rows=rs.map(r=>[r.id,r.name,r.contact||'',r.phone||'',r.note||'']);
+      break;
+    }
+    // 收款/付款流水
+    case 'payments': {
+      const rs=await all(db,
+        `SELECT p.id,p.dir,p.amount,p.method,p.note,p.voided,
+                ${EX_DT('p')} AS created_at_str,
+                COALESCE(pr.name,sup.name) AS party_name,
+                COALESCE(so.code,po.code) AS ref_code
+         FROM payments p
+         LEFT JOIN customers pr ON pr.id=p.party_id AND p.order_kind='sale'
+         LEFT JOIN suppliers sup ON sup.id=p.party_id AND p.order_kind='purchase'
+         LEFT JOIN sales_orders so ON so.id=p.order_id AND p.order_kind='sale'
+         LEFT JOIN purchase_orders po ON po.id=p.order_id AND p.order_kind='purchase'
+         WHERE p.owner=? ORDER BY p.id DESC`,[owner]);
+      filename='收付款流水.csv';
+      headers=['ID','日期','类型','往来单位','关联单据','金额','支付方式','备注','状态'];
+      rows=rs.map(r=>[r.id,r.created_at_str||'',r.dir==='receive'?'收款':'付款',r.party_name||'',r.ref_code||'',
+        num2(r.amount),r.method||'',r.note||'',r.voided?'已作废':'有效']);
+      break;
+    }
+    // 库存流水（审计台账）
+    case 'stocklogs': {
+      const rs=await all(db,
+        `SELECT l.id,
+                datetime(l.created_at/1000,'unixepoch','localtime') AS created_at_str,
+                p.name AS product_name,p.sku AS sku,w.name AS warehouse_name,
+                l.type,l.qty_change,
+                COALESCE(so.code,po.code,tr.code,st.code,sr.code,pr.code) AS ref_code
+         FROM stock_logs l
+         LEFT JOIN products p ON p.id=l.product_id
+         LEFT JOIN warehouses w ON w.id=l.warehouse_id
+         LEFT JOIN sales_orders so ON so.id=l.ref_id AND so.owner=l.owner AND l.type IN ('sale','sale_cancel')
+         LEFT JOIN purchase_orders po ON po.id=l.ref_id AND po.owner=l.owner AND l.type IN ('purchase','purchase_cancel')
+         LEFT JOIN transfers tr ON tr.id=l.ref_id AND tr.owner=l.owner AND l.type IN ('transfer_in','transfer_out')
+         LEFT JOIN stock_takes st ON st.id=l.ref_id AND st.owner=l.owner AND l.type='stocktake'
+         LEFT JOIN sales_returns sr ON sr.id=l.ref_id AND sr.owner=l.owner AND l.type='sale_return'
+         LEFT JOIN purchase_returns pr ON pr.id=l.ref_id AND pr.owner=l.owner AND l.type='purchase_return'
+         WHERE l.owner=? ORDER BY l.created_at DESC,l.id DESC`,[owner]);
+      filename='库存流水.csv';
+      headers=['ID','日期','商品名称','SKU','仓库','类型','数量变动','关联单据号'];
+      rows=rs.map(r=>[r.id,r.created_at_str||'',r.product_name||'',r.sku||'',r.warehouse_name||'',
+        LOG_TYPE_LABEL[r.type]||r.type,Number(r.qty_change||0),r.ref_code||'']);
+      break;
+    }
+    // 应收应付对账结余（客户应收 + 供应商应付 + 账龄分桶）
+    case 'balances': {
+      const recv=await agingReport(db, owner, 'receive');
+      const pay=await agingReport(db, owner, 'pay');
+      filename='应收应付对账结余.csv';
+      headers=['类型','往来单位','电话','未结金额','30天内','31-60天','61-90天','90天以上'];
+      for(const r of (recv.rows||[])) rows.push(['客户·应收',r.party_name||'',r.phone||'',num2(r.due_total),num2(r.b30),num2(r.b60),num2(r.b90),num2(r.b90p)]);
+      for(const r of (pay.rows||[])) rows.push(['供应商·应付',r.party_name||'',r.phone||'',num2(r.due_total),num2(r.b30),num2(r.b60),num2(r.b90),num2(r.b90p)]);
+      rows.push(['合计','','',num2((recv.total_due||0)+(pay.total_due||0)),'','','','']);
+      break;
+    }
+    default: return { error:'bad_export_type' };
+  }
+  return { filename, content: toCsv(headers,rows), count: rows.length };
 }

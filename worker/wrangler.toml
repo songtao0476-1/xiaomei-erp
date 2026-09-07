@@ -8,7 +8,7 @@ assets = { directory = "../web", binding = "ASSETS" }
 
 # 自有域名避 workers.dev 的 GFW SNI 阻断；放 [[d1_databases]] 之前
 routes = [
-  { pattern = "xiaomei-erp.mbbm.asia", custom_domain = true }
+  { pattern = "erp.mbbm.asia", custom_domain = true }
 ]
 
 # Workers AI：自然语言查数 / 销售洞察 / 智能补货（直跑 Workers AI，不绕第三方）
@@ -53,3 +53,15 @@ crons = ["30 3 * * *"]
 # ✅ 2026-09-05 已升级 Workers Standard(Paid)：解除 Free 10ms CPU 墙（仅 Standard/Paid 生效）
 [limits]
 cpu_ms = 300000
+
+# ============ 2026-09-05「榨干 Cloudflare · 成本治理」 ============
+# Workers Logs（可观测性）：免费开启，Dashboard / wrangler tail 可回看 7 天调用日志。
+# 成本巡检实测：全生态 30 天平均错误率 18.4%，但此前 12 个项目无一开启日志，
+# 只能靠猜根因。开启后错误可直接定位到行——这是「先止血、再榨干」的前提。
+[observability]
+enabled = true
+
+# Smart Placement：自动把 Worker 调度到靠近其后端（D1 / DO / R2）的数据中心。
+# 零成本、无代码改动，官方建议对频繁访问后端存储的应用开启，可显著降低往返延迟与 CPU。
+[placement]
+mode = "smart"

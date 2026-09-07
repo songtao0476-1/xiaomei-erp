@@ -27,6 +27,7 @@ import {
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
+  exportModuleCsv,
 } from './store.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
@@ -98,7 +99,7 @@ export default {
     const method = request.method;
     if (method === 'OPTIONS') return corsPreflight();
     if (p === '/api' || p === '/api/') return json({ name: '小莓进销存 API', ok: true });
-    // 静态前端由 ASSETS 提供（同域一体：xiaomei-erp.mbbm.asia/ 即 SPA，/api/* 与 /share/* 走下方业务）
+    // 静态前端由 ASSETS 提供（同域一体：erp.mbbm.asia/ 即 SPA，/api/* 与 /share/* 走下方业务）
     if (!p.startsWith('/api/') && !p.startsWith('/share/')) {
       if (method === 'GET' || method === 'HEAD') {
         try {
@@ -759,9 +760,9 @@ export default {
         if (method === 'POST') {
           const b = await body(request).catch(()=>({}));
           const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404);
-          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'sales', orderId: id, createdBy: uid, note: b.note || '' });
-          const url = r.token ? `${url.origin}/share/${r.token}` : null;
-          return json({ share_id: r.share.id, url, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'sales', orderId: id, createdBy: uid, note: b.note || '', ip: request.headers.get('cf-connecting-ip') || '' });
+          const shareUrl = r.token ? `${url.origin}/share/${r.token}` : null;
+          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
         }
         if (method === 'GET') return json(await listShareForOrder(db, wsid, 'sales', id));
       }
@@ -770,7 +771,8 @@ export default {
       const m = p.match(/^\/api\/sales\/\d+\/share\/(\d+)\/revoke$/);
       if (m && method === 'POST') {
         if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
-        await revokeShare(db, wsid, +m[1]); return json({ ok: true });
+        const u0 = await getUserById(db, uid);
+        await revokeShare(db, wsid, +m[1], u0 ? u0.name : ''); return json({ ok: true });
       }
     }
     // 采购单分享（对称支持）
@@ -782,9 +784,9 @@ export default {
         if (method === 'POST') {
           const b = await body(request).catch(()=>({}));
           const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404);
-          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'purchases', orderId: id, createdBy: uid, note: b.note || '' });
-          const url = r.token ? `${url.origin}/share/${r.token}` : null;
-          return json({ share_id: r.share.id, url, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+          const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'purchases', orderId: id, createdBy: uid, note: b.note || '', ip: request.headers.get('cf-connecting-ip') || '' });
+          const shareUrl = r.token ? `${url.origin}/share/${r.token}` : null;
+          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
         }
         if (method === 'GET') return json(await listShareForOrder(db, wsid, 'purchases', id));
       }
@@ -793,7 +795,8 @@ export default {
       const m = p.match(/^\/api\/purchases\/\d+\/share\/(\d+)\/revoke$/);
       if (m && method === 'POST') {
         if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
-        await revokeShare(db, wsid, +m[1]); return json({ ok: true });
+        const u = await getUserById(db, uid);
+        await revokeShare(db, wsid, +m[1], u ? u.name : ''); return json({ ok: true });
       }
     }
 
@@ -839,6 +842,25 @@ export default {
       const payload = JSON.stringify(dump);
       await env.FILES.put(key, payload, { httpMetadata: { contentType: 'application/json' } });
       return json({ ok: true, key, bytes: payload.length });
+    }
+
+    // ---- v2.5 全模块数据导出（UTF-8 BOM CSV，Excel 兼容；owner 隔离 + Bearer 鉴权同上）----
+    {
+      const m = p.match(/^\/api\/export\/([a-z]+)$/);
+      if (m && method === 'GET') {
+        const r = await exportModuleCsv(db, wsid, m[1]);
+        if (r.error) return fail(r.error === 'bad_export_type' ? '不支持的导出类型' : r.error, 400);
+        const fn = encodeURIComponent(r.filename);
+        return new Response('\ufeff' + r.content, {
+          status: 200,
+          headers: {
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': `attachment; filename*=UTF-8''${fn}`,
+            'cache-control': 'no-store',
+            'access-control-allow-origin': '*',
+          },
+        });
+      }
     }
 
     // ---- 报表 ----

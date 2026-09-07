@@ -121,6 +121,6 @@ export function renderStatementHtml(st) {
   </div>` : ''}
 
   <div class="actions"><button onclick="window.print()">🖨 打印 / 存为 PDF</button></div>
-  <div class="foot">本对账单由 小莓进销存 · xiaomei-erp.mbbm.asia 实时生成 · 如有疑问请联系对账单位</div>
+  <div class="foot">本对账单由 小莓进销存 · erp.mbbm.asia 实时生成 · 如有疑问请联系对账单位</div>
   </div></body></html>`;
 }
