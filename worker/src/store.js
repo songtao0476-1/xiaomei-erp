@@ -129,12 +129,16 @@ export async function productStockByWarehouse(db, productId) {
                   WHERE w.owner=(SELECT owner FROM products WHERE id=?) ORDER BY w.id`, [productId, productId]);
 }
 export async function createProduct(db, owner, data) {
+  // SKU 规则：物料编码已填 → SKU 强制同值；否则用传入 sku
+  const mc = data.material_code || '';
+  let sku = data.sku || '';
+  if (mc) sku = mc;
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [owner, data.sku || '', data.name, data.category_id || null, data.spec || '', data.unit || '个',
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, sku, data.name, data.category_id || null, data.spec || '', data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
-     data.big_unit || '', data.big_ratio || 1, Date.now()]);
+     data.big_unit || '', data.big_ratio || 1, mc, data.model || '', Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -144,13 +148,15 @@ export async function findProductByCode(db, owner, code) {
   if (!c) return null;
   return first(db,
     `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
-     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=?) ORDER BY (p.barcode=?) DESC LIMIT 1`,
-    [owner, c, c, c]);
+     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=? OR p.material_code=?) ORDER BY (p.barcode=?) DESC LIMIT 1`,
+    [owner, c, c, c, c]);
 }
 export async function updateProduct(db, owner, id, data) {
   const fields = [];
   const params = [];
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio']) {
+  // SKU 规则：编辑时若带 material_code 且其非空 → SKU 强制同值
+  if (data.material_code) data.sku = data.material_code;
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;

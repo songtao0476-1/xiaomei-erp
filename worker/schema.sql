@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS products (
   image_key TEXT,                    -- R2 key
   barcode TEXT,
   safety_stock REAL DEFAULT 0,       -- 安全库存（低库存预警线）
+  material_code TEXT,                -- 物料编码（业务内部编码；SKU 与其同值）
+  model TEXT,                        -- 机型/型号（自由文本）
+  note TEXT,                         -- 备注
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner) REFERENCES users(id),
   FOREIGN KEY(category_id) REFERENCES categories(id)
@@ -342,6 +345,7 @@ CREATE TABLE IF NOT EXISTS shared_docs (
   created_by INTEGER,                    -- 创建人 user_id
   created_at INTEGER NOT NULL,
   revoked INTEGER DEFAULT 0,             -- 1=撤销分享（不删历史签字，便于审计）
+  status TEXT DEFAULT 'sent',           -- 流转状态：sent=待签字 / partial=部分签字 / signed=三方已签完成
   expires_at INTEGER                    -- 可选过期时间（NULL=长期有效）
 );
 CREATE INDEX IF NOT EXISTS idx_sd_owner ON shared_docs(owner);
@@ -360,6 +364,21 @@ CREATE TABLE IF NOT EXISTS shared_signatures (
   FOREIGN KEY(share_id) REFERENCES shared_docs(id)
 );
 CREATE INDEX IF NOT EXISTS idx_sig_share ON shared_signatures(share_id);
+
+-- 流转事件表：审计与时间线（create / sign / revoke / regen）
+CREATE TABLE IF NOT EXISTS shared_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  share_id INTEGER NOT NULL,
+  event TEXT NOT NULL,                  -- create | sign | revoke | regen
+  role TEXT,                            -- customer | handler | reviewer（sign 事件用）
+  actor_name TEXT,                      -- 操作人姓名（内部操作或签字人名）
+  detail TEXT,                          -- 事件说明
+  created_at INTEGER NOT NULL,
+  ip TEXT,
+  FOREIGN KEY(share_id) REFERENCES shared_docs(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sev_share ON shared_events(share_id);
+CREATE INDEX IF NOT EXISTS idx_sev_time ON shared_events(share_id, created_at);
 
 -- 销售退货单：从已确认销售单原单红冲发起，确认后回补库存 + 冲减应收 + 回冲毛利
 CREATE TABLE IF NOT EXISTS sales_returns (
