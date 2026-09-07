@@ -424,7 +424,7 @@ tbody tr:last-child td{border-bottom:none}
 const API = location.hostname==='erp.mbbm.asia' ? '' : ''; // 同源部署，CORS 已开
 const ICONS = {
   dash:'📊',products:'📦',inventory:'🗃️',purchase:'⬇️',sale:'🛒',
-  transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪'
+  transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪',batches:'🏷️'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   activeWs:null,role:'',wsName:'',
@@ -767,6 +767,7 @@ const NAV=[
   {id:'sale',label:'销售开单',icon:ICONS.sale},
   {id:'transfer',label:'调拨',icon:ICONS.transfer},
   {id:'stocktake',label:'库存盘点',icon:ICONS.stocktake},
+  {id:'batches',label:'批次效期',icon:ICONS.batches,badge:()=>state.expireAlertCount||null},
   {id:'parties',label:'往来单位',icon:ICONS.suppliers},
   {id:'reports',label:'报表分析',icon:ICONS.reports},
   {id:'ai',label:'AI 助手',icon:ICONS.ai},
@@ -781,6 +782,7 @@ const PAGE_META={
   sale:['销售开单','销售单 · 出库'],
   transfer:['库存调拨','跨仓调拨'],
   stocktake:['库存盘点','账实核对 · 盘盈盘亏'],
+  batches:['批次效期','批次台账 · 临期过期预警 · FEFO 出库'],
   parties:['往来单位','供应商 · 客户'],
   reports:['报表分析','销售趋势 · 排行'],
   ai:['AI 助手','自然语言查经营'],
@@ -800,7 +802,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓进销存 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
 async function showPage(id){
   state.page=id;closeSidebar();setTitle(id);renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
@@ -828,16 +830,22 @@ async function refreshCache(){state.cache.categories=[];state.cache.warehouses=[
 
 /* ---------- 工作台 ---------- */
 async function renderDash(){
-  const [ov,recentSales,inv]=await Promise.all([
+  const [ov,recentSales,inv,exp,health]=await Promise.all([
     get('/api/reports/overview'), get('/api/reports/sales?days=7').catch(()=>[]),
-    get('/api/inventory').catch(()=>({rows:[]}))]);
+    get('/api/inventory').catch(()=>({rows:[]})),
+    get('/api/batches/expiring?days=30').catch(()=>({alert_count:0,buckets:{}})),
+    get('/api/reports/inventory-health').catch(()=>({total_value:0,slow:{value:0,ratio_value:0},turnover:{days:null}}))]);
   const invTot=(inv.rows||[]).reduce((s,r)=>s+Number(r.total_qty||0),0);
   state.lowCount=ov.low_stock;
+  state.expireAlertCount=exp.alert_count||0;renderNav();
+  const expB=exp.buckets||{};
   const cards=[
     {l:'今日销售额',v:money(ov.today_sales),f:'本月 '+money(ov.month_sales),c:'red',i:'💹'},
     {l:'商品 SKU',v:num(ov.products),f:'分类 '+num(ov.categories),c:'',i:'📦'},
     {l:'在库总量',v:num(invTot),f:'低库存预警 '+num(ov.low_stock),c:ov.low_stock>0?'amber':'',i:'🗃️'},
     {l:'应收(客户)',v:money(ov.receivable),f:'供应商应付 '+money(ov.payable),c:'',i:'💰'},
+    {l:'临期/过期批次',v:num(exp.alert_count||0),f:`已过期 ${num((expB.expired||{}).count||0)} 批 · 货值 ${money(exp.alert_value||0)}`,c:(exp.alert_count?'amber':''),i:'⏳'},
+    {l:'库存货值',v:money(health.total_value||0),f:`呆滞占比 ${health.slow?health.slow.ratio_value:0}% · 周转 ${health.turnover&&health.turnover.days!=null?health.turnover.days+'天':'—'}`,c:'',i:'🧮'},
   ];
   const bars=(recentSales||[]);
   const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
@@ -858,7 +866,8 @@ async function renderDash(){
         <div class="chart-col${Number(b.total)?'':' empty'}" style="height:${Math.max(Number(b.total)/maxV*100,Number(b.total)?4:1)}%"></div>
         <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">暂无销售数据</div>'}
     </div></div></div>
-  <div class="panel"><div class="panel-head"><div class="panel-title">快速开单</div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">快速开单</div>
+    <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" onclick="showPage('batches')">🏷️ 批次效期</button></div></div>
     <div class="panel-body"><div class="toolbar-left">
       <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
       <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
@@ -959,6 +968,11 @@ function openProductModal(p){
     <div><label>大单位（可选）</label><input id="p_big_unit" value="${esc(p.big_unit||'')}" placeholder="如：箱、包"></div>
     <div><label>换算比（1 大单位 = ? 个基准单位）</label><input id="p_big_ratio" type="number" step="0.01" min="0" value="${p.big_ratio??1}"></div>
     <div><label>低库存预警值</label><input id="p_safety" type="number" min="0" value="${p.safety_stock??0}"></div>
+    <div class="full"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)">
+      <input type="checkbox" id="p_track_batch" ${Number(p.track_batch)||0?'checked':''} style="width:16px;height:16px">
+      启用批次 / 保质期管理<span style="color:var(--txt3);font-size:11px">（采购入库建批，销售按到期日先进先出 FEFO）</span></label></div>
+    <div><label>默认保质期（天）</label><input id="p_shelf_life" type="number" min="0" value="${p.shelf_life_days??0}" placeholder="填生产日期时自动推算到期日"></div>
+    <div><label>临期预警提前（天）</label><input id="p_expire_warn" type="number" min="0" value="${p.expire_warn_days??30}"></div>
     <div class="full"><label>备注</label><input id="p_note" value="${esc(p.note||'')}"></div>
   </div>
   <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 填写「物料编码」后 SKU 将自动生成相同值；两者一致可用于商品标签二维码。</div></div>
@@ -997,6 +1011,9 @@ async function saveProduct(e){
     category_id:$('#p_cat').value?Number($('#p_cat').value):null,sale_price:Number($('#p_sale_price').value||0),
     cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),
     big_unit:$('#p_big_unit').value.trim()||'',big_ratio:Number($('#p_big_ratio').value||1),
+    track_batch:($('#p_track_batch')&&$('#p_track_batch').checked)?1:0,
+    shelf_life_days:Number(($('#p_shelf_life')&&$('#p_shelf_life').value)||0),
+    expire_warn_days:Number(($('#p_expire_warn')&&$('#p_expire_warn').value)||30),
     image_key:state.pendingImgKey||'',note:$('#p_note').value.trim()};
   state.skuEdited=false;
   try{
@@ -1106,6 +1123,83 @@ async function renderInventory(){
   </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">🗃️</div><div class="e-t">库存为空</div><div class="e-s">先建立商品，再通过采购入库或库存调整录入期初</div></div>'}`;
 }
 function toggleLow(){showPage('inventory')}
+
+/* ---------- 批次效期（v3.0）---------- */
+function batchFilter(){ if(!state.batchF)state.batchF={q:'',warehouse_id:'',status:'',days:30,page:1}; return state.batchF; }
+const batchQInput=debounce(v=>batchSet('q',v),350);
+function batchSet(k,v){const f=batchFilter();f[k]=v;if(k!=='page')f.page=1;renderBatches();}
+function batchPage(d){const f=batchFilter();f.page=Math.max(1,(Number(f.page)||1)+d);renderBatches();}
+function expTagClass(k){return {expired:'tag-danger',d7:'tag-warn',d30:'tag-warn',d90:'tag',ok:'tag-done',none:''}[k]||''}
+async function initBatchesNow(){
+  if(!confirm('将把「已启用批次管理」商品的现有库存补建为初始批次（INIT），用于历史数据接入。继续？'))return;
+  try{const r=await post('/api/batches/init',{});toast(`已补建 ${r.created||0} 个初始批次`);await renderBatches();}
+  catch(e){toastErr(e)}
+}
+function exportBatches(){
+  const rows=state.batchRows||[];
+  exportListCsv('批次台账',rows,[{k:'product_name',label:'商品'},{k:'batch_no',label:'批号'},{k:'warehouse_name',label:'仓库'},
+    {k:'qty',label:'数量',type:'num'},{k:'cost',label:'单位成本',type:'money'},{k:'amount',label:'货值',type:'money'},
+    {k:'produced_at',label:'生产日期'},{k:'expire_at',label:'到期日期'},{k:'days_left',label:'剩余天数'},{k:'status_label',label:'状态'}]);
+}
+async function renderBatches(){
+  await ensureBase();
+  const f=batchFilter();
+  const qs=new URLSearchParams({page:f.page,page_size:50,only_positive:'1'});
+  if(f.q)qs.set('q',f.q);
+  if(f.warehouse_id)qs.set('warehouse_id',f.warehouse_id);
+  if(f.status)qs.set('status',f.status);
+  const [list,exp]=await Promise.all([get('/api/batches?'+qs.toString()),get('/api/batches/expiring?days='+f.days)]);
+  state.expireAlertCount=exp.alert_count||0;renderNav();
+  state.batchRows=list.rows||[];
+  const b=exp.buckets||{};
+  const bucketCard=(k,label,ico)=>{const s=b[k]||{count:0,qty:0,value:0};return `<div class="stat-card"><span class="stat-ico" style="font-size:24px">${ico}</span>
+      <div class="stat-label">${label}</div><div class="stat-value">${num(s.count)}</div>
+      <div class="stat-foot">${num(s.qty)} 件 · ${money(s.value)}</div></div>`};
+  const rows=state.batchRows;
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <input id="batQ" value="${esc(f.q)}" placeholder="搜索商品/批号" style="width:160px" oninput="batchQInput(this.value)">
+    <select onchange="batchSet('warehouse_id',this.value)" style="width:130px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}" ${Number(f.warehouse_id)===Number(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select>
+    <select onchange="batchSet('status',this.value)" style="width:130px">
+      <option value="" ${!f.status?'selected':''}>全部批次</option>
+      <option value="active" ${f.status==='active'?'selected':''}>未过期</option>
+      <option value="expired" ${f.status==='expired'?'selected':''}>已过期</option>
+      <option value="soon30" ${f.status==='soon30'?'selected':''}>30天内到期</option>
+    </select>
+    <select onchange="batchSet('days',Number(this.value))" style="width:110px">
+      ${[7,30,60,90].map(d=>`<option value="${d}" ${Number(f.days)===d?'selected':''}>预警 ${d} 天</option>`).join('')}
+    </select>
+  </div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="exportBatches()">📤 导出Excel</button>
+    <button class="btn btn-ghost" onclick="initBatchesNow()">🧩 补建初始批次</button>
+    <button class="btn btn-primary" onclick="showPage('purchase')">⬇️ 采购入库建批</button>
+  </div></div>
+  <div class="stat-grid">
+    ${bucketCard('expired','已过期','🚨')}
+    ${bucketCard('d7','7 天内到期','⏳')}
+    ${bucketCard('d30','8-30 天到期','📆')}
+    ${bucketCard('ok','30 天以上','✅')}
+  </div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">批次台账</div>
+    <div class="stat-foot">共 ${rows.length} 批 · 在库货值 ${money(rows.reduce((s,r)=>s+Number(r.amount||0),0))}</div></div>
+  ${rows.length?`<div class="table-wrap"><table>
+    <thead><tr><th>商品</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th><th style="text-align:right">货值</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr>
+      <td><b>${esc(r.product_name)}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
+      <td>${r.batch_no?esc(r.batch_no):'<span style="color:var(--txt3)">—</span>'}</td>
+      <td>${esc(r.warehouse_name||'—')}</td>
+      <td class="num" style="text-align:right">${num(r.qty)}${r.unit?' '+esc(r.unit):''}</td>
+      <td class="money" style="text-align:right">${money(r.cost)}</td>
+      <td class="money" style="text-align:right">${money(r.amount)}</td>
+      <td>${esc(r.produced_at||'—')}</td>
+      <td>${esc(r.expire_at||'—')}</td>
+      <td style="text-align:right">${r.days_left===null?'<span style="color:var(--txt3)">—</span>':(r.days_left<0?`<b style="color:var(--red)">${r.days_left}</b>`:num(r.days_left))}</td>
+      <td><span class="tag ${expTagClass(r.status_key)}">${esc(r.status_label||'')}</span></td>
+    </tr>`).join('')}</tbody></table></div>
+    <div style="display:flex;gap:8px;justify-content:center;padding:10px"><button class="btn btn-ghost btn-sm" onclick="batchPage(-1)">← 上一页</button><span style="align-self:center;color:var(--txt3);font-size:12px">第 ${list.page||1} 页</span><button class="btn btn-ghost btn-sm" onclick="batchPage(1)">下一页 →</button></div>`
+    :'<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">还没有批次数据</div><div class="e-s">在商品档案开启「批次/效期管理」后，采购入库时填写批号与到期日即可自动建批；已有库存可点「补建初始批次」</div></div>'}
+  </div>`;
+}
 /* ---------- 出入库流水台账抽屉（全量审计，可筛选可翻页） ---------- */
 state.ledgerF={product_id:'',warehouse_id:'',type:'',days:90,page:1};
 async function openStockLedger(){
@@ -1222,6 +1316,38 @@ function lineBaseQty(pp,it){
   if(pp&&pp.big_unit&&Number(pp.big_ratio||0)>0&&it.unit===pp.big_unit)return qty*Number(pp.big_ratio);
   return qty;
 }
+/* 批次行（v3.0）：采购入库时，启用批次的商品可录入批号/生产日期/到期日期 */
+function batchLineHtml(pp,it,i){
+  if(curOrderType!=='purchase'||!pp||Number(pp.track_batch)!==1)return '';
+  const shelf=Number(pp.shelf_life_days||0);
+  return `<div style="grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px">
+    <input class="oi-batch" type="text" value="${esc(it.batch_no||'')}" placeholder="批号（可留空）" style="flex:1;min-width:90px;font-size:12px" oninput="oiBatch(${i})">
+    <input class="oi-prod-at" type="date" value="${esc(it.produced_at||'')}" title="生产日期" style="font-size:12px" oninput="oiBatchDate(${i})">
+    <span style="font-size:11px;color:var(--txt3)">→</span>
+    <input class="oi-exp-at" type="date" value="${esc(it.expire_at||'')}" title="到期日期" style="font-size:12px" oninput="oiBatch(${i})">
+    ${shelf>0?`<span style="font-size:11px;color:var(--txt3)">保质期 ${shelf} 天（填生产日期自动算到期）</span>`:''}
+  </div>`;
+}
+/* 录入批次字段（不重渲染，避免失焦） */
+function oiBatch(i){
+  const box=oiRow(i);if(!box)return;
+  const g=s=>{const el=box.querySelector(s);return el?el.value:'';};
+  orderItems[i]={...(orderItems[i]||{}),batch_no:g('.oi-batch'),produced_at:g('.oi-prod-at'),expire_at:g('.oi-exp-at')};
+}
+/* 生产日期 + 保质期 → 自动填到期日 */
+function oiBatchDate(i){
+  const box=oiRow(i);if(!box)return;
+  const prodEl=box.querySelector('.oi-prod-at'),expEl=box.querySelector('.oi-exp-at');
+  const it=orderItems[i]||{};
+  const pid=Number(it.product_id||0);
+  const pp=pid?state.cache.products.find(x=>Number(x.id)===pid):null;
+  const shelf=Number((pp&&pp.shelf_life_days)||0);
+  if(prodEl&&prodEl.value&&shelf>0&&expEl){
+    const t=Date.parse(prodEl.value+'T00:00:00+08:00')+shelf*86400000;
+    expEl.value=new Date(t+8*3600*1000).toISOString().slice(0,10);
+  }
+  oiBatch(i);
+}
 function renderOrderItems(){
   const box=document.getElementById('orderItems');if(!box)return;
   const mu=multiUnitMode();
@@ -1246,7 +1372,8 @@ function renderOrderItems(){
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
       <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
-      <div class="del-line" onclick="oiDel(${i})">🗑</div></div>`;
+      <div class="del-line" onclick="oiDel(${i})">🗑</div>
+      ${batchLineHtml(pp,it,i)}</div>`;
   }).join('');
   const estProf = (curOrderType==='sale')?orderItems.reduce((s,it)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
@@ -1258,16 +1385,26 @@ function renderOrderItems(){
 function oiAdd(){orderItems.push({product_id:'',qty:'',price:'',unit:''});renderOrderItems()}
 function oiDel(i){orderItems.splice(i,1);renderOrderItems()}
 /* 多单位（v2.7）：切换录入单位后重新渲染，折合与合计即时更新 */
+/* 明细行定位：#orderItems 的第 0 个子元素是表头，行索引需 +1（老代码直接用 children[i] 会取到表头，
+   导致第一行编辑时 querySelector('.oi-prod') 为 null 而报错；此处统一走 oiRow 并做兜底） */
+function oiRow(i){
+  const p=$('#orderItems');if(!p)return null;
+  const a=p.children[i+1],b=p.children[i];
+  if(a&&a.querySelector('.oi-prod'))return a;
+  if(b&&b.querySelector('.oi-prod'))return b;
+  return a||b||null;
+}
 function oiUnitChange(i){
-  const box=$('#orderItems').children[i];
+  const box=oiRow(i);if(!box)return;
   const u=box.querySelector('.oi-unit')?box.querySelector('.oi-unit').value:'';
   orderItems[i]={...(orderItems[i]||{}),unit:u};
   renderOrderItems();
 }
 function oiChange(i){
-  const box=$('#orderItems').children[i];
-  const prod=Number(box.querySelector('.oi-prod').value);
-  const sel=box.querySelector('.oi-prod').selectedOptions[0];
+  const box=oiRow(i);if(!box)return;
+  const sel0=box.querySelector('.oi-prod');
+  const prod=Number(sel0.value);
+  const sel=sel0.selectedOptions[0];
   let price=Number(box.querySelector('.oi-price').value||0);
   if(prod&&!price&&sel){
     // 客户价格带优先，其次默认售价/成本
@@ -1276,7 +1413,10 @@ function oiChange(i){
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
   if(orderItems[i]&&Number(orderItems[i].product_id)!==prod)unit='';
-  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit};
+  // 批次字段保留（v3.0）：商品/数量/单价变更不清除已录入的批号与日期
+  const prev=orderItems[i]||{};
+  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,
+    batch_no:prev.batch_no||'',produced_at:prev.produced_at||'',expire_at:prev.expire_at||''};
   box.querySelector('.oi-price').value=price||'';
   renderOrderItems();
 }
@@ -1383,7 +1523,9 @@ async function saveOrder(type){
   if(isPurchaseType(type)&&!party)return toast('请选择供应商','err');
   if(!isPurchaseType(type)&&!party)return toast('请选择客户','err');
   if(!wh)return toast('请选择仓库','err');
-  const body={warehouse_id:wh,items:items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||''}))};
+  const body={warehouse_id:wh,items:items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||'',
+    // v3.0 批次：仅采购入库需要（销售出库由系统按 FEFO 自动扣批）
+    ...(isPurchaseType(type)?{batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}:{})}))};
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
   try{await post('/api/'+(isPurchaseType(type)?'purchases':'sales'),body);
     toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty()}
@@ -1686,6 +1828,7 @@ async function openOrderDetail(type,id){
         <span style="color:var(--txt3)">整单毛利</span><span class="money" style="color:${tot>=0?'var(--red-hi)':'#2fbf71'};font-weight:700">${money(tot)}</span>
         <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
       </div></div>
+      <div id="batchTraceBox"></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
@@ -1696,7 +1839,23 @@ async function openOrderDetail(type,id){
     ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();confirmOrder('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
+    loadBatchTrace(type,id);
   }catch(e){toastErr(e)}
+}
+/* 批次追溯（v3.0）：该单据入库/出库动用了哪些批号，可反向定位「这批货卖给了谁」 */
+async function loadBatchTrace(type,id){
+  const box=$('#batchTraceBox');if(!box)return;
+  try{
+    const r=await get(`/api/batches/trace?ref_type=${type==='purchase'?'purchase':'sale'}&ref_id=${id}`);
+    const rows=r.rows||[];
+    if(!rows.length){box.innerHTML='';return}
+    box.innerHTML=`<div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">🏷️ 批次追溯</div>
+      <span style="font-size:12px;color:var(--txt3)">${type==='purchase'?'本单入库形成批次':'本单出库消耗批次（FEFO 按到期日先出）'}</span></div>
+      <div class="table-wrap"><table><thead><tr><th>商品</th><th>批号</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">数量</th></tr></thead>
+      <tbody>${rows.map(m=>`<tr><td>${esc(m.product_name||'')}</td><td>${esc(m.batch_no||'—')}</td>
+        <td>${esc(m.produced_at||'—')}</td><td>${esc(m.expire_at||'—')}</td>
+        <td class="num" style="text-align:right;color:${Number(m.qty_change)<0?'var(--red)':'#2fbf71'}">${Number(m.qty_change)>0?'+':''}${num(m.qty_change)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }catch(e){box.innerHTML=''}
 }
 
 /* ---------- 调拨 ---------- */
@@ -1955,14 +2114,17 @@ async function renderSearch(v){
 /* ---------- 报表 ---------- */
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low,profit,cash,comp,recv,pay]=await Promise.all([
+  const [ov,byDay,top,low,profit,cash,comp,recv,pay,health,exp]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
     get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
     get('/api/reports/profit?days='+days).catch(()=>null),
     get('/api/reports/cash?days='+days).catch(()=>null),
     get('/api/reports/compare?days='+days).catch(()=>null),
     get('/api/aging/receive').catch(()=>null),
-    get('/api/aging/pay').catch(()=>null)]);
+    get('/api/aging/pay').catch(()=>null),
+    get('/api/reports/inventory-health').catch(()=>null),
+    get('/api/batches/expiring?days=30').catch(()=>null)]);
+  state.lastHealth=health||null;state.lastExpiring=exp||null;
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
   const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
@@ -2010,7 +2172,58 @@ async function renderReports(){
     ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
-  </div>${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
+  </div>${healthHtml(health)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
+}
+/* —— 库存健康度（v3.0）：库龄分桶 / 呆滞资金 / 周转天数 —— */
+function healthHtml(h){
+  if(!h||!h.sku_count)return '';
+  const maxV=Math.max(...(h.aging||[]).map(a=>Number(a.value)),1);
+  const bars=(h.aging||[]).map(a=>`<div class="chart-bar"><span class="chart-val">${Number(a.value)?Math.round(a.value):''}</span>
+    <div class="chart-col${Number(a.value)?'':' empty'}" style="height:${Math.max(Number(a.value)/maxV*100,Number(a.value)?4:1)}%"></div>
+    <span class="chart-x">${esc(a.label)}</span></div>`).join('');
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">🧮 库存健康度 · 库龄分布</div>
+    <div style="font-size:12px;color:var(--txt3)">呆滞口径：超过 ${h.slow_days} 天未动销</div></div>
+    <div class="panel-body">
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">库存货值</div><div class="stat-value">${money(h.total_value)}</div><div class="stat-foot">${num(h.sku_count)} 个 SKU 在库</div></div>
+        <div class="stat-card"><div class="stat-label">呆滞占压</div><div class="stat-value amber">${money(h.slow.value)}</div><div class="stat-foot">占比 ${h.slow.ratio_value}% · ${h.slow.count} 个 SKU</div></div>
+        <div class="stat-card"><div class="stat-label">周转天数</div><div class="stat-value">${h.turnover&&h.turnover.days!=null?h.turnover.days+' 天':'—'}</div><div class="stat-foot">近 ${h.window_days} 天日均出库成本 ${money(h.turnover?h.turnover.avg_daily_cogs:0)}</div></div>
+        <div class="stat-card"><div class="stat-label">在库总量</div><div class="stat-value">${num(h.total_qty)}</div><div class="stat-foot">按成本价计货值</div></div>
+      </div>
+      <div class="chart-bars" style="height:150px;margin-top:10px">${bars}</div>
+      ${(h.top_slow||[]).length?`<div class="table-wrap" style="margin-top:10px"><table>
+        <thead><tr><th>压货商品</th><th style="text-align:right">库存</th><th style="text-align:right">成本</th><th style="text-align:right">占压货值</th><th style="text-align:right">库龄</th><th>状态</th></tr></thead>
+        <tbody>${h.top_slow.map(r=>`<tr><td><b>${esc(r.name)}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
+          <td class="num" style="text-align:right">${num(r.qty)}${r.unit?' '+esc(r.unit):''}</td>
+          <td class="money" style="text-align:right">${money(r.cost)}</td>
+          <td class="money" style="text-align:right"><b>${money(r.value)}</b></td>
+          <td style="text-align:right;color:${r.age_days>h.slow_days?'var(--red)':'var(--txt2)'}">${num(r.age_days)} 天</td>
+          <td>${r.age_days>h.slow_days?'<span class="tag tag-warn">呆滞</span>':'<span class="tag tag-done">正常</span>'}</td></tr>`).join('')}</tbody></table></div>`:''}
+    </div></div>`;
+}
+/* —— 临期/过期预警看板（v3.0） —— */
+function expiringHtml(exp){
+  if(!exp)return '';
+  const b=exp.buckets||{};
+  const rows=exp.rows||[];
+  if(!rows.length&&!(b.expired&&b.expired.count))return '';
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">⏳ 临期 / 过期预警 · 近 ${exp.days} 天</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('batches')">批次台账 →</button></div>
+    <div class="panel-body">
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">已过期</div><div class="stat-value red">${num((b.expired||{}).count||0)}</div><div class="stat-foot">${num((b.expired||{}).qty||0)} 件 · ${money((b.expired||{}).value||0)}</div></div>
+        <div class="stat-card"><div class="stat-label">7 天内到期</div><div class="stat-value amber">${num((b.d7||{}).count||0)}</div><div class="stat-foot">${num((b.d7||{}).qty||0)} 件 · ${money((b.d7||{}).value||0)}</div></div>
+        <div class="stat-card"><div class="stat-label">8-30 天</div><div class="stat-value">${num((b.d30||{}).count||0)}</div><div class="stat-foot">${num((b.d30||{}).qty||0)} 件 · ${money((b.d30||{}).value||0)}</div></div>
+        <div class="stat-card"><div class="stat-label">预警货值合计</div><div class="stat-value amber">${money(exp.alert_value||0)}</div><div class="stat-foot">共 ${num(exp.alert_count||0)} 个批次需处理</div></div>
+      </div>
+      ${rows.length?`<div class="table-wrap" style="margin-top:10px"><table>
+        <thead><tr><th>商品</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
+        <tbody>${rows.slice(0,10).map(r=>`<tr><td><b>${esc(r.product_name)}</b></td><td>${esc(r.batch_no||'—')}</td>
+          <td>${esc(r.warehouse_name||'—')}</td><td class="num" style="text-align:right">${num(r.qty)}${r.unit?' '+esc(r.unit):''}</td>
+          <td>${esc(r.expire_at||'—')}</td>
+          <td style="text-align:right">${r.days_left<0?`<b style="color:var(--red)">${r.days_left}</b>`:num(r.days_left)}</td>
+          <td><span class="tag ${expTagClass(r.status_key)}">${esc(r.status_label||'')}</span></td></tr>`).join('')}</tbody></table></div>`:''}
+    </div></div>`;
 }
 /* —— 经营同环比对比卡（近 N 天 环比/同比 收入与毛利） —— */
 function compareHtml(cmp){

@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS products (
   material_code TEXT,                -- 物料编码（业务内部编码；SKU 与其同值）
   model TEXT,                        -- 机型/型号（自由文本）
   note TEXT,                         -- 备注
+  track_batch INTEGER NOT NULL DEFAULT 0,      -- 1=启用批次/效期管理（v3.0）
+  shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
+  expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner) REFERENCES users(id),
   FOREIGN KEY(category_id) REFERENCES categories(id)
@@ -123,6 +126,9 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   product_id INTEGER NOT NULL,
   qty REAL NOT NULL,
   price REAL DEFAULT 0,
+  batch_no TEXT NOT NULL DEFAULT '',   -- 批次号（商品启用批次时有效）
+  produced_at TEXT,                    -- 生产日期 YYYY-MM-DD
+  expire_at TEXT,                      -- 到期日期 YYYY-MM-DD
   FOREIGN KEY(order_id) REFERENCES purchase_orders(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
@@ -519,3 +525,44 @@ CREATE TABLE IF NOT EXISTS racks (
 );
 CREATE INDEX IF NOT EXISTS idx_racks_owner_wh ON racks(owner, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_racks_prod ON racks(product_id);
+
+-- ========== 批次与保质期（v3.0）==========
+-- 商品 track_batch=1 时启用：采购入库按批号建批，销售出库按到期日升序(FEFO)自动扣批，批次流水可追溯。
+CREATE TABLE IF NOT EXISTS product_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  warehouse_id INTEGER NOT NULL,
+  batch_no TEXT NOT NULL DEFAULT '',
+  produced_at TEXT,             -- 生产日期 YYYY-MM-DD
+  expire_at TEXT,               -- 到期日期 YYYY-MM-DD
+  qty REAL NOT NULL DEFAULT 0,  -- 批次剩余数量（基准单位）
+  cost REAL NOT NULL DEFAULT 0, -- 批次单位成本
+  status INTEGER NOT NULL DEFAULT 1,  -- 1=正常 0=冻结（禁止出库）
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY(product_id) REFERENCES products(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_bat_owner ON product_batches(owner);
+CREATE INDEX IF NOT EXISTS idx_bat_prod ON product_batches(owner, product_id);
+CREATE INDEX IF NOT EXISTS idx_bat_wh ON product_batches(owner, warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_bat_exp ON product_batches(owner, expire_at);
+
+-- 批次流水：正=入批 负=出批，ref_type/ref_id 指回单据，用于「某批货卖给了谁」追溯
+CREATE TABLE IF NOT EXISTS batch_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  batch_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  warehouse_id INTEGER NOT NULL,
+  qty_change REAL NOT NULL,
+  ref_type TEXT NOT NULL DEFAULT '',
+  ref_id INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(batch_id) REFERENCES product_batches(id)
+);
+CREATE INDEX IF NOT EXISTS idx_bm_owner ON batch_moves(owner);
+CREATE INDEX IF NOT EXISTS idx_bm_batch ON batch_moves(batch_id);
+CREATE INDEX IF NOT EXISTS idx_bm_ref ON batch_moves(owner, ref_type, ref_id);

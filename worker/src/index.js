@@ -28,6 +28,7 @@ import {
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
   exportModuleCsv,
+  listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
 } from './store.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
@@ -1035,6 +1036,44 @@ export default {
     if (p === '/api/reports/cash' && method === 'GET') {
       const r = await reportCashFlow(db, wsid, url.searchParams.get('days') || 30);
       return json(r);
+    }
+
+    // ---- 批次与保质期（v3.0）----
+    if (p === '/api/batches' && method === 'GET') {
+      return json(await listBatches(db, wsid, {
+        productId: url.searchParams.get('product_id') || null,
+        warehouseId: url.searchParams.get('warehouse_id') || null,
+        q: url.searchParams.get('q') || '',
+        status: url.searchParams.get('status') || '',
+        onlyPositive: url.searchParams.get('only_positive') === '1',
+        page: +(url.searchParams.get('page') || 1),
+        pageSize: Math.min(+(url.searchParams.get('page_size') || 50), 500),
+      }));
+    }
+    if (p === '/api/batches/expiring' && method === 'GET') {
+      return json(await batchExpiring(db, wsid, {
+        days: Math.min(Math.max(+(url.searchParams.get('days') || 30), 1), 3650),
+        limit: Math.min(+(url.searchParams.get('limit') || 200), 500),
+      }));
+    }
+    if (p === '/api/batches/init' && method === 'POST') {
+      const b = await body(request);
+      const r = await initBatchesFromStock(db, wsid, { productId: b.product_id ? Number(b.product_id) : null });
+      return json(r);
+    }
+    if (p === '/api/batches/trace' && method === 'GET') {
+      const rt = String(url.searchParams.get('ref_type') || '');
+      const rid = Number(url.searchParams.get('ref_id') || 0);
+      if (!rt || !rid) return fail('ref_type and ref_id required');
+      return json({ rows: await traceBatches(db, wsid, rt, rid) });
+    }
+    // 库存健康度：库龄分桶 / 呆滞资金 / 周转天数
+    if (p === '/api/reports/inventory-health' && method === 'GET') {
+      return json(await reportInventoryHealth(db, wsid, {
+        slowDays: url.searchParams.get('slow_days') || 90,
+        windowDays: url.searchParams.get('window_days') || 90,
+        top: url.searchParams.get('top') || 10,
+      }));
     }
 
     return fail('not_found', 404);

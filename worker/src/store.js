@@ -93,7 +93,7 @@ export async function updateWarehouse(db, owner, id, name, location) {
   await bumpRevision(db, owner);
 }
 export async function deleteWarehouse(db, owner, id) {
-  await run(db, `DELETE FROM warehouses WHERE id=? AND owner?`, [id, owner]);
+  await run(db, `DELETE FROM warehouses WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
 }
 
@@ -105,9 +105,11 @@ export async function listProducts(db, owner, opts = {}) {
   if (categoryId) { where.push('p.category_id = ?'); params.push(categoryId); }
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
   if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  // 低库存筛选：无 GROUP BY 时不能使用 HAVING（workerd/SQLite 均报 "HAVING clause on a non-aggregate query"），
+  // 改为等价 WHERE 子查询条件
+  if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
   let sql = `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
              FROM products p WHERE ${where.join(' AND ')}`;
-  if (lowStock) { sql += ` HAVING total_qty <= p.safety_stock`; }
   sql += ` ORDER BY p.id DESC LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);
   const rows = (await all(db, sql, params)).map(r => ({ ...r, convertRatio: multiRatio(r) }));
@@ -120,7 +122,7 @@ function multiRatio(r) {
   return (r?.big_unit && ratio > 0) ? ratio : 1;
 }
 export async function getProduct(db, owner, id) {
-  const p = await first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, owner]);
+  const p = await first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, id, owner]);
   return p ? { ...p, convertRatio: multiRatio(p) } : p;
 }
 export async function productStockByWarehouse(db, productId) {
@@ -134,11 +136,12 @@ export async function createProduct(db, owner, data) {
   let sku = data.sku || '';
   if (mc) sku = mc;
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,track_batch,shelf_life_days,expire_warn_days,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, sku, data.name, data.category_id || null, data.spec || '', data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
-     data.big_unit || '', data.big_ratio || 1, mc, data.model || '', Date.now()]);
+     data.big_unit || '', data.big_ratio || 1, mc, data.model || '',
+     data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -156,7 +159,7 @@ export async function updateProduct(db, owner, id, data) {
   const params = [];
   // SKU 规则：编辑时若带 material_code 且其非空 → SKU 强制同值
   if (data.material_code) data.sku = data.material_code;
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note']) {
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;
@@ -165,24 +168,24 @@ export async function updateProduct(db, owner, id, data) {
   await bumpRevision(db, owner);
 }
 export async function deleteProduct(db, owner, id) {
-  // 级联清理本商品的非历史库存类数据（owner 隔离）
-  await run(db, `DELETE FROM stock_logs WHERE owner=? AND product_id=?`, [owner, id]);
-  await run(db, `DELETE FROM inventory WHERE owner=? AND product_id=?`, [owner, id]);
-  await run(db, `DELETE FROM product_prices WHERE owner=? AND product_id=?`, [owner, id]);
   // 若商品已被销售/采购/调拨/退货明细引用（历史台账，无 owner），不可物理删除 → 返回 in_use
+  // 且不得清理其库存/流水/档价（历史数据仍须保留，避免误删）
   const refTables = ['sales_items', 'purchase_items', 'transfer_items', 'sales_return_items', 'purchase_return_items'];
   let used = false;
   for (const tb of refTables) {
     const hit = await first(db, `SELECT 1 AS u FROM ${tb} WHERE product_id=? LIMIT 1`, [id]);
     if (hit) { used = true; break; }
   }
-  if (!used) {
-    await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
-    await bumpRevision(db, owner);
-    return { ok: true };
-  }
+  if (used) return { error: 'in_use' };
+  // 无引用：级联清理本商品的非历史库存类数据（owner 隔离），再物理删除商品
+  await run(db, `DELETE FROM stock_logs WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM inventory WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM product_prices WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM batch_moves WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM product_batches WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
-  return { error: 'in_use' };
+  return { ok: true };
 }
 
 // ---------- 供应商 / 客户 ----------
@@ -259,7 +262,11 @@ export async function priceFor(db, owner, tierId, productId) {
     `SELECT pp.price, (SELECT sale_price FROM products WHERE id=? AND owner=?) AS fallback
      FROM product_prices pp WHERE pp.owner=? AND pp.tier_id=? AND pp.product_id=?`,
     [productId, owner, owner, tierId, productId]);
-  if (!p) return 0;
+  // 无档价记录：回落默认售价（与 customerPriceMap 的 COALESCE 语义一致）
+  if (!p) {
+    const s = await first(db, `SELECT sale_price FROM products WHERE id=? AND owner=?`, [productId, owner]);
+    return Number((s && s.sale_price) || 0);
+  }
   const v = Number(p.price);
   return v > 0 ? v : Number(p.fallback || 0);
 }
@@ -341,10 +348,11 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
   const params = [owner];
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
   if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ?)'); const like = `%${q}%`; params.push(like, like); }
+  // 低库存筛选：同 listProducts，cannot HAVING without GROUP BY
+  if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
   let sql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.safety_stock,
                     (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
              FROM products p WHERE ${where.join(' AND ')}`;
-  if (lowStock) sql += ` HAVING total_qty <= p.safety_stock`;
   sql += ` ORDER BY p.name LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);
   const rows = await all(db, sql, params);
@@ -359,6 +367,235 @@ export async function adjustInventory(db, owner, productId, warehouseId, delta, 
       .bind(owner, productId, warehouseId, 'adjust', delta, Date.now()),
   ]);
   await bumpRevision(db, owner);
+}
+
+// ---------- 批次与保质期（v3.0）----------
+// 设计：商品 track_batch=1 才启用。未启用时所有既有流程完全不变（向后兼容）。
+// 入库：采购确认时按 (商品+仓库+批号+到期日) 建批或加批，成本按批内移动加权。
+// 出库：销售确认时按到期日升序（FEFO，快过期的先出）自动扣批，并留 batch_moves 流水可追溯。
+const DAY_MS = 86400000;
+
+// 时间戳 → 中国时区日期串 YYYY-MM-DD（生产日期+保质期推算到期日时用）
+export function cnDateStr(ts) {
+  return new Date(Number(ts) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// 中国时区当天 00:00 的 UTC 时间戳（避免 UTC 与本地日期错位一天）
+export function cnDayStart(ts = Date.now()) {
+  const off = 8 * 3600 * 1000;
+  return Math.floor((Number(ts) + off) / DAY_MS) * DAY_MS - off;
+}
+// 剩余天数：无到期日返回 null
+export function batchDaysLeft(expireAt, nowTs = Date.now()) {
+  const s = String(expireAt || '').trim();
+  if (!s) return null;
+  const t = Date.parse(`${s}T00:00:00+08:00`);
+  if (!isFinite(t)) return null;
+  return Math.round((t - cnDayStart(nowTs)) / DAY_MS);
+}
+// 分桶：expired(已过期) / d7 / d30 / d90 / ok(>90天) / none(无到期日)
+export function batchStatusOf(expireAt, nowTs = Date.now()) {
+  const d = batchDaysLeft(expireAt, nowTs);
+  if (d === null) return 'none';
+  if (d < 0) return 'expired';
+  if (d <= 7) return 'd7';
+  if (d <= 30) return 'd30';
+  if (d <= 90) return 'd90';
+  return 'ok';
+}
+export const BATCH_STATUS_LABEL = { expired: '已过期', d7: '7天内到期', d30: '30天内到期', d90: '90天内到期', ok: '正常', none: '无到期日' };
+
+// 批次台账
+export async function listBatches(db, owner, { productId, warehouseId, q = '', status = '', onlyPositive = false, page = 1, pageSize = 50 } = {}) {
+  const where = ['b.owner = ?'];
+  const params = [owner];
+  if (productId) { where.push('b.product_id = ?'); params.push(productId); }
+  if (warehouseId) { where.push('b.warehouse_id = ?'); params.push(warehouseId); }
+  if (q) { where.push('(p.name LIKE ? OR b.batch_no LIKE ? OR p.sku LIKE ?)'); const l = `%${q}%`; params.push(l, l, l); }
+  if (onlyPositive) where.push('b.qty > 0');
+  if (status === 'expired') where.push(`(b.expire_at IS NOT NULL AND b.expire_at<>'' AND b.expire_at < date('now','+8 hours'))`);
+  if (status === 'active') where.push(`(b.expire_at IS NULL OR b.expire_at='' OR b.expire_at >= date('now','+8 hours'))`);
+  if (status === 'soon30') where.push(`(b.expire_at IS NOT NULL AND b.expire_at<>'' AND b.expire_at <= date('now','+38 hours'))`);
+  const rows = await all(db,
+    `SELECT b.*, p.name AS product_name, p.sku, p.unit, p.cost_price AS cur_cost, p.track_batch,
+            w.name AS warehouse_name
+     FROM product_batches b
+     JOIN products p ON p.id=b.product_id
+     LEFT JOIN warehouses w ON w.id=b.warehouse_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY (b.expire_at IS NULL OR b.expire_at='') ASC, b.expire_at ASC, b.id DESC
+     LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  const now = Date.now();
+  return {
+    rows: rows.map(r => ({
+      ...r,
+      days_left: batchDaysLeft(r.expire_at, now),
+      status_key: batchStatusOf(r.expire_at, now),
+      status_label: BATCH_STATUS_LABEL[batchStatusOf(r.expire_at, now)],
+      amount: Number((Number(r.qty || 0) * Number(r.cost || 0)).toFixed(2)),
+    })),
+    page, pageSize,
+  };
+}
+
+// 临期/过期预警汇总（只统计 qty>0 的在库批次）
+export async function batchExpiring(db, owner, { days = 30, limit = 200 } = {}) {
+  const rows = await all(db,
+    `SELECT b.*, p.name AS product_name, p.sku, p.unit, p.expire_warn_days, p.track_batch,
+            w.name AS warehouse_name
+     FROM product_batches b
+     JOIN products p ON p.id=b.product_id
+     LEFT JOIN warehouses w ON w.id=b.warehouse_id
+     WHERE b.owner=? AND b.qty>0
+     ORDER BY (b.expire_at IS NULL OR b.expire_at='') ASC, b.expire_at ASC, b.id ASC
+     LIMIT ?`, [owner, limit]);
+  const now = Date.now();
+  const buckets = { expired: [], d7: [], d30: [], d90: [], ok: [], none: [] };
+  for (const r of rows) {
+    const k = batchStatusOf(r.expire_at, now);
+    const warn = Number(r.expire_warn_days || 30);
+    const d = batchDaysLeft(r.expire_at, now);
+    buckets[k].push({
+      ...r,
+      days_left: d,
+      status_key: k,
+      status_label: BATCH_STATUS_LABEL[k],
+      warn: d !== null && d <= warn,
+      amount: Number((Number(r.qty || 0) * Number(r.cost || 0)).toFixed(2)),
+    });
+  }
+  const sum = (arr) => ({
+    count: arr.length,
+    qty: Number(arr.reduce((s, x) => s + Number(x.qty || 0), 0).toFixed(3)),
+    value: Number(arr.reduce((s, x) => s + Number(x.qty || 0) * Number(x.cost || 0), 0).toFixed(2)),
+  });
+  // days 参数：把 d7/d30/d90 中「剩余天数 <= days」的合并为 alert 列表
+  const alert = [...buckets.expired, ...buckets.d7, ...buckets.d30, ...buckets.d90]
+    .filter(x => x.days_left !== null && x.days_left <= days)
+    .sort((a, b) => (a.days_left ?? 9e9) - (b.days_left ?? 9e9));
+  return {
+    days, now,
+    buckets: {
+      expired: sum(buckets.expired), d7: sum(buckets.d7), d30: sum(buckets.d30),
+      d90: sum(buckets.d90), ok: sum(buckets.ok), none: sum(buckets.none),
+    },
+    alert_count: alert.length,
+    alert_value: Number(alert.reduce((s, x) => s + Number(x.qty || 0) * Number(x.cost || 0), 0).toFixed(2)),
+    rows: alert.slice(0, limit),
+  };
+}
+
+// 入批（采购入库 / 初始化 / 盘盈）：同 (商品+仓+批号+到期日) 存在则加量并按移动加权更新成本
+export async function addBatchStock(db, owner, { productId, warehouseId, batchNo = '', producedAt = '', expireAt = '', qty = 0, cost = 0, refType = 'adjust', refId = null, note = '' }) {
+  const q = Number(qty || 0);
+  if (!q) return null;
+  const no = String(batchNo || '').trim();
+  const exp = String(expireAt || '').trim();
+  const now = Date.now();
+  const ex = await first(db,
+    `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND batch_no=? AND IFNULL(expire_at,'')=? LIMIT 1`,
+    [owner, productId, warehouseId, no, exp]);
+  let batchId;
+  if (ex) {
+    batchId = ex.id;
+    const oldQty = Number(ex.qty || 0), oldCost = Number(ex.cost || 0);
+    const nq = oldQty + q;
+    const nc = nq > 0 ? Math.round(((oldQty * oldCost + q * Number(cost || 0)) / nq) * 10000) / 10000 : Number(cost || 0);
+    await run(db, `UPDATE product_batches SET qty=?, cost=?, updated_at=?, status=1 WHERE id=? AND owner=?`,
+      [nq, nc, now, batchId, owner]);
+  } else {
+    const r = await run(db,
+      `INSERT INTO product_batches(owner,product_id,warehouse_id,batch_no,produced_at,expire_at,qty,cost,status,note,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,1,?,?,?)`,
+      [owner, productId, warehouseId, no, String(producedAt || '').trim() || null, exp || null, q, Number(cost || 0), note || '', now, now]);
+    batchId = lid(r);
+  }
+  await run(db,
+    `INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, batchId, productId, warehouseId, q, refType, refId, now]);
+  return batchId;
+}
+
+// 出批（销售出库）：FEFO——有到期日的优先出，到期日越早越先；同到期日按 id 升序
+export async function consumeBatchesFefo(db, owner, productId, warehouseId, qty, refType = 'sale', refId = null) {
+  let need = Number(qty || 0);
+  const used = [];
+  if (need <= 0) return { used, shortage: 0 };
+  const rows = await all(db,
+    `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+     ORDER BY (expire_at IS NULL OR expire_at='') ASC, expire_at ASC, id ASC`, [owner, productId, warehouseId]);
+  const now = Date.now();
+  for (const b of rows) {
+    if (need <= 0) break;
+    const take = Math.min(need, Number(b.qty || 0));
+    if (take <= 0) continue;
+    await run(db, `UPDATE product_batches SET qty=qty-?, updated_at=? WHERE id=? AND owner=?`, [take, now, b.id, owner]);
+    await run(db,
+      `INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+      [owner, b.id, productId, warehouseId, -take, refType, refId, now]);
+    used.push({ batch_id: b.id, batch_no: b.batch_no, expire_at: b.expire_at, qty: take, cost: Number(b.cost || 0) });
+    need = Math.round((need - take) * 1000000) / 1000000;
+  }
+  return { used, shortage: need > 0 ? need : 0 };
+}
+
+// 批次初始化：把「启用批次但尚未有批次」的现有库存补成初始批次（历史数据平滑接入）
+export async function initBatchesFromStock(db, owner, { productId = null } = {}) {
+  const pWhere = productId ? ' AND p.id=?' : '';
+  const params = [owner];
+  if (productId) params.push(productId);
+  const prods = await all(db,
+    `SELECT p.id, p.cost_price FROM products p WHERE p.owner=? AND p.track_batch=1${pWhere}`, params);
+  let created = 0, fixed = 0, skipped = 0;
+  const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+  for (const p of prods) {
+    const invs = await all(db,
+      `SELECT warehouse_id, qty FROM inventory WHERE owner=? AND product_id=? AND qty>0`, [owner, p.id]);
+    if (!invs.length) { skipped++; continue; }
+    for (const inv of invs) {
+      const have = await first(db,
+        `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=?`,
+        [owner, p.id, inv.warehouse_id]);
+      const diff = Number(inv.qty || 0) - Number(have?.q || 0);
+      if (Math.abs(diff) < 1e-6) { skipped++; continue; }
+      if (diff > 0) {
+        await addBatchStock(db, owner, {
+          productId: p.id, warehouseId: inv.warehouse_id, batchNo: `INIT-${day}`,
+          qty: diff, cost: Number(p.cost_price || 0), refType: 'init', refId: null, note: '历史库存初始化',
+        });
+        created++;
+      } else {
+        // 批次多于库存（异常/历史漂移）：从到期日最晚的批次倒扣回一致
+        let over = -diff;
+        const rows = await all(db,
+          `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0
+           ORDER BY (expire_at IS NULL OR expire_at='') DESC, expire_at DESC, id DESC`, [owner, p.id, inv.warehouse_id]);
+        for (const b of rows) {
+          if (over <= 0) break;
+          const take = Math.min(over, Number(b.qty || 0));
+          await run(db, `UPDATE product_batches SET qty=qty-?, updated_at=? WHERE id=? AND owner=?`, [take, Date.now(), b.id, owner]);
+          await run(db, `INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+            [owner, b.id, p.id, inv.warehouse_id, -take, 'init', null, Date.now()]);
+          over -= take; fixed++;
+        }
+      }
+    }
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, created, fixed, skipped, products: prods.length };
+}
+
+// 批次追溯：某张单据消耗/产生了哪些批次
+export async function traceBatches(db, owner, refType, refId) {
+  const rows = await all(db,
+    `SELECT m.*, b.batch_no, b.expire_at, b.produced_at, p.name AS product_name, p.unit, w.name AS warehouse_name
+     FROM batch_moves m
+     LEFT JOIN product_batches b ON b.id=m.batch_id
+     LEFT JOIN products p ON p.id=m.product_id
+     LEFT JOIN warehouses w ON w.id=m.warehouse_id
+     WHERE m.owner=? AND m.ref_type=? AND m.ref_id=? ORDER BY m.id`, [owner, refType, refId]);
+  return rows;
 }
 
 // ---------- 采购单 ----------
@@ -405,6 +642,12 @@ export async function purchasePrintData(db, owner, id) {
 }
 
 export async function createPurchase(db, owner, data, items) {
+  // 批次字段归一（v3.0）：batch_no 列 NOT NULL，未填必须落 '' 而非 NULL；日期截取 YYYY-MM-DD
+  for (const it of items || []) {
+    it.batch_no = String(it.batch_no ?? '').trim();
+    it.produced_at = it.produced_at ? String(it.produced_at).slice(0, 10) : '';
+    it.expire_at = it.expire_at ? String(it.expire_at).slice(0, 10) : '';
+  }
   const code = await nextCode(db, owner, 'purchase_orders', 'PR');
   const r = await run(db,
     `INSERT INTO purchase_orders(owner,code,supplier_id,warehouse_id,status,total,note,created_at)
@@ -412,7 +655,7 @@ export async function createPurchase(db, owner, data, items) {
     [owner, code, data.supplier_id || null, data.warehouse_id, 'draft', 0, data.note || '', Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
-  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit']);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at']);
   await recomputePurchase(db, orderId);
   await bumpRevision(db, owner);
   return orderId;
@@ -426,8 +669,10 @@ export async function confirmPurchase(db, owner, orderId) {
   const o = await getPurchase(db, orderId, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
+  if (o.status === 'cancelled') return { error: 'cancelled' };
   const items = await all(db, `SELECT * FROM purchase_items WHERE order_id=?`, [orderId]);
   const stmts = [];
+  const batchOps = [];  // v3.0 批次入库操作（库存总账 batch 执行后再落批次明细）
   // 移动加权平均成本（v2.0）：入库后 product 成本 = (旧总库存×旧成本 + 本次购×本次价) / (旧总库存+本次购)
   for (const it of items) {
     const oldQty = await first(db,
@@ -449,11 +694,30 @@ export async function confirmPurchase(db, owner, orderId) {
       newCost = Math.round(newCost * 10000) / 10000;
       stmts.push(db.prepare(`UPDATE products SET cost_price=? WHERE id=? AND owner=?`).bind(newCost, it.product_id, owner));
     }
+
+    // 批次（v3.0）：商品启用批次时按 (批号+到期日) 建批/加批；未启用则完全跳过
+    const bp = await first(db, `SELECT track_batch, shelf_life_days FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (bp && Number(bp.track_batch) === 1 && newQty > 0) {
+      const shelf = Number(bp.shelf_life_days || 0);
+      let exp = String(it.expire_at || '').trim();
+      if (!exp && it.produced_at && shelf > 0) {
+        const t = Date.parse(`${String(it.produced_at).slice(0, 10)}T00:00:00+08:00`) + shelf * DAY_MS;
+        exp = cnDateStr(t);
+      }
+      batchOps.push({ productId: it.product_id, warehouseId: o.warehouse_id, batchNo: String(it.batch_no || '').trim(),
+        producedAt: String(it.produced_at || '').trim(), expireAt: exp, qty: newQty, cost: newPrice });
+    }
   }
   stmts.push(db.prepare(`UPDATE purchase_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
+  // 入库后建批（保证库存总账先落库，批次为明细账）
+  const batchIds = [];
+  for (const b of batchOps) {
+    const id = await addBatchStock(db, owner, { ...b, refType: 'purchase', refId: orderId });
+    if (id) batchIds.push(id);
+  }
   await bumpRevision(db, owner);
-  return { ok: true };
+  return { ok: true, batches: batchIds.length };
 }
 
 // 全量成本重算（移动加权平均，v2.0）：按已确认采购单时间顺序回放入库，重建每个商品成本
@@ -566,6 +830,7 @@ export async function confirmSale(db, owner, orderId) {
   const o = await getSale(db, orderId, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
+  if (o.status === 'cancelled') return { error: 'cancelled' };
   // 库存校验
   const items = await all(db, `SELECT * FROM sales_items WHERE order_id=?`, [orderId]);
   for (const it of items) {
@@ -581,8 +846,16 @@ export async function confirmSale(db, owner, orderId) {
   }
   stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
+  // 批次（v3.0）：FEFO 按到期日升序自动扣批，并留流水可追溯「这批货卖给了谁」
+  const batchUsed = [];
+  for (const it of items) {
+    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (!bp || Number(bp.track_batch) !== 1) continue;
+    const r = await consumeBatchesFefo(db, owner, it.product_id, o.warehouse_id, Number(it.qty || 0), 'sale', orderId);
+    if (r.used && r.used.length) batchUsed.push({ product_id: it.product_id, used: r.used, shortage: r.shortage });
+  }
   await bumpRevision(db, owner);
-  return { ok: true };
+  return { ok: true, batches: batchUsed };
 }
 
 // ---------- 调拨单 ----------
@@ -600,7 +873,7 @@ export async function createTransfer(db, owner, data, items) {
     `INSERT INTO transfers(owner,code,from_wh,to_wh,status,note,created_at) VALUES(?,?,?,?,?,?,?)`,
     [owner, code, data.from_wh, data.to_wh, 'draft', data.note || '', Date.now()]);
   const tid = lid(r);
-  await writeItems(db, 'transfer_items', tid, items, ['product_id', 'qty']);
+  await writeItems(db, 'transfer_items', tid, items, ['product_id', 'qty'], 'transfer_id');
   await bumpRevision(db, owner);
   return tid;
 }
@@ -608,7 +881,13 @@ export async function confirmTransfer(db, owner, tid) {
   const o = await getTransfer(db, tid, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
+  if (o.status === 'cancelled') return { error: 'cancelled' };
   const items = await all(db, `SELECT * FROM transfer_items WHERE transfer_id=?`, [tid]);
+  // 出仓库存预校验：任一商品不足则整体拒绝（不产生任何扣减/加增，保持两仓原子一致）
+  for (const it of items) {
+    const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.from_wh]);
+    if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+  }
   const stmts = [];
   for (const it of items) {
     stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
@@ -643,11 +922,11 @@ async function normalizeItemsUnit(db, owner, items) {
 }
 
 // 通用：写入明细
-async function writeItems(db, table, orderId, items, cols) {
+async function writeItems(db, table, orderId, items, cols, idCol = 'order_id') {
   for (const it of items) {
     const vals = [orderId, ...cols.map(c => it[c])];
     const ph = vals.map(() => '?').join(',');
-    await db.prepare(`INSERT INTO ${table}(order_id,${cols.join(',')}) VALUES(${ph})`).bind(...vals).run();
+    await db.prepare(`INSERT INTO ${table}(${idCol},${cols.join(',')}) VALUES(${ph})`).bind(...vals).run();
   }
 }
 
@@ -891,6 +1170,83 @@ export async function reportCashFlow(db, owner, days = 30) {
   return { days, income, expense, net: income - expense, byDay, byMethod };
 }
 
+// ---- 库存健康度报表（v3.0）：库龄分桶 / 呆滞资金 / 周转天数 ----
+// 库龄 = 距「最后一次出库」的天数；从无出库记录的商品用建档时间起算。
+export async function reportInventoryHealth(db, owner, { slowDays = 90, windowDays = 90, top = 10 } = {}) {
+  slowDays = Math.min(Math.max(Number(slowDays) || 90, 1), 3650);
+  windowDays = Math.min(Math.max(Number(windowDays) || 90, 1), 3650);
+  const now = Date.now();
+  const inv = await all(db, `
+    SELECT i.product_id, i.qty, p.name, p.sku, p.unit, p.cost_price, p.sale_price, p.created_at, p.safety_stock
+    FROM inventory i JOIN products p ON p.id=i.product_id
+    WHERE i.owner=? AND p.owner=? AND i.qty<>0`, [owner, owner]);
+  // 窗口内出库量（用于周转天数）
+  const outRows = await all(db, `
+    SELECT product_id, SUM(-qty_change) AS out_qty
+    FROM stock_logs WHERE owner=? AND qty_change<0 AND created_at>=?
+    GROUP BY product_id`, [owner, now - windowDays * DAY_MS]);
+  const outMap = new Map(outRows.map(r => [Number(r.product_id), Number(r.out_qty || 0)]));
+  // 全历史最后一次出库时间（用于库龄）
+  const lastRows = await all(db, `
+    SELECT product_id, MAX(created_at) AS last_ts FROM stock_logs
+    WHERE owner=? AND qty_change<0 GROUP BY product_id`, [owner]);
+  const lastMap = new Map(lastRows.map(r => [Number(r.product_id), Number(r.last_ts || 0)]));
+
+  const agg = new Map();
+  for (const r of inv) {
+    const pid = Number(r.product_id);
+    const a = agg.get(pid) || { product_id: pid, name: r.name, sku: r.sku, unit: r.unit, cost: Number(r.cost_price || 0), qty: 0 };
+    a.qty += Number(r.qty || 0);
+    agg.set(pid, a);
+  }
+  const buckets = [
+    { key: 'lt30', label: '30天内有动销', test: d => d <= 30 },
+    { key: 'd30_90', label: '30-90天未动', test: d => d > 30 && d <= 90 },
+    { key: 'd90_180', label: '90-180天未动', test: d => d > 90 && d <= 180 },
+    { key: 'gt180', label: '180天以上未动', test: d => d > 180 },
+  ];
+  const bucketStat = new Map(buckets.map(b => [b.key, { key: b.key, label: b.label, count: 0, qty: 0, value: 0 }]));
+  let totalQty = 0, totalValue = 0, cogsWindow = 0, slowQty = 0, slowValue = 0, slowCount = 0;
+  const items = [];
+  for (const a of agg.values()) {
+    const value = Number((a.qty * a.cost).toFixed(2));
+    if (a.qty <= 0) continue; // 只统计正库存（负库存属异常数据，不计入资金占用）
+    const lastTs = lastMap.get(a.product_id) || Number(inv.find(x => Number(x.product_id) === a.product_id)?.created_at || now);
+    const ageDays = Math.max(0, Math.floor((now - lastTs) / DAY_MS));
+    const outQty = outMap.get(a.product_id) || 0;
+    cogsWindow += outQty * a.cost;
+    totalQty += a.qty; totalValue += value;
+    const bk = buckets.find(b => b.test(ageDays)) || buckets[3];
+    const st = bucketStat.get(bk.key);
+    st.count++; st.qty += a.qty; st.value += value;
+    if (ageDays > slowDays) { slowQty += a.qty; slowValue += value; slowCount++; }
+    items.push({ product_id: a.product_id, name: a.name, sku: a.sku, unit: a.unit, qty: Number(a.qty.toFixed(3)),
+      cost: a.cost, value, age_days: ageDays, last_out_at: lastTs || null, out_qty_window: outQty });
+  }
+  const aging = buckets.map(b => {
+    const s = bucketStat.get(b.key);
+    return { ...s, qty: Number(s.qty.toFixed(3)), value: Number(s.value.toFixed(2)),
+      ratio: totalValue > 0 ? Number((s.value / totalValue * 100).toFixed(1)) : 0 };
+  });
+  // 周转天数 = 当前库存货值 / (窗口日均出库成本)；无出库则不可计算
+  const avgDailyCogs = cogsWindow / windowDays;
+  const turnoverDays = avgDailyCogs > 0 ? Math.round(totalValue / avgDailyCogs) : null;
+  items.sort((x, y) => y.value - x.value);
+  return {
+    now, slow_days: slowDays, window_days: windowDays,
+    total_qty: Number(totalQty.toFixed(3)),
+    total_value: Number(totalValue.toFixed(2)),
+    sku_count: items.length,
+    aging,
+    slow: {
+      count: slowCount, qty: Number(slowQty.toFixed(3)), value: Number(slowValue.toFixed(2)),
+      ratio_value: totalValue > 0 ? Number((slowValue / totalValue * 100).toFixed(1)) : 0,
+    },
+    turnover: { days: turnoverDays, cogs_window: Number(cogsWindow.toFixed(2)), avg_daily_cogs: Number(avgDailyCogs.toFixed(2)) },
+    top_slow: items.slice(0, top),
+  };
+}
+
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
 // 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
 // 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化
@@ -903,9 +1259,15 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
   if (order.status === 'cancelled') return { error: 'already_cancelled' };
   if (order.status !== 'confirmed') return { error: 'not_confirmed' };
 
+  // ref_id 是各业务表独立自增的 id，不同单据可能撞号（如 transfer#1 与 sale#1），
+  // 回滚必须限定为本单据正向类型写出的流水，避免串扰他单日志。
+  const baseTypes = orderTable === 'transfers'
+    ? ['transfer_out', 'transfer_in']
+    : orderTable === 'sales_orders' ? ['sale'] : ['purchase'];
+  const typeClause = baseTypes.map(() => 'type = ?').join(' OR ');
   const logs = await all(db,
-    `SELECT product_id, warehouse_id, qty_change FROM stock_logs WHERE ref_id=? AND owner=?`,
-    [orderId, owner]);
+    `SELECT product_id, warehouse_id, qty_change FROM stock_logs WHERE ref_id=? AND owner=? AND (${typeClause})`,
+    [orderId, owner, ...baseTypes]);
   void refCol; // transfer 的 ref_id 字段存的就是 transfer_id，与 cancelOrder 复用同一 ref_id 语义
 
   const stmts = [];
