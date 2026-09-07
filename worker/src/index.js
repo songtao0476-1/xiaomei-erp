@@ -347,10 +347,14 @@ export default {
     }
     if (p === '/api/stream' && method === 'GET') return openStream(request, env, wsid);
     if (p === '/api/upload' && method === 'POST') return upload(request, env, wsid);
+    // GET 图片走自鉴权（?<token>=，因 <img> 无法设 Authorization）；非 owner 前缀 key 一律 403
     if (p.startsWith('/api/image/') && method === 'GET') {
-      // 数据隔离：只允许访问本账套（wsid）前缀下的图片，杜绝跨账套读取
+      const tok = bearer(request);
+      if (!tok) return fail('unauthorized', 401);
+      const sess = await getSession(env.DB, tok);
+      if (!sess) return fail('unauthorized', 401);
       const key = p.slice('/api/image/'.length);
-      if (!key.startsWith(`products/${wsid}/`)) return fail('forbidden', 403);
+      if (!key.startsWith(`products/${sess.activeWorkspaceId}/`)) return fail('forbidden', 403);
       return serveImage(env, key);
     }
 
@@ -876,6 +880,29 @@ export default {
       const summary = await reportProfit(db, wsid, fromTs, now);
       const byDay = fromTs ? await reportProfitByDay(db, wsid, fromTs, now) : [];
       return json({ ...summary, byDay });
+    }
+    // 经营同环比（滑动窗口对比，口径公平）：本期 vs 上一期 vs 去年同期 —— 收入/毛利/毛利率
+    if (p === '/api/reports/compare' && method === 'GET') {
+      const DAY = 86400000;
+      const days = Math.max(1, +(url.searchParams.get('days') || 30));
+      const now = Date.now();
+      const cur = { start: now - days * DAY, end: now };
+      const prev = { start: now - 2 * days * DAY, end: now - days * DAY };
+      const yoy = { start: now - 365 * DAY - days * DAY, end: now - 365 * DAY };
+      const [c, p30, y30] = await Promise.all([
+        reportProfit(db, wsid, cur.start, cur.end),
+        reportProfit(db, wsid, prev.start, prev.end),
+        reportProfit(db, wsid, yoy.start, yoy.end),
+      ]);
+      const pct = (a, b) => (b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : (a > 0 ? null : 0));
+      return json({
+        days,
+        current: { revenue: c.revenue, gross: c.gross, orders: c.orders, margin: c.margin, purchased: c.purchased },
+        prev: { revenue: p30.revenue, gross: p30.gross, orders: p30.orders, margin: p30.margin },
+        yoy: { revenue: y30.revenue, gross: y30.gross, orders: y30.orders, margin: y30.margin },
+        mom: { revenue_pct: pct(c.revenue, p30.revenue), gross_pct: pct(c.gross, p30.gross) },
+        yoyP: { revenue_pct: pct(c.revenue, y30.revenue), gross_pct: pct(c.gross, y30.gross) },
+      });
     }
 
     // ---- 应收应付资金闭环 ----

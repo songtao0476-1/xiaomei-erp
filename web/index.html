@@ -882,9 +882,9 @@ async function renderProducts(){
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button><button class="btn btn-ghost" onclick="openLabelPrint()">🖨 标签打印</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
-    <thead><tr><th>商品</th><th>SKU</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <thead><tr><th style="width:52px">图</th><th>商品</th><th>SKU</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
     <tbody>${list.map(p=>{const st=Number(p.total_qty||0),ss=Number(p.safety_stock||0);const low=st<=ss&&st>0;const out=st<=0;
-      return `<tr><td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${unitTag(p)}</td>
+      return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">📦</div>'}</td><td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${unitTag(p)}</td>
       <td>${esc(p.sku||'—')}</td><td>${catName(p.category_id)}</td>
       <td class="money">${money(p.sale_price)}</td><td class="money down">${money(p.cost_price)}</td>
       <td class="num" style="text-align:right"><b>${num(st)}</b></td>
@@ -927,9 +927,21 @@ async function delCategory(id){
 /* ---------- 商品新增 / 编辑弹窗 ---------- */
 function openProductModal(p){
   const edit=!!p;p=p||{};
+  state.pendingImgKey=(p.image_key||'');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${edit?'编辑商品':'新增商品'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <form id="prodForm" onsubmit="saveProduct(event)"><div class="modal-body"><div class="form-grid">
+    <div class="full"><label>商品图</label>
+      <div style="display:flex;gap:12px;align-items:center">
+        <div id="pimgWrap" style="width:72px;height:72px;border:1px dashed var(--line);border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:var(--bg2);color:var(--txt3);font-size:26px"></div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;gap:8px;align-items:center">
+            <label class="btn btn-ghost btn-sm" style="cursor:pointer;margin:0">📷 上传图片<input type="file" id="pimgFile" accept="image/*" style="display:none" onchange="uploadProdImage(this)"></label>
+            <button type="button" class="btn btn-danger btn-sm" onclick="clearProdImg()">移除</button>
+          </div>
+          <span style="font-size:11px;color:var(--txt3)">JPG/PNG ≤ 2MB，仅本账套可见</span>
+        </div>
+      </div></div>
     <div class="full"><label>商品名称 *</label><input id="p_name" value="${esc(p.name||'')}" placeholder="如：可乐 330ml" required></div>
     <div><label>SKU/条码</label><input id="p_sku" value="${esc(p.sku||'')}" placeholder="选填"></div>
     <div><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
@@ -943,15 +955,34 @@ function openProductModal(p){
   </div></div>
   <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
   <button type="submit" class="btn btn-primary">${edit?'保存修改':'创建商品'}</button></div></form>`;
-  openModal();
+  openModal();refreshProdImg();
 }
+/* 商品图缩略：据 state.pendingImgKey 重绘预览格 */
+function refreshProdImg(){
+  const w=$('#pimgWrap');if(!w)return;
+  if(state.pendingImgKey){w.innerHTML=`<img src="${prodImagePath(state.pendingImgKey)}" style="width:100%;height:100%;object-fit:cover">`;w.style.borderStyle='solid';}
+  else{w.innerHTML='📦';w.style.borderStyle='dashed';}
+}
+/* 上传商品图：FormData → /api/upload → 记录 key 并刷新预览 */
+async function uploadProdImage(inp){
+  const f=inp&&inp.files&&inp.files[0];if(!f)return;
+  if(f.size>2*1024*1024)return toast('图片不能超过 2MB','err');
+  const fd=new FormData();fd.append('file',f);
+  try{
+    const d=await post('/api/upload',fd);
+    if(d&&d.key){state.pendingImgKey=d.key;refreshProdImg();toast('图片已上传');}
+  }catch(e){toastErr(e)}
+  finally{inp.value='';}
+}
+/* 移除商品图 */
+function clearProdImg(){state.pendingImgKey='';refreshProdImg();toast('已移除图片');}
 async function saveProduct(e){
   e.preventDefault();
   const body={name:$('#p_name').value.trim(),sku:$('#p_sku').value.trim(),
     category_id:$('#p_cat').value?Number($('#p_cat').value):null,sale_price:Number($('#p_sale_price').value||0),
     cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),
     big_unit:$('#p_big_unit').value.trim()||'',big_ratio:Number($('#p_big_ratio').value||1),
-    note:$('#p_note').value.trim()};
+    image_key:state.pendingImgKey||'',note:$('#p_note').value.trim()};
   try{
     if(state.editing)await put('/api/products/'+state.editing,body);else await post('/api/products',body);
     toast('已保存');closeModal();state.editing=null;state.cache.products=[];await ensureBase();await renderProducts();dirty();
@@ -1201,8 +1232,12 @@ function renderOrderItems(){
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div></div>`;
   }).join('');
+  const estProf = (curOrderType==='sale')?orderItems.reduce((s,it)=>{
+    const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
+    const bq=lineBaseQty(pp,it);if(!bq||!pp)return s;
+    return s+ bq*(Number(it.price||0)-Number(pp.cost_price||0));},0):null;
   $('#orderItems').innerHTML=h+`<div class="add-line-btn" onclick="oiAdd()">＋ 添加商品行</div>
-  <div class="order-total-row"><span class="lbl">合计</span><span class="amt" id="orderTotal">${money(total)}</span></div>`;
+  <div class="order-total-row"><span class="lbl">合计</span><span class="amt" id="orderTotal">${money(total)}</span>${estProf!=null?`<span class="lbl" style="margin-left:14px">预计毛利</span><span class="amt" id="estProfit" style="color:${estProf>=0?'var(--red-hi)':'#2fbf71'};font-size:14px">${money(estProf)}</span>`:''}</div>`;
 }
 function oiAdd(){orderItems.push({product_id:'',qty:'',price:'',unit:''});renderOrderItems()}
 function oiDel(i){orderItems.splice(i,1);renderOrderItems()}
@@ -1625,12 +1660,16 @@ async function openOrderDetail(type,id){
       </div>
       ${d.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:14px">备注：${esc(d.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
-      <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
-      <tbody>${(d.items||[]).map(it=>`<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
+      <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th>${type==='sale'?'<th style="text-align:right">成本</th><th style="text-align:right">毛利</th>':''}<th style="text-align:right">小计</th></tr></thead>
+      <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
         <td class="num" style="text-align:right">${qtyCell(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
-        <td class="money" style="text-align:right">${money(it.qty*it.price)}</td></tr>`).join('')}
-      </tbody></table></div></div>
+        ${type==='sale'?`<td class="money down" style="text-align:right">${money(it.cost)}</td><td class="money" style="text-align:right;color:${prof>=0?'var(--red-hi)':'#2fbf71'}">${money(prof)}</td>`:''}
+        <td class="money" style="text-align:right">${money(it.qty*it.price)}</td></tr>`}).join('')}
+      </tbody></table></div>${type==='sale'?(()=>{const tot=(d.items||[]).reduce((s,it)=>s+Number(it.qty)*(Number(it.price)-Number(it.cost||0)),0);const rev=(d.items||[]).reduce((s,it)=>s+Number(it.qty)*Number(it.price),0);return `<div style="display:flex;justify-content:flex-end;gap:20px;padding:10px 14px;border-top:1px solid var(--line);font-size:13px">
+        <span style="color:var(--txt3)">整单毛利</span><span class="money" style="color:${tot>=0?'var(--red-hi)':'#2fbf71'};font-weight:700">${money(tot)}</span>
+        <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
+      </div></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
@@ -1900,16 +1939,19 @@ async function renderSearch(v){
 /* ---------- 报表 ---------- */
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low,profit,cash]=await Promise.all([
+  const [ov,byDay,top,low,profit,cash,comp,recv,pay]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
     get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
     get('/api/reports/profit?days='+days).catch(()=>null),
-    get('/api/reports/cash?days='+days).catch(()=>null)]);
+    get('/api/reports/cash?days='+days).catch(()=>null),
+    get('/api/reports/compare?days='+days).catch(()=>null),
+    get('/api/aging/receive').catch(()=>null),
+    get('/api/aging/pay').catch(()=>null)]);
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
   const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
   const pMax=Math.max(...(p.byDay||[]).map(b=>Number(b.gross)),1);
-  state.lastReport={days,ov:ov||{},byDay:bars,totalRevenue,profit:p,top:top||[],low:low||[]}; // 供导出复用
+  state.lastReport={days,ov:ov||{},byDay:bars,totalRevenue,profit:p,top:top||[],low:low||[],comp:comp||null,recv:recv||null,pay:pay||null}; // 供导出复用
   const cards=[
     {l:'期间销售额',v:money(totalRevenue),f:'近 '+days+' 天',c:'red'},
     {l:'销售单数',v:num(bars.reduce((s,b)=>s+Number(b.cnt||0),0)),f:'',c:''},
@@ -1952,7 +1994,95 @@ async function renderReports(){
     ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
-  </div>${cashHtml(cash)}`;
+  </div>${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
+}
+/* —— 经营同环比对比卡（近 N 天 环比/同比 收入与毛利） —— */
+function compareHtml(cmp){
+  if(!cmp)return '';
+  const d=cmp.days||30;
+  // 用返回的 pct（已归一为百分比），单独算涨跌箭头
+  const row=(title,cur,prevKey,yoyKey)=>{ // cur 为当前值字符串
+    const mom=cmp.mom&&cmp.mom[prevKey],yoy=cmp.yoyP&&cmp.yoyP[yoyKey];
+    const chip=(p)=>{if(p==null)return '<span style="font-size:11px;color:var(--txt3)">—</span>';
+      const up=p>0,ds=p.toFixed(1)+'%';
+      return `<span style="font-size:12px;font-weight:600;color:${up?'var(--red-hi)':'#2fbf71'}">${up?'▲':'▼'} ${ds}</span>`};
+    return `<tr><td style="font-size:13px;color:var(--txt2)">${title}</td><td class="money" style="text-align:right;color:var(--txt)"><b>${cur}</b></td>
+      <td style="text-align:right">环比 ${chip(mom)}</td><td style="text-align:right">同比 ${chip(yoy)}</td></tr>`;
+  };
+  const c=cmp.current||{};
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">📊 经营对比 · 近 ${d} 天（环比上一 ${d} 天 / 同比去年同时段）</div></div>
+  <div class="panel-body" style="padding-top:6px"><div class="table-wrap"><table>
+    <thead><tr><th>指标</th><th style="text-align:right">本期</th><th style="text-align:right">环比</th><th style="text-align:right">同比</th></tr></thead>
+    <tbody>${row('销售收入',money(c.revenue),'revenue_pct','revenue_pct')}
+      ${row('毛利',money(c.gross),'gross_pct','gross_pct')}
+      <tr><td style="font-size:13px;color:var(--txt2)">毛利率</td><td class="money" style="text-align:right;color:var(--txt)"><b>${(c.margin!=null?c.margin.toFixed(1)+'%':'—')}</b></td><td colspan="2" style="font-size:12px;color:var(--txt3)">本期确认销售 ${num(c.orders||0)} 单 · 采购 ${money(c.purchased||0)}</td></tr>
+    </tbody></table></div></div></div>`;
+}
+/* —— 应收应付账龄看板（30/60/90/120+ 分桶 + 欠款户排行，后端 /api/aging 已按退货冲减） —— */
+function agingHtml(recv,pay){
+  if(!recv&&!pay)return '';
+  const ageTag=(lbl,n,on)=>`<div class="chart-bar" title="${lbl}"><span class="chart-val" style="font-size:11px">${n>0?((n/1000).toFixed(1)+'k'):''}</span>
+    <div class="chart-col${on?'':' neg'}" style="height:${Math.max(n,1)}%"></div><span class="chart-x">${lbl}</span></div>`;
+  const bucketBar=(row)=>{
+    if(!row)return '';
+    const tot=Math.max(Number(row.due_total),0.01);
+    const seg=(v,cls)=>{const w=Math.round(Number(v||0)/tot*100);return w>0?`<i style="display:inline-block;height:8px;width:${w}%;background:${cls};border-radius:3px;margin-right:2px"></i>`:''};
+    return `<div style="display:flex;align-items:center;gap:8px">
+      <span style="width:120px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(row.party_name||'#')}</b></span>
+      <span style="width:120px;font-size:12px;color:var(--txt3)">${row.phone?esc(row.phone):''}</span>
+      <div style="flex:1;white-space:nowrap">${seg(row.b30,'#2fbf71')}${seg(row.b60,'#4fb0f0')}${seg(row.b90,'#f0a64f')}${seg(row.b90p,'#e53935')}</div>
+      <span class="money" style="width:100px;text-align:right;color:var(--red-hi)"><b>${money(row.due_total)}</b></span>
+      <div style="width:150px;white-space:nowrap;font-size:10px;color:var(--txt3)">30内<font color="#2fbf71">${money(row.b30)}</font> · 60<font color="#4fb0f0">${money(row.b60)}</font> · 90<font color="#f0a64f">${money(row.b90)}</font> · 90+<font color="#e53935">${money(row.b90p)}</font></div></div>`;
+  };
+  const panel=(title,ico,data,rows,isRecv)=>{
+    if(!data||!rows.length)return `<div class="panel"><div class="panel-head"><div class="panel-title">${ico} ${title}账龄</div></div>
+      <div class="empty"><div class="e-t">暂无${title}账龄数据</div><div class="e-s">${isRecv?'销售开单选择客户后自动挂应收':'采购进货选择供应商后自动挂应付'}</div></div></div>`;
+    const t=data.total_due||0;
+    const b=(k)=>(rows||[]).reduce((s,r)=>s+Number(r[k]||0),0);
+    const dist=[['30天内',b('b30'),'#2fbf71'],['31-60天',b('b60'),'#4fb0f0'],['61-90天',b('b90'),'#f0a64f'],['90天+',b('b90p'),'#e53935']];
+    const maxB=Math.max(...dist.map(x=>Number(x[1])),1);
+    const bars=dist.map(([l,v,cls])=>`<div style="display:flex;align-items:flex-end;flex-direction:column;flex:1;text-align:center">
+      <span style="font-size:11px;color:var(--txt3)">${Number(v)?money(v):'—'}</span>
+      <div style="width:100%;height:${Math.max(Number(v)/maxB*64,Number(v)?8:2)}px;background:${cls};border-radius:4px 4px 0 0"></div>
+      <span style="font-size:11px;color:var(--txt2);margin-top:3px">${l}</span></div>`).join('');
+    const topRows=(rows||[]).slice(0,6).map(r=>bucketBar(r)).join('');
+    return `<div class="panel"><div class="panel-head"><div class="panel-title">${ico} ${title}账龄 · 合计 <span class="money" style="color:${isRecv?'var(--red-hi)':'#2fbf71'};font-weight:700">${money(t)}</span></div>
+      <button class="btn btn-ghost btn-sm" onclick="exportAging('${isRecv?'receive':'pay'}')">📤 导出</button></div>
+      <div class="panel-body">
+        <div style="display:flex;gap:12px;align-items:flex-end;height:76px;margin-bottom:6px">${bars}</div>
+        ${topRows?`<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px">${topRows}</div>`:''}
+        ${(rows||[]).length>6?`<div style="text-align:right;margin-top:8px"><button class="btn btn-link" style="padding:0" onclick="openAgingFull('${isRecv?'receive':'pay'}')">查看全部 ${rows.length} 户 →</button></div>`:''}
+      </div></div>`;
+  };
+  return panel('应收','📌',recv,recv?recv.rows:[],true)+panel('应付','🧾',pay,pay?pay.rows:[],false);
+}
+/* 应收/应付账龄看板导出（CSV，30/60/90/90+ 分桶） */
+function exportAging(dir){
+  const d=state.lastReport&&state.lastReport[dir];
+  if(!d||!d.rows||!d.rows.length)return toast('暂无账龄数据','err');
+  const head=dir==='receive'?'应收':'应付';
+  exportRowsCsv(`${head}账龄_${new Date().toISOString().slice(0,10)}.csv`,
+    ['往来单位','电话','欠款总额','30天内','31-60天','61-90天','90天以上'],
+    d.rows.map(r=>[r.party_name||'#',r.phone||'',Number(r.due_total||0),Number(r.b30||0),Number(r.b60||0),Number(r.b90||0),Number(r.b90p||0)]));
+  toast('已导出');
+}
+/* 应收/应付账龄全量排行（drawer） */
+async function openAgingFull(dir){
+  const d=state.lastReport&&state.lastReport[dir];
+  if(!d||!d.rows||!d.rows.length)return toast('暂无数据','err');
+  const isRecv=dir==='receive';
+  const rowsHtml=d.rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${esc(r.party_name||'#')}</b>${r.phone?`<div style="font-size:11px;color:var(--txt3)">${esc(r.phone)}</div>`:''}</td>
+    <td class="money" style="text-align:right"><b>${money(r.due_total)}</b></td><td class="num" style="text-align:right">${money(r.b30)}</td><td class="num" style="text-align:right">${money(r.b60)}</td><td class="num" style="text-align:right">${money(r.b90)}</td><td class="num" style="text-align:right;color:#e53935">${money(r.b90p)}</td></tr>`).join('');
+  $('#drawerBox').innerHTML=`
+  <div class="drawer-head"><div class="page-title" style="font-size:17px">${isRecv?'📌 应收账龄 · ':'🧾 应付账龄 · '}${money(d.total_due)}</div>
+    <div style="margin-top:4px;font-size:12px;color:var(--txt3)">按 30/60/90/90+ 天分桶 · ${d.rows.length} 户有挂账</div></div>
+  <div class="drawer-body" style="padding-top:12px"><div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>往来单位</th><th style="text-align:right">欠款总额</th><th style="text-align:right">30天内</th><th style="text-align:right">31-60天</th><th style="text-align:right">61-90天</th><th style="text-align:right">90天+</th></tr></thead>
+    <tbody>${rowsHtml}</tbody></table></div>
+    <div style="margin-top:10px;font-size:12px;color:var(--txt3)">${isRecv?'应收额来自已确认销售（选择客户）；已退货款已自动冲减；在「往来单位→对账单」登记收款后自动减少挂账':'应付额来自已确认采购（选择供应商）；在「往来单位→对账单」登记付款后自动减少挂账'}</div>
+  </div>
+  <div class="drawer-foot"><button class="btn btn-primary btn-sm" onclick="exportAging('${dir}')">📤 导出CSV</button><button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
+  openDrawer();
 }
 function cashHtml(c){
   if(!c)return '';
@@ -3255,7 +3385,7 @@ function renderBarcodeDataURL(text,opt){
   return cv.toDataURL('image/png');
 }
 function barcodeImgHTML(text,opt){const d=renderBarcodeDataURL(text,opt);if(!d)return '';return `<img class="bimg" style="height:${(opt&&opt.height)||44}px" src="${d}" alt="${esc(text)}">`;}
-function prodImagePath(key){if(!key)return '';return (typeof API!=='undefined'?API:'')+'/api/image/'+encodeURIComponent(key);}
+function prodImagePath(key){if(!key)return '';const t=(typeof state!=='undefined'&&state&&state.token)?encodeURIComponent(state.token):'';return (typeof API!=='undefined'?API:'')+'/api/image/'+encodeURIComponent(key)+(t?('?token='+t):'');}
 
 /* ---------- 物料卡（商品管理行 · 查看 + A4 打印） ---------- */
 async function openMaterialCard(id){
