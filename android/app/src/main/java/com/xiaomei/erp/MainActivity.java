@@ -56,6 +56,12 @@ public class MainActivity extends AppCompatActivity {
     private boolean needSetup = false;      // 是否需期初建账/开账
     private List<JSONObject> wsCache = new ArrayList<>(); // 我的账套列表
     private TextView topWsName;             // 顶栏账套名（可点击切换）
+    // —— 移动销售开单草稿状态（v3.6）——
+    private long selWhId = 0; private String selWhName = "";
+    private long selCustId = 0; private String selCustName = "";
+    private String saleNote = "";
+    private final java.util.List<JSONObject> saleLines = new ArrayList<>();
+    private JSONArray prodRows = null;      // 开单可选商品缓存
 
     // UI 线程安全执行网络
     private interface Cb { void run(JSONObject o) throws Exception; }
@@ -499,50 +505,294 @@ public class MainActivity extends AppCompatActivity {
         return card;
     }
 
-    /* ================= 开单（销售） ================= */
+    /* ================= 开单（销售） v3.6 真可用 ================= */
+    private LinearLayout orderBody; // 明细+合计+提交区（行增删时仅重绘此区）
+
     private void renderOrder() {
         loading();
         bg(() -> {
             try {
-                JSONObject d = Api.get(this, "/api/products?pageSize=100");
+                prodRows = Api.get(this, "/api/products?pageSize=500").optJSONArray("rows");
+                if (prodRows == null) prodRows = Api.get(this, "/api/products").optJSONArray("rows");
+                ui.post(this::buildOrderShell);
+            } catch (Exception e) { ui.post(() -> toastErr(e)); }
+        });
+    }
+
+    private void buildOrderShell() {
+        mainContent.removeAllViews();
+        ScrollView sc = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(14), dp(16), dp(20));
+        col.addView(section("销售开单"));
+
+        // —— 单头：网点仓（必选）、客户（可选）、备注 ——
+        LinearLayout hd = card(0);
+        TextView whTxt = t(selWhId == 0 ? "① 选择销售网点 / 仓库（必选）" : "① 仓库：" + selWhName, 14,
+            selWhId == 0 ? C_AMBER : C_TXT, selWhId == 0);
+        whTxt.setPadding(0, dp(2), 0, dp(8));
+        whTxt.setOnClickListener(v -> whPicker());
+        hd.addView(whTxt);
+        TextView custTxt = t(selCustId == 0 ? "② 客户：散客 / 免客户（可空）" : "② 客户：" + selCustName, 13, C_SUB, false);
+        custTxt.setPadding(0, dp(4), 0, dp(4));
+        custTxt.setOnClickListener(v -> custPicker());
+        hd.addView(custTxt);
+        TextView noteTxt = t("③ 备注：" + (saleNote.isEmpty() ? "（点此填写）" : saleNote), 13, C_SUB, false);
+        noteTxt.setPadding(0, dp(4), 0, dp(4));
+        noteTxt.setOnClickListener(v -> noteDialog());
+        hd.addView(noteTxt);
+        col.addView(hd, lp(dp(10)));
+
+        // —— 明细 + 合计 + 提交（整体可重绘）——
+        orderBody = new LinearLayout(this);
+        orderBody.setOrientation(LinearLayout.VERTICAL);
+        col.addView(orderBody, lp(dp(10)));
+        redrawOrderBody();
+
+        sc.addView(col);
+        mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    private void redrawOrderBody() {
+        if (orderBody == null) return;
+        orderBody.removeAllViews();
+        if (saleLines.isEmpty()) {
+            TextView em = t("明细为空，请点下方「＋ 添加商品」开单。", 13, C_DIM, false);
+            em.setPadding(0, dp(10), 0, dp(4));
+            orderBody.addView(em);
+        } else {
+            orderBody.addView(section("明细（" + saleLines.size() + "）"));
+            for (int i = 0; i < saleLines.size(); i++) {
+                final int idx = i;
+                final JSONObject ln = saleLines.get(i);
+                boolean mm = ln.optInt("mm", 0) == 1;
+                double price = ln.optDouble("price", 0);
+                int qty = ln.optInt("qty", 1);
+                double sub = price * qty;
+                LinearLayout card = card(0);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout left = new LinearLayout(this); left.setOrientation(LinearLayout.VERTICAL);
+                TextView nm = t((mm ? "🚜 " : "") + ln.optString("name"), 14, C_TXT, true);
+                TextView meta = t("¥" + new java.text.DecimalFormat("#,##0.00").format(price) + " × " + qty + "　小计 " + money(sub), 11, C_SUB, false);
+                left.addView(nm); left.addView(meta);
+                card.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+                // 数量步进（整机固定 1 台）
+                LinearLayout st = row(); st.setGravity(Gravity.CENTER_VERTICAL);
+                if (!mm) {
+                    st.addView(sqBtn("−", () -> lineQty(idx, -1), C_PANEL2, C_TXT));
+                    TextView qn = t(String.valueOf(qty), 15, C_TXT, true);
+                    qn.setGravity(Gravity.CENTER);
+                    st.addView(qn, new LinearLayout.LayoutParams(dp(40), -2));
+                    st.addView(sqBtn("＋", () -> lineQty(idx, 1), C_PANEL2, C_TXT));
+                } else {
+                    TextView qn = t("1 台", 13, C_RED_HI, true); st.addView(qn);
+                }
+                card.addView(st);
+                TextView del = t("✕", 15, C_SUB, false);
+                del.setPadding(dp(8), dp(4), dp(2), dp(4));
+                del.setOnClickListener(v -> { saleLines.remove(idx); redrawOrderBody(); });
+                card.addView(del);
+                orderBody.addView(card, lp(dp(8)));
+            }
+        }
+        LinearLayout addRow = row();
+        addRow.addView(opBtn("＋ 添加商品", this::pickProduct));
+        orderBody.addView(addRow, lp(dp(10)));
+
+        // 合计 + 提交
+        LinearLayout foot = card(0);
+        double total = 0;
+        for (JSONObject ln : saleLines) total += ln.optDouble("price", 0) * ln.optInt("qty", 1);
+        LinearLayout totRow = row(); totRow.setGravity(Gravity.CENTER_VERTICAL);
+        totRow.addView(t("合计", 15, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        totRow.addView(t(money(total), 24, C_RED_HI, true));
+        foot.addView(totRow);
+        orderBody.addView(foot, lp(dp(10)));
+
+        TextView submit = t("提交开单", 15, Color.WHITE, true);
+        submit.setGravity(Gravity.CENTER);
+        submit.setBackground(roundRect(12, C_RED));
+        submit.setPadding(dp(16), dp(14), dp(16), dp(14));
+        submit.setOnClickListener(v -> submitSale());
+        orderBody.addView(submit, lp(dp(8)));
+    }
+
+    private TextView sqBtn(String s, Runnable r, int bg, int fg) {
+        TextView b = t(s, 16, fg, true);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(roundRect(8, bg));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(34), dp(34));
+        p.setMargins(dp(3), 0, dp(3), 0);
+        b.setLayoutParams(p);
+        b.setOnClickListener(v -> { if (r != null) r.run(); });
+        return b;
+    }
+
+    private void lineQty(int idx, int delta) {
+        JSONObject ln = saleLines.get(idx);
+        int q = ln.optInt("qty", 1) + delta;
+        if (q < 1) q = 1;
+        try { ln.put("qty", q); } catch (Exception ignore) {}
+        redrawOrderBody();
+    }
+
+    private void whPicker() {
+        bg(() -> {
+            try {
+                JSONObject d = Api.get(this, "/api/warehouses");
                 final JSONArray rows = d.optJSONArray("rows");
                 ui.post(() -> {
-                    mainContent.removeAllViews();
-                    ScrollView sc = new ScrollView(this);
-                    LinearLayout col = new LinearLayout(this);
-                    col.setOrientation(LinearLayout.VERTICAL);
-                    col.setPadding(dp(16), dp(14), dp(16), dp(20));
-                    col.addView(section("销售开单"));
-                    LinearLayout holder = new LinearLayout(this); holder.setOrientation(LinearLayout.VERTICAL);
-                    col.addView(holder);
-                    LinearLayout line = row();
-                    line.addView(opBtn("＋ 添加商品", null)); // placeholder
-                    col.addView(line);
-                    // 简单商品点选区
-                    HorizontalScrollView hsv = new HorizontalScrollView(this);
-                    LinearLayout chips = new LinearLayout(this);
-                    chips.setOrientation(LinearLayout.HORIZONTAL);
-                    for (int i = 0; i < rows.length(); i++) {
-                        JSONObject p = rows.optJSONObject(i);
-                        final long pid = p.optLong("id");
-                        final double price = p.optDouble("sale_price", p.optDouble("price", 0));
-                        TextView chip = t(p.optString("name"), 12, C_TXT, false);
-                        chip.setPadding(dp(12), dp(8), dp(12), dp(8));
-                        chip.setBackground(roundRect(20, C_PANEL2));
-                        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(-2, -2);
-                        p2.rightMargin = dp(8);
-                        chips.addView(chip, p2);
-                    }
-                    hsv.addView(chips);
-                    col.addView(hsv, lp(dp(12)));
-                    TextView hint = t("提示：云端手机端开单主流程在网页/桌面版完善；本 App 已可扫码登录同步。", 11, C_DIM, false);
-                    col.addView(hint, lp(dp(12)));
-                    sc.addView(col);
-                    mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+                    if (rows == null || rows.length() == 0) { toast("暂无可销售仓库，请先在桌面版/网页新建网点"); return; }
+                    String[] names = new String[rows.length()];
+                    for (int i = 0; i < rows.length(); i++) names[i] = rows.optJSONObject(i).optString("name");
+                    final int[] sel = {0};
+                    for (int i = 0; i < rows.length(); i++) if (rows.optJSONObject(i).optLong("id") == selWhId) sel[0] = i;
+                    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                    b.setTitle("选择销售网点");
+                    b.setSingleChoiceItems(names, sel[0], (d2, w) -> sel[0] = w);
+                    b.setPositiveButton("确定", (d2, w) -> {
+                        JSONObject wh = rows.optJSONObject(sel[0]);
+                        selWhId = wh.optLong("id"); selWhName = wh.optString("name");
+                        rebuildOrderShell();
+                    });
+                    b.setNegativeButton("取消", null);
+                    b.show();
                 });
             } catch (Exception e) { ui.post(() -> toastErr(e)); }
         });
     }
+
+    private void custPicker() {
+        bg(() -> {
+            try {
+                JSONObject d = Api.get(this, "/api/customers");
+                final JSONArray rows = d.optJSONArray("rows");
+                ui.post(() -> {
+                    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                    b.setTitle("选择客户");
+                    int n = rows == null ? 0 : rows.length();
+                    String[] names = new String[n + 1];
+                    long[] ids = new long[n + 1];
+                    names[0] = "（散客 / 不记名）"; ids[0] = 0;
+                    for (int i = 0; i < n; i++) {
+                        JSONObject c = rows.optJSONObject(i);
+                        names[i + 1] = c.optString("name");
+                        ids[i + 1] = c.optLong("id");
+                    }
+                    b.setItems(names, (d2, w) -> {
+                        selCustId = ids[w];
+                        selCustName = w == 0 ? "" : names[w];
+                        rebuildOrderShell();
+                    });
+                    b.setNegativeButton("取消", null);
+                    b.show();
+                });
+            } catch (Exception e) { ui.post(() -> toastErr(e)); }
+        });
+    }
+
+    private void noteDialog() {
+        final EditText e = input("", "选填：备注 / 收货信息等");
+        e.setText(saleNote);
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("销售备注");
+        b.setView(e);
+        b.setPositiveButton("保存", (d, w) -> { saleNote = text(e); rebuildOrderShell(); });
+        b.setNegativeButton("取消", null);
+        b.show();
+    }
+
+    private void rebuildOrderShell() {
+        // 仅整页重绘（单头或明细变化后统一刷新），保留已选 prodRows
+        if (prodRows == null) { renderOrder(); return; }
+        ui.post(this::buildOrderShell);
+    }
+
+    private void pickProduct() {
+        if (prodRows == null || prodRows.length() == 0) { toast("暂无商品，请先在商品页新增"); return; }
+        int n = prodRows.length();
+        final String[] names = new String[n];
+        final long[] ids = new long[n];
+        final double[] prices = new double[n];
+        final int[] mms = new int[n];
+        final int[] stocks = new int[n];
+        for (int i = 0; i < n; i++) {
+            JSONObject p = prodRows.optJSONObject(i);
+            ids[i] = p.optLong("id");
+            names[i] = p.optString("name");
+            prices[i] = p.optDouble("sale_price", p.optDouble("price", 0));
+            mms[i] = p.optInt("machine_model_id", 0) > 0 ? 1 : 0;
+            stocks[i] = p.optInt("total_qty", p.optInt("stock", 0));
+        }
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("添加商品（整机=台 / 配件=个）");
+        String[] items = new String[n];
+        for (int i = 0; i < n; i++) {
+            items[i] = names[i] + "\n  ¥" + new java.text.DecimalFormat("#,##0.00").format(prices[i])
+                + "　库存 " + stocks[i] + (mms[i] == 1 ? " 台" : " 个");
+        }
+        b.setItems(items, (d2, w) -> {
+            final long pid = ids[w];
+            // 已存在则 +1
+            for (JSONObject ln : saleLines) {
+                if (ln.optLong("id") == pid && ln.optInt("mm") == mms[w]) {
+                    if (mms[w] == 1) { toast("该整机商品每单按 1 台开单"); return; }
+                    try { ln.put("qty", ln.optInt("qty", 1) + 1); } catch (Exception ignore) {}
+                    redrawOrderBody();
+                    return;
+                }
+            }
+            JSONObject ln = new JSONObject();
+            try {
+                ln.put("id", pid); ln.put("name", names[w]); ln.put("price", prices[w]);
+                ln.put("qty", 1); ln.put("mm", mms[w]);
+            } catch (Exception ignore) {}
+            saleLines.add(ln);
+            redrawOrderBody();
+        });
+        b.setNegativeButton("取消", null);
+        b.show();
+    }
+
+    private void submitSale() {
+        if (selWhId == 0) { toast("请先选择销售网点 / 仓库"); return; }
+        if (saleLines.isEmpty()) { toast("明细为空，请先添加商品"); return; }
+        hideKb(orderBody == null ? root : orderBody);
+        // 提交中禁用：用全局 loading 反馈
+        loading();
+        bg(() -> {
+            try {
+                JSONObject head = new JSONObject();
+                head.put("warehouse_id", selWhId);
+                if (selCustId != 0) head.put("customer_id", selCustId);
+                if (!saleNote.isEmpty()) head.put("note", saleNote);
+                org.json.JSONArray items = new org.json.JSONArray();
+                for (JSONObject ln : saleLines) {
+                    JSONObject it = new JSONObject();
+                    it.put("product_id", ln.optLong("id"));
+                    it.put("qty", ln.optInt("qty", 1));
+                    it.put("price", ln.optDouble("price", 0));
+                    items.put(it);
+                }
+                head.put("items", items);
+                JSONObject r = Api.post(this, "/api/sales", head);
+                long sid = r.optLong("id");
+                if (sid == 0) throw new Api.ApiException("开单失败");
+                JSONObject cf = Api.postNoBody(this, "/api/sales/" + sid + "/confirm");
+                if (cf.has("error") && !cf.optBoolean("ok", false)) throw new Api.ApiException(cf.optString("error", "确认失败"));
+                ui.post(() -> {
+                    toast("开单成功（单号 #" + sid + "）");
+                    // 清空草稿
+                    selWhId = 0; selWhName = ""; selCustId = 0; selCustName = ""; saleNote = "";
+                    saleLines.clear(); prodRows = null;
+                    switchTab(0);
+                });
+            } catch (Exception e) { ui.post(() -> { toastErr(e); renderOrder(); }); }
+        });
+    }
+
 
     /* ================= 我的 ================= */
     private void renderMine() {
