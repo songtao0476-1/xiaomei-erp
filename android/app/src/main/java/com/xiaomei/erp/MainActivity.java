@@ -28,7 +28,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 小莓进销存 —— 安卓端（红黑主题 · 纯动态视图 · 零二进制图片资源） */
+/** 小莓ERP系统 —— 安卓端（红黑主题 · 纯动态视图 · 零二进制图片资源） */
 public class MainActivity extends AppCompatActivity {
     // 主题色
     private static final int C_BG = Color.rgb(10, 11, 14);
@@ -70,6 +70,14 @@ public class MainActivity extends AppCompatActivity {
     private double svcLabor = 0;
     private final java.util.List<JSONObject> svcLines = new ArrayList<>();
     private LinearLayout svcBody;
+    // —— 售后工单中心 二级视图（v3.8）：0=列表 1=详情 2=新建 ——
+    private int svcScreen = 0;            // 当前工单子屏
+    private int svcDetailId = 0;          // 正在查看的工单 id
+    private JSONObject svcDetail = null;  // 工单详情缓存（含 items[] / settle）
+    private int svcFilter = 0;            // 状态筛选：0全部 1待修 2维修中 3待结算 4已完工 5已取消
+    private int svcPage = 1;
+    private int svcMaxPage = 1;
+    private JSONArray svcPayRows = null;  // 当前工单收款流水缓存
 
     // UI 线程安全执行网络
     private interface Cb { void run(JSONObject o) throws Exception; }
@@ -138,7 +146,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /* ================= 登录 / 注册 ================= */
+    /* ================= 登录（纯账号密码；账号由 小莓大脑 邮件开通） ================= */
     private void showLogin() {
         ui.post(() -> {
             root.removeAllViews();
@@ -155,69 +163,40 @@ public class MainActivity extends AppCompatActivity {
             mlp.gravity = Gravity.CENTER; mlp.bottomMargin = dp(16);
             wrap.addView(logoV, mlp);
 
-            TextView title = t("小莓进销存", 22, C_TXT, true); title.setGravity(Gravity.CENTER);
+            TextView title = t("小莓ERP系统", 22, C_TXT, true); title.setGravity(Gravity.CENTER);
             wrap.addView(title);
-            TextView sub = t("SaaS 进销存 · 邀请码入驻 · 云同步", 12, C_DIM, false); sub.setGravity(Gravity.CENTER);
+            TextView sub = t("网页 / 手机 多端同步 · Cloudflare 云端一体", 12, C_DIM, false); sub.setGravity(Gravity.CENTER);
             wrap.addView(sub, lp(dp(6)));
 
-            // 企业邀请码（纯邀请制：注册必需）
-            final EditText invite = input("企业邀请码（加入账套）", "如 2A259WX2");
-            invite.setInputType(0x21);
-            wrap.addView(invite, lp(dp(10)));
-            final TextView inviteFb = t("", 11, C_GREEN, false);
-            wrap.addView(inviteFb, lp(dp(4)));
+            // 账号密码登录（账号由小莓大脑邮件开通后发送）
+            final EditText user = input("用户名", "你申请开通的账号");
+            user.setInputType(0x21);
+            final EditText pw = input("密码", "小莓大脑发送给你的密码"); pw.setInputType(0x81);
+            wrap.addView(user, lp(dp(10)));
+            wrap.addView(pw, lp(dp(10)));
 
-            final EditText email = input("邮箱", "you@example.com"); email.setInputType(0x21);
-            final EditText pw = input("密码", "至少 6 位"); pw.setInputType(0x81);
-            wrap.addView(email, lp(dp(8)));
-            wrap.addView(pw, lp(dp(8)));
-
-            // 注册态显示：姓名 / 企业名称（首用户无邀请码建账时用）
-            final EditText name = input("你的姓名", "合伙人"); name.setVisibility(View.GONE);
-            final EditText biz = input("企业名称（无邀请码建账）", "我的公司"); biz.setVisibility(View.GONE);
-            wrap.addView(name, lp(dp(8)));
-            wrap.addView(biz, lp(dp(8)));
-
-            final boolean[] loginMode = {true};
-            Button go = btn("登 录", C_RED);
+            final Button go = btn("登 录", C_RED);
             wrap.addView(go, lp(dp(14)));
-            TextView sw = t("还没有账号？注册 / 加入账套", 13, C_SUB, false);
-            sw.setGravity(Gravity.CENTER);
-            sw.setOnClickListener(v -> {
-                loginMode[0] = !loginMode[0];
-                name.setVisibility(loginMode[0] ? View.GONE : View.VISIBLE);
-                biz.setVisibility(loginMode[0] ? View.GONE : View.VISIBLE);
-                inviteFb.setText("");
-                go.setText(loginMode[0] ? "登 录" : "注 册 / 加入");
-                sw.setText(loginMode[0] ? "还没有账号？注册 / 加入账套" : "已是成员？去登录");
-            });
-            wrap.addView(sw, lp(dp(8)));
-
-            final boolean[] verifying = {false};
-            invite.setOnEditorActionListener((v, a, ev) -> { verifyInviteCode(invite, inviteFb, verifying); return true; });
+            // 申请入口提示
+            TextView apply = t("还没有账号？发邮件给 小莓大脑申请开通", 12.5f, C_SUB, false);
+            apply.setGravity(Gravity.CENTER);
+            apply.setPadding(0, dp(4), 0, dp(2));
+            apply.setOnClickListener(v -> toast("发邮件到 apply@xiaomei.mbbm.asia 申请开通账号。小莓大脑收到后核验开通资格，通过即自动回复你的用户名与随机登录密码。请留意收件箱（含垃圾箱）"));
+            wrap.addView(apply, lp(dp(4)));
+            TextView applyAddr = t("申请邮箱：apply@xiaomei.mbbm.asia", 11, C_DIM, false);
+            applyAddr.setGravity(Gravity.CENTER);
+            wrap.addView(applyAddr, lp(dp(2)));
 
             go.setOnClickListener(v -> {
-                String em = text(email), p = text(pw), code = text(invite);
-                if (em.isEmpty() || p.isEmpty()) { toast("请填写邮箱与密码"); return; }
+                String u2 = text(user).trim(), p = text(pw);
+                if (u2.isEmpty() || p.isEmpty()) { toast("请输入用户名与密码"); return; }
                 hideKb(v);
                 go.setEnabled(false);
-                final boolean isLogin = loginMode[0];
                 bg(() -> {
                     try {
-                        JSONObject o;
-                        if (isLogin) {
-                            o = Api.post(MainActivity.this, "/api/auth/login", obj("email", em, "password", p));
-                        } else {
-                            JSONObject b = new JSONObject();
-                            b.put("email", em); b.put("password", p);
-                            b.put("name", text(name).isEmpty() ? (text(biz).isEmpty() ? "伙伴" : text(biz)) : text(name));
-                            if (!text(biz).isEmpty()) b.put("biz_name", text(biz));
-                            // 纯邀请制：填了邀请码则带上；未填则由后端判断（首用户可建企业账套）
-                            b.put("code", code.isEmpty() ? "" : code);
-                            o = Api.post(MainActivity.this, "/api/auth/register", b);
-                        }
+                        JSONObject o = Api.post(MainActivity.this, "/api/auth/login", obj("username", u2, "password", p));
                         final JSONObject res = o;
-                        ui.post(() -> handleAuth(res, em));
+                        ui.post(() -> handleAuth(res, u2));
                     } catch (Exception e) {
                         ui.post(() -> { go.setEnabled(true); toastErr(e); });
                     }
@@ -228,27 +207,6 @@ public class MainActivity extends AppCompatActivity {
             FrameLayout.LayoutParams cpl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cpl.gravity = Gravity.CENTER; cpl.setMargins(dp(18), 0, dp(18), 0);
             root.addView(card, cpl);
-        });
-    }
-
-    /* 注册前校验邀请码 → 显示企业名 */
-    private void verifyInviteCode(EditText invite, TextView fb, final boolean[] verifying) {
-        final String code = text(invite).toUpperCase();
-        if (code.isEmpty()) { fb.setText("请输入邀请码"); fb.setTextColor(C_AMBER); return; }
-        if (verifying[0]) return;
-        verifying[0] = true; fb.setText("校验中…"); fb.setTextColor(C_SUB);
-        bg(() -> {
-            try {
-                JSONObject body = new JSONObject(); body.put("code", code);
-                JSONObject r = Api.post(MainActivity.this, "/api/auth/peek-invite", body);
-                ui.post(() -> {
-                    verifying[0] = false;
-                    fb.setText("✓ 加入「" + r.optString("workspace_name", "") + "」");
-                    fb.setTextColor(C_GREEN);
-                });
-            } catch (Exception e) {
-                ui.post(() -> { verifying[0] = false; fb.setText("✕ " + (e instanceof Api.ApiException ? e.getMessage() : "无法校验")); fb.setTextColor(C_RED); });
-            }
         });
     }
 
@@ -399,7 +357,7 @@ public class MainActivity extends AppCompatActivity {
         if (idx == 0) renderDash();
         else if (idx == 1) renderProducts();
         else if (idx == 2) renderOrder();
-        else if (idx == 3) renderServiceForm();
+        else if (idx == 3) renderSvcScreen();
         else renderMine();
     }
 
@@ -442,7 +400,7 @@ public class MainActivity extends AppCompatActivity {
                     LinearLayout ops = row();
                     ops.addView(opBtn("＋ 新增商品", () -> addProduct()));
                     ops.addView(opBtn("销售开单", () -> { switchTab(2); }));
-                    ops.addView(opBtn("🔧 售后工单", () -> { switchTab(3); }));
+                    ops.addView(opBtn("🔧 售后工单", () -> { svcScreen = 0; svcFilter = 0; svcPage = 1; switchTab(3); }));
                     col.addView(ops);
                     sc.addView(col);
                     mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
@@ -812,7 +770,14 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(16), dp(14), dp(16), dp(20));
-        col.addView(section("🔧 售后工单（报修）"));
+        // 新建子屏：顶部返回工单列表
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = t("‹ 返回工单", 13, C_RED_HI, true);
+        back.setPadding(dp(4), dp(6), dp(10), dp(6));
+        back.setOnClickListener(v -> { svcScreen = 0; renderSvcScreen(); });
+        head.addView(back);
+        head.addView(t("🔧 新建报修工单", 16, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        col.addView(head, lp(0));
 
         // —— 单头：领料网点（必选）/ 客户 / 设备机 ——
         LinearLayout hd = card(0);
@@ -933,7 +898,7 @@ public class MainActivity extends AppCompatActivity {
         submit.setPadding(dp(16), dp(14), dp(16), dp(14));
         submit.setOnClickListener(v -> submitService());
         svcBody.addView(submit, lp(dp(8)));
-        svcBody.addView(t("提交后为「待处理」草稿单；领料出库 / 派工 / 结算收款请在网页端完成。", 10.5f, C_DIM, false), lp(dp(6)));
+        svcBody.addView(t("提交后为「待修」草稿单，暂不扣库存；回到工单列表点「领料开工」才会从领料网点出库扣件。", 10.5f, C_DIM, false), lp(dp(6)));
     }
 
     private void svcLineQty(int idx, int delta) {
@@ -1093,12 +1058,475 @@ public class MainActivity extends AppCompatActivity {
                     svcWhId = 0; svcWhName = ""; svcCustId = 0; svcCustName = "";
                     svcMachId = 0; svcMachLabel = ""; svcFault = ""; svcNote = ""; svcLabor = 0;
                     svcLines.clear();
-                    switchTab(0);
+                    svcScreen = 0; svcPage = 1;      // 回到工单列表并刷新
+                    switchTab(3);
                 });
             } catch (Exception e) { ui.post(() -> { toastErr(e); renderServiceForm(); }); }
         });
     }
 
+
+    /* ================= 售后工单中心 v3.8（列表 / 详情 / 推进 / 收款） ================= */
+    private static String svcStLabel(String s) {
+        if ("open".equals(s)) return "待修";
+        if ("progress".equals(s)) return "维修中";
+        if ("settle".equals(s)) return "待结算";
+        if ("done".equals(s)) return "已完工";
+        if ("cancelled".equals(s)) return "已取消";
+        return s == null || s.isEmpty() ? "" : s;
+    }
+    private static int svcStColor(String s) {
+        if ("done".equals(s)) return C_GREEN;
+        if ("progress".equals(s)) return C_AMBER;
+        if ("settle".equals(s)) return C_RED_HI;
+        if ("cancelled".equals(s)) return C_DIM;
+        return C_TXT; // open 待修
+    }
+    private static String svcTypeLabel(String s) {
+        if ("maintain".equals(s)) return "保养";
+        if ("warranty".equals(s)) return "索赔";
+        if ("other".equals(s)) return "其他";
+        return "维修";
+    }
+
+    private void renderSvcScreen() {
+        if (svcScreen == 1) renderServiceDetail();
+        else if (svcScreen == 2) renderServiceForm();
+        else renderServiceList();
+    }
+
+    /* —— 工单列表 —— */
+    private void renderServiceList() {
+        loading();
+        final int filter = svcFilter;
+        final int page = svcPage;
+        bg(() -> {
+            try {
+                String st = "";
+                if (filter == 1) st = "open"; else if (filter == 2) st = "progress";
+                else if (filter == 3) st = "settle"; else if (filter == 4) st = "done";
+                else if (filter == 5) st = "cancelled";
+                JSONObject d = Api.get(this, "/api/service-orders?page=" + page + (st.isEmpty() ? "" : "&status=" + st));
+                final JSONArray rows = d.optJSONArray("rows");
+                final int total = d.optInt("total", 0);
+                ui.post(() -> {
+                    mainContent.removeAllViews();
+                    ScrollView sc = new ScrollView(this);
+                    LinearLayout col = new LinearLayout(this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    col.setPadding(dp(16), dp(12), dp(16), dp(20));
+                    // 顶栏：标题 + 新建
+                    LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+                    head.addView(t("🔧 售后工单", 17, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+                    TextView nb = t("＋ 新建报修", 13, Color.WHITE, true);
+                    nb.setGravity(Gravity.CENTER);
+                    nb.setBackground(roundRect(10, C_RED));
+                    nb.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    nb.setOnClickListener(v -> { svcScreen = 2; renderServiceForm(); });
+                    head.addView(nb);
+                    col.addView(head, lp(0));
+                    // 状态筛选 chips（横向滚动）
+                    HorizontalScrollView hsv = new HorizontalScrollView(this);
+                    hsv.setHorizontalScrollBarEnabled(false);
+                    LinearLayout chips = row(); chips.setPadding(dp(2), dp(6), dp(2), dp(2));
+                    final String[] labels = {"全部", "待修", "维修中", "待结算", "已完工", "已取消"};
+                    for (int i = 0; i < labels.length; i++) {
+                        final int fi = i;
+                        TextView ch = t(labels[i], 12.5f, fi == svcFilter ? Color.WHITE : C_SUB, fi == svcFilter);
+                        ch.setGravity(Gravity.CENTER);
+                        ch.setBackground(roundRect(20, fi == svcFilter ? C_RED : C_PANEL2));
+                        ch.setPadding(dp(12), dp(6), dp(12), dp(6));
+                        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+                        if (i > 0) p.leftMargin = dp(6);
+                        ch.setOnClickListener(v -> { svcFilter = fi; svcPage = 1; renderServiceList(); });
+                        chips.addView(ch, p);
+                    }
+                    hsv.addView(chips);
+                    col.addView(hsv, lp(dp(4)));
+                    col.addView(t("共 " + total + " 张工单", 11.5f, C_DIM, false), lp(dp(4)));
+
+                    if (rows == null || rows.length() == 0) {
+                        LinearLayout em = card(0); em.setGravity(Gravity.CENTER);
+                        em.addView(t("还没有" + (filter == 0 ? "" : "该状态") + "工单", 15, C_TXT, true), lp(dp(4)));
+                        em.addView(t("点右上「＋ 新建报修」登记进厂设备的维修 / 保养，本页可领料开工、推进完工与收款。", 12.5f, C_SUB, false), lp(dp(8)));
+                        col.addView(em, lp(dp(14)));
+                    } else {
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONObject s = rows.optJSONObject(i);
+                            if (s == null) continue;
+                            final long oid = s.optLong("id");
+                            LinearLayout c = card(0);
+                            LinearLayout topR = row(); topR.setGravity(Gravity.CENTER_VERTICAL);
+                            topR.addView(t(s.optString("code", "#" + oid), 14.5f, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+                            TextView tag = t(svcStLabel(s.optString("status")), 11, Color.WHITE, true);
+                            tag.setGravity(Gravity.CENTER);
+                            tag.setBackground(roundRect(12, svcStColor(s.optString("status"))));
+                            tag.setPadding(dp(8), dp(3), dp(8), dp(3));
+                            topR.addView(tag);
+                            c.addView(topR, lp(0));
+                            String cust = s.optString("customer_name");
+                            String mchn = s.optString("machine_no");
+                            String who = (!cust.isEmpty() ? cust : "散客") + (mchn.isEmpty() ? "" : " · " + mchn);
+                            c.addView(t(svcTypeLabel(s.optString("stype")) + "　" + who, 12.5f, C_SUB, false), lp(dp(6)));
+                            c.addView(t(s.optString("fault_desc", ""), 13, C_TXT, false), lp(dp(6)));
+                            // 金额 + 收款状态 + 网点
+                            double total2 = s.optDouble("total", 0), settle = s.optDouble("settle", 0);
+                            double due = Math.max(0, (double) Math.round((total2 - settle) * 100) / 100);
+                            String st2 = s.optString("status");
+                            StringBuilder meta = new StringBuilder();
+                            meta.append("件 ").append(money(s.optDouble("parts_total")))
+                                .append(" ＋ 工 ").append(money(s.optDouble("labor_fee")));
+                            if (!"open".equals(st2) && !"cancelled".equals(st2) && total2 > 0) {
+                                meta.append("　·　已收 ").append(money(settle));
+                                if (due > 0.005) meta.append("　欠 ").append(money(due));
+                                else meta.append(" ✓结清");
+                            }
+                            c.addView(t(meta.toString(), 12.5f, C_SUB, false), lp(dp(6)));
+                            c.addView(t(s.optString("wh_name", "—"), 11.5f, C_DIM, false), lp(dp(6)));
+                            TextView openBtn = t("查看 / 处理 ›", 13, C_RED_HI, true);
+                            openBtn.setPadding(dp(2), dp(8), dp(2), dp(2));
+                            openBtn.setOnClickListener(v -> openSvcDetail(oid));
+                            c.addView(openBtn);
+                            col.addView(c, lp(dp(10)));
+                        }
+                        // 分页
+                        int per = 20, pages = Math.max(1, (int) Math.ceil(total / (double) per));
+                        svcMaxPage = pages;
+                        if (pages > 1) {
+                            LinearLayout pg = row(); pg.setGravity(Gravity.CENTER_VERTICAL);
+                            TextView prev = t(page > 1 ? "‹ 上一页" : "上一页", 12.5f, page > 1 ? C_RED_HI : C_DIM, false);
+                            prev.setPadding(dp(6), dp(4), dp(6), dp(4));
+                            prev.setClickable(page > 1);
+                            prev.setOnClickListener(v -> { if (page > 1) { svcPage = page - 1; renderServiceList(); } });
+                            pg.addView(prev);
+                            pg.addView(t("　" + page + " / " + pages + "　", 12, C_SUB, false));
+                            TextView nxt = t(page < pages ? "下一页 ›" : "下一页", 12.5f, page < pages ? C_RED_HI : C_DIM, false);
+                            nxt.setPadding(dp(6), dp(4), dp(6), dp(4));
+                            nxt.setClickable(page < pages);
+                            nxt.setOnClickListener(v -> { if (page < pages) { svcPage = page + 1; renderServiceList(); } });
+                            pg.addView(nxt);
+                            col.addView(pg, lp(dp(6)));
+                        }
+                    }
+                    sc.addView(col);
+                    mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+                });
+            } catch (Exception e) { ui.post(() -> { mainContent.removeAllViews(); LinearLayout c2 = new LinearLayout(this); c2.setPadding(dp(16), dp(24), dp(16), dp(16)); c2.addView(t("工单加载失败", 15, C_RED_HI, true)); c2.addView(t("点此重试", 13, C_RED_HI, false), lp(dp(6))); c2.setOnClickListener(v -> renderServiceList()); mainContent.addView(c2); }); }
+        });
+    }
+
+    /* —— 打开详情（异步拉取完整工单） —— */
+    private void openSvcDetail(long id) {
+        loading();
+        bg(() -> {
+            try {
+                JSONObject so = Api.get(this, "/api/service-orders/" + id);
+                // 拉收款流水
+                JSONArray pays = new JSONArray();
+                try { JSONObject pd = Api.get(this, "/api/payments?dir=receive&order_id=" + id);
+                    JSONArray raw = pd.optJSONArray("rows");
+                    if (raw != null) for (int i = 0; i < raw.length(); i++) {
+                        JSONObject r = raw.optJSONObject(i);
+                        if (r != null && !r.optBoolean("voided", false) && "service".equals(r.optString("order_kind"))) pays.put(r);
+                    }
+                } catch (Exception ignorePay) { }
+                ui.post(() -> {
+                    svcDetail = so; svcDetailId = (int) id; svcPayRows = pays;
+                    svcScreen = 1; renderServiceDetail();
+                });
+            } catch (Exception e) { ui.post(() -> { toastErr(e); svcScreen = 0; renderServiceList(); }); }
+        });
+    }
+
+    /* —— 工单详情视图 —— */
+    private void renderServiceDetail() {
+        final JSONObject so = svcDetail;
+        if (so == null) { svcScreen = 0; renderServiceList(); return; }
+        final long oid = so.optLong("id");
+        final String status = so.optString("status");
+        mainContent.removeAllViews();
+        ScrollView sc = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(12), dp(16), dp(20));
+
+        // 顶栏返回 + 单号 + 状态
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = t("‹ 返回", 13, C_RED_HI, true);
+        back.setPadding(dp(4), dp(4), dp(8), dp(4));
+        back.setOnClickListener(v -> { svcScreen = 0; renderServiceList(); });
+        head.addView(back);
+        head.addView(t(so.optString("code", "#" + oid), 16, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView tag = t(svcStLabel(status), 11.5f, Color.WHITE, true);
+        tag.setGravity(Gravity.CENTER);
+        tag.setBackground(roundRect(12, svcStColor(status)));
+        tag.setPadding(dp(9), dp(3), dp(9), dp(3));
+        head.addView(tag);
+        col.addView(head, lp(0));
+
+        // 单头信息卡
+        LinearLayout hd = card(0);
+        addKv(hd, "类型", svcTypeLabel(so.optString("stype")));
+        addKv(hd, "领料网点", so.optString("wh_name", "—"));
+        addKv(hd, "客户", so.optString("customer_name", "散客 / 不记名"));
+        String mchn = so.optString("machine_no", "");
+        addKv(hd, "设备机", mchn.isEmpty() ? "—" : (mchn + (so.optString("model_name", "").isEmpty() ? "" : " · " + so.optString("model_name"))));
+        if (!so.optString("tech", "").isEmpty()) addKv(hd, "技师", so.optString("tech"));
+        String note = so.optString("note", "");
+        if (!note.isEmpty()) addKv(hd, "备注", note);
+        col.addView(hd, lp(dp(10)));
+        // 服务内容
+        LinearLayout fd = card(0);
+        fd.addView(t("服务内容", 12, C_SUB, true));
+        fd.addView(t(so.optString("fault_desc", "—"), 13.5f, C_TXT, false), lp(dp(4)));
+        col.addView(fd, lp(dp(10)));
+
+        // 配件明细
+        LinearLayout itemsCard = card(0);
+        itemsCard.addView(t("领料配件" + (so.optJSONArray("items") == null ? "" : "（" + so.optJSONArray("items").length() + "）"), 13, C_TXT, true));
+        JSONArray its = so.optJSONArray("items");
+        if (its == null || its.length() == 0) {
+            itemsCard.addView(t("本工单未登记领料配件。", 12, C_DIM, false), lp(dp(6)));
+        } else {
+            for (int i = 0; i < its.length(); i++) {
+                JSONObject it = its.optJSONObject(i);
+                if (it == null) continue;
+                LinearLayout itr = row(); itr.setGravity(Gravity.CENTER_VERTICAL);
+                itr.addView(t(it.optString("product_name", "配件"), 13, C_TXT, false), new LinearLayout.LayoutParams(0, -2, 1));
+                itr.addView(t("×" + it.optInt("qty"), 12.5f, C_SUB, false));
+                double sub = it.optDouble("qty") * it.optDouble("price");
+                itr.addView(t(money(sub), 13, C_RED_HI, true), new LinearLayout.LayoutParams(-2, -2));
+                itemsCard.addView(itr, lp(dp(4)));
+            }
+        }
+        col.addView(itemsCard, lp(dp(10)));
+
+        // 金额 + 收款状态
+        LinearLayout amt = card(0);
+        double total = so.optDouble("total", 0), settle = so.optDouble("settle", 0);
+        double due = Math.max(0, (double) Math.round((total - settle) * 100) / 100);
+        amt.addView(t("配件 " + money(so.optDouble("parts_total")) + "　＋　工时 " + money(so.optDouble("labor_fee")), 12.5f, C_SUB, false), lp(dp(2)));
+        LinearLayout totR = row(); totR.setGravity(Gravity.CENTER_VERTICAL);
+        totR.addView(t("工单合计", 15, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        totR.addView(t(money(total), 22, C_RED_HI, true));
+        amt.addView(totR, lp(dp(6)));
+        if (!"open".equals(status) && !"cancelled".equals(status) && total > 0) {
+            amt.addView(t(due > 0.005
+                ? "已收 " + money(settle) + "　·　欠款 " + money(due)
+                : "已收 " + money(settle) + "　✓ 已结清",
+                due > 0.005 ? 13 : 13, due > 0.005 ? C_AMBER : C_GREEN, due > 0.005), lp(dp(6)));
+        }
+        col.addView(amt, lp(dp(10)));
+
+        // 收款记录
+        if (!"open".equals(status) && !"cancelled".equals(status)) {
+            LinearLayout payCard = card(0);
+            payCard.addView(t("收款记录", 13, C_TXT, true));
+            if (svcPayRows == null || svcPayRows.length() == 0) {
+                payCard.addView(t("暂无收款记录", 12, C_DIM, false), lp(dp(6)));
+            } else {
+                for (int i = 0; i < svcPayRows.length(); i++) {
+                    JSONObject p = svcPayRows.optJSONObject(i);
+                    if (p == null) continue;
+                    LinearLayout pr = row(); pr.setGravity(Gravity.CENTER_VERTICAL);
+                    LinearLayout pl = new LinearLayout(this); pl.setOrientation(LinearLayout.VERTICAL);
+                    pl.addView(t(money(p.optDouble("amount")) + " · " + p.optString("method", "现金"), 13, C_TXT, true));
+                    pl.addView(t(fmtSvcTime(p.optLong("created_at")) + (p.optString("note", "").isEmpty() ? "" : "　" + p.optString("note")), 11, C_DIM, false));
+                    pr.addView(pl, new LinearLayout.LayoutParams(0, -2, 1));
+                    TextView voidT = t("撤销", 12, C_SUB, false);
+                    voidT.setPadding(dp(6), dp(4), dp(2), dp(4));
+                    final long pid = p.optLong("id");
+                    voidT.setOnClickListener(v -> svcVoidPay(pid));
+                    pr.addView(voidT);
+                    payCard.addView(pr, lp(dp(6)));
+                }
+            }
+            col.addView(payCard, lp(dp(10)));
+        }
+
+        // 操作按钮（按状态）
+        LinearLayout ops = new LinearLayout(this); ops.setOrientation(LinearLayout.VERTICAL);
+        ops.setPadding(0, dp(4), 0, dp(6));
+        if ("open".equals(status)) {
+            ops.addView(opBtn("🚀 确认领料并开工", () -> svcAdvance(oid, status)));
+            ops.addView(t("将从此工单的领料网点出库扣件（含批次），工单转入「维修中」。", 11, C_DIM, false), lp(dp(4)));
+            TextView cancel = t("取消此工单", 13, C_DIM, false);
+            cancel.setGravity(Gravity.CENTER); cancel.setPadding(0, dp(8), 0, dp(2));
+            cancel.setOnClickListener(v -> svcCancel(oid));
+            ops.addView(cancel, lp(dp(10)));
+        } else if ("progress".equals(status)) {
+            ops.addView(opBtn("🔄 完工结算", () -> svcAdvance(oid, status)));
+            ops.addView(t("维修已完成，登记应收并转入「待结算」。", 11, C_DIM, false), lp(dp(4)));
+            if (total > 0) {
+                TextView pay = t("💴 收款 " + (due > 0.005 ? money(due) : "(已结清)"), 13, C_RED_HI, true);
+                pay.setGravity(Gravity.CENTER); pay.setPadding(0, dp(8), 0, dp(2));
+                pay.setOnClickListener(v -> openSvcPay(oid));
+                ops.addView(pay, lp(dp(8)));
+            }
+            TextView cancel = t("取消此工单（回补库存）", 13, C_DIM, false);
+            cancel.setGravity(Gravity.CENTER); cancel.setPadding(0, dp(8), 0, dp(2));
+            cancel.setOnClickListener(v -> svcCancel(oid));
+            ops.addView(cancel, lp(dp(10)));
+        } else if ("settle".equals(status)) {
+            ops.addView(opBtn("✅ 确认完工", () -> svcAdvance(oid, status)));
+            TextView pay = t("💴 收款 " + (due > 0.005 ? "（欠 " + money(due) + "）" : "(已结清)"), 13, C_RED_HI, true);
+            pay.setGravity(Gravity.CENTER); pay.setPadding(0, dp(8), 0, dp(2));
+            pay.setOnClickListener(v -> openSvcPay(oid));
+            ops.addView(pay, lp(dp(8)));
+        } else if ("done".equals(status)) {
+            if (due > 0.005) {
+                TextView pay = t("💴 补收尾款 " + money(due), 13, C_RED_HI, true);
+                pay.setGravity(Gravity.CENTER); pay.setPadding(0, dp(8), 0, dp(2));
+                pay.setOnClickListener(v -> openSvcPay(oid));
+                ops.addView(pay, lp(dp(8)));
+            } else {
+                ops.addView(t("✓ 工单已完工并结清", 13, C_GREEN, true), lp(dp(2)));
+            }
+        } else {
+            ops.addView(t("本工单已取消。", 12.5f, C_DIM, false), lp(dp(2)));
+        }
+        if (!opsEqualsEmpty(ops)) col.addView(ops, lp(dp(8)));
+
+        sc.addView(col);
+        mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+    }
+    private boolean opsEqualsEmpty(LinearLayout l) { return l.getChildCount() == 0; }
+    private void addKv(LinearLayout card, String k, String v) {
+        LinearLayout r = row();
+        r.addView(t(k, 12.5f, C_DIM, false), new LinearLayout.LayoutParams(dp(72), -2));
+        r.addView(t(v, 13f, C_TXT, false), new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(r, lp(dp(5)));
+    }
+    private String fmtSvcTime(long ms) {
+        try {
+            java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA);
+            return sdf.format(new java.util.Date(ms));
+        } catch (Exception e) { return ""; }
+    }
+
+    /* —— 状态推进：open→progress(扣料)→settle→done —— */
+    private void svcAdvance(final long oid, final String status) {
+        String label = "open".equals(status) ? "确认领料并开工？将自动扣减配件库存与批次。"
+            : "progress".equals(status) ? "标记工单为完工结算（转入待结算）？"
+            : "确认工单已完工？";
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("状态推进");
+        b.setMessage(label);
+        b.setNegativeButton("取消", null);
+        b.setPositiveButton("确定", (d, w) -> {
+            bg(() -> {
+                try {
+                    Api.postNoBody(this, "/api/service-orders/" + oid + "/confirm");
+                    ui.post(() -> { toast("已推进"); openSvcDetail(oid); });
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.show();
+    }
+    private void svcCancel(final long oid) {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("取消工单");
+        b.setMessage("取消该工单？已领料出库的将自动回补库存。");
+        b.setNegativeButton("取消", null);
+        b.setPositiveButton("确定取消", (d, w) -> {
+            bg(() -> {
+                try {
+                    Api.postNoBody(this, "/api/service-orders/" + oid + "/cancel");
+                    ui.post(() -> { toast("工单已取消"); svcScreen = 0; svcPage = 1; renderServiceList(); });
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.show();
+    }
+
+    /* —— 收款弹窗：登记维修款 —— */
+    private void openSvcPay(long oid) {
+        final JSONObject so = svcDetail;
+        if (so == null) { openSvcDetail(oid); return; }
+        if ("open".equals(so.optString("status")) || "cancelled".equals(so.optString("status"))) {
+            toast("工单未开工/已取消，暂不可收款"); return;
+        }
+        final double total = so.optDouble("total", 0);
+        final double settle = so.optDouble("settle", 0);
+        final double due = Math.max(0, (double) Math.round((total - settle) * 100) / 100);
+        if (total <= 0) { toast("本单无应收金额"); return; }
+        if (due <= 0.005) { toast("本单已结清，无需再收"); return; }
+
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        LinearLayout lay = new LinearLayout(this);
+        lay.setOrientation(LinearLayout.VERTICAL);
+        lay.setPadding(dp(22), dp(16), dp(22), dp(4));
+        // 应收 / 已收 / 欠款
+        LinearLayout stat = row();
+        statCell(stat, "应收", money(total), C_TXT);
+        statCell(stat, "已收", money(settle), C_GREEN);
+        statCell(stat, "欠款", money(due), C_AMBER);
+        lay.addView(stat);
+        final EditText amt = input("", "收款金额");
+        amt.setText(new java.text.DecimalFormat("0.00").format(due));
+        amt.setInputType(0x2002);
+        lay.addView(amt, lp(dp(10)));
+        final String[] methods = {"现金", "微信", "支付宝", "银行转账", "其他"};
+        LinearLayout mm = row(); mm.setGravity(Gravity.CENTER_VERTICAL);
+        mm.addView(t("方式", 13, C_DIM, false), new LinearLayout.LayoutParams(dp(56), -2));
+        final java.util.List<String> methodL = new ArrayList<>();
+        methodL.add("现金");
+        TextView mTxt = t("现金 ›", 13.5f, C_TXT, true);
+        mTxt.setPadding(dp(10), dp(4), dp(4), dp(4));
+        mTxt.setOnClickListener(v -> {
+            android.app.AlertDialog.Builder b2 = new android.app.AlertDialog.Builder(this);
+            b2.setItems(methods, (d2, w2) -> { methodL.set(0, methods[w2]); mTxt.setText(methods[w2] + " ›"); });
+            b2.show();
+        });
+        mm.addView(mTxt);
+        lay.addView(mm, lp(dp(8)));
+        final EditText note = input("", "备注（如：尾款 / 定金）");
+        lay.addView(note, lp(dp(10)));
+
+        b.setTitle("💴 " + so.optString("code", "") + " · 收款");
+        b.setView(lay);
+        b.setNegativeButton("取消", null);
+        b.setPositiveButton("✓ 登记收款", (d, w) -> {
+            double a;
+            try { a = Double.parseDouble(amt.getText().toString()); } catch (Exception e) { a = -1; }
+            if (!(a > 0)) { toast("请输入大于 0 的收款金额"); return; }
+            if (a > due + 0.005) { toast("收款金额超过欠款 " + money(due)); return; }
+            final double amtV = a;
+            final String methodV = methodL.get(0);
+            final String noteV = note.getText().toString().trim();
+            bg(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("dir", "receive"); body.put("order_kind", "service"); body.put("order_id", oid);
+                    JSONObject so2 = svcDetail;
+                    body.put("party_id", so2 == null ? JSONObject.NULL : (so2.isNull("customer_id") ? JSONObject.NULL : so2.opt("customer_id")));
+                    body.put("amount", amtV); body.put("method", methodV);
+                    if (!noteV.isEmpty()) body.put("note", noteV);
+                    JSONObject r = Api.post(this, "/api/payments", body);
+                    if (r.optBoolean("ok", false) || !r.has("error")) {
+                        ui.post(() -> { toast("已收款 " + money(amtV)); openSvcDetail(oid); });
+                    } else { ui.post(() -> toast(r.optString("error", "收款失败"))); }
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.show();
+    }
+    private void svcVoidPay(final long pid) {
+        final long oid = svcDetail == null ? 0 : svcDetail.optLong("id");
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        b.setTitle("撤销收款");
+        b.setMessage("撤销这笔收款？工单已收金额将相应减少。");
+        b.setNegativeButton("取消", null);
+        b.setPositiveButton("撤销", (d, w) -> {
+            bg(() -> {
+                try {
+                    Api.postNoBody(this, "/api/payments/" + pid + "/void");
+                    ui.post(() -> { toast("已撤销"); if (oid != 0) openSvcDetail(oid); });
+                } catch (Exception e) { ui.post(() -> toastErr(e)); }
+            });
+        });
+        b.show();
+    }
 
     /* ================= 我的 ================= */
     private void renderMine() {
@@ -1115,7 +1543,7 @@ public class MainActivity extends AppCompatActivity {
         out.setTextColor(C_RED);
         out.setOnClickListener(v -> logout(true));
         col.addView(out, lp(dp(12)));
-        TextView about = t("小莓进销存 v1.1\nSaaS 多账套 · 纯邀请制 · 网页/手机同步", 12, C_DIM, false);
+        TextView about = t("小莓ERP系统\n网页 / 手机多端同步 · 账号由小莓大脑邮件开通", 12, C_DIM, false);
         about.setGravity(Gravity.CENTER);
         about.setPadding(0, dp(30), 0, 0);
         col.addView(about);

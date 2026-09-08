@@ -1,0 +1,26 @@
+# 小莓ERP系统 申请受理 Email Worker（v2 强核验版）
+# 收件：apply@xiaomei.mbbm.asia（zone email routing literal → 本 worker）
+# 处理：解析申请邮件 → AI 视觉核验订单截图真伪 + 收件人身份交叉比对
+#       → 通过则调 ERP /api/auth/register（ERP_REGISTER_SECRET）建号
+#       → 用 Cloudflare Email Sending 给申请人回信（用户名 = 申请邮箱、随机密码）
+# ⚠️ Secrets（wrangler secret put）：
+#   ERP_REGISTER_SECRET —— ERP 建号密钥（已注入）
+#   CF_API_TOKEN —— Cloudflare User API Token，须同时含 Workers AI(account.AI Run)
+#                   与 Email Addresses/Email Sending(email_sending:write)。未配→申请转人工。
+#   WX_ACCESS_TOKEN（可选）—— 莓食汇微信小商店/云开发订单查询凭据（有则启用订单号回查）
+name = "xiaomei-erp-apply-mail"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+account_id = "d6aad4738b8d004b8c9192e939e06132"
+
+# 本 worker 不绑 fetch 路由，仅由 zone Email Routing 作为 action 调用（email handler 入口）。
+
+# 发件地址（发送域 mbbm.asia 需已 `wrangler email sending enable` 并自动配 cf-bounce）
+[vars]
+# ERP 登录地址（回信告知客户）
+ERP_URL = "https://erp.mbbm.asia"
+# 回信发件人（必须在已验证发送域 mbbm.asia 下）
+FROM_EMAIL = "xiaomei@mbbm.asia"
+FROM_NAME = "小莓大脑"
+# 受理邮箱展示（正文落款）
+APPLY_EMAIL = "apply@xiaomei.mbbm.asia"
