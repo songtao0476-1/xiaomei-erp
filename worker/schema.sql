@@ -566,3 +566,108 @@ CREATE TABLE IF NOT EXISTS batch_moves (
 CREATE INDEX IF NOT EXISTS idx_bm_owner ON batch_moves(owner);
 CREATE INDEX IF NOT EXISTS idx_bm_batch ON batch_moves(batch_id);
 CREATE INDEX IF NOT EXISTS idx_bm_ref ON batch_moves(owner, ref_type, ref_id);
+
+-- ================= 工程机械行业扩展（v3.0） =================
+-- 面向工程机械配件/整机/售后场景：机型主数据、配件-机型适配、整机机号档案、售后工单领料。
+
+-- 1) 机型字典（整机型号主数据，如 ZE215E 挖掘机）
+CREATE TABLE IF NOT EXISTS machine_models (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  name TEXT NOT NULL,              -- 型号名，如 ZE215E
+  brand TEXT DEFAULT '中联重科',
+  mtype TEXT,                      -- 设备类型：挖掘机/起重机/混凝土/铲运/桩工/其他
+  category_id INTEGER,             -- 可选归类到分类
+  spec TEXT,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, name),
+  FOREIGN KEY(category_id) REFERENCES categories(id)
+);
+
+-- 2) 配件-机型适配（多对多：某配件适用哪些机型 + 标准单台用量）
+CREATE TABLE IF NOT EXISTS product_model_fit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  model_id INTEGER NOT NULL,
+  std_qty REAL DEFAULT 1,          -- 标准单台用量
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, product_id, model_id),
+  FOREIGN KEY(product_id) REFERENCES products(id),
+  FOREIGN KEY(model_id) REFERENCES machine_models(id)
+);
+CREATE INDEX IF NOT EXISTS idx_pmf_prod ON product_model_fit(owner, product_id);
+CREATE INDEX IF NOT EXISTS idx_pmf_model ON product_model_fit(owner, model_id);
+
+-- 3) 整机档案（机号追踪：一机一档案，可追去向与维修史）
+CREATE TABLE IF NOT EXISTS machines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  machine_no TEXT NOT NULL,        -- 机号/机器编号（唯一）
+  chassis_no TEXT,                 -- 底盘号
+  engine_no TEXT,                  -- 发动机号
+  model_id INTEGER,                -- 机型
+  mtype TEXT,                      -- 设备类型冗余（便于按类型筛）
+  year TEXT,                       -- 出厂年份
+  sale_date TEXT,                  -- 销售/交付日期
+  customer_id INTEGER,             -- 现持有客户（在售=null）
+  status TEXT DEFAULT 'instock',   -- instock在库 | sold已售 | warranty保修 | retired报废
+  warehouse_id INTEGER,            -- 整机所在仓（在库时）
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, machine_no),
+  FOREIGN KEY(model_id) REFERENCES machine_models(id),
+  FOREIGN KEY(customer_id) REFERENCES customers(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_mach_owner ON machines(owner);
+CREATE INDEX IF NOT EXISTS idx_mach_model ON machines(owner, model_id);
+CREATE INDEX IF NOT EXISTS idx_mach_status ON machines(owner, status);
+
+-- 4) 售后工单（进厂保养/维修：领配件出库 + 工时费，关联客户与整机）
+CREATE TABLE IF NOT EXISTS service_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,              -- WO-YYYYMMDD-001
+  customer_id INTEGER,
+  machine_id INTEGER,              -- 关联整机档案
+  stype TEXT DEFAULT 'repair',     -- repair维修 | maintain保养 | warranty索赔 | other
+  fault_desc TEXT,                 -- 故障/服务内容描述
+  warehouse_id INTEGER NOT NULL,   -- 领料仓库
+  parts_total REAL DEFAULT 0,      -- 配件金额合计
+  labor_fee REAL DEFAULT 0,        -- 工时费
+  discount REAL DEFAULT 0,
+  total REAL DEFAULT 0,            -- 应付 = parts_total + labor_fee - discount
+  status TEXT DEFAULT 'open',      -- open待修 | progress维修中 | settle待结算 | done已完工 | cancelled已取消
+  tech TEXT,                       -- 维修技师
+  settle INTEGER DEFAULT 0,        -- 已结算金额
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(customer_id) REFERENCES customers(id),
+  FOREIGN KEY(machine_id) REFERENCES machines(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_so_owner ON service_orders(owner);
+CREATE INDEX IF NOT EXISTS idx_so_machine ON service_orders(owner, machine_id);
+CREATE INDEX IF NOT EXISTS idx_so_status ON service_orders(owner, status);
+
+-- 5) 工单领料明细（配件出库行）
+CREATE TABLE IF NOT EXISTS service_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty REAL NOT NULL,               -- 领用数量
+  price REAL DEFAULT 0,            -- 领料单价（售价口径）
+  cost REAL DEFAULT 0,             -- 出库成本
+  note TEXT,
+  FOREIGN KEY(order_id) REFERENCES service_orders(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_si_order ON service_items(order_id);
+
+-- 6) 仓库加网点层级与库位编码（中心库/服务站）
+ALTER TABLE warehouses ADD COLUMN kind TEXT DEFAULT 'plain';   -- plain通用 | center中心库 | site服务站
+ALTER TABLE warehouses ADD COLUMN code TEXT;                    -- 库位前缀编码，如 A01 / B02
+ALTER TABLE warehouses ADD COLUMN parent_id INTEGER;            -- 上级中心库（站点挂中心库下）
+

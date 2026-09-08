@@ -183,6 +183,7 @@ export async function deleteProduct(db, owner, id) {
   await run(db, `DELETE FROM product_prices WHERE owner=? AND product_id=?`, [owner, id]);
   await run(db, `DELETE FROM batch_moves WHERE owner=? AND product_id=?`, [owner, id]);
   await run(db, `DELETE FROM product_batches WHERE owner=? AND product_id=?`, [owner, id]);
+  await run(db, `DELETE FROM product_model_fit WHERE owner=? AND product_id=?`, [owner, id]);
   await run(db, `DELETE FROM products WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
   return { ok: true };
@@ -2682,4 +2683,337 @@ export async function exportModuleCsv(db, owner, type){
     default: return { error:'bad_export_type' };
   }
   return { filename, content: toCsv(headers,rows), count: rows.length };
+}
+
+// =====================================================================
+// 工程机械行业扩展（v3.0）：机型 / 整机机号 / 售后工单 / 配件适配
+// =====================================================================
+const MACHINE_STATUS_LABEL = { instock:'在库', sold:'已售', warranty:'保修', retired:'报废' };
+const SERVICE_STATUS_LABEL = { open:'待修', progress:'维修中', settle:'待结算', done:'已完工', cancelled:'已取消' };
+const SERVICE_TYPE_LABEL   = { repair:'维修', maintain:'保养', warranty:'索赔', other:'其他' };
+
+// ---------- 机型字典 ----------
+export async function listMachineModels(db, owner, { q = '' } = {}) {
+  let sql = `SELECT mm.*,
+      (SELECT COUNT(*) FROM product_model_fit f WHERE f.owner=mm.owner AND f.model_id=mm.id) AS fit_count,
+      (SELECT COUNT(*) FROM machines m WHERE m.owner=mm.owner AND m.model_id=mm.id) AS machine_count
+    FROM machine_models mm WHERE mm.owner=?`;
+  const params = [owner];
+  if (q) { sql += ` AND (mm.name LIKE ? OR mm.brand LIKE ? OR mm.mtype LIKE ?)`; const like = `%${q}%`; params.push(like, like, like); }
+  sql += ` ORDER BY mm.id`;
+  return all(db, sql, params);
+}
+export async function createMachineModel(db, owner, data) {
+  const dup = await first(db, `SELECT id FROM machine_models WHERE owner=? AND name=?`, [owner, data.name]);
+  if (dup) return { error: 'dup' };
+  const r = await run(db,
+    `INSERT INTO machine_models(owner,name,brand,mtype,category_id,spec,note,created_at)
+     VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, data.name, data.brand || '中联重科', data.mtype || '', data.category_id || null, data.spec || '', data.note || '', Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r), ok: true };
+}
+export async function updateMachineModel(db, owner, id, data) {
+  const fields = [], params = [];
+  for (const k of ['name','brand','mtype','category_id','spec','note']) {
+    if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
+  }
+  if (!fields.length) return { ok: true };
+  if (data.name) {
+    const dup = await first(db, `SELECT id FROM machine_models WHERE owner=? AND name=? AND id<>?`, [owner, data.name, id]);
+    if (dup) return { error: 'dup' };
+  }
+  params.push(id, owner);
+  await run(db, `UPDATE machine_models SET ${fields.join(',')} WHERE id=? AND owner=?`, params);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function deleteMachineModel(db, owner, id) {
+  const inUse = await first(db, `SELECT 1 AS u FROM machines WHERE owner=? AND model_id=? LIMIT 1`, [owner, id]);
+  if (inUse) return { error: 'has_machine' };
+  const fitInUse = await first(db, `SELECT 1 AS u FROM product_model_fit WHERE owner=? AND model_id=? LIMIT 1`, [owner, id]);
+  if (fitInUse) return { error: 'has_fit' };
+  await run(db, `DELETE FROM machine_models WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 配件 - 机型 适配 ----------
+// setProductModelFits(db, owner, productId, [{model_id, std_qty}]) —— 全量覆盖该商品的适配
+export async function setProductModelFits(db, owner, productId, fits) {
+  const owned = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [productId, owner]);
+  if (!owned) return { error: 'not_found' };
+  await run(db, `DELETE FROM product_model_fit WHERE owner=? AND product_id=?`, [owner, productId]);
+  const stmts = [];
+  for (const f of fits || []) {
+    if (!f || !f.model_id) continue;
+    stmts.push(db.prepare(`INSERT INTO product_model_fit(owner,product_id,model_id,std_qty,created_at) VALUES(?,?,?,?,?)`)
+      .bind(owner, productId, f.model_id, Number(f.std_qty || 1), Date.now()));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function getProductModelFits(db, owner, productId) {
+  return all(db,
+    `SELECT f.id, f.product_id, f.model_id, f.std_qty, mm.name AS model_name, mm.mtype, mm.brand
+     FROM product_model_fit f LEFT JOIN machine_models mm ON mm.id=f.model_id
+     WHERE f.owner=? AND f.product_id=? ORDER BY mm.name`, [owner, productId]);
+}
+// 查某机型可用的全部配件（用于维修开单选件过滤）
+export async function partsFitModel(db, owner, modelId) {
+  return all(db,
+    `SELECT p.id, p.name, p.sku, p.material_code, p.sale_price, p.cost_price, p.unit, f.std_qty,
+            p.spec, p.model AS p_model
+     FROM product_model_fit f JOIN products p ON p.id=f.product_id
+     WHERE f.owner=? AND f.model_id=? ORDER BY p.name`, [owner, modelId]);
+}
+// 按机型维度批量覆盖适配配件集（以机型为中心规划可装件；fits=[{product_id,std_qty}])
+export async function setModelFits(db, owner, modelId, fits) {
+  const owned = await first(db, `SELECT id FROM machine_models WHERE id=? AND owner=?`, [modelId, owner]);
+  if (!owned) return { error: 'not_found' };
+  await run(db, `DELETE FROM product_model_fit WHERE owner=? AND model_id=?`, [owner, modelId]);
+  const stmts = [];
+  for (const f of fits || []) {
+    if (!f || !f.product_id) continue;
+    const p = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [f.product_id, owner]);
+    if (!p) continue;
+    stmts.push(db.prepare(`INSERT INTO product_model_fit(owner,product_id,model_id,std_qty,created_at) VALUES(?,?,?,?,?)`)
+      .bind(owner, f.product_id, modelId, Number(f.std_qty || 1), Date.now()));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 整机档案 ----------
+export async function listMachines(db, owner, { q = '', status = '', modelId = '', page = 1, pageSize = 20 } = {}) {
+  let sql = `SELECT m.*, mm.name AS model_name, mm.mtype AS mmtype, c.name AS customer_name, w.name AS wh_name
+    FROM machines m
+    LEFT JOIN machine_models mm ON mm.id=m.model_id
+    LEFT JOIN customers c ON c.id=m.customer_id
+    LEFT JOIN warehouses w ON w.id=m.warehouse_id
+    WHERE m.owner=?`;
+  const params = [owner];
+  if (q) { sql += ` AND (m.machine_no LIKE ? OR m.chassis_no LIKE ? OR m.engine_no LIKE ? OR mm.name LIKE ?)`; const like = `%${q}%`; params.push(like, like, like, like); }
+  if (status) { sql += ` AND m.status=?`; params.push(status); }
+  if (modelId) { sql += ` AND m.model_id=?`; params.push(Number(modelId)); }
+  const cntRow = await first(db, `SELECT COUNT(*) c FROM (${sql})`, params);
+  sql += ` ORDER BY m.id DESC LIMIT ? OFFSET ?`;
+  params.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, params);
+  return { rows, page, pageSize, total: cntRow ? cntRow.c : 0 };
+}
+export async function createMachine(db, owner, data) {
+  const dup = await first(db, `SELECT id FROM machines WHERE owner=? AND machine_no=?`, [owner, data.machine_no]);
+  if (dup) return { error: 'dup' };
+  const r = await run(db,
+    `INSERT INTO machines(owner,machine_no,chassis_no,engine_no,model_id,mtype,year,sale_date,customer_id,status,warehouse_id,note,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, data.machine_no, data.chassis_no || '', data.engine_no || '', data.model_id || null,
+     data.mtype || '', data.year || '', data.sale_date || '', data.customer_id || null,
+     data.status || 'instock', data.warehouse_id || null, data.note || '', Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r), ok: true };
+}
+export async function updateMachine(db, owner, id, data) {
+  if (data.machine_no) {
+    const dup = await first(db, `SELECT id FROM machines WHERE owner=? AND machine_no=? AND id<>?`, [owner, data.machine_no, id]);
+    if (dup) return { error: 'dup' };
+  }
+  const fields = [], params = [];
+  for (const k of ['machine_no','chassis_no','engine_no','model_id','mtype','year','sale_date','customer_id','status','warehouse_id','note']) {
+    if (k in data) { fields.push(`${k}=?`); params.push(data[k] === '' ? null : data[k]); }
+  }
+  if (!fields.length) return { ok: true };
+  params.push(id, owner);
+  await run(db, `UPDATE machines SET ${fields.join(',')} WHERE id=? AND owner=?`, params);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function deleteMachine(db, owner, id) {
+  const svc = await first(db, `SELECT 1 AS u FROM service_orders WHERE owner=? AND machine_id=? LIMIT 1`, [owner, id]);
+  if (svc) return { error: 'has_service' };
+  await run(db, `DELETE FROM machines WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 整机服务历史（工单按机号聚合）
+export async function machineServiceHistory(db, owner, machineId) {
+  return all(db,
+    `SELECT so.*, c.name AS customer_name
+     FROM service_orders so LEFT JOIN customers c ON c.id=so.customer_id
+     WHERE so.owner=? AND so.machine_id=? AND so.status!='cancelled'
+     ORDER BY so.id DESC`, [owner, machineId]);
+}
+
+// ---------- 售后工单 ----------
+export async function listServiceOrders(db, owner, { status = '', q = '', page = 1, pageSize = 20 } = {}) {
+  let sql = `SELECT so.*, c.name AS customer_name, m.machine_no, m.chassis_no, mm.name AS model_name,
+      w.name AS wh_name
+    FROM service_orders so
+    LEFT JOIN customers c ON c.id=so.customer_id
+    LEFT JOIN machines m ON m.id=so.machine_id
+    LEFT JOIN machine_models mm ON mm.id=m.model_id
+    LEFT JOIN warehouses w ON w.id=so.warehouse_id
+    WHERE so.owner=?`;
+  const params = [owner];
+  if (status) { sql += ` AND so.status=?`; params.push(status); }
+  if (q) { sql += ` AND (so.code LIKE ? OR so.fault_desc LIKE ? OR so.tech LIKE ? OR m.machine_no LIKE ? OR c.name LIKE ?)`; const like = `%${q}%`; params.push(like, like, like, like, like); }
+  const cntRow = await first(db, `SELECT COUNT(*) c FROM (${sql})`, params);
+  sql += ` ORDER BY so.id DESC LIMIT ? OFFSET ?`;
+  params.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, params);
+  return { rows, page, pageSize, total: cntRow ? cntRow.c : 0 };
+}
+export async function getServiceOrder(db, id, owner) {
+  const o = await first(db,
+    `SELECT so.*, c.name AS customer_name, m.machine_no, m.chassis_no, mm.name AS model_name, w.name AS wh_name
+     FROM service_orders so
+     LEFT JOIN customers c ON c.id=so.customer_id
+     LEFT JOIN machines m ON m.id=so.machine_id
+     LEFT JOIN machine_models mm ON mm.id=m.model_id
+     LEFT JOIN warehouses w ON w.id=so.warehouse_id
+     WHERE so.id=? AND so.owner=?`, [id, owner]);
+  if (!o) return null;
+  o.items = await all(db,
+    `SELECT si.*, p.name AS product_name, p.sku, p.unit FROM service_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [id]);
+  return o;
+}
+export async function createServiceOrder(db, owner, data, items) {
+  const code = await nextCode(db, owner, 'service_orders', 'WO');
+  const r = await run(db,
+    `INSERT INTO service_orders(owner,code,customer_id,machine_id,stype,fault_desc,warehouse_id,parts_total,labor_fee,discount,total,status,tech,note,created_at)
+     VALUES(?,?,?,?,?,?,?,0,?,?,0,?,?,?,?)`,
+    [owner, code, data.customer_id || null, data.machine_id || null, data.stype || 'repair',
+     data.fault_desc || '', data.warehouse_id, Number(data.labor_fee || 0), Number(data.discount || 0),
+     data.status || 'open', data.tech || '', data.note || '', Date.now()]);
+  const oid = lid(r);
+  // 领料明细（草稿阶段只记录，不扣库存；领料时才扣）
+  for (const it of items || []) {
+    const p = await first(db, `SELECT cost_price, sale_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    const price = Number(it.price ?? (p ? p.sale_price : 0));
+    const cost = Number(it.cost ?? (p ? p.cost_price : 0));
+    await run(db, `INSERT INTO service_items(order_id,product_id,qty,price,cost,note) VALUES(?,?,?,?,?,?)`,
+      [oid, it.product_id, it.qty, price, cost, it.note || '']);
+  }
+  await recomputeServiceOrder(db, oid);
+  await bumpRevision(db, owner);
+  return { id: oid, code, ok: true };
+}
+async function recomputeServiceOrder(db, oid) {
+  const so = await first(db, `SELECT * FROM service_orders WHERE id=?`, [oid]);
+  if (!so) return;
+  const items = await all(db, `SELECT qty, price FROM service_items WHERE order_id=?`, [oid]);
+  let parts = 0;
+  for (const it of items) parts += Number(it.qty) * Number(it.price);
+  const total = parts + Number(so.labor_fee || 0) - Number(so.discount || 0);
+  await run(db, `UPDATE service_orders SET parts_total=?, total=? WHERE id=?`, [parts, total, oid]);
+}
+export async function updateServiceOrder(db, owner, id, data, items) {
+  const so = await first(db, `SELECT * FROM service_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!so) return { error: 'not_found' };
+  // 已领料出库的工单，明细不允许随意增删改（避免账目分裂），仅允许改描述性字段
+  if (so.status !== 'open' && items) return { error: 'locked_items' };
+  const fields = [], params = [];
+  for (const k of ['customer_id','machine_id','stype','fault_desc','warehouse_id','labor_fee','discount','tech','note','status']) {
+    if (k in data) { fields.push(`${k}=?`); params.push(data[k] === '' ? null : data[k]); }
+  }
+  if (fields.length) {
+    params.push(id, owner);
+    await run(db, `UPDATE service_orders SET ${fields.join(',')} WHERE id=? AND owner=?`, params);
+  }
+  if (so.status === 'open' && Array.isArray(items)) {
+    await run(db, `DELETE FROM service_items WHERE order_id=?`, [id]);
+    for (const it of items) {
+      if (!it || !it.product_id) continue;
+      const p = await first(db, `SELECT cost_price, sale_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+      const price = Number(it.price ?? (p ? p.sale_price : 0));
+      const cost = Number(it.cost ?? (p ? p.cost_price : 0));
+      await run(db, `INSERT INTO service_items(order_id,product_id,qty,price,cost,note) VALUES(?,?,?,?,?,?)`,
+        [id, it.product_id, it.qty, price, cost, it.note || '']);
+    }
+  }
+  await recomputeServiceOrder(db, id);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 领料出库：扣库存 + 批次FEFO扣批 + 记录流水（与销售单出库同语义，防账目分裂）
+async function issueServiceParts(db, owner, oid, warehouseId) {
+  const items = await all(db, `SELECT * FROM service_items WHERE order_id=?`, [oid]);
+  const stmts = [];
+  for (const it of items) {
+    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (bp && Number(bp.track_batch) === 1) {
+      const av = await first(db,
+        `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches
+         WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+           AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
+        [owner, it.product_id, warehouseId]);
+      const avail = Number(av?.q || 0);
+      if (avail < Number(it.qty)) return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id };
+    } else {
+      const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, warehouseId]);
+      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    }
+  }
+  let partsCost = 0;
+  for (const it of items) {
+    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+      .bind(it.qty, owner, it.product_id, warehouseId));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, warehouseId, 'service', -Number(it.qty), oid, Date.now()));
+    partsCost += Number(it.qty) * Number(it.cost);
+  }
+  await db.batch(stmts);
+  for (const it of items) {
+    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (bp && Number(bp.track_batch) === 1) {
+      await consumeBatchesFefo(db, owner, it.product_id, warehouseId, Number(it.qty), 'service', oid);
+    }
+  }
+  return { ok: true, partsCost };
+}
+// 工单状态流转：open→progress(锁明细+扣料出库)→settle→done；取消分open直取/领料后回补
+export async function confirmServiceOrder(db, owner, oid) {
+  const so = await getServiceOrder(db, oid, owner);
+  if (!so) return { error: 'not_found' };
+  if (so.status === 'cancelled' || so.status === 'done') return { error: 'bad_status' };
+  if (so.status === 'open') {
+    if (!so.items || !so.items.length) return { error: 'no_items' };
+    const iss = await issueServiceParts(db, owner, oid, so.warehouse_id);
+    if (iss.error) return iss;
+    await run(db, `UPDATE service_orders SET status='progress' WHERE id=?`, [oid]);
+    await bumpRevision(db, owner);
+    return { ok: true };
+  }
+  if (so.status === 'progress') {
+    await run(db, `UPDATE service_orders SET status='settle' WHERE id=?`, [oid]);
+  } else if (so.status === 'settle') {
+    await run(db, `UPDATE service_orders SET status='done' WHERE id=?`, [oid]);
+  }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function cancelServiceOrder(db, owner, oid) {
+  const so = await getServiceOrder(db, oid, owner);
+  if (!so) return { error: 'not_found' };
+  if (so.status === 'done' || so.status === 'cancelled') return { error: 'bad_status' };
+  if (so.status === 'open') {
+    await run(db, `UPDATE service_orders SET status='cancelled' WHERE id=?`, [oid]);
+  } else {
+    const items = await all(db, `SELECT * FROM service_items WHERE order_id=?`, [oid]);
+    const stmts = [];
+    for (const it of items) {
+      stmts.push(db.prepare(`UPDATE inventory SET qty = qty + ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+        .bind(it.qty, owner, it.product_id, so.warehouse_id));
+      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, so.warehouse_id, 'service_return', Number(it.qty), oid, Date.now()));
+    }
+    await db.batch(stmts);
+    await run(db, `UPDATE service_orders SET status='cancelled' WHERE id=?`, [oid]);
+  }
+  await bumpRevision(db, owner);
+  return { ok: true };
 }

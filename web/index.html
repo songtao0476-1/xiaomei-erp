@@ -424,7 +424,8 @@ tbody tr:last-child td{border-bottom:none}
 const API = location.hostname==='erp.mbbm.asia' ? '' : ''; // 同源部署，CORS 已开
 const ICONS = {
   dash:'📊',products:'📦',inventory:'🗃️',purchase:'⬇️',sale:'🛒',
-  transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪',batches:'🏷️'
+  transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪',batches:'🏷️',
+  models:'🚜',machines:'🚛',service:'🔧',machine:'🏗️',fit:'🔩',wrench:'🛠️'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   activeWs:null,role:'',wsName:'',
@@ -769,6 +770,9 @@ const NAV=[
   {id:'transfer',label:'调拨',icon:ICONS.transfer},
   {id:'stocktake',label:'库存盘点',icon:ICONS.stocktake},
   {id:'batches',label:'批次效期',icon:ICONS.batches,badge:()=>state.expireAlertCount||null},
+  {id:'service',label:'售后工单',icon:ICONS.service,badge:()=>state.svcOpenCount||null},
+  {id:'machines',label:'整机档案',icon:ICONS.machines},
+  {id:'models',label:'机型/适配',icon:ICONS.models},
   {id:'parties',label:'往来单位',icon:ICONS.suppliers},
   {id:'reports',label:'报表分析',icon:ICONS.reports},
   {id:'ai',label:'AI 助手',icon:ICONS.ai},
@@ -784,6 +788,9 @@ const PAGE_META={
   transfer:['库存调拨','跨仓调拨'],
   stocktake:['库存盘点','账实核对 · 盘盈盘亏'],
   batches:['批次效期','批次台账 · 临期过期预警 · FEFO 出库'],
+  service:['售后工单','进厂维修 · 保养 · 领料出库 · 工时费'],
+  machines:['整机档案','机号 · 底盘号 · 去向追踪 · 服务历史'],
+  models:['机型 / 配件适配','整机型号 · 配件适用机型'],
   parties:['往来单位','供应商 · 客户'],
   reports:['报表分析','销售趋势 · 排行'],
   ai:['AI 助手','自然语言查经营'],
@@ -803,7 +810,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓进销存 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
 async function showPage(id){
   state.page=id;closeSidebar();setTitle(id);renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
@@ -3935,3 +3942,434 @@ function printRackLabels(mode){
   buildPrintFrame(buildRackLabelDoc(rows));closeModal();
 }
 </script>
+
+<script>
+/* =====================================================================
+  工程机械行业扩展页（v3.0）：机型字典/配件适配、整机档案、售后工单
+  ===================================================================== */
+const MACHINE_ST = {instock:'在库',sold:'已售',warranty:'保修',retired:'报废'};
+const SVC_ST = {open:'待修',progress:'维修中',settle:'待结算',done:'已完工',cancelled:'已取消'};
+const SVC_TYPE = {repair:'维修',maintain:'保养',warranty:'索赔',other:'其他'};
+state.svcOpenCount=null;state.machineQ=null;state.serviceQ=null;state._mModels=[];
+
+function svcStTag(s){const c={open:'blue',progress:'amber',settle:'purple',done:'green',cancelled:'gray'}[s]||'';return `<span class="tag ${c}">${SVC_ST[s]||s}</span>`}
+function machStTag(s){const c={instock:'blue',sold:'green',warranty:'amber',retired:'gray'}[s]||'';return `<span class="tag ${c}">${MACHINE_ST[s]||s}</span>`}
+
+/* ============ 机型字典 + 配件适配 ============ */
+async function loadModels(){try{state._mModels=(await get('/api/machine-models')).rows||[]}catch(e){state._mModels=[]}}
+
+async function renderModels(){
+  await ensureBase();renderNav();
+  await loadModels();
+  const q=state.modelsQ||'';
+  let rows=state._mModels;
+  if(q){rows=rows.filter(m=>(m.name+' '+(m.brand||'')+' '+(m.mtype||'')).toLowerCase().includes(q.toLowerCase()))}
+  const body=rows.length
+    ? `<div class="panel"><div class="table-wrap"><table>
+    <thead><tr><th>型号</th><th>品牌</th><th>设备类型</th><th style="text-align:right">适配配件</th><th style="text-align:right">整机台数</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(m=>`<tr>
+      <td><b>${esc(m.name)}</b></td><td>${esc(m.brand||'—')}</td><td>${esc(m.mtype||'—')}</td>
+      <td style="text-align:right">${num(m.fit_count||0)}</td><td style="text-align:right">${num(m.machine_count||0)}</td>
+      <td>${esc(m.note||'')}</td>
+      <td style="text-align:right">
+        <button class="btn btn-ghost btn-sm" onclick="openModelFits(${m.id})">🔩 适配配件</button>
+        <button class="btn btn-ghost btn-sm" onclick="openModelModal(${m.id})">编辑</button>
+        <button class="btn btn-ghost btn-sm" onclick="delModel(${m.id})">删</button>
+      </td></tr>`).join('')}
+    </tbody></table></div></div>`
+    : '<div class="empty"><div class="e-ico">🚜</div><div class="e-t">还没有机型</div><div class="e-s">先维护你经营的整机型号（如 ZE215E 挖掘机 / ZTC250 起重机），再把配件挂到适用机型下，维修开单即可按机型快速选件</div></div>';
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">整机机型字典</b>
+    <input value="${esc(q)}" placeholder="搜型号/品牌/类型" style="width:170px;margin-left:10px" oninput="debounce(v=>{state.modelsQ=v;renderModels()},300)(this.value)">
+    <span style="margin-left:8px;font-size:12px;color:var(--txt3)">${rows.length} 款机型</span></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openModelModal()">＋ 新增机型</button></div></div>
+  ${body}`;
+}
+
+function openModelModal(id){
+  const m=id?state._mModels.find(x=>x.id===id):null;
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${m?'编辑机型':'新增机型'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div class="form-grid">
+    <div class="full"><label>型号名 *</label><input id="mm_name" value="${esc(m?m.name:'')}" placeholder="如 ZE215E"></div>
+    <div><label>品牌</label><input id="mm_brand" value="${esc(m?m.brand:'中联重科')}"></div>
+    <div><label>设备类型</label><select id="mm_type"><option value="">— 选择 —</option>${['挖掘机','起重机','混凝土','铲运','桩工','路面','其他'].map(t=>`<option value="${t}" ${m&&m.mtype===t?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="full"><label>规格参数</label><input id="mm_spec" value="${esc(m?m.spec:'')}"></div>
+    <div class="full"><label>备注</label><input id="mm_note" value="${esc(m?m.note:'')}"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="saveModel(${id||0})">保存</button></div>`;
+  openModal();
+}
+async function saveModel(id){
+  const b={name:$('#mm_name').value.trim(),brand:$('#mm_brand').value.trim(),mtype:$('#mm_type').value,spec:$('#mm_spec').value.trim(),note:$('#mm_note').value.trim()};
+  if(!b.name)return toast('请填写型号名','err');
+  try{
+    if(id)await put('/api/machine-models/'+id,b);else await post('/api/machine-models',b);
+    toast('已保存');closeModal();await loadModels();renderModels();
+  }catch(e){toastErr(e)}
+}
+async function delModel(id){
+  if(!confirm('删除该机型？若其下已有整机或配件适配将无法删除。'))return;
+  try{await del('/api/machine-models/'+id);toast('已删除');await loadModels();renderModels()}catch(e){toastErr(e)}
+}
+
+// 机型 → 适配配件（以机型为中心规划可装件，随选随存）
+async function openModelFits(modelId){
+  const m=state._mModels.find(x=>x.id===modelId)||{name:'机型'};
+  state._fitModelId=modelId;state._fitParts=[];state._fitDirty=false;
+  let parts={rows:[]};
+  try{parts=await get('/api/parts/fit-model?model_id='+modelId)}catch(e){}
+  state._fitParts=(parts.rows||[]).map(p=>({product_id:p.id,name:p.name,sku:p.sku||p.material_code||'',std_qty:p.std_qty||1}));
+  let prods={rows:[]};
+  try{prods=await get('/api/products?pageSize=500')}catch(e){}
+  const taken=new Set(state._fitParts.map(p=>p.product_id));
+  state._fitAllProds=(prods.rows||prods.results||[]).filter(p=>!taken.has(p.id));
+  renderModelFitsBox(m.name);
+}
+function renderModelFitsBox(modelName){
+  const fq=(state._fitQ||'').toLowerCase();
+  const cands=state._fitAllProds.filter(p=>(p.name+' '+(p.sku||'')+' '+(p.material_code||'')).toLowerCase().includes(fq)).slice(0,80);
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🔩 ${esc(modelName)} · 适配配件（${state._fitParts.length}）</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:62vh;overflow:auto">
+    <div style="margin-bottom:8px;font-size:12.5px;color:var(--txt3)">为「${esc(modelName)}」规划可用配件，维修/领料开单按机型可快速选件。</div>
+    ${state._fitParts.length?`<div class="table-wrap"><table><thead><tr><th>配件</th><th>SKU/编码</th><th style="text-align:right">标准用量</th><th></th></tr></thead>
+      <tbody>${state._fitParts.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.sku||'—')}</td>
+      <td style="text-align:right"><input type="number" min="0.01" step="any" value="${p.std_qty}" style="width:64px" onchange="fitQty(${p.product_id},this.value)"></td>
+      <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="rmFit(${p.product_id})">移除</button></td></tr>`).join('')}
+      </tbody></table></div>
+    <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)">
+      <b style="font-size:13px">添加配件</b>
+      <input value="${esc(state._fitQ||'')}" placeholder="搜配件名/编码" style="width:100%;margin:6px 0" oninput="debounce(v=>{state._fitQ=v;renderModelFitsBox('${esc(modelName)}')},250)(this.value)"></div>`
+    :`<div style="margin-bottom:8px"><b style="font-size:13px">添加配件</b>
+      <input placeholder="搜配件名/编码" style="width:100%;margin:6px 0" oninput="debounce(v=>{state._fitQ=v;renderModelFitsBox('${esc(modelName)}')},250)(this.value)"></div>`}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      ${cands.length?cands.map(p=>`<span style="border:1px solid var(--bd);border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer" onclick="addFit(${p.id},'${esc(p.name)}','${esc(p.sku||p.material_code||'')}')">＋ ${esc(p.name)}</span>`).join(''):'<span style="color:var(--txt3);font-size:12px">没有可添加的配件（已全部适配，或请先在商品管理新增）</span>'}
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="saveModelFits()">保存适配</button></div>`;
+  openModal();
+}
+function fitQty(pid,v){const p=state._fitParts.find(x=>x.product_id===pid);if(p){p.std_qty=Number(v||1);state._fitDirty=true}}
+function addFit(pid,name,sku){if(state._fitParts.some(x=>x.product_id===pid))return;state._fitParts.push({product_id:pid,name,sku,std_qty:1});state._fitAllProds=state._fitAllProds.filter(x=>x.id!==pid);state._fitDirty=true;const m=state._mModels.find(x=>x.id===state._fitModelId)||{name:'机型'};renderModelFitsBox(m.name)}
+function rmFit(pid){state._fitParts=state._fitParts.filter(x=>x.product_id!==pid);const p=state._fitAllProds;state._fitDirty=true;const m=state._mModels.find(x=>x.id===state._fitModelId)||{name:'机型'};renderModelFitsBox(m.name)}
+async function saveModelFits(){
+  try{
+    await post('/api/models/fits',{model_id:state._fitModelId,fits:state._fitParts.map(p=>({product_id:p.product_id,std_qty:p.std_qty}))});
+    toast('适配已保存');closeModal();state._fitDirty=false;await loadModels();renderModels();
+  }catch(e){toastErr(e)}
+}
+
+</script>
+
+<script>
+/* ============ 整机档案（机号追踪 + 服务历史） ============ */
+async function ensureCustomers(){
+  if(!state.cache.customers||!state.cache.customers.length){
+    const d=await get('/api/customers').catch(()=>({rows:[]}));
+    state.cache.customers=d.rows||[];
+  }
+}
+async function renderMachines(){
+  await ensureBase();await ensureCustomers();await loadModels();renderNav();
+  const q=state.machineQ||'', st=state.machineSt||'';
+  let d;
+  try{d=await get('/api/machines?'+new URLSearchParams({q,status:st,page:state.machinePg||1}))}catch(e){toastErr(e);d={rows:[],total:0}}
+  const rows=d.rows||[], total=d.total||0, per=20, pg=d.page||1, pages=Math.max(1,Math.ceil(total/per));
+  state._machines=rows;
+  const body=rows.length
+    ? `<div class="panel"><div class="table-wrap"><table>
+    <thead><tr><th>机号</th><th>机型</th><th>底盘号</th><th>发动机号</th><th>出厂年份</th><th>当前归属/客户</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(m=>`<tr>
+      <td><b>${esc(m.machine_no)}</b></td>
+      <td>${esc(m.model_name||'—')}${m.mtype?'<div style="font-size:11px;color:var(--txt3)">'+esc(m.mtype)+'</div>':''}</td>
+      <td>${esc(m.chassis_no||'—')}</td>
+      <td>${esc(m.engine_no||'—')}</td>
+      <td>${esc(m.year||'—')}</td>
+      <td>${m.status==='instock'?('<span style="color:var(--txt3)">'+(m.wh_name?'在库·'+esc(m.wh_name):'在库')+'</span>'):esc(m.customer_name||'—')}</td>
+      <td>${machStTag(m.status)}</td>
+      <td style="text-align:right">
+        <button class="btn btn-ghost btn-sm" onclick="openMachineHistory(${m.id})">🕓 服务史</button>
+        <button class="btn btn-ghost btn-sm" onclick="openMachineModal(${m.id})">编辑</button>
+        <button class="btn btn-ghost btn-sm" onclick="delMachine(${m.id})">删</button>
+      </td></tr>`).join('')}
+    </tbody></table></div>
+    ${pages>1?`<div class="pager"><button class="btn btn-ghost btn-sm" ${pg<=1?'disabled':''} onclick="state.machinePg=${pg-1};renderMachines()">‹ 上一页</button><span style="margin:0 10px;font-size:12px">${pg} / ${pages}</span><button class="btn btn-ghost btn-sm" ${pg>=pages?'disabled':''} onclick="state.machinePg=${pg+1};renderMachines()">下一页 ›</button></div>`:''}
+  </div>`
+    : '<div class="empty"><div class="e-ico">🚛</div><div class="e-t">还没有整机档案</div><div class="e-s">录入每一台主机（机号/底盘号），从在库到售出再到返厂维修，全程可追踪去向与维保历史</div></div>';
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">整机档案</b>
+    <input value="${esc(q)}" placeholder="搜机号/底盘号/发动机/型号" style="width:180px;margin-left:10px" oninput="debounce(v=>{state.machineQ=v;state.machinePg=1;renderMachines()},300)(this.value)">
+    <select style="width:120px" onchange="state.machineSt=this.value;state.machinePg=1;renderMachines()"><option value="">全部状态</option>${Object.entries(MACHINE_ST).map(([k,v])=>`<option value="${k}" ${st===k?'selected':''}>${v}</option>`).join('')}</select>
+    <span style="font-size:12px;color:var(--txt3);margin-left:8px">共 ${total} 台</span></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openMachineModal()">＋ 新增整机</button></div></div>
+  ${body}`;
+}
+function openMachineModal(id){
+  const m=id?(state._machines||[]).find(x=>x.id===id):null;
+  const custs=state.cache.customers||[], whs=state.cache.warehouses||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${m?'编辑整机':'新增整机'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div class="form-grid">
+    <div><label>机号/机器编号 *</label><input id="mc_no" value="${esc(m?m.machine_no:'')}" placeholder="如 ZE215E-0176"></div>
+    <div><label>机型</label><select id="mc_model"><option value="">— 选择 —</option>${state._mModels.map(x=>`<option value="${x.id}" ${m&&m.model_id===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+    <div><label>底盘号</label><input id="mc_chassis" value="${esc(m?m.chassis_no:'')}"></div>
+    <div><label>发动机号</label><input id="mc_engine" value="${esc(m?m.engine_no:'')}"></div>
+    <div><label>出厂年份</label><input id="mc_year" value="${esc(m?m.year:'')}" placeholder="如 2023"></div>
+    <div><label>设备类型</label><select id="mc_type"><option value="">— 选择 —</option>${['挖掘机','起重机','混凝土','铲运','桩工','路面','其他'].map(t=>`<option value="${t}" ${m&&m.mtype===t?'selected':''}>${t}</option>`).join('')}</select></div>
+    <div><label>状态</label><select id="mc_st">${Object.entries(MACHINE_ST).map(([k,v])=>`<option value="${k}" ${m?m.status===k?'selected':'':k==='instock'?'selected':''}>${v}</option>`).join('')}</select></div>
+    ${''}
+    <div><label>销售日期</label><input id="mc_sale" type="date" value="${m&&m.sale_date?m.sale_date:''}"></div>
+    <div class="full"><label>客户（在库可留空）</label><select id="mc_cust"><option value="">— 无 / 在库 —</option>${custs.map(c=>`<option value="${c.id}" ${m&&m.customer_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>所在仓库（在库时）</label><select id="mc_wh"><option value="">— 无 —</option>${whs.map(w=>`<option value="${w.id}" ${m&&m.warehouse_id===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>备注</label><input id="mc_note" value="${esc(m?m.note:'')}"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="saveMachine(${id||0})">保存</button></div>`;
+  openModal();
+}
+async function saveMachine(id){
+  const b={machine_no:$('#mc_no').value.trim(),model_id:$('#mc_model').value?Number($('#mc_model').value):null,
+    chassis_no:$('#mc_chassis').value.trim(),engine_no:$('#mc_engine').value.trim(),year:$('#mc_year').value.trim(),
+    mtype:$('#mc_type').value,status:$('#mc_st').value,sale_date:$('#mc_sale').value,
+    customer_id:$('#mc_cust').value?Number($('#mc_cust').value):null,
+    warehouse_id:$('#mc_wh').value?Number($('#mc_wh').value):null,note:$('#mc_note').value.trim()};
+  if(!b.machine_no)return toast('请填写机号','err');
+  if(b.status!=='instock'&&!b.customer_id)return toast('非在库状态请选择归属客户','err');
+  try{
+    if(id)await put('/api/machines/'+id,b);else await post('/api/machines',b);
+    toast('已保存');closeModal();await renderMachines();
+  }catch(e){toastErr(e)}
+}
+async function delMachine(id){
+  if(!confirm('删除该整机档案？已有维修工单的将无法删除。'))return;
+  try{await del('/api/machines/'+id);toast('已删除');await renderMachines()}catch(e){toastErr(e)}
+}
+async function openMachineHistory(mid){
+  let h={rows:[]};
+  try{h=await get('/api/machines/history?machine_id='+mid)}catch(e){}
+  const m=(state._machines||[]).find(x=>x.id===mid);
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🕓 ${esc(m?m.machine_no:'整机')} · 服务历史</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:58vh;overflow:auto">
+    ${h.rows&&h.rows.length?`<div class="table-wrap"><table><thead><tr><th>工单号</th><th>类型</th><th>状态</th><th>内容</th><th style="text-align:right">合计</th><th>技师</th></tr></thead>
+      <tbody>${h.rows.map(s=>`<tr><td>${esc(s.code)}</td><td>${SVC_TYPE[s.stype]||s.stype}</td><td>${svcStTag(s.status)}</td>
+      <td>${esc((s.fault_desc||'').slice(0,24))}</td><td style="text-align:right">${money(s.total)}</td><td>${esc(s.tech||'')}</td></tr>`).join('')}</tbody></table></div>`
+    :'<div class="empty" style="padding:20px"><div class="e-ico">📋</div><div class="e-s">该整机暂无维修/保养记录</div></div>'}
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+}
+</script>
+
+<script>
+/* ============ 售后工单（维修/保养/索赔 + 领料出库 + 工时费） ============ */
+async function refreshSvcBadge(){
+  try{const d=await get('/api/service-orders?status=open').catch(()=>null);if(d){state.svcOpenCount=(d.total||0);renderNav()}}catch(e){}
+}
+async function renderService(){
+  await ensureBase();await ensureCustomers();await loadModels();renderNav();
+  const q=state.serviceQ||'', st=state.serviceSt||'';
+  let d;
+  try{d=await get('/api/service-orders?'+new URLSearchParams({q,status:st,page:state.servicePg||1}))}catch(e){toastErr(e);d={rows:[],total:0}}
+  const rows=d.rows||[], total=d.total||0, per=20, pg=d.page||1, pages=Math.max(1,Math.ceil(total/per));
+  state._svcRows=rows;
+  const body=rows.length
+    ? `<div class="panel"><div class="table-wrap"><table>
+    <thead><tr><th>工单号</th><th>类型</th><th>客户</th><th>整机</th><th>机型</th><th>内容</th><th style="text-align:right">配件+工时</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(s=>`<tr>
+      <td><b>${esc(s.code)}</b><div style="font-size:11px;color:var(--txt3)">${fmtTime(s.created_at)}</div></td>
+      <td>${SVC_TYPE[s.stype]||s.stype}</td>
+      <td>${esc(s.customer_name||'—')}</td>
+      <td>${esc(s.machine_no||'—')}</td>
+      <td>${esc(s.model_name||'—')}</td>
+      <td>${esc((s.fault_desc||'').slice(0,26))}</td>
+      <td style="text-align:right"><span class="money">${money(s.total)}</span><div style="font-size:11px;color:var(--txt3)">件${money(s.parts_total)} 工${money(s.labor_fee)}</div></td>
+      <td>${svcStTag(s.status)}</td>
+      <td style="text-align:right">
+        <button class="btn btn-ghost btn-sm" onclick="openSvcDetail(${s.id})">查看</button>
+        ${s.status==='open'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">领料开工</button>`:''}
+        ${s.status==='progress'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">转待结算</button>`:''}
+        ${s.status==='settle'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">完工</button>`:''}
+        ${(s.status==='open'||s.status==='progress'||s.status==='settle')?`<button class="btn btn-ghost btn-sm" onclick="svcCancel(${s.id})">取消</button>`:''}
+      </td></tr>`).join('')}
+    </tbody></table></div>
+    ${pages>1?`<div class="pager"><button class="btn btn-ghost btn-sm" ${pg<=1?'disabled':''} onclick="state.servicePg=${pg-1};renderService()">‹ 上一页</button><span style="margin:0 10px;font-size:12px">${pg} / ${pages}</span><button class="btn btn-ghost btn-sm" ${pg>=pages?'disabled':''} onclick="state.servicePg=${pg+1};renderService()">下一页 ›</button></div>`:''}
+  </div>`
+    : '<div class="empty"><div class="e-ico">🔧</div><div class="e-t">还没有售后工单</div><div class="e-s">登记每台进厂设备的保养/维修，领配件自动出库并扣批次，工单沉淀为该整机的服务档案</div></div>';
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">售后工单</b>
+    <input value="${esc(q)}" placeholder="搜单号/机号/客户/技师" style="width:190px;margin-left:10px" oninput="debounce(v=>{state.serviceQ=v;state.servicePg=1;renderService()},300)(this.value)">
+    <select style="width:130px" onchange="state.serviceSt=this.value;state.servicePg=1;renderService()"><option value="">全部状态</option>${Object.entries(SVC_ST).map(([k,v])=>`<option value="${k}" ${st===k?'selected':''}>${v}</option>`).join('')}</select>
+    <span style="font-size:12px;color:var(--txt3);margin-left:8px">共 ${total} 单</span></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openServiceOrderModal()">＋ 新开工单</button></div></div>
+  ${body}`;
+}
+// 开单：选客户 → 选该客户(或全部)整机 → 自动带出机型与适配件
+function openServiceOrderModal(){
+  const custs=state.cache.customers||[], whs=state.cache.warehouses||[];
+  state._svcItems=[];state._svcMachine=null;
+  if(!whs.length){toast('请先创建领料仓库','err');return}
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">＋ 新开工单</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:62vh;overflow:auto"><div class="form-grid">
+    <div><label>工单类型</label><select id="sv_type">${Object.entries(SVC_TYPE).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+    <div><label>领料仓库 *</label><select id="sv_wh">${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+    <div><label>客户</label><select id="sv_cust" onchange="svPickCustomer(this.value)"><option value="">— 选择客户 —</option>${custs.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+    <div><label>整机（选客户后按该客户机号）</label><select id="sv_machine" onchange="svPickMachine(this.value)"><option value="">— 选择整机 —</option></select></div>
+    <div><label>机型</label><span id="sv_modelName" style="align-self:center;font-size:13px;color:var(--txt2)">—</span></div>
+    <div class="full"><label>故障/服务内容</label><input id="sv_fault" placeholder="如：挖掘机大臂动作慢 / 更换液压油及滤芯"></div>
+    <div><label>维修技师</label><input id="sv_tech"></div>
+    <div class="full"><label style="margin-top:6px">领料配件（保存后可继续在工单详情添加；<b>确认领料时自动扣库存</b>）</label>
+      <div id="svItemsWrap" style="margin-top:4px"></div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <select id="sv_addprod" style="flex:1"><option value="">— 添加配件 —</option></select>
+        <button class="btn btn-ghost" onclick="svAddLine()">＋ 加行</button>
+      </div></div>
+  </div></div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="createSvcOrder()">保存工单</button></div>`;
+  openModal();
+  svFillProducts(); // 全量配件
+}
+async function svFillProducts(){
+  const sel=$('#sv_addprod');if(!sel)return;
+  try{
+    const d=await get('/api/products?pageSize=500');
+    const ps=(d.rows||d.results||[]);
+    sel.innerHTML='<option value="">— 添加配件 —</option>'+ps.map(p=>`<option value="${p.id}" data-n="${esc(p.name)}" data-sku="${esc(p.sku||p.material_code||'')}">${esc(p.name)}${p.sku?' · '+esc(p.sku):''}</option>`).join('');
+  }catch(e){}
+}
+function svPickCustomer(cid){
+  const sel=$('#sv_machine');sel.innerHTML='<option value="">— 该客户暂无整机 —</option>';
+  if(!cid)return;
+  loadMachinesOfCust(cid).then(ms=>{
+    if(ms.length){sel.innerHTML='<option value="">— 选择整机 —</option>'+ms.map(m=>`<option value="${m.id}" data-mn="${esc(m.machine_no)}" data-model="${m.model_id||''}" data-modelName="${esc(m.model_name||'')}">${esc(m.machine_no)} ${esc(m.model_name||'')}</option>`).join('');}
+  });
+}
+async function loadMachinesOfCust(cid){
+  try{
+    const d=await get('/api/machines?pageSize=200');
+    return (d.rows||[]).filter(m=>m.customer_id===Number(cid));
+  }catch(e){return []}
+}
+function svPickMachine(mid){
+  const sel=$('#sv_machine');
+  if(!mid){$('#sv_modelName').textContent='—';return}
+  const opt=sel.querySelector(`option[value="${mid}"]`);
+  if(opt){$('#sv_modelName').textContent=opt.dataset.modelname||'—';}
+  // 该机型适配配件可直接加行
+  const modelId=opt?opt.dataset.model:0;
+  if(modelId&&Number(modelId)){
+    get('/api/parts/fit-model?model_id='+modelId).then(d=>{
+      const sel2=$('#sv_addprod');if(!sel2)return;
+      // 把适配件前置
+      const fits=(d.rows||[]);
+      if(fits.length){sel2.innerHTML='<option value="">— '+fits.length+' 项适配件(点击加行) —</option>'+fits.map(p=>`<option value="${p.id}" data-n="${esc(p.name)}" data-sku="${esc(p.sku||p.material_code||'')}">★ ${esc(p.name)}</option>`).join('');}
+      else sel2.innerHTML='<option value="">— 该机型暂无适配配件，手动选择 —</option>';
+    }).catch(()=>{});
+  }
+}
+function svAddLine(){
+  const sel=$('#sv_addprod');const pid=Number(sel.value);if(!pid)return toast('请先选择配件','err');
+  const name=sel.selectedOptions[0]?sel.selectedOptions[0].dataset.n||'':'';const sku=sel.selectedOptions[0]?sel.selectedOptions[0].dataset.sku||'':'';
+  if(state._svcItems.some(x=>x.product_id===pid))return toast('该配件已在列表中','err');
+  state._svcItems.push({product_id:pid,name,sku,qty:1});
+  renderSvcItems();
+}
+function renderSvcItems(){
+  const w=$('#svItemsWrap');if(!w)return;
+  w.innerHTML=state._svcItems.length?state._svcItems.map((it,i)=>`
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;font-size:13px">
+      <span style="flex:1">${esc(it.name)}<span style="color:var(--txt3)"> ${esc(it.sku)}</span></span>
+      <input type="number" min="0" step="any" value="${it.qty}" style="width:60px" onchange="svItemQty(${i},this.value)"> 
+      <button class="btn btn-ghost btn-sm" onclick="svDelLine(${i})">×</button></div>`).join('')
+    :'<div style="color:var(--txt3);font-size:12px">尚未添加配件</div>';
+}
+function svItemQty(i,v){if(state._svcItems[i])state._svcItems[i].qty=Number(v||1)}
+function svDelLine(i){state._svcItems.splice(i,1);renderSvcItems()}
+async function createSvcOrder(){
+  const wh=Number($('#sv_wh').value),cust=$('#sv_cust').value?Number($('#sv_cust').value):null,machine=$('#sv_machine').value?Number($('#sv_machine').value):null;
+  if(!wh)return toast('请选择领料仓库','err');
+  const items=state._svcItems.map(it=>({product_id:it.product_id,qty:it.qty}));
+  try{
+    const r=await post('/api/service-orders',{customer_id:cust,machine_id:machine,stype:$('#sv_type').value,warehouse_id:wh,
+      fault_desc:$('#sv_fault').value.trim(),tech:$('#sv_tech').value.trim(),note:'',items});
+    toast(`工单已建 ${r.code}`);closeModal();state.servicePg=1;await renderService();await refreshSvcBadge();
+  }catch(e){toastErr(e)}
+}
+// 查看/推进/取消
+async function openSvcDetail(id){
+  let so;
+  try{so=await get('/api/service-orders/'+id)}catch(e){return toastErr(e)}
+  state._svcDetail=so;
+  const locked=so.status!=='open';
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${esc(so.code)} · ${SVC_TYPE[so.stype]||so.stype}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:62vh;overflow:auto">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:13px;margin-bottom:10px">
+      <div>状态：${svcStTag(so.status)}</div><div>仓库：${esc(so.wh_name||'—')}</div>
+      <div>客户：${esc(so.customer_name||'—')}</div><div>整机：${esc(so.machine_no||'—')} ${esc(so.model_name||'')}</div>
+      <div>技师：${esc(so.tech||'—')}</div><div>建单：${fmtTime(so.created_at)}</div>
+    </div>
+    <div style="background:var(--bg2);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px"><b>服务内容：</b>${esc(so.fault_desc||'—')}</div>
+    <div class="table-wrap"><table><thead><tr><th>配件</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
+    <tbody>${(so.items||[]).map(it=>`<tr><td>${esc(it.product_name)}</td><td style="text-align:right">${num(it.qty)}</td><td style="text-align:right">${money(it.price)}</td><td style="text-align:right">${money(Number(it.qty)*Number(it.price))}</td></tr>`).join('')}</tbody></table></div>
+    <div style="text-align:right;margin-top:8px;font-size:13px">配件 <span class="money">${money(so.parts_total)}</span> ＋ 工时 <span class="money">${money(so.labor_fee)}</span><br><b style="font-size:15px">应付 <span class="money">${money(so.total)}</span></b></div>
+  </div>
+  <div class="modal-foot">
+    ${so.status==='open'?`<button class="btn btn-primary" onclick="svcEditDetail()">编辑明细</button>`:''}
+    <button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+}
+// 待修(open)状态下可增删配件/改工时
+function svcEditDetail(){
+  const so=state._svcDetail;
+  const custs=state.cache.customers||[],whs=state.cache.warehouses||[];
+  state._svcItems=(so.items||[]).map(it=>({product_id:it.product_id,name:it.product_name,sku:'',qty:Number(it.qty),price:Number(it.price)}));
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">编辑工单 ${esc(so.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:62vh;overflow:auto"><div class="form-grid">
+    <div><label>类型</label><select id="sv_type">${Object.entries(SVC_TYPE).map(([k,v])=>`<option value="${k}" ${so.stype===k?'selected':''}>${v}</option>`).join('')}</select></div>
+    <div><label>领料仓库</label><select id="sv_wh">${whs.map(w=>`<option value="${w.id}" ${so.warehouse_id===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>服务内容</label><input id="sv_fault" value="${esc(so.fault_desc||'')}"></div>
+    <div><label>技师</label><input id="sv_tech" value="${esc(so.tech||'')}"></div>
+    <div><label>工时费(元)</label><input id="sv_labor" type="number" step="any" value="${so.labor_fee}"></div>
+    <div class="full"><label>领料配件</label>
+      <div id="svItemsWrap"></div>
+      <div style="display:flex;gap:6px;margin-top:6px"><select id="sv_addprod" style="flex:1"><option value="">— 添加配件 —</option></select><button class="btn btn-ghost" onclick="svAddLine()">＋ 加行</button></div>
+    </div>
+  </div></div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="openSvcDetail(${so.id})">返回</button>
+  <button class="btn btn-primary" onclick="saveSvcEdit(${so.id})">保存</button></div>`;
+  openModal();
+  svFillProducts();renderSvcItems();
+}
+async function saveSvcEdit(id){
+  const so=state._svcDetail;
+  const items=state._svcItems.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price}));
+  try{
+    await put('/api/service-orders/'+id,{stype:$('#sv_type').value,warehouse_id:Number($('#sv_wh').value),
+      fault_desc:$('#sv_fault').value.trim(),tech:$('#sv_tech').value.trim(),labor_fee:Number($('#sv_labor').value||0),items});
+    toast('已保存');await renderService();await openSvcDetail(id);
+  }catch(e){toastErr(e)}
+}
+async function svcAdvance(id){
+  const labels={open:'确认领料并开工（将自动扣减配件库存与批次）？',progress:'标记为待结算？',settle:'标记为已完工？'};
+  const so=(state._svcRows||[]).find(x=>x.id===id);
+  const key=so?so.status:'open';
+  if(!confirm(labels[key]||'确认推进状态？'))return;
+  try{
+    const r=await post(`/api/service-orders/${id}/confirm`);
+    if(r.ok!==false&&!r.error){toast('已推进');await renderService();await refreshSvcBadge();}
+    else toastErr(r);
+  }catch(e){toastErr(e)}
+}
+async function svcCancel(id){
+  if(!confirm('取消该工单？已领料的将自动回补库存。'))return;
+  try{await post(`/api/service-orders/${id}/cancel`);toast('已取消');await renderService();await refreshSvcBadge()}catch(e){toastErr(e)}
+}
+</script>
+

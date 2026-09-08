@@ -29,6 +29,10 @@ import {
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
   exportModuleCsv,
   listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
+  listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
+  setProductModelFits, getProductModelFits, partsFitModel, setModelFits,
+  listMachines, createMachine, updateMachine, deleteMachine, machineServiceHistory,
+  listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
 } from './store.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
@@ -1074,6 +1078,130 @@ export default {
         windowDays: url.searchParams.get('window_days') || 90,
         top: url.searchParams.get('top') || 10,
       }));
+    }
+
+    // ---- 工程机械行业（v3.0）：机型 / 配件适配 / 整机 / 售后工单 ----
+    // 机型字典
+    if (p === '/api/machine-models' && method === 'GET') return json({ rows: await listMachineModels(db, wsid, { q: url.searchParams.get('q') || '' }) });
+    if (p === '/api/machine-models' && method === 'POST') {
+      const b = await body(request);
+      const r = await createMachineModel(db, wsid, b);
+      if (r.error) return fail(r.error === 'dup' ? '机型已存在' : r.error, 400);
+      notify(env, wsid, 'machine_models'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/machine-models\/(\d+)$/);
+      if (m) {
+        if (method === 'PUT') {
+          const b = await body(request);
+          const r = await updateMachineModel(db, wsid, +m[1], b);
+          if (r.error) return fail(r.error === 'dup' ? '机型已存在' : r.error, 400);
+          notify(env, wsid, 'machine_models'); return json({ ok: true });
+        }
+        if (method === 'DELETE') {
+          const r = await deleteMachineModel(db, wsid, +m[1]);
+          if (r.error) return fail(r.error === 'has_machine' ? '该机型下已有整机档案，无法删除' : (r.error === 'has_fit' ? '该机型已挂配件适配，请先解除' : r.error), 400);
+          notify(env, wsid, 'machine_models'); return json({ ok: true });
+        }
+      }
+    }
+    // 配件-机型 适配
+    if (p === '/api/products/fits' && method === 'GET') {
+      const pid = Number(url.searchParams.get('product_id') || 0);
+      if (!pid) return fail('product_id required');
+      return json({ rows: await getProductModelFits(db, wsid, pid) });
+    }
+    if (p === '/api/products/fits' && method === 'POST') {
+      const b = await body(request);
+      const r = await setProductModelFits(db, wsid, Number(b.product_id), b.fits || []);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'products'); return json({ ok: true });
+    }
+    // 某机型可用配件（维修开单选件 / 选型）
+    if (p === '/api/parts/fit-model' && method === 'GET') {
+      const mid = Number(url.searchParams.get('model_id') || 0);
+      if (!mid) return fail('model_id required');
+      return json({ rows: await partsFitModel(db, wsid, mid) });
+    }
+    // 按机型批量覆盖适配配件集 POST {model_id, fits:[{product_id,std_qty}]}
+    if (p === '/api/models/fits' && method === 'POST') {
+      const b = await body(request);
+      const r = await setModelFits(db, wsid, Number(b.model_id), b.fits || []);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'products'); return json({ ok: true });
+    }
+    // 整机档案
+    if (p === '/api/machines' && method === 'GET') return json(await listMachines(db, wsid, {
+      q: url.searchParams.get('q') || '', status: url.searchParams.get('status') || '',
+      modelId: url.searchParams.get('model_id') || '', page: Number(url.searchParams.get('page') || 1),
+    }));
+    if (p === '/api/machines' && method === 'POST') {
+      const b = await body(request);
+      const r = await createMachine(db, wsid, b);
+      if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
+      notify(env, wsid, 'machines'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/machines\/(\d+)$/);
+      if (m) {
+        if (method === 'PUT') {
+          const b = await body(request);
+          const r = await updateMachine(db, wsid, +m[1], b);
+          if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
+          notify(env, wsid, 'machines'); return json({ ok: true });
+        }
+        if (method === 'DELETE') {
+          const r = await deleteMachine(db, wsid, +m[1]);
+          if (r.error) return fail(r.error === 'has_service' ? '该整机已有维修工单，无法删除' : r.error, 400);
+          notify(env, wsid, 'machines'); return json({ ok: true });
+        }
+      }
+    }
+    // 整机服务历史
+    if (p === '/api/machines/history' && method === 'GET') {
+      const mid = Number(url.searchParams.get('machine_id') || 0);
+      if (!mid) return fail('machine_id required');
+      return json({ rows: await machineServiceHistory(db, wsid, mid) });
+    }
+    // 售后工单
+    if (p === '/api/service-orders' && method === 'GET') return json(await listServiceOrders(db, wsid, {
+      status: url.searchParams.get('status') || '', q: url.searchParams.get('q') || '', page: Number(url.searchParams.get('page') || 1),
+    }));
+    if (p === '/api/service-orders' && method === 'POST') {
+      const b = await body(request);
+      const r = await createServiceOrder(db, wsid, b, b.items || []);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'service_orders'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/service-orders\/(\d+)$/);
+      if (m) {
+        const oid = +m[1];
+        if (method === 'GET') {
+          const so = await getServiceOrder(db, oid, wsid);
+          if (!so) return fail('not_found', 404);
+          return json(so);
+        }
+        if (method === 'PUT') {
+          const b = await body(request);
+          const r = await updateServiceOrder(db, wsid, oid, b, b.items);
+          if (r.error) return fail(r.error === 'locked_items' ? '已领料出库，明细不可再改' : r.error, 400);
+          notify(env, wsid, 'service_orders'); return json({ ok: true });
+        }
+        if (method === 'POST') {
+          // /api/service-orders/:id/confirm 领料+状态流转；/api/service-orders/:id/cancel 取消
+          if (p === `/api/service-orders/${oid}/confirm`) {
+            const r = await confirmServiceOrder(db, wsid, oid);
+            if (r.error) return fail(r.error === 'no_items' ? '工单没有领料明细' : (r.error === 'insufficient' ? '配件库存不足' : (r.error === 'insufficient_expired' ? '含已过期批次不可出库' : (r.error === 'insufficient_expiring' ? '未过期批次可售量不足' : r.error))), 400);
+            notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });
+          }
+          if (p === `/api/service-orders/${oid}/cancel`) {
+            const r = await cancelServiceOrder(db, wsid, oid);
+            if (r.error) return fail(r.error, 400);
+            notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });
+          }
+        }
+      }
     }
 
     return fail('not_found', 404);
