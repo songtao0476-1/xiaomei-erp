@@ -31,6 +31,7 @@ import {
   listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
   setProductModelFits, getProductModelFits, partsFitModel, setModelFits,
+  listInterchangeables, addInterchangeable, removeInterchangeable, interchangeCandidates, listInterchangeableGroup,
   listMachines, createMachine, updateMachine, deleteMachine, machineServiceHistory,
   listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
 } from './store.js';
@@ -1157,6 +1158,42 @@ export default {
       const r = await setModelFits(db, wsid, Number(b.model_id), b.fits || []);
       if (r.error) return fail(r.error, 400);
       notify(env, wsid, 'products'); return json({ ok: true });
+    }
+    // ---- OE 互换件（v3.4）：配件可互换替代 ----
+    // 查某商品的互换件列表 GET /api/products/interchangeables?product_id=X
+    if (p === '/api/products/interchangeables' && method === 'GET') {
+      const pid = Number(url.searchParams.get('product_id') || 0);
+      if (!pid) return fail('product_id required');
+      const d = await listInterchangeables(db, wsid, pid);
+      if (!d) return fail('product_not_found', 404);
+      return json(d);
+    }
+    // 建立互换 POST {product_id, alt_product_id, note}
+    if (p === '/api/products/interchangeables' && method === 'POST') {
+      const b = await body(request);
+      const r = await addInterchangeable(db, wsid, Number(b.product_id), Number(b.alt_product_id), b.note || '');
+      if (r.error) return fail({ self: '不能与自身建立互换', dup: '二者已是互换件', product_not_found: '商品不存在', bad_id: '参数错误' }[r.error] || r.error, 400);
+      notify(env, wsid, 'products'); return json({ ok: true });
+    }
+    // 解除互换 DELETE /api/products/interchangeables?product_id=X&alt_product_id=Y
+    if (p === '/api/products/interchangeables' && method === 'DELETE') {
+      const a = Number(url.searchParams.get('product_id') || 0);
+      const b = Number(url.searchParams.get('alt_product_id') || 0);
+      if (!a || !b) return fail('product_id & alt_product_id required');
+      await removeInterchangeable(db, wsid, a, b);
+      notify(env, wsid, 'products'); return json({ ok: true });
+    }
+    // 完整互换组（含自身） GET /api/products/interchange-group?product_id=X
+    if (p === '/api/products/interchange-group' && method === 'GET') {
+      const pid = Number(url.searchParams.get('product_id') || 0);
+      if (!pid) return fail('product_id required');
+      return json({ rows: await listInterchangeableGroup(db, wsid, pid) });
+    }
+    // 候选替代件推荐 GET /api/products/interchange-candidates?product_id=X&q=
+    if (p === '/api/products/interchange-candidates' && method === 'GET') {
+      const pid = Number(url.searchParams.get('product_id') || 0);
+      if (!pid) return fail('product_id required');
+      return json({ rows: await interchangeCandidates(db, wsid, pid, { q: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit') || 30) }) });
     }
     // 整机档案
     if (p === '/api/machines' && method === 'GET') return json(await listMachines(db, wsid, {

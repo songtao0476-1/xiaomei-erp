@@ -3002,6 +3002,129 @@ export async function setModelFits(db, owner, modelId, fits) {
   return { ok: true };
 }
 
+// ---------- OE 互换件（v3.4） ----------
+// 语义：interchangeables 存有向边「alt_product_id 可互换替代 product_id」，维护时自动补对称行，
+//       故互换关系天然对称，无向连通分量即为一组可互相替换的配件。
+// 商品可售量口径：整机商品=该机型 instock 机器台数；普通配件=inventory 库存之和。
+const INTERCHANGE_QTY = `CASE WHEN p.machine_model_id IS NOT NULL
+  THEN (SELECT COUNT(*) FROM machines mm WHERE mm.owner=p.owner AND mm.model_id=p.machine_model_id AND mm.status='instock')
+  ELSE (SELECT COALESCE(SUM(qty),0) FROM inventory i WHERE i.product_id=p.id) END`;
+
+// 取某商品所属「互换组」内全部配件（含自身）。经有向边做无向 BFS 连通。
+async function interchangeGroupIds(db, owner, seedId) {
+  const inGroup = new Set([Number(seedId)]);
+  const frontier = [Number(seedId)];
+  while (frontier.length) {
+    const cur = frontier.pop();
+    const nbs = await all(db,
+      `SELECT alt_product_id AS pid FROM interchangeables WHERE owner=? AND product_id=?
+       UNION SELECT product_id AS pid FROM interchangeables WHERE owner=? AND alt_product_id=?`,
+      [owner, cur, owner, cur]);
+    for (const nb of nbs || []) {
+      const pid = Number(nb.pid);
+      if (!pid || inGroup.has(pid)) continue;
+      inGroup.add(pid); frontier.push(pid);
+    }
+  }
+  return [...inGroup];
+}
+
+// 互换组内一个配件相对给定「源商品」的角色封装：返回配件的可售量等
+async function _fillInterchProduct(db, owner, pid, srcQtyExpr) {
+  const row = await first(db,
+    `SELECT p.id, p.name, p.sku, p.material_code, p.unit, p.sale_price, p.cost_price, p.spec, p.model,
+            p.machine_model_id, ${srcQtyExpr} AS total_qty
+     FROM products p WHERE p.owner=? AND p.id=?`, [owner, pid]);
+  if (!row) return null;
+  row.convertRatio = multiRatio(row);
+  return row;
+}
+
+// 查某商品的互换件列表：返回 { item, alternates:[...]，不含自身 }。alternates 是组内其它所有件。
+export async function listInterchangeables(db, owner, productId) {
+  const self = await first(db, `SELECT id,name,sku,material_code FROM products WHERE id=? AND owner=?`, [productId, owner]);
+  if (!self) return null;
+  const gids = (await interchangeGroupIds(db, owner, productId)).filter(id => id !== Number(productId));
+  const alternates = [];
+  for (const gid of gids) {
+    const p = await _fillInterchProduct(db, owner, gid, INTERCHANGE_QTY);
+    if (p) alternates.push(p);
+  }
+  // 附带：主件已适配的机型（用于前端提示这些互换件能用在哪些同机型上）
+  const models = await all(db,
+    `SELECT mm.id, mm.name, mm.mtype FROM product_model_fit f JOIN machine_models mm ON mm.id=f.model_id
+     WHERE f.owner=? AND f.product_id=? ORDER BY mm.name`, [owner, productId]);
+  return { item: { ...self, machine_model_id: (await first(db,`SELECT machine_model_id FROM products WHERE id=?`, [productId]))?.machine_model_id || null }, alternates, models: models || [] };
+}
+
+// 建立互换：自动补对称行，保证双向。返回 { ok } 或 { error }。
+export async function addInterchangeable(db, owner, productId, altProductId, note = '') {
+  const a = Number(productId), b = Number(altProductId);
+  if (!a || !b) return { error: 'bad_id' };
+  if (a === b) return { error: 'self' };
+  const pa = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [a, owner]);
+  const pb = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [b, owner]);
+  if (!pa || !pb) return { error: 'product_not_found' };
+  const dup = await first(db, `SELECT id FROM interchangeables WHERE owner=? AND product_id=? AND alt_product_id=?`, [owner, a, b]);
+  if (dup) return { error: 'dup' };
+  const now = Date.now();
+  const stmts = [
+    db.prepare(`INSERT INTO interchangeables(owner,product_id,alt_product_id,note,created_at) VALUES(?,?,?,?,?)`).bind(owner, a, b, note || '', now),
+    db.prepare(`INSERT INTO interchangeables(owner,product_id,alt_product_id,note,created_at) VALUES(?,?,?,?,?)`).bind(owner, b, a, note || '', now),
+  ];
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 解除互换：对称删两行。
+export async function removeInterchangeable(db, owner, productId, altProductId) {
+  const a = Number(productId), b = Number(altProductId);
+  await run(db, `DELETE FROM interchangeables WHERE owner=? AND product_id=? AND alt_product_id=?`, [owner, a, b]);
+  await run(db, `DELETE FROM interchangeables WHERE owner=? AND product_id=? AND alt_product_id=?`, [owner, b, a]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 候选替代件推荐：账套内可建立互换的其它普通配件，优先列出与主件适配了相同机型的件。
+// excludeSelfGroup=是否排除已在同一互换组内的件（默认 true）。
+export async function interchangeCandidates(db, owner, productId, { q = '', limit = 30 } = {}) {
+  const exclude = new Set(await interchangeGroupIds(db, owner, productId));
+  const like = q ? `%${q}%` : null;
+  const where = ['p.owner=?', 'p.id IS NOT ?'];
+  const params = [owner, Number(productId)];
+  if (like) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ?)'); params.push(like, like, like, like); }
+  const pool = await all(db,
+    `SELECT p.id, p.name, p.sku, p.material_code, p.unit, p.sale_price, p.machine_model_id, p.model,
+            (SELECT COUNT(*) FROM product_model_fit f2 WHERE f2.product_id=p.id) AS own_fits,
+            ${INTERCHANGE_QTY} AS total_qty
+     FROM products p WHERE ${where.join(' AND ')} AND p.machine_model_id IS NULL
+     ORDER BY p.id DESC LIMIT ?`, [...params, 500]);
+  // 计算每候选与主件共享的机型数（用于排序：共享机型越多越靠前）
+  const sharedModels = await all(db,
+    `SELECT f.product_id AS pid, mm.id, mm.name FROM product_model_fit f
+     JOIN machine_models mm ON mm.id=f.model_id
+     JOIN product_model_fit f0 ON f0.model_id=mm.id AND f0.product_id=? AND f0.owner=?
+     WHERE f.owner=? ORDER BY mm.name`, [productId, owner, owner]);
+  const sharedMap = {};
+  for (const sm of sharedModels || []) { (sharedMap[sm.pid] = sharedMap[sm.pid] || []).push({ id: sm.id, name: sm.name }); }
+  const rows = [];
+  for (const p of pool) {
+    if (exclude.has(Number(p.id))) continue;
+    rows.push({ ...p, convertRatio: multiRatio(p), shared_models: sharedMap[p.id] || [], shared_count: (sharedMap[p.id] || []).length });
+  }
+  rows.sort((x, y) => y.shared_count - x.shared_count || Number(y.total_qty || 0) - Number(x.total_qty || 0));
+  return rows.slice(0, Math.max(1, Number(limit) || 30));
+}
+// 完整互换组（含自身，用于详情/开单替代盘），带各自可售量。
+export async function listInterchangeableGroup(db, owner, productId) {
+  const gids = await interchangeGroupIds(db, owner, productId);
+  const out = [];
+  for (const gid of gids) {
+    const p = await _fillInterchProduct(db, owner, gid, INTERCHANGE_QTY);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
 // ---------- 整机档案 ----------
 export async function listMachines(db, owner, { q = '', status = '', modelId = '', warehouseId = '', page = 1, pageSize = 20 } = {}) {
   let sql = `SELECT m.*, mm.name AS model_name, mm.mtype AS mmtype, c.name AS customer_name, w.name AS wh_name

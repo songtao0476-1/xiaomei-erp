@@ -676,3 +676,18 @@ ALTER TABLE warehouses ADD COLUMN kind TEXT DEFAULT 'plain';   -- plain通用 | 
 ALTER TABLE warehouses ADD COLUMN code TEXT;                    -- 库位前缀编码，如 A01 / B02
 ALTER TABLE warehouses ADD COLUMN parent_id INTEGER;            -- 上级中心库（站点挂中心库下）
 
+
+-- 7) OE 互换件：配件-可互换替代（双向边；连通分量=互换组）
+CREATE TABLE IF NOT EXISTS interchangeables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  alt_product_id INTEGER NOT NULL,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, product_id, alt_product_id),
+  FOREIGN KEY(product_id) REFERENCES products(id),
+  FOREIGN KEY(alt_product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_ie_owner_pid ON interchangeables(owner, product_id);
+CREATE INDEX IF NOT EXISTS idx_ie_owner_alt ON interchangeables(owner, alt_product_id);
