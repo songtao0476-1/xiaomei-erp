@@ -62,6 +62,14 @@ public class MainActivity extends AppCompatActivity {
     private String saleNote = "";
     private final java.util.List<JSONObject> saleLines = new ArrayList<>();
     private JSONArray prodRows = null;      // 开单可选商品缓存
+    // —— 售后工单填报草稿状态（v3.7）——
+    private long svcWhId = 0; private String svcWhName = "";
+    private long svcCustId = 0; private String svcCustName = "";
+    private long svcMachId = 0; private String svcMachLabel = "";
+    private String svcFault = ""; private String svcNote = "";
+    private double svcLabor = 0;
+    private final java.util.List<JSONObject> svcLines = new ArrayList<>();
+    private LinearLayout svcBody;
 
     // UI 线程安全执行网络
     private interface Cb { void run(JSONObject o) throws Exception; }
@@ -286,7 +294,7 @@ public class MainActivity extends AppCompatActivity {
             top.addView(topWsName, new LinearLayout.LayoutParams(0, -2, 1));
             TextView who = t(userEmail.isEmpty() ? "我的" : shortEmail(userEmail), 12, C_SUB, false);
             who.setClickable(true);
-            who.setOnClickListener(v -> switchTab(3));
+            who.setOnClickListener(v -> switchTab(4));
             top.addView(who);
             // 内容区
             mainContent = new LinearLayout(this);
@@ -370,7 +378,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(Color.rgb(13, 15, 19));
-        String[] items = {"工作台", "商品", "开单", "我的"};
+        String[] items = {"工作台", "商品", "开单", "工单", "我的"};
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
             TextView tv = t(items[i], 13, i == curTab ? C_RED_HI : C_SUB, i == curTab);
@@ -387,10 +395,11 @@ public class MainActivity extends AppCompatActivity {
         curTab = idx;
         // 重绘导航高亮（简单方式：重建内容）
         mainContent.removeAllViews();
-        if (needSetup && (idx == 1 || idx == 2)) { renderSetupGate(); return; } // 未开账，业务被门禁
+        if (needSetup && (idx == 1 || idx == 2 || idx == 3)) { renderSetupGate(); return; } // 未开账，业务被门禁
         if (idx == 0) renderDash();
         else if (idx == 1) renderProducts();
         else if (idx == 2) renderOrder();
+        else if (idx == 3) renderServiceForm();
         else renderMine();
     }
 
@@ -433,6 +442,7 @@ public class MainActivity extends AppCompatActivity {
                     LinearLayout ops = row();
                     ops.addView(opBtn("＋ 新增商品", () -> addProduct()));
                     ops.addView(opBtn("销售开单", () -> { switchTab(2); }));
+                    ops.addView(opBtn("🔧 售后工单", () -> { switchTab(3); }));
                     col.addView(ops);
                     sc.addView(col);
                     mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
@@ -790,6 +800,302 @@ public class MainActivity extends AppCompatActivity {
                     switchTab(0);
                 });
             } catch (Exception e) { ui.post(() -> { toastErr(e); renderOrder(); }); }
+        });
+    }
+
+    /* ================= 售后工单填报 v3.7 ================= */
+    private EditText svcFaultEt, svcLaborEt, svcNoteEt;
+
+    private void renderServiceForm() {
+        mainContent.removeAllViews();
+        ScrollView sc = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(14), dp(16), dp(20));
+        col.addView(section("🔧 售后工单（报修）"));
+
+        // —— 单头：领料网点（必选）/ 客户 / 设备机 ——
+        LinearLayout hd = card(0);
+        TextView whTxt = t(svcWhId == 0 ? "① 领料网点 / 仓库（必选）" : "① 领料网点：" + svcWhName, 14,
+            svcWhId == 0 ? C_AMBER : C_TXT, svcWhId == 0);
+        whTxt.setPadding(0, dp(2), 0, dp(6));
+        whTxt.setOnClickListener(v -> svcWhPicker());
+        hd.addView(whTxt);
+        TextView custTxt = t(svcCustId == 0 ? "② 客户：散客 / 不记名（可空）" : "② 客户：" + svcCustName, 13, C_SUB, false);
+        custTxt.setPadding(0, dp(4), 0, dp(2));
+        custTxt.setOnClickListener(v -> svcCustPicker());
+        hd.addView(custTxt);
+        TextView machTxt = t(svcMachId == 0 ? "③ 设备 / 机号（可空）" : "③ 设备：" + svcMachLabel, 13, C_SUB, false);
+        machTxt.setPadding(0, dp(4), 0, dp(2));
+        machTxt.setOnClickListener(v -> svcMachPicker());
+        hd.addView(machTxt);
+        col.addView(hd, lp(dp(10)));
+
+        // 故障描述（多行）
+        LinearLayout fd = card(0);
+        fd.addView(t("④ 故障 / 服务内容", 13, C_SUB, true));
+        svcFaultEt = new EditText(this);
+        svcFaultEt.setHint("如：整车无法启动 / 换液压滤芯 / 例行保养…");
+        svcFaultEt.setText(svcFault);
+        svcFaultEt.setTextColor(C_TXT); svcFaultEt.setHintTextColor(C_DIM);
+        svcFaultEt.setBackground(roundRect(10, C_PANEL2));
+        svcFaultEt.setPadding(dp(14), dp(10), dp(14), dp(10));
+        svcFaultEt.setMinLines(2); svcFaultEt.setGravity(Gravity.TOP);
+        fd.addView(svcFaultEt, lp(dp(8)));
+        // 工时费 + 备注
+        LinearLayout rr = row();
+        EditText lb = new EditText(this);
+        lb.setHint("工时费(元)"); lb.setText(svcLabor > 0 ? String.valueOf(svcLabor) : "");
+        lb.setInputType(0x2002); lb.setTextColor(C_TXT); lb.setHintTextColor(C_DIM);
+        lb.setBackground(roundRect(10, C_PANEL2)); lb.setPadding(dp(14), dp(11), dp(14), dp(11));
+        rr.addView(lb, new LinearLayout.LayoutParams(dp(120), -2));
+        svcNoteEt = new EditText(this);
+        svcNoteEt.setHint("备注"); svcNoteEt.setText(svcNote);
+        svcNoteEt.setTextColor(C_TXT); svcNoteEt.setHintTextColor(C_DIM);
+        svcNoteEt.setBackground(roundRect(10, C_PANEL2)); svcNoteEt.setPadding(dp(12), dp(11), dp(12), dp(11));
+        LinearLayout.LayoutParams lpN = new LinearLayout.LayoutParams(0, -2, 1); lpN.leftMargin = dp(8);
+        rr.addView(svcNoteEt, lpN);
+        fd.addView(rr, lp(dp(8)));
+        svcLaborEt = lb;
+        col.addView(fd, lp(dp(10)));
+
+        // 领料配件 + 合计 + 提交（可整区重绘）
+        svcBody = new LinearLayout(this);
+        svcBody.setOrientation(LinearLayout.VERTICAL);
+        col.addView(svcBody, lp(dp(10)));
+        redrawServiceBody();
+
+        sc.addView(col);
+        mainContent.addView(sc, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    private double svcLaborVal() {
+        try {
+            return svcLaborEt != null && svcLaborEt.getText().length() > 0
+                ? Double.parseDouble(svcLaborEt.getText().toString()) : 0;
+        } catch (Exception e) { return 0; }
+    }
+
+    private void redrawServiceBody() {
+        if (svcBody == null) return;
+        svcBody.removeAllViews();
+        svcBody.addView(section("领料配件明细" + (svcLines.isEmpty() ? "" : "（" + svcLines.size() + "）")));
+        if (svcLines.isEmpty()) {
+            TextView em = t("尚无领料配件。维修用到配件时点下方「＋ 加配件」登记，将从此工单的领料网点出库。", 12, C_DIM, false);
+            em.setPadding(0, dp(4), 0, dp(6));
+            svcBody.addView(em);
+        } else {
+            for (int i = 0; i < svcLines.size(); i++) {
+                final int idx = i;
+                JSONObject ln = svcLines.get(i);
+                double price = ln.optDouble("price", 0);
+                int qty = ln.optInt("qty", 1);
+                LinearLayout card = card(0);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout left = new LinearLayout(this); left.setOrientation(LinearLayout.VERTICAL);
+                left.addView(t(ln.optString("name"), 13, C_TXT, true));
+                left.addView(t("¥" + new java.text.DecimalFormat("#,##0.00").format(price) + " × " + qty, 11, C_SUB, false));
+                card.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+                LinearLayout st = row(); st.setGravity(Gravity.CENTER_VERTICAL);
+                st.addView(sqBtn("−", () -> svcLineQty(idx, -1), C_PANEL2, C_TXT));
+                TextView qn = t(String.valueOf(qty), 14, C_TXT, true);
+                qn.setGravity(Gravity.CENTER);
+                st.addView(qn, new LinearLayout.LayoutParams(dp(38), -2));
+                st.addView(sqBtn("＋", () -> svcLineQty(idx, 1), C_PANEL2, C_TXT));
+                card.addView(st);
+                TextView del = t("✕", 15, C_SUB, false);
+                del.setPadding(dp(8), dp(4), dp(2), dp(4));
+                del.setOnClickListener(v -> { svcLines.remove(idx); redrawServiceBody(); });
+                card.addView(del);
+                svcBody.addView(card, lp(dp(6)));
+            }
+        }
+        TextView addB = opBtn("＋ 加配件", this::svcPickPart);
+        svcBody.addView(addB, lp(dp(8)));
+
+        // 合计：配件额 + 工时费
+        double parts = 0;
+        for (JSONObject ln : svcLines) parts += ln.optDouble("price", 0) * ln.optInt("qty", 1);
+        double labor = svcLaborVal();
+        double total = parts + labor;
+        LinearLayout foot = card(0);
+        foot.addView(t("配件 " + money(parts) + "　＋　工时 " + money(labor), 13, C_SUB, false), lp(dp(2)));
+        LinearLayout tr = row(); tr.setGravity(Gravity.CENTER_VERTICAL);
+        tr.addView(t("工单合计", 15, C_TXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        tr.addView(t(money(total), 22, C_RED_HI, true));
+        foot.addView(tr, lp(dp(6)));
+        svcBody.addView(foot, lp(dp(10)));
+
+        TextView submit = t("保存报修工单", 15, Color.WHITE, true);
+        submit.setGravity(Gravity.CENTER);
+        submit.setBackground(roundRect(12, C_RED));
+        submit.setPadding(dp(16), dp(14), dp(16), dp(14));
+        submit.setOnClickListener(v -> submitService());
+        svcBody.addView(submit, lp(dp(8)));
+        svcBody.addView(t("提交后为「待处理」草稿单；领料出库 / 派工 / 结算收款请在网页端完成。", 10.5f, C_DIM, false), lp(dp(6)));
+    }
+
+    private void svcLineQty(int idx, int delta) {
+        JSONObject ln = svcLines.get(idx);
+        int q = ln.optInt("qty", 1) + delta;
+        if (q < 1) q = 1;
+        try { ln.put("qty", q); } catch (Exception ignore) {}
+        redrawServiceBody();
+    }
+
+    private void svcWhPicker() {
+        bg(() -> {
+            try {
+                JSONObject d = Api.get(this, "/api/warehouses");
+                final JSONArray rows = d.optJSONArray("rows");
+                ui.post(() -> {
+                    if (rows == null || rows.length() == 0) { toast("暂无网点/仓库，请先在网页端新建"); return; }
+                    String[] names = new String[rows.length()];
+                    for (int i = 0; i < rows.length(); i++) names[i] = rows.optJSONObject(i).optString("name");
+                    final int[] sel = {0};
+                    for (int i = 0; i < rows.length(); i++) if (rows.optJSONObject(i).optLong("id") == svcWhId) sel[0] = i;
+                    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                    b.setTitle("领料网点 / 仓库");
+                    b.setSingleChoiceItems(names, sel[0], (d2, w) -> sel[0] = w);
+                    b.setPositiveButton("确定", (d2, w) -> {
+                        JSONObject wh = rows.optJSONObject(sel[0]);
+                        svcWhId = wh.optLong("id"); svcWhName = wh.optString("name");
+                        renderServiceForm();
+                    });
+                    b.setNegativeButton("取消", null);
+                    b.show();
+                });
+            } catch (Exception e) { ui.post(() -> toastErr(e)); }
+        });
+    }
+
+    private void svcCustPicker() {
+        bg(() -> {
+            try {
+                JSONObject d = Api.get(this, "/api/customers");
+                final JSONArray rows = d.optJSONArray("rows");
+                ui.post(() -> {
+                    int n = rows == null ? 0 : rows.length();
+                    String[] names = new String[n + 1];
+                    long[] ids = new long[n + 1];
+                    names[0] = "（散客 / 不记名）"; ids[0] = 0;
+                    for (int i = 0; i < n; i++) {
+                        JSONObject c = rows.optJSONObject(i);
+                        names[i + 1] = c.optString("name"); ids[i + 1] = c.optLong("id");
+                    }
+                    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                    b.setTitle("客户");
+                    b.setItems(names, (d2, w) -> { svcCustId = ids[w]; svcCustName = w == 0 ? "" : names[w]; svcMachId = 0; svcMachLabel = ""; renderServiceForm(); });
+                    b.setNegativeButton("取消", null);
+                    b.show();
+                });
+            } catch (Exception e) { ui.post(() -> toastErr(e)); }
+        });
+    }
+
+    private void svcMachPicker() {
+        bg(() -> {
+            try {
+                JSONObject d = Api.get(this, "/api/machines?pageSize=200");
+                final JSONArray rows = d.optJSONArray("rows");
+                ui.post(() -> {
+                    int n = rows == null ? 0 : rows.length();
+                    String[] items = new String[n];
+                    long[] ids = new long[n];
+                    for (int i = 0; i < n; i++) {
+                        JSONObject mc = rows.optJSONObject(i);
+                        String no = mc.optString("machine_no");
+                        String mdl = mc.optString("model_name", mc.optString("model_id", ""));
+                        ids[i] = mc.optLong("id");
+                        items[i] = (no.isEmpty() ? ("#"+mc.optLong("id")) : no) + (mdl.isEmpty() ? "" : " · " + mdl) + "（" + mc.optString("status", "") + "）";
+                    }
+                    if (n == 0) { toast("暂无整机档案"); return; }
+                    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                    b.setTitle("选择设备 / 整机");
+                    b.setItems(items, (d2, w) -> { svcMachId = ids[w]; svcMachLabel = items[w]; renderServiceForm(); });
+                    b.setNegativeButton("取消", null);
+                    b.show();
+                });
+            } catch (Exception e) { ui.post(() -> { /* 机器可空，静默 */ }); }
+        });
+    }
+
+    private void svcPickPart() {
+        bg(() -> {
+            try {
+                JSONArray rows;
+                if (prodRows != null) rows = prodRows;
+                else { rows = Api.get(this, "/api/products?pageSize=500").optJSONArray("rows"); prodRows = rows; }
+                if (rows == null || rows.length() == 0) { toast("暂无配件，请先在商品页新增"); return; }
+                int n = rows.length();
+                final String[] items = new String[n];
+                final long[] ids = new long[n];
+                final double[] prices = new double[n];
+                final int[] mm = new int[n];
+                for (int i = 0; i < n; i++) {
+                    JSONObject p = rows.optJSONObject(i);
+                    ids[i] = p.optLong("id");
+                    prices[i] = p.optDouble("sale_price", p.optDouble("price", 0));
+                    mm[i] = p.optInt("machine_model_id", 0) > 0 ? 1 : 0;
+                    items[i] = p.optString("name") + "　¥" + new java.text.DecimalFormat("#,##0.00").format(prices[i]);
+                }
+                android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+                b.setTitle("选择领料配件");
+                b.setItems(items, (d2, w) -> {
+                    final long pid = ids[w];
+                    if (mm[w] == 1) { toast("整机商品不走工单领料"); return; }
+                    for (JSONObject ln : svcLines) {
+                        if (ln.optLong("id") == pid) {
+                            try { ln.put("qty", ln.optInt("qty", 1) + 1); } catch (Exception ignore) {}
+                            redrawServiceBody(); return;
+                        }
+                    }
+                    JSONObject ln = new JSONObject();
+                    try { ln.put("id", pid); ln.put("name", items[w].split("　")[0]); ln.put("price", prices[w]); ln.put("qty", 1); } catch (Exception ignore) {}
+                    svcLines.add(ln);
+                    redrawServiceBody();
+                });
+                b.setNegativeButton("取消", null);
+                b.show();
+            } catch (Exception e) { ui.post(() -> toastErr(e)); }
+        });
+    }
+
+    private void submitService() {
+        if (svcWhId == 0) { toast("请先选择领料网点 / 仓库"); return; }
+        svcFault = text(svcFaultEt);
+        if (svcFault.isEmpty()) { toast("请填写故障 / 服务内容"); return; }
+        svcLabor = svcLaborVal();
+        svcNote = text(svcNoteEt);
+        loading();
+        bg(() -> {
+            try {
+                JSONObject head = new JSONObject();
+                head.put("warehouse_id", svcWhId);
+                if (svcCustId != 0) head.put("customer_id", svcCustId);
+                if (svcMachId != 0) head.put("machine_id", svcMachId);
+                head.put("fault_desc", svcFault);
+                head.put("labor_fee", svcLabor);
+                if (!svcNote.isEmpty()) head.put("note", svcNote);
+                org.json.JSONArray items = new org.json.JSONArray();
+                for (JSONObject ln : svcLines) {
+                    JSONObject it = new JSONObject();
+                    it.put("product_id", ln.optLong("id"));
+                    it.put("qty", ln.optInt("qty", 1));
+                    items.put(it);
+                }
+                head.put("items", items);
+                JSONObject r = Api.post(this, "/api/service-orders", head);
+                String code = r.optString("code", "");
+                ui.post(() -> {
+                    toast("工单已保存" + (code.isEmpty() ? "" : "　#" + code));
+                    svcWhId = 0; svcWhName = ""; svcCustId = 0; svcCustName = "";
+                    svcMachId = 0; svcMachLabel = ""; svcFault = ""; svcNote = ""; svcLabor = 0;
+                    svcLines.clear();
+                    switchTab(0);
+                });
+            } catch (Exception e) { ui.post(() -> { toastErr(e); renderServiceForm(); }); }
         });
     }
 
