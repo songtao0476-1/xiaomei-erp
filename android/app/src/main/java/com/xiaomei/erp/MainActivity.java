@@ -181,9 +181,9 @@ public class MainActivity extends AppCompatActivity {
             TextView apply = t("还没有账号？发邮件给 小莓大脑申请开通", 12.5f, C_SUB, false);
             apply.setGravity(Gravity.CENTER);
             apply.setPadding(0, dp(4), 0, dp(2));
-            apply.setOnClickListener(v -> toast("发邮件到 apply@xiaomei.mbbm.asia 申请开通账号。小莓大脑收到后核验开通资格，通过即自动回复你的用户名与随机登录密码。请留意收件箱（含垃圾箱）"));
+            apply.setOnClickListener(v -> toast("发邮件到 info@mbbm.asia 申请开通账号。小莓大脑收到后核验开通资格，通过即自动回复你的用户名与随机登录密码。请留意收件箱（含垃圾箱）"));
             wrap.addView(apply, lp(dp(4)));
-            TextView applyAddr = t("申请邮箱：apply@xiaomei.mbbm.asia", 11, C_DIM, false);
+            TextView applyAddr = t("申请邮箱：info@mbbm.asia", 11, C_DIM, false);
             applyAddr.setGravity(Gravity.CENTER);
             wrap.addView(applyAddr, lp(dp(2)));
 

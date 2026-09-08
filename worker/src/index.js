@@ -1,4 +1,4 @@
-// 小莓进销存 —— Cloudflare Worker 入口
+// 小莓ERP系统 —— Cloudflare Worker 入口
 // 路由：/api/auth/* 免鉴权；其余 /api/* 需 Bearer JWT；D1 存数据、R2 存图、AI 智能、DO 实时同步
 import {
   json, fail, corsPreflight, bearer,
@@ -122,7 +122,7 @@ export default {
     const p = url.pathname;
     const method = request.method;
     if (method === 'OPTIONS') return corsPreflight();
-    if (p === '/api' || p === '/api/') return json({ name: '小莓进销存 API', ok: true });
+    if (p === '/api' || p === '/api/') return json({ name: '小莓ERP系统 API', ok: true });
     // 静态前端由 ASSETS 提供（同域一体：erp.mbbm.asia/ 即 SPA，/api/* 与 /share/* 走下方业务）
     if (!p.startsWith('/api/') && !p.startsWith('/share/')) {
       if (method === 'GET' || method === 'HEAD') {
@@ -174,32 +174,30 @@ export default {
       if (r.error) return fail(r.error === 'invalid_code' ? '邀请码不存在' : (r.error === 'expired' ? '邀请码已过期' : (r.error === 'revoked' ? '邀请码已被撤销' : '邀请码已使用完')), 400);
       return json({ ok: true, workspace_name: r.workspace_name, role: r.role });
     }
-    // 纯邀请制注册：注册后直接加入邀请码对应的企业账套
+    // 开户注册：自助注册已下线，改为「客户发邮件 → 小莓大脑自动开户激活」
+    // 小莓大脑持有 ERP_REGISTER_SECRET，代客户建号并回复账号密码。系统非空时需携 secret 才放行。
     if (p === '/api/auth/register' && method === 'POST') {
       const b = await body(request);
       if (!b.email || !b.password || !b.name) return fail('邮箱/密码/姓名必填');
       if (String(b.password).length < 6) return fail('密码至少 6 位');
-      if (await getUserByEmail(env.DB, b.email)) return fail('邮箱已注册', 409);
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email))) return fail('邮箱格式不正确');
+      if (await getUserByEmail(env.DB, b.email)) return fail('该邮箱已开通账号，可直接登录', 409);
       const hasWS = await systemHasWorkspaces(env.DB);
-      const code = b.code ? String(b.code).toUpperCase().trim() : '';
-      // 非首用户（系统已有账套）必须凭邀请码注册（纯邀请制门禁）
-      if (hasWS && !code) return fail('请输入企业邀请码', 400);
+      const registerSecret = env.ERP_REGISTER_SECRET;
+      if (hasWS && registerSecret) {
+        // 非首用户须由小莓大脑携注册密钥开户（封死外部自助注册）
+        const given = (String(b.secret || '').trim()) || (request.headers.get('x-register-secret') || '');
+        if (given !== registerSecret) return fail('注册已关闭；请发邮件到 info@mbbm.asia 由小莓大脑开通账号', 403);
+      }
       const id = await createUser(env.DB, {
         email: b.email, name: b.name, biz_name: b.biz_name || '',
         pass_hash: await hashPassword(b.password),
       });
-      let wsid, role = 'operator';
-      if (code) {
-        // 凭码加入既有企业账套
-        const rr = await redeemInvite(env.DB, id, code);
-        if (rr.error) return fail(rr.error === 'invalid_code' ? '邀请码不存在' : (rr.error === 'already_member' ? '你已在该账套中' : '邀请码无效或已用完'), 400);
-        wsid = rr.workspace_id; role = rr.role;
-      } else {
-        // 系统首个用户：建企业账套成为老板（进入期初建账向导）
-        const cw = await createWorkspaceOfType(env.DB, id, { name: b.biz_name || (b.name + '的企业'), type: 'company', contact: b.contact || b.name, phone: b.phone || '', industry: b.industry || '' });
-        if (cw.error) return fail(cw.error, 400);
-        wsid = cw.id; role = 'owner';
-      }
+      // 每位申请客户开独立企业账套为 owner（保留期初建账向导：首登开账）
+      const cw = await createWorkspaceOfType(env.DB, id, { name: b.biz_name || (b.name + '的公司'), type: 'company', contact: b.contact || b.name, phone: b.phone || '', industry: b.industry || '' });
+      if (cw.error) return fail(cw.error, 400);
+      const wsid = cw.id;
+      const role = 'owner';
       const token = await createSession(env.DB, id, wsid);
       const u = await getUserById(env.DB, id);
       const wsRows = await listMyWorkspaces(env.DB, id);

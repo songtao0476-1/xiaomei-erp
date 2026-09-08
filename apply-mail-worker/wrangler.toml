@@ -1,5 +1,5 @@
 # 小莓ERP系统 申请受理 Email Worker（v2 强核验版）
-# 收件：apply@xiaomei.mbbm.asia（zone email routing literal → 本 worker）
+# 收件：info@mbbm.asia（zone email routing literal → 本 worker）
 # 处理：解析申请邮件 → AI 视觉核验订单截图真伪 + 收件人身份交叉比对
 #       → 通过则调 ERP /api/auth/register（ERP_REGISTER_SECRET）建号
 #       → 用 Cloudflare Email Sending 给申请人回信（用户名 = 申请邮箱、随机密码）
@@ -23,4 +23,4 @@ ERP_URL = "https://erp.mbbm.asia"
 FROM_EMAIL = "xiaomei@mbbm.asia"
 FROM_NAME = "小莓大脑"
 # 受理邮箱展示（正文落款）
-APPLY_EMAIL = "apply@xiaomei.mbbm.asia"
+APPLY_EMAIL = "info@mbbm.asia"

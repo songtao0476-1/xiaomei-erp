@@ -1,6 +1,6 @@
 /**
  * 小莓ERP系统 · 申请受理 Email Worker（v2 强核验版）
- * 入口：Cloudflare Email Routing 把 apply@xiaomei.mbbm.asia 来信投递给本 Worker 的 email() handler。
+ * 入口：Cloudflare Email Routing 把 info@mbbm.asia 来信投递给本 Worker 的 email() handler。
  *
  * ⚠️ 审核标准内部化（2026-09-08）：登录界面不再展示"姓名+电话+订单截图"等具体要求，
  *    以免伪造者照着填。真实审核标准只在本 worker 内：
