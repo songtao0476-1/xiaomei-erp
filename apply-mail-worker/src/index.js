@@ -1,5 +1,5 @@
 /**
- * 小莓ERP系统 · 申请受理 Email Worker（v2 强核验版）
+ * 小莓ERP系统 · 申请受理 Email Worker（v3 · bindings 化，零过期 token 依赖）
  * 入口：Cloudflare Email Routing 把 info@mbbm.asia 来信投递给本 Worker 的 email() handler。
  *
  * ⚠️ 审核标准内部化（2026-09-08）：登录界面不再展示"姓名+电话+订单截图"等具体要求，
@@ -8,19 +8,20 @@
  *      2) 必须附一张莓食汇锡盟牛肉干订单截图（图片附件）
  *      3) AI 视觉判别：确为订单页 + 无明显 PS/伪造风险 + 关键要素齐全（订单号/收件人）
  *      4) 【身份交叉比对】截图内收件人姓名/电话 与 邮件自称姓名/电话 强一致（防拿他人订单冒名）
- *      5) 【商户归属】识别商品须指向 莓食汇(锡盟/牛肉干)，防"贴别家订单+改收件人"低成本伪造
+ *      5) 【商户归属】(v2.1) 识别商品须指向 莓食汇(锡盟/牛肉干)，防"贴别家订单+改收件人"低成本伪造
  *      6)（可选，配置微信凭据后）用订单号回查真实订单库确认存在/金额/收件人
  *    全部通过 → ERP register 建号 → 回信发 用户名(申请邮箱)+随机密码。
  *    任一不过 → 回信告知"未通过开通资格核验"，不发放账号。
  *
+ * ✅ v3（2026-09-09）：改用 Cloudflare bindings，免 OAuth/API token（token 会过期，不适合当 secret）：
+ *    - 视觉核验走 env.AI.run()（ai binding）；回信走 env.SEB.send()（send_email binding）。
+ *    - bindings 失败时回退 REST（需 CF_API_TOKEN，仅作可选兜底）。
+ *
+ * Bindings（wrangler.toml）：AI = Workers AI；SEB = Email Sending。
  * Secrets（wrangler secret put）：
  *   ERP_REGISTER_SECRET —— 与 erp worker 同款建号密钥
- *   CF_API_TOKEN         —— Cloudflare User API Token，需同时含 Workers AI（视觉，可走 /ai/run）
- *                          与 email_sending:write（回信）scope。未配置则降级（见 verifyOrder）。
+ *   CF_API_TOKEN（可选） —— bindings 不可用时的 REST 回退凭据
  *   WX_ACCESS_TOKEN（可选）—— 微信小商店/云开发订单查询凭据（有则启用订单号回查核验）
- *
- * Vars：
- *   CF_ACCOUNT_ID —— 已由 wrangler account_id 提供，REST 硬编码 ACCT 常量即可
  */
 const ACCT = 'd6aad4738b8d004b8c9192e939e06132';
 const SEND_URL = `https://api.cloudflare.com/client/v4/accounts/${ACCT}/email/sending/send`;
@@ -146,16 +147,13 @@ export default {
 };
 
 // ================== 订单截图 → 结构化要素（AI 视觉） ==================
-// 走 Workers AI REST（同小莓大脑 cfVision 同款，多模态 chat image_url 格式）。
-// 返回 null = 完全未配置 CF_API_TOKEN（无法视觉）；返回 {ai_error:true} = 调用失败。
+// 优先走 env.AI binding（免 token，主路径）；binding 不可用时回退 REST(需 CF_API_TOKEN)。
+// 返回 null = 完全无 AI 通道（无法视觉）；返回 {ai_error:true} = 通道存在但调用失败。
 // 成功返回结构化对象。
 async function extractOrderFromShot(env, imageB64) {
-  const token = env.CF_API_TOKEN;
-  if (!token) return null;
   const models = [
     '@cf/meta/llama-4-scout-17b-16e-instruct',      // 原生多模态 chat，首选
     '@cf/meta/llama-3.2-11b-vision-instruct',
-    '@cf/meta/llama-3.2-90b-vision-instruct',
   ];
   const system =
     '你是订单凭证真伪审查助手。看截图后，仅输出一个合法 JSON 对象，不要输出任何其他文字或 Markdown 代码块。' +
@@ -170,22 +168,48 @@ async function extractOrderFromShot(env, imageB64) {
   const prompt =
     '请严格审查这张莓食汇订单截图：判断它是不是一张真实可读的订单页面，提取订单号、金额、收件人姓名/电话、' +
     '商品、时间、状态，并评估 P 图/伪造风险。按系统要求输出 JSON。';
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + imageB64 } },
+    ]},
+  ];
+
+  // ---- 通道 1：env.AI binding（免 token）----
+  if (env.AI && typeof env.AI.run === 'function') {
+    let bindErr = null;
+    for (const model of models) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 30000);
+        try {
+          const res = await env.AI.run(model, { messages, max_tokens: 900 }, { signal: ctrl.signal });
+          const text = (res && (res.response || res.description || (res.choices && res.choices[0]?.message?.content))) || '';
+          const parsed = parseVisionJson(String(text));
+          if (parsed) return parsed;
+          bindErr = new Error('unparsable binding output: ' + String(text).slice(0, 300));
+        } finally { clearTimeout(t); }
+      } catch (e) {
+        bindErr = e;
+        // 平台层短路(如 1101)对 binding 不友好，直接跳下个模型
+      }
+    }
+    // binding 全失败但无 REST 凭据 → 报 ai_error（不静默放号）
+    if (!env.CF_API_TOKEN) return { ai_error: true, detail: String(bindErr?.message || 'ai_binding_failed') };
+    // 有 REST 凭据 → 落通道 2
+  }
+
+  // ---- 通道 2：REST（需 CF_API_TOKEN，兜底）----
+  const token = env.CF_API_TOKEN;
+  if (!token) return null; // 无任何 AI 通道
   const hdr = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   let lastErr = null;
   for (const model of models) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 30000);
     try {
-      const body = {
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + imageB64 } },
-          ]},
-        ],
-        max_tokens: 900,
-      };
+      const body = { messages, max_tokens: 900 };
       const resp = await fetch(AI_URL + model, { method: 'POST', headers: hdr, body: JSON.stringify(body), signal: ctrl.signal });
       if (!resp.ok) { lastErr = new Error('http ' + resp.status); continue; }
       const j = await resp.json();
@@ -365,15 +389,30 @@ function guessMime(name) {
   return 'image/jpeg';
 }
 async function replyMail(env, to, subject, htmlBody) {
-  if (!env.CF_API_TOKEN) return { ok: false, err: 'CF_API_TOKEN 未配置' };
-  const res = await fetch(SEND_URL, {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      to, from: env.FROM_EMAIL, name: env.FROM_NAME, subject,
-      html: `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#222;line-height:1.7">${htmlBody}</div>`,
-    }),
-  });
-  const d = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, body: d };
+  const from = env.FROM_EMAIL || 'xiaomei@mbbm.asia';
+  const name = env.FROM_NAME || '小莓大脑';
+  const html = `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#222;line-height:1.7">${htmlBody}</div>`;
+  // ---- 通道 1：env.SEB binding（Email Sending，免 token）----
+  if (env.SEB && typeof env.SEB.send === 'function') {
+    try {
+      const r = await env.SEB.send({ to, from: { email: from, name }, subject, html });
+      return { ok: true, messageId: r?.messageId };
+    } catch (e) {
+      // binding 失败 → 若有 REST 凭据则兜底，否则如实返回失败
+      if (!env.CF_API_TOKEN) return { ok: false, err: 'SEB binding error: ' + (e?.message || e) };
+    }
+  }
+  // ---- 通道 2：REST（需 CF_API_TOKEN，兜底）----
+  if (!env.CF_API_TOKEN) return { ok: false, err: 'CF_API_TOKEN 未配置且 SEB binding 不可用' };
+  try {
+    const res = await fetch(SEND_URL, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, from, name, subject, html }),
+    });
+    const d = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, body: d };
+  } catch (e) {
+    return { ok: false, err: String(e?.message || e) };
+  }
 }
