@@ -82,19 +82,80 @@ export async function deleteCategory(db, owner, id) {
 }
 
 // ---------- 仓库 ----------
+// 仓库/网点字段规格：kind='hub'中心库 | 'station'服务站 | 'plain'普通仓(兼容旧数据)
+// code=网点编码(可选,同owner唯一); parent_id=上级网点(服务站挂到中心库)
+const WAREHOUSE_KINDS = ['plain', 'hub', 'station'];
 export const listWarehouses = (db, owner) => all(db, `SELECT * FROM warehouses WHERE owner=? ORDER BY id`, [owner]);
-export async function createWarehouse(db, owner, name, location = '') {
-  const r = await run(db, `INSERT INTO warehouses(owner,name,location) VALUES(?,?,?)`, [owner, name, location]);
+export function normWarehouseKind(k) { return WAREHOUSE_KINDS.includes(k) ? k : 'plain'; }
+// 创建仓库/网点。opts: {kind, code, parent_id, location}; 兼容老位置参数调用
+export async function createWarehouse(db, owner, name, location = '', opts = {}) {
+  const kind = normWarehouseKind(opts.kind || 'plain');
+  const code = (opts.code || '').trim() || null;
+  const parent_id = opts.parent_id ? Number(opts.parent_id) : null;
+  // code 同 owner 唯一
+  if (code) {
+    const dup = await first(db, `SELECT id FROM warehouses WHERE owner=? AND code=?`, [owner, code]);
+    if (dup) return { error: 'code_dup', id: dup.id };
+  }
+  // parent 必须属于本人且存在；parent 不能是服务站(仅允许挂到中心库/hub 或普通仓做层级的上级)
+  if (parent_id) {
+    const par = await first(db, `SELECT id, kind FROM warehouses WHERE id=? AND owner=?`, [parent_id, owner]);
+    if (!par) return { error: 'parent_not_found' };
+    if (kind === 'station' && par.kind === 'station') return { error: 'parent_not_hub', hint: '服务站仅可挂到中心库/总仓下' };
+  }
+  const r = await run(db, `INSERT INTO warehouses(owner,name,location,kind,code,parent_id) VALUES(?,?,?,?,?,?)`,
+    [owner, name, location, kind, code, parent_id]);
   await bumpRevision(db, owner);
   return lid(r);
 }
-export async function updateWarehouse(db, owner, id, name, location) {
-  await run(db, `UPDATE warehouses SET name=?, location=? WHERE id=? AND owner=?`, [name, location, id, owner]);
+// 更新仓库/网点。name/location/kind/code/parent_id 均可改；传 undefined 表示不改
+export async function updateWarehouse(db, owner, id, name, location, opts = {}) {
+  const cur = await first(db, `SELECT * FROM warehouses WHERE id=? AND owner=?`, [id, owner]);
+  if (!cur) return { error: 'not_found' };
+  const kind = opts.kind ? normWarehouseKind(opts.kind) : cur.kind || 'plain';
+  const hasCode = opts.code !== undefined;
+  const code = (opts.code === undefined ? (cur.code || '') : (opts.code || '')).trim() || null;
+  const hasParent = opts.parent_id !== undefined;
+  const parent_id = hasParent ? (opts.parent_id ? Number(opts.parent_id) : null) : cur.parent_id;
+  if (code) {
+    const dup = await first(db, `SELECT id FROM warehouses WHERE owner=? AND code=? AND id<>?`, [owner, code, id]);
+    if (dup) return { error: 'code_dup', id: dup.id };
+  }
+  // parent 不能是自己/后代，避免环
+  if (parent_id && parent_id === id) return { error: 'parent_self' };
+  if (parent_id) {
+    const par = await first(db, `SELECT id, kind FROM warehouses WHERE id=? AND owner=?`, [parent_id, owner]);
+    if (!par) return { error: 'parent_not_found' };
+    if (kind === 'station' && par.kind === 'station') return { error: 'parent_not_hub' };
+    // 若原仓库改为服务站，其子网点需一并处理（这里允许改，子树统一由前端校验；环检测：祖先不能是自己）
+    let anc = parent_id;
+    while (anc) {
+      if (anc === id) return { error: 'parent_cycle' };
+      const a = await first(db, `SELECT parent_id FROM warehouses WHERE id=? AND owner=?`, [anc, owner]);
+      if (!a || !a.parent_id) break;
+      anc = a.parent_id;
+    }
+  }
+  await run(db,
+    `UPDATE warehouses SET name=?, location=?, kind=?, code=?, parent_id=? WHERE id=? AND owner=?`,
+    [name !== undefined ? name : cur.name, location !== undefined ? location : cur.location,
+     kind, code, parent_id, id, owner]);
   await bumpRevision(db, owner);
+  return { ok: true };
 }
+// 删除仓库/网点：有库存/批次/货架占用的禁止；有子网点的禁止；无引用才可删
 export async function deleteWarehouse(db, owner, id) {
+  const inv = await first(db, `SELECT COUNT(*) AS c FROM inventory WHERE warehouse_id=?`, [id]);
+  if (Number(inv?.c || 0) > 0) return { error: 'has_inventory' };
+  const batch = await first(db, `SELECT COUNT(*) AS c FROM product_batches WHERE warehouse_id=?`, [id]);
+  if (Number(batch?.c || 0) > 0) return { error: 'has_batches' };
+  const ch = await first(db, `SELECT COUNT(*) AS c FROM warehouses WHERE owner=? AND parent_id=?`, [owner, id]);
+  if (Number(ch?.c || 0) > 0) return { error: 'has_children' };
+  const mach = await first(db, `SELECT COUNT(*) AS c FROM machines WHERE warehouse_id=?`, [id]);
+  if (Number(mach?.c || 0) > 0) return { error: 'has_machines' };
   await run(db, `DELETE FROM warehouses WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
+  return { ok: true };
 }
 
 // ---------- 商品 ----------
@@ -796,7 +857,11 @@ export async function listSales(db, owner, { status, page = 1, pageSize = 30 } =
   return { rows, page, pageSize };
 }
 export const getSale = (db, id, owner) => first(db, `SELECT * FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
-export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio FROM sales_items si LEFT JOIN products p ON p.id=si.product_id WHERE si.order_id=?`, [orderId]);
+export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio,
+  m.machine_no AS machine_no FROM sales_items si
+  LEFT JOIN products p ON p.id=si.product_id
+  LEFT JOIN machines m ON m.id=si.machine_id
+  WHERE si.order_id=?`, [orderId]);
 
 // 销售出库单打印数据：单头 + 客户/仓库快照 + 明细(含条码/单位) + 收款汇总。owner 隔离。
 export async function salePrintData(db, owner, id) {
@@ -843,8 +908,8 @@ async function writeSaleItems(db, owner, orderId, items) {
     const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
     const cost = p ? Number(p.cost_price) : 0;
     await run(db,
-      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit) VALUES(?,?,?,?,?,?)`,
-      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '']);
+      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit,machine_id) VALUES(?,?,?,?,?,?,?)`,
+      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '', it.machine_id ? Number(it.machine_id) : null]);
   }
 }
 async function recomputeSale(db, orderId) {
@@ -871,12 +936,20 @@ export async function confirmSale(db, owner, orderId) {
     const info = prodInfo.get(it.product_id) || {};
     const mmid = Number(info.machine_model_id || 0);
     if (mmid) {
-      const av = await first(db,
-        `SELECT COUNT(*) AS c FROM machines
-         WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?`,
-        [owner, mmid, o.warehouse_id]);
-      const avail = Number(av?.c || 0);
-      if (avail < Number(it.qty)) return { error: 'insufficient_machine', product_id: it.product_id, avail };
+      // 校验可售量 = 该机型在销售仓的 instock 机器数；若本行已指定某台机(machine_id)，则仅校验该台可用
+      if (it.machine_id) {
+        const one = await first(db,
+          `SELECT id FROM machines WHERE owner=? AND id=? AND model_id=? AND status='instock' AND warehouse_id=?`,
+          [owner, it.machine_id, mmid, o.warehouse_id]);
+        if (!one) return { error: 'machine_unavailable', product_id: it.product_id, machine_id: it.machine_id };
+      } else {
+        const av = await first(db,
+          `SELECT COUNT(*) AS c FROM machines
+           WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?`,
+          [owner, mmid, o.warehouse_id]);
+        const avail = Number(av?.c || 0);
+        if (avail < Number(it.qty)) return { error: 'insufficient_machine', product_id: it.product_id, avail };
+      }
     } else if (info.track_batch === 1) {
       const av = await first(db,
         `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches
@@ -906,17 +979,27 @@ export async function confirmSale(db, owner, orderId) {
   }
   stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
-  // 整机行：从该机型在销售仓的 in-stock 机器中按建档先后挑出台数置 sold，落到客户/日期/销售单/成交价，并记流水可追溯
+  // 整机行：落到客户/日期/销售单/成交价，并记流水可追溯。
+  // 若行已手动指定机号(machine_id) → 售出该台；否则按该机型在销售仓的 in-stock 机按建档先后自动挑。
   let machinesSold = [];
   for (const it of items) {
     const info = prodInfo.get(it.product_id) || {};
     const mmid = Number(info.machine_model_id || 0);
     if (!mmid) continue;
-    const rows = await all(db,
-      `SELECT id, machine_no, warehouse_id FROM machines
-       WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?
-       ORDER BY id ASC LIMIT ?`,
-      [owner, mmid, o.warehouse_id, Number(it.qty)]);
+    let rows;
+    if (it.machine_id) {
+      const one = await all(db,
+        `SELECT id, machine_no, warehouse_id FROM machines
+         WHERE owner=? AND id=? AND model_id=? AND status='instock' AND warehouse_id=?`,
+        [owner, it.machine_id, mmid, o.warehouse_id]);
+      rows = one.length ? one.slice(0, 1) : [];
+    } else {
+      rows = await all(db,
+        `SELECT id, machine_no, warehouse_id FROM machines
+         WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?
+         ORDER BY id ASC LIMIT ?`,
+        [owner, mmid, o.warehouse_id, Number(it.qty)]);
+    }
     if (!rows.length) continue;
     const mStmts = [];
     for (const mc of rows) {
@@ -2920,7 +3003,7 @@ export async function setModelFits(db, owner, modelId, fits) {
 }
 
 // ---------- 整机档案 ----------
-export async function listMachines(db, owner, { q = '', status = '', modelId = '', page = 1, pageSize = 20 } = {}) {
+export async function listMachines(db, owner, { q = '', status = '', modelId = '', warehouseId = '', page = 1, pageSize = 20 } = {}) {
   let sql = `SELECT m.*, mm.name AS model_name, mm.mtype AS mmtype, c.name AS customer_name, w.name AS wh_name
     FROM machines m
     LEFT JOIN machine_models mm ON mm.id=m.model_id
@@ -2931,6 +3014,7 @@ export async function listMachines(db, owner, { q = '', status = '', modelId = '
   if (q) { sql += ` AND (m.machine_no LIKE ? OR m.chassis_no LIKE ? OR m.engine_no LIKE ? OR mm.name LIKE ?)`; const like = `%${q}%`; params.push(like, like, like, like); }
   if (status) { sql += ` AND m.status=?`; params.push(status); }
   if (modelId) { sql += ` AND m.model_id=?`; params.push(Number(modelId)); }
+  if (warehouseId) { sql += ` AND m.warehouse_id=?`; params.push(Number(warehouseId)); }
   const cntRow = await first(db, `SELECT COUNT(*) c FROM (${sql})`, params);
   sql += ` ORDER BY m.id DESC LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);

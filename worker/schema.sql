@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS sales_items (
   qty REAL NOT NULL,
   price REAL DEFAULT 0,
   cost REAL DEFAULT 0,
+  unit TEXT,
+  machine_id INTEGER,            -- 整机商品行手动锁定的机号(id)；NULL=确认时自动挑机
   FOREIGN KEY(order_id) REFERENCES sales_orders(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );

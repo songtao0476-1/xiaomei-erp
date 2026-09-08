@@ -53,6 +53,23 @@ async function requireAuth(req, env) {
   return { error: false, user: u, activeWorkspaceId: session.activeWorkspaceId, role };
 }
 
+// 网点仓库增删改的校验错误 → 人类可读中文
+function whErrMsg(r) {
+  const map = {
+    code_dup: '该网点编码已存在',
+    parent_not_found: '上级网点不存在',
+    parent_not_hub: '服务站只能挂靠到中心库/总仓下',
+    parent_self: '上级网点不能是自身',
+    parent_cycle: '上级网点构成循环，请检查',
+    has_inventory: '该网点仍有库存，请先移走或盘点清零后再删',
+    has_batches: '该网点仍有批次库存，无法删除',
+    has_children: '该网点下仍有子网点，请先解除挂靠',
+    has_machines: '该网点仍有整机在库，无法删除',
+    not_found: '网点不存在',
+  };
+  return map[r.error] || r.error || '操作失败';
+}
+
 function notify(env, owner, table) {
   try {
     const id = env.REALTIME.idFromName(String(owner));
@@ -382,14 +399,25 @@ export default {
     if (p === '/api/warehouses' && method === 'GET') return json({ rows: await listWarehouses(db, wsid) });
     if (p === '/api/warehouses' && method === 'POST') {
       const b = await body(request); if (!b.name) return fail('名称必填');
-      const id = await createWH(db, wsid, b.name, b.location || ''); notify(env, wsid, 'warehouses'); return json({ id });
+      const r = await createWH(db, wsid, b.name, b.location || '', { kind: b.kind, code: b.code, parent_id: b.parent_id });
+      if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
+      notify(env, wsid, 'warehouses'); return json({ id: r });
     }
     {
       const m = p.match(/^\/api\/warehouses\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { const b = await body(request); await updateWarehouse(db, wsid, id, b.name, b.location || ''); notify(env, wsid, 'warehouses'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteWarehouse(db, wsid, id); notify(env, wsid, 'warehouses'); return json({ ok: true }); }
+        if (method === 'PUT') {
+          const b = await body(request);
+          const r = await updateWarehouse(db, wsid, id, b.name, b.location, { kind: b.kind, code: b.code, parent_id: b.parent_id });
+          if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
+          notify(env, wsid, 'warehouses'); return json({ ok: true });
+        }
+        if (method === 'DELETE') {
+          const r = await deleteWarehouse(db, wsid, id);
+          if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
+          notify(env, wsid, 'warehouses'); return json({ ok: true });
+        }
       }
     }
 
@@ -1133,7 +1161,8 @@ export default {
     // 整机档案
     if (p === '/api/machines' && method === 'GET') return json(await listMachines(db, wsid, {
       q: url.searchParams.get('q') || '', status: url.searchParams.get('status') || '',
-      modelId: url.searchParams.get('model_id') || '', page: Number(url.searchParams.get('page') || 1),
+      modelId: url.searchParams.get('model_id') || '', warehouseId: url.searchParams.get('warehouse_id') || '',
+      page: Number(url.searchParams.get('page') || 1),
     }));
     if (p === '/api/machines' && method === 'POST') {
       const b = await body(request);

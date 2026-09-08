@@ -425,7 +425,7 @@ const API = location.hostname==='erp.mbbm.asia' ? '' : ''; // 同源部署，COR
 const ICONS = {
   dash:'📊',products:'📦',inventory:'🗃️',purchase:'⬇️',sale:'🛒',
   transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪',batches:'🏷️',
-  models:'🚜',machines:'🚛',service:'🔧',machine:'🏗️',fit:'🔩',wrench:'🛠️'
+  models:'🚜',machines:'🚛',service:'🔧',machine:'🏗️',fit:'🔩',wrench:'🛠️',warehouse:'🏬',store:'🏪'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   activeWs:null,role:'',wsName:'',
@@ -526,7 +526,7 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录'};
+const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录'};
 function toastErr(e){toast(ERR_MSG[(e&&e.error)]||((e&&e.error)||e)||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
@@ -765,6 +765,7 @@ const NAV=[
   {id:'dash',label:'工作台',icon:ICONS.dash},
   {id:'products',label:'商品管理',icon:ICONS.products},
   {id:'inventory',label:'库存',icon:ICONS.inventory,badge:()=>state.lowCount||null},
+  {id:'warehouse',label:'网点仓库',icon:ICONS.warehouse},
   {id:'purchase',label:'采购进货',icon:ICONS.purchase},
   {id:'sale',label:'销售开单',icon:ICONS.sale},
   {id:'transfer',label:'调拨',icon:ICONS.transfer},
@@ -783,6 +784,7 @@ const PAGE_META={
   dash:['工作台','经营概况一览'],
   products:['商品管理','档案 · 价格 · 低库存预警'],
   inventory:['库存','实时库存 · 多仓分布'],
+  warehouse:['网点仓库','中心库 · 服务站 · 网点层级'],
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   transfer:['库存调拨','跨仓调拨'],
@@ -810,7 +812,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓进销存 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
 async function showPage(id){
   state.page=id;closeSidebar();setTitle(id);renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
@@ -1374,7 +1376,7 @@ function oiBatchDate(i){
   }
   oiBatch(i);
 }
-function renderOrderItems(){
+async function renderOrderItems(){
   const box=document.getElementById('orderItems');if(!box)return;
   const mu=multiUnitMode();
   let total=0;
@@ -1385,6 +1387,12 @@ function renderOrderItems(){
     const curUnit=(it.unit||(pp?(pp.unit||''):''));
     const baseQty=lineBaseQty(pp,it);
     const sub=baseQty*Number(it.price||0);total+=sub;
+    const isMach=(curOrderType==='sale'&&pp&&pp.machine_model_id);
+    const machSel=isMach?`<div class="oi-machpick" style="margin-top:6px;display:flex;align-items:center;gap:6px">
+      <span style="font-size:11px;color:var(--txt3);white-space:nowrap">🚜 机号</span>
+      <select class="oi-mach" onchange="oiMachPick(${i})" style="font-size:12px;flex:1;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt);padding:3px 6px">
+        <option value="">自动挑机（建档序）…</option>
+      </select></div>`:'';
     const unitSel=bu?`<select class="oi-unit" onchange="oiUnitChange(${i})" style="font-size:11px;padding:1px 2px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--txt);max-width:60px">
         <option value="${esc(pp.unit||'个')}" ${curUnit===pp.unit?'selected':''}>${esc(pp.unit||'个')}</option>
         <option value="${esc(pp.big_unit)}" ${curUnit===pp.big_unit?'selected':''}>${esc(pp.big_unit)}</option>
@@ -1393,7 +1401,7 @@ function renderOrderItems(){
     return `<div class="item-line" style="position:relative"><div>
       <select class="oi-prod" onchange="oiChange(${i})">
         <option value="">选择商品…</option>${state.cache.products.map(p=>`<option value="${p.id}" ${Number(p.id)===Number(it.product_id)?'selected':''} data-price="${p.sale_price}" data-cost="${p.cost_price}">${esc(p.name)}${p.sku?'（'+esc(p.sku)+'）':''}</option>`).join('')}
-      </select></div>
+      </select>${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
       <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
@@ -1407,6 +1415,36 @@ function renderOrderItems(){
     return s+ bq*(Number(it.price||0)-Number(pp.cost_price||0));},0):null;
   $('#orderItems').innerHTML=h+`<div class="add-line-btn" onclick="oiAdd()">＋ 添加商品行</div>
   <div class="order-total-row"><span class="lbl">合计</span><span class="amt" id="orderTotal">${money(total)}</span>${estProf!=null?`<span class="lbl" style="margin-left:14px">预计毛利</span><span class="amt" id="estProfit" style="color:${estProf>=0?'var(--red-hi)':'#2fbf71'};font-size:14px">${money(estProf)}</span>`:''}</div>`;
+  if(curOrderType==='sale') await fillMachSelects();
+}
+/* 整机销售选机号（v3.3）：给有 machine_model_id 商品的行异步填充该机型在出库仓的在库机号 */
+async function fillMachSelects(){
+  const wh=$('#o_wh')?Number($('#o_wh').value)||0:0;
+  for(let i=0;i<orderItems.length;i++){
+    const it=orderItems[i];
+    if(!it||!it.product_id)continue;
+    const pp=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
+    if(!pp||!pp.machine_model_id)continue;
+    const box=oiRow(i);if(!box)continue;
+    const sel=box.querySelector('.oi-mach');if(!sel)continue;
+    const mmid=Number(pp.machine_model_id);
+    const cur=it.machine_id?String(it.machine_id):'';
+    let opt='<option value="">自动挑机（建档序）…</option>';
+    try{
+      const q=[];if(mmid)q.push('model_id='+mmid);if(wh)q.push('warehouse_id='+wh);q.push('status=instock');q.push('pageSize=200');
+      const d=await get('/api/machines?'+q.join('&'));
+      const rows=d.rows||[];
+      if(rows.length===0)opt='<option value="">无在库机可选，将按自动挑机处理</option>';
+      else opt+='<option value="">自动挑机（建档序）…</option>'+rows.map(m=>`<option value="${m.id}" ${cur===String(m.id)?'selected':''}>${esc(m.machine_no)}${m.wh_name?' @'+esc(m.wh_name):''}</option>`).join('');
+    }catch(e){opt='<option value="">读取机号失败，将按自动挑机</option>';}
+    sel.innerHTML=opt;
+  }
+}
+function oiMachPick(i){
+  const box=oiRow(i);if(!box)return;
+  const v=box.querySelector('.oi-mach')?box.querySelector('.oi-mach').value:'';
+  const it=orderItems[i]||{};
+  orderItems[i]={...it,machine_id:v?Number(v):null};
 }
 function oiAdd(){orderItems.push({product_id:'',qty:'',price:'',unit:''});renderOrderItems()}
 function oiDel(i){orderItems.splice(i,1);renderOrderItems()}
@@ -1439,10 +1477,12 @@ function oiChange(i){
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
   if(orderItems[i]&&Number(orderItems[i].product_id)!==prod)unit='';
-  // 批次字段保留（v3.0）：商品/数量/单价变更不清除已录入的批号与日期
+  // 商品变更时重置整机机号选择；未变更则保留（v3.3）
   const prev=orderItems[i]||{};
+  const keepMach=prev&&Number(prev.product_id)===Number(prod);
+  const machId=keepMach?(prev.machine_id||null):null;
   orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,
-    batch_no:prev.batch_no||'',produced_at:prev.produced_at||'',expire_at:prev.expire_at||''};
+    batch_no:prev.batch_no||'',produced_at:prev.produced_at||'',expire_at:prev.expire_at||'',machine_id:machId};
   box.querySelector('.oi-price').value=price||'';
   renderOrderItems();
 }
@@ -1549,7 +1589,7 @@ async function saveOrder(type){
   if(isPurchaseType(type)&&!party)return toast('请选择供应商','err');
   if(!isPurchaseType(type)&&!party)return toast('请选择客户','err');
   if(!wh)return toast('请选择仓库','err');
-  const body={warehouse_id:wh,items:items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||'',
+  const body={warehouse_id:wh,items:items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||'',machine_id:it.machine_id||null,
     // v3.0 批次：仅采购入库需要（销售出库由系统按 FEFO 自动扣批）
     ...(isPurchaseType(type)?{batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}:{})}))};
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
@@ -1845,7 +1885,7 @@ async function openOrderDetail(type,id){
       ${d.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:14px">备注：${esc(d.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
       <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th>${type==='sale'?'<th style="text-align:right">成本</th><th style="text-align:right">毛利</th>':''}<th style="text-align:right">小计</th></tr></thead>
-      <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
+      <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}${it.machine_no?`<div style="font-size:11px;color:#1d5fd0;font-weight:600">🚜 机号 ${esc(it.machine_no)}</div>`:''}</td>
         <td class="num" style="text-align:right">${qtyCell(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
         ${type==='sale'?`<td class="money down" style="text-align:right">${money(it.cost)}</td><td class="money" style="text-align:right;color:${prof>=0?'var(--red-hi)':'#2fbf71'}">${money(prof)}</td>`:''}
@@ -4463,3 +4503,68 @@ async function svcCancel(id){
 }
 </script>
 
+<script>
+/* ================= 网点仓库管理（v3.3）================= */
+const WH_KIND={plain:['普通仓','var(--txt2)'],hub:['中心库','#1d5fd0'],station:['服务站','#0f8a5f']};
+function whKindTag(k){const g=WH_KIND[k]||WH_KIND.plain;return '<span style="color:'+g[1]+';font-weight:600">'+g[0]+'</span>';}
+async function loadWhAll(){ if(!state.cache.warehouses.length) state.cache.warehouses=(await get('/api/warehouses')).rows||[]; return state.cache.warehouses; }
+async function renderWarehouses(){
+  await ensureBase();renderNav();
+  const rows=await loadWhAll();
+  const hubs=rows.filter(w=>w.kind!=='station');
+  const stations=rows.filter(w=>w.kind==='station');
+  const count=(rid)=>{let c=0;stations.forEach(s=>{if(Number(s.parent_id)===Number(rid))c++;});return c;};
+  let invRows=[];try{const d=await get('/api/inventory?pageSize=1000');invRows=d.rows||[];}catch(e){}
+  const byWh={};invRows.forEach(r=>{const k=String(r.warehouse_id||'');if(!byWh[k])byWh[k]={kinds:0,qty:0};if(Number(r.total_qty)>0){byWh[k].kinds++;byWh[k].qty+=Number(r.total_qty);}});
+  const stat=(w)=>{const s=byWh[String(w.id)];return s?(s.kinds+'类 / '+num(s.qty)+'件'):'0类';};
+  const parentName=(pid)=>{const p=rows.find(x=>x.id===Number(pid));return p?esc(p.name):'—';};
+  const card=(w,isStation)=>{return '<div class="wh-card" style="border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg1)">'
+    +'<div style="display:flex;justify-content:space-between;align-items:flex-start">'
+    +'<div><div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">'+esc(w.name)+'</b>'+whKindTag(w.kind)+'</div>'
+    +'<div style="font-size:12px;color:var(--txt3);margin-top:6px">'+(w.code?'<span style="margin-right:12px">🔖 '+esc(w.code)+'</span>':'')+(w.location?'<span>📍 '+esc(w.location)+'</span>':'')+'</div>'
+    +'<div style="font-size:12px;color:var(--txt3);margin-top:4px">'+(isStation?('上级：<b>'+parentName(w.parent_id)+'</b>'):(count(w.id)?('⊟ '+count(w.id)+' 个服务站挂靠'):''))+'</div></div>'
+    +'<div style="text-align:right;font-size:12px;color:var(--txt2)"><div style="font-size:14px;font-weight:700;color:var(--txt)">'+stat(w)+'</div><div style="margin-top:2px">在库</div></div></div>'
+    +'<div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end">'
+    +'<button class="btn btn-ghost btn-sm" onclick="openWhModal('+w.id+')">编辑</button>'
+    +'<button class="btn btn-ghost btn-sm" style="color:#c0392b" onclick="delWh('+w.id+')">删除</button></div></div>';};
+  $('#content').innerHTML='<div class="toolbar"><div class="toolbar-left">'
+    +'<span style="font-size:12px;color:var(--txt3)">中心库 + 服务站 = 全网络网点；库存/销售按网点仓库维度区分。</span></div>'
+    +'<div class="toolbar-right"><button class="btn btn-primary" onclick="openWhModal()">＋ 新增网点/仓库</button></div></div>'
+    +'<div style="display:flex;flex-direction:column;gap:18px">'
+    +'<div><div style="font-size:13px;color:var(--txt2);font-weight:700;margin-bottom:10px">🏢 中心库 / 普通仓</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">'+(hubs.length?hubs.map(card).join(''):'<div style="color:var(--txt3);font-size:13px">暂无仓库，请先新增</div>')+'</div></div>'
+    +'<div><div style="font-size:13px;color:var(--txt2);font-weight:700;margin-bottom:10px">🏪 服务站（挂靠中心库）</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">'+(stations.length?stations.map(card).join(''):'<div style="color:var(--txt3);font-size:13px">暂无服务站，可新增并选择上级中心库</div>')+'</div></div>'
+    +'</div>';
+}
+async function openWhModal(id){
+  const rows=await loadWhAll();
+  const w=id?rows.find(x=>x.id===Number(id)):null;
+  const hubs=rows.filter(x=>x.kind!=='station'&&(!id||Number(x.id)!==Number(id)));
+  $('#modalBox').innerHTML='<div class="modal-head"><div class="modal-title">'+(w?'编辑':'新增')+'网点/仓库</div><div class="modal-x" onclick="closeModal()">×</div></div>'
+  +'<div class="modal-body"><div class="form-grid">'
+  +'<div class="full"><label>网点名称 *</label><input id="wh_name" value="'+esc(w?w.name:'')+'" placeholder="如：XX总仓 / XX服务站"></div>'
+  +'<div><label>类型</label><select id="wh_kind">'+Object.entries(WH_KIND).map(function(e){var k=e[0],g=e[1];return '<option value="'+k+'" '+(w&&w.kind===k?'selected':'')+'>'+g[0]+'</option>';}).join('')+'</select></div>'
+  +'<div><label>网点编码</label><input id="wh_code" value="'+esc(w?(w.code||''):'')+'" placeholder="可选，同账套唯一"></div>'
+  +'<div class="full"><label>上级中心库</label><select id="wh_parent"><option value="">（无 / 顶层）</option>'+hubs.map(function(h){return '<option value="'+h.id+'" '+(w&&Number(w.parent_id)===Number(h.id)?'selected':'')+'>'+esc(h.name)+'</option>';}).join('')+'</select></div>'
+  +'<div class="full"><label>地址/位置</label><input id="wh_location" value="'+esc(w?(w.location||''):'')+'" placeholder="网点位置描述（可选）"></div>'
+  +'</div><div style="font-size:12px;color:var(--txt3);margin-top:8px">服务站 = 维修/销售前端网点，挂靠中心库（总仓）。</div></div>'
+  +'<div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveWh('+(w?w.id:'')+')">保存</button></div>';
+  openModal();
+}
+async function saveWh(id){
+  const name=$('#wh_name').value.trim();if(!name)return toast('请填写网点名称','err');
+  const body={name:name,kind:$('#wh_kind').value,code:$('#wh_code').value.trim(),location:$('#wh_location').value.trim(),parent_id:$('#wh_parent')?(Number($('#wh_parent').value)||null):null};
+  try{
+    if(id){const r=await api('/api/warehouses/'+id,{method:'PUT',body});if(r&&r.error)return toast(r.hint||r.error,'err');}
+    else {const r=await post('/api/warehouses',body);if(r&&r.error)return toast(r.hint||r.error,'err');}
+    state.cache.warehouses=[];await loadWhAll();toast('已保存');closeModal();await renderWarehouses();dirty();
+  }catch(e){toastErr(e)}
+}
+async function delWh(id){
+  const rows=await loadWhAll();const w=rows.find(x=>x.id===Number(id));
+  if(!confirm('删除网点「'+(w?w.name:'')+'」？\n有在库/批次/机器/子网点的网点会被系统拦截。'))return;
+  try{const d=await del('/api/warehouses/'+id);if(d&&d.error)return toast(d.error==='has_inventory'?'该网点仍有库存，请先移走':'该网点存在批次/机器/子网点，无法删除','err');
+    state.cache.warehouses=[];toast('已删除');await renderWarehouses();dirty();}catch(e){toastErr(e)}
+}
+</script>
