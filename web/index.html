@@ -892,6 +892,9 @@ async function renderProducts(){
   // 注入库存与低库存
   const d=await get('/api/products?pageSize=200');
   const list=d.rows||d.results||[];
+  // 机型字典（整机商品需显示机型名）；loadModels 为行业模块全局函数，运行时可调用
+  try{ if(typeof loadModels==='function' && !state._mModels) await loadModels(); }catch(e){}
+  const mdlName=(id)=>{ if(!id)return ''; const mm=(state._mModels||[]); const f=mm.find(x=>Number(x.id)===Number(id)); return f?f.name:''; };
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
@@ -900,12 +903,12 @@ async function renderProducts(){
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button><button class="btn btn-ghost" onclick="openLabelPrint()">🖨 标签打印</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
     <thead><tr><th style="width:52px">图</th><th>商品</th><th>SKU</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
-    <tbody>${list.map(p=>{const st=Number(p.total_qty||0),ss=Number(p.safety_stock||0);const low=st<=ss&&st>0;const out=st<=0;
-      return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">📦</div>'}</td><td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${unitTag(p)}${p.material_code?`<div style="font-size:11px;color:#1d5fd0;margin-top:2px;font-weight:700">🔖 ${esc(p.material_code)}${p.model?(' · '+esc(p.model)):''}</div>`:(p.model?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${esc(p.model)}</div>`:'')}</td>
-      <td>${esc(p.material_code||p.sku||'—')}</td><td>${catName(p.category_id)}</td>
+    <tbody>${list.map(p=>{const st=Number(p.total_qty||0),ss=Number(p.safety_stock||0);const isMach=!!p.machine_model_id;const mName=isMach?mdlName(p.machine_model_id):'';const low=!isMach&&st<=ss&&st>0;const out=st<=0;
+      return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">'+(isMach?'🚜':'📦')+'</div>'}</td><td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${isMach?'<span class="tag tag-blue" style="margin-left:6px">整机</span>':unitTag(p)}${isMach?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">机型：<b>${esc(mName||p.model||'—')}</b> · 按台销售</div>`:(p.material_code?`<div style="font-size:11px;color:#1d5fd0;margin-top:2px;font-weight:700">🔖 ${esc(p.material_code)}${p.model?(' · '+esc(p.model)):''}</div>`:(p.model?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${esc(p.model)}</div>`:''))}</td>
+      <td>${esc(p.material_code||p.sku||'—')}</td><td>${isMach?'<span style="color:var(--txt3);font-size:12px">整机</span>':catName(p.category_id)}</td>
       <td class="money">${money(p.sale_price)}</td><td class="money down">${money(p.cost_price)}</td>
-      <td class="num" style="text-align:right"><b>${num(st)}</b></td>
-      <td>${out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>'}</td>
+      <td class="num" style="text-align:right">${isMach?`<b>${num(st)}</b> 台`:('<b>'+num(st)+'</b>')}</td>
+      <td>${isMach?(out?'<span class="tag tag-danger">售罄</span>':'<span class="tag tag-done">在库可售</span>'):(out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>')}</td>
       <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="editProduct(${p.id})">编辑</button>
       <button class="btn btn-ghost btn-sm" onclick="openMaterialCard(${p.id})">📇 物料卡</button>
       <button class="btn btn-danger btn-sm" onclick="delProduct(${p.id})">删</button></td></tr>`}).join('')}
@@ -947,7 +950,9 @@ function matCodeSyncSku(mc){
   if(mc&&!state.skuEdited)s.value=mc;
 }
 /* ---------- 商品新增 / 编辑弹窗 ---------- */
-function openProductModal(p){
+async function openProductModal(p){
+  // 整机商品需要机型字典；loadModels 为行业模块全局函数（运行时可用）
+  if(typeof loadModels==='function' && (!state._mModels||!state._mModels.length)){ try{ await loadModels(); }catch(e){} }
   const edit=!!p;p=p||{};
   state.skuEdited=false;
   state.pendingImgKey=(p.image_key||'');
@@ -981,6 +986,15 @@ function openProductModal(p){
       启用批次 / 保质期管理<span style="color:var(--txt3);font-size:11px">（采购入库建批，销售按到期日先进先出 FEFO）</span></label></div>
     <div><label>默认保质期（天）</label><input id="p_shelf_life" type="number" min="0" value="${p.shelf_life_days??0}" placeholder="填生产日期时自动推算到期日"></div>
     <div><label>临期预警提前（天）</label><input id="p_expire_warn" type="number" min="0" value="${p.expire_warn_days??30}"></div>
+    <div class="full"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)">
+      <input type="checkbox" id="p_is_machine" ${p.machine_model_id?'checked':''} style="width:16px;height:16px" onchange="document.getElementById('p_machine_model').disabled=!this.checked">
+      这是「整机商品」（工程机械整机）<span style="color:var(--txt3);font-size:11px">绑定机型后按台销售，不占用配件库存；可售台数=该机型在库机台数，销售确认自动把对应机号置「已售」</span></label></div>
+    <div class="full"><label>整机机型</label>
+      <select id="p_machine_model" ${p.machine_model_id?'':'disabled'}>
+        <option value="">— 选择机型（每个机型对应一个整机商品）—</option>
+        ${(state._mModels||[]).map(md=>`<option value="${md.id}" ${Number(p.machine_model_id)===Number(md.id)?'selected':''}>${esc(md.name)} ${md.mtype?(' · '+esc(md.mtype)):''}</option>`).join('')}
+        ${!(state._mModels||[]).length?'<option disabled>先到「整机档案→机型」建立机型</option>':''}
+      </select></div>
     <div class="full"><label>备注</label><input id="p_note" value="${esc(p.note||'')}"></div>
   </div>
   <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 填写「物料编码」后 SKU 将自动生成相同值；两者一致可用于商品标签二维码。</div></div>
@@ -1023,6 +1037,10 @@ async function saveProduct(e){
     shelf_life_days:Number(($('#p_shelf_life')&&$('#p_shelf_life').value)||0),
     expire_warn_days:Number(($('#p_expire_warn')&&$('#p_expire_warn').value)||30),
     image_key:state.pendingImgKey||'',note:$('#p_note').value.trim()};
+  // 整机商品：勾选 + 选机型 → machine_model_id；未勾选 → null（解绑）
+  const _isMach=$('#p_is_machine')&&$('#p_is_machine').checked;
+  const _mm=$('#p_machine_model')?Number($('#p_machine_model').value):0;
+  body.machine_model_id=_isMach&&_mm?_mm:null;
   state.skuEdited=false;
   try{
     if(state.editing)await put('/api/products/'+state.editing,body);else await post('/api/products',body);

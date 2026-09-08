@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS products (
   track_batch INTEGER NOT NULL DEFAULT 0,      -- 1=启用批次/效期管理（v3.0）
   shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
   expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
+  machine_model_id INTEGER,                    -- 非空=该商品是某机型(machine_models)的整机商品；整机商品不进 inventory，可售量=该机型 instock 机器台数
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner) REFERENCES users(id),
   FOREIGN KEY(category_id) REFERENCES categories(id)
@@ -614,6 +615,8 @@ CREATE TABLE IF NOT EXISTS machines (
   customer_id INTEGER,             -- 现持有客户（在售=null）
   status TEXT DEFAULT 'instock',   -- instock在库 | sold已售 | warranty保修 | retired报废
   warehouse_id INTEGER,            -- 整机所在仓（在库时）
+  sold_sale_id INTEGER,            -- 经哪张销售单售出(sales_orders.id)，供取消回退与溯源
+  sold_price REAL,                 -- 成交价（整机销售单该行单价）
   note TEXT,
   created_at INTEGER NOT NULL,
   UNIQUE(owner, machine_no),

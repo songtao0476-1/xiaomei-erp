@@ -108,8 +108,12 @@ export async function listProducts(db, owner, opts = {}) {
   // 低库存筛选：无 GROUP BY 时不能使用 HAVING（workerd/SQLite 均报 "HAVING clause on a non-aggregate query"），
   // 改为等价 WHERE 子查询条件
   if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
-  let sql = `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
-             FROM products p WHERE ${where.join(' AND ')}`;
+  // 整机商品(machine_model_id 非空)不进 inventory；可售量 = 该机型 status='instock' 的机器台数
+  let sql = `SELECT p.*,
+      CASE WHEN p.machine_model_id IS NOT NULL
+        THEN (SELECT COUNT(*) FROM machines m WHERE m.owner=p.owner AND m.model_id=p.machine_model_id AND m.status='instock')
+        ELSE (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) END AS total_qty
+     FROM products p WHERE ${where.join(' AND ')}`;
   sql += ` ORDER BY p.id DESC LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);
   const rows = (await all(db, sql, params)).map(r => ({ ...r, convertRatio: multiRatio(r) }));
@@ -135,13 +139,21 @@ export async function createProduct(db, owner, data) {
   const mc = data.material_code || '';
   let sku = data.sku || '';
   if (mc) sku = mc;
+  // 整机商品(machine_model_id)：校验机型存在且未被其它整机商品占用
+  const mmid = data.machine_model_id ? Number(data.machine_model_id) : null;
+  if (mmid) {
+    const mdl = await first(db, `SELECT id FROM machine_models WHERE id=? AND owner=?`, [mmid, owner]);
+    if (!mdl) return { error: 'model_not_found' };
+    const dup = await first(db, `SELECT id FROM products WHERE owner=? AND machine_model_id=? AND id<>0`, [owner, mmid]);
+    if (dup) return { error: 'model_dup' };
+  }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,track_batch,shelf_life_days,expire_warn_days,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,track_batch,shelf_life_days,expire_warn_days,machine_model_id,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, sku, data.name, data.category_id || null, data.spec || '', data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
      data.big_unit || '', data.big_ratio || 1, mc, data.model || '',
-     data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), Date.now()]);
+     data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid, Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -159,7 +171,18 @@ export async function updateProduct(db, owner, id, data) {
   const params = [];
   // SKU 规则：编辑时若带 material_code 且其非空 → SKU 强制同值
   if (data.material_code) data.sku = data.material_code;
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days']) {
+  // 整机商品绑定机型(machine_model_id)：校验机型存在且未被其它整机商品占用；空/null/0 视为解绑
+  if ('machine_model_id' in data) {
+    const mmid = data.machine_model_id ? Number(data.machine_model_id) : null;
+    if (mmid) {
+      const mdl = await first(db, `SELECT id FROM machine_models WHERE id=? AND owner=?`, [mmid, owner]);
+      if (!mdl) return { error: 'model_not_found' };
+      const dup = await first(db, `SELECT id FROM products WHERE owner=? AND machine_model_id=? AND id<>?`, [owner, mmid, id]);
+      if (dup) return { error: 'model_dup' };
+    }
+    data.machine_model_id = mmid;
+  }
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;
@@ -835,11 +858,26 @@ export async function confirmSale(db, owner, orderId) {
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
-  // 库存校验：启用批次商品按「未过期批次可售量」校验（过期批不计可售），普通商品按总库存
   const items = await all(db, `SELECT * FROM sales_items WHERE order_id=?`, [orderId]);
+  // 一次性解析各商品是否为整机商品(machine_model_id)，避免循环内重复查询
+  const prodInfo = new Map();
   for (const it of items) {
-    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
-    if (bp && Number(bp.track_batch) === 1) {
+    if (prodInfo.has(it.product_id)) continue;
+    const pp = await first(db, `SELECT track_batch, machine_model_id FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    prodInfo.set(it.product_id, pp || {});
+  }
+  // 库存校验：整机商品按「该机型在销售仓的 instock 机器台数」；启用批次商品按未过期批次可售量；普通商品按总库存
+  for (const it of items) {
+    const info = prodInfo.get(it.product_id) || {};
+    const mmid = Number(info.machine_model_id || 0);
+    if (mmid) {
+      const av = await first(db,
+        `SELECT COUNT(*) AS c FROM machines
+         WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?`,
+        [owner, mmid, o.warehouse_id]);
+      const avail = Number(av?.c || 0);
+      if (avail < Number(it.qty)) return { error: 'insufficient_machine', product_id: it.product_id, avail };
+    } else if (info.track_batch === 1) {
       const av = await first(db,
         `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches
          WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
@@ -854,8 +892,13 @@ export async function confirmSale(db, owner, orderId) {
       if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
     }
   }
+  // 执行扣减：普通/批次行扣 inventory；整机行不扣 inventory（由 machines 台账驱动）
   const stmts = [];
+  const saleDate = cnDateStr(Date.now());
   for (const it of items) {
+    const info = prodInfo.get(it.product_id) || {};
+    const mmid = Number(info.machine_model_id || 0);
+    if (mmid) continue; // 整机行走机器台账（下方挑机置 sold）
     stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
       .bind(it.qty, owner, it.product_id, o.warehouse_id));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
@@ -863,16 +906,41 @@ export async function confirmSale(db, owner, orderId) {
   }
   stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
+  // 整机行：从该机型在销售仓的 in-stock 机器中按建档先后挑出台数置 sold，落到客户/日期/销售单/成交价，并记流水可追溯
+  let machinesSold = [];
+  for (const it of items) {
+    const info = prodInfo.get(it.product_id) || {};
+    const mmid = Number(info.machine_model_id || 0);
+    if (!mmid) continue;
+    const rows = await all(db,
+      `SELECT id, machine_no, warehouse_id FROM machines
+       WHERE owner=? AND model_id=? AND status='instock' AND warehouse_id=?
+       ORDER BY id ASC LIMIT ?`,
+      [owner, mmid, o.warehouse_id, Number(it.qty)]);
+    if (!rows.length) continue;
+    const mStmts = [];
+    for (const mc of rows) {
+      mStmts.push(db.prepare(
+        `UPDATE machines SET status='sold', customer_id=?, sale_date=?, sold_sale_id=?, sold_price=? 
+         WHERE id=? AND owner=? AND status='instock'`)
+        .bind(o.customer_id || null, saleDate, orderId, Number(it.price || 0), mc.id, owner));
+      mStmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, mc.warehouse_id, 'machine_sale', -1, orderId, Date.now()));
+      machinesSold.push({ machine_id: mc.id, machine_no: mc.machine_no });
+    }
+    if (mStmts.length) await db.batch(mStmts);
+  }
   // 批次（v3.0）：FEFO 按到期日升序自动扣批，并留流水可追溯「这批货卖给了谁」
   const batchUsed = [];
   for (const it of items) {
-    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
-    if (!bp || Number(bp.track_batch) !== 1) continue;
+    const info = prodInfo.get(it.product_id) || {};
+    if (Number(info.machine_model_id || 0)) continue; // 整机无批次
+    if (!info.track_batch || info.track_batch !== 1) continue;
     const r = await consumeBatchesFefo(db, owner, it.product_id, o.warehouse_id, Number(it.qty || 0), 'sale', orderId);
     if (r.used && r.used.length) batchUsed.push({ product_id: it.product_id, used: r.used, shortage: r.shortage });
   }
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchUsed };
+  return { ok: true, batches: batchUsed, machinesSold };
 }
 
 // ---------- 调拨单 ----------
@@ -1303,8 +1371,24 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
   stmts.push(db.prepare(`UPDATE ${orderTable} SET status='cancelled'${hasSettle ? ', settle=0' : ''} WHERE id=? AND owner=?`).bind(orderId, owner));
 
   await db.batch(stmts);
+  // 整机销售回退（v3.2）：取消销售单时，把经该单售出的机器置回在库 instock（保留原仓库、清客户/日期/成交价）
+  let machinesReverted = 0;
+  if (orderTable === 'sales_orders') {
+    const mrows = await all(db,
+      `SELECT id FROM machines WHERE owner=? AND sold_sale_id=? AND status='sold'`, [owner, orderId]);
+    if (mrows.length) {
+      const mStmts = [];
+      for (const mc of mrows) {
+        mStmts.push(db.prepare(
+          `UPDATE machines SET status='instock', customer_id=NULL, sale_date=NULL, sold_sale_id=NULL, sold_price=NULL
+           WHERE id=? AND owner=? AND status='sold'`).bind(mc.id, owner));
+      }
+      await db.batch(mStmts);
+      machinesReverted = mrows.length;
+    }
+  }
   await bumpRevision(db, owner);
-  return { ok: true, reverted: sum.size };
+  return { ok: true, reverted: sum.size, machinesReverted };
 }
 
 export async function cancelPurchase(db, owner, orderId) {
