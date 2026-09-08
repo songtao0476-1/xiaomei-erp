@@ -522,8 +522,11 @@ export async function consumeBatchesFefo(db, owner, productId, warehouseId, qty,
   let need = Number(qty || 0);
   const used = [];
   if (need <= 0) return { used, shortage: 0 };
+  // FEFO 只卖「未过期」批次：已过期(expire_at < 今日)默认冻结不出，避免把过期货卖出。
+  // 与 listBatches 的 active 语义一致；无到期日的批(散货/常备)照常可出。
   const rows = await all(db,
     `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+     AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))
      ORDER BY (expire_at IS NULL OR expire_at='') ASC, expire_at ASC, id ASC`, [owner, productId, warehouseId]);
   const now = Date.now();
   for (const b of rows) {
@@ -831,11 +834,24 @@ export async function confirmSale(db, owner, orderId) {
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
-  // 库存校验
+  // 库存校验：启用批次商品按「未过期批次可售量」校验（过期批不计可售），普通商品按总库存
   const items = await all(db, `SELECT * FROM sales_items WHERE order_id=?`, [orderId]);
   for (const it of items) {
-    const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.warehouse_id]);
-    if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (bp && Number(bp.track_batch) === 1) {
+      const av = await first(db,
+        `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches
+         WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+           AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
+        [owner, it.product_id, o.warehouse_id]);
+      const avail = Number(av?.q || 0);
+      if (avail < Number(it.qty)) {
+        return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id, avail };
+      }
+    } else {
+      const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.warehouse_id]);
+      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    }
   }
   const stmts = [];
   for (const it of items) {

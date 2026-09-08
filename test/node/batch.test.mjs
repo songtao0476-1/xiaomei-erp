@@ -107,6 +107,44 @@ async function main() {
   t('预警批次数=3', exp.alert_count === 3, String(exp.alert_count));
   t('预警货值>0', exp.alert_value > 0, String(exp.alert_value));
 
+  // ---------- 过期批不可售拦截（回归，v2.10.1） ----------
+  console.log('\n[4b] 过期批次拦截：FEFO 不售过期批');
+  const pM2 = await createProduct(db, owner, { name: '过期货品', unit: '袋', cost_price: 0, sale_price: 3, track_batch: 1, shelf_life_days: 30 });
+  const w2 = await createWarehouse(db, owner, '冷库', 'B区');
+  const expFuture = cnDateStr(Date.now() + 20 * DAY);   // 未过期
+  const expPast = cnDateStr(Date.now() - 2 * DAY);      // 已过期 2 天
+  await confirmPurchase(db, owner, await createPurchase(db, owner, { supplier_id: null, warehouse_id: w2 },
+    [{ product_id: pM2, qty: 30, price: 1, unit: '袋', batch_no: 'NEW', expire_at: expFuture },
+     { product_id: pM2, qty: 10, price: 1, unit: '袋', batch_no: 'OLD', expire_at: expPast }]));
+  let m2bs = (await listBatches(db, owner, { productId: pM2, warehouseId: w2 })).rows;
+  t('建了 NEW30/未过期 + OLD10/已过期 两批', m2bs.length === 2 && m2bs.find(b => b.batch_no === 'NEW').qty === 30 && m2bs.find(b => b.batch_no === 'OLD').qty === 10);
+  // 只卖未过期部分(≤NEW 的30)：成功，只扣 NEW
+  const soM2a = await createSale(db, owner, { customer_id: null, warehouse_id: w2, pay_method: '', note: '' },
+    [{ product_id: pM2, qty: 10, price: 3, unit: '袋' }]);
+  const sM2a = await confirmSale(db, owner, soM2a);
+  t('卖未过期量成功且 ok', sM2a.ok === true, JSON.stringify(sM2a));
+  t('只扣了 NEW 批(不用 OLD 过期批)', sM2a.batches[0].used.length === 1 && sM2a.batches[0].used[0].batch_no === 'NEW', JSON.stringify(sM2a.batches));
+  m2bs = (await listBatches(db, owner, { productId: pM2, warehouseId: w2 })).rows;
+  t('NEW 剩 20 / OLD 仍 10(未被动)', m2bs.find(b => b.batch_no === 'NEW').qty === 20 && m2bs.find(b => b.batch_no === 'OLD').qty === 10, JSON.stringify(m2bs));
+  // 卖超过未过期可售(需 OLD 过期批补)：整单拒绝
+  const soM2b = await createSale(db, owner, { customer_id: null, warehouse_id: w2, pay_method: '', note: '' },
+    [{ product_id: pM2, qty: 25, price: 3, unit: '袋' }]);  // 未过期只剩20 → 需动用过期批 → 拒绝
+  const sM2b = await confirmSale(db, owner, soM2b);
+  t('需动用过期批时整单拒绝', !sM2b.ok && sM2b.error === 'insufficient_expiring', JSON.stringify(sM2b));
+  // 拒绝后库存与批次都不变（原子性）
+  m2bs = (await listBatches(db, owner, { productId: pM2, warehouseId: w2 })).rows;
+  t('拒绝后批次账不变(NEW20/OLD10)', m2bs.find(b => b.batch_no === 'NEW').qty === 20 && m2bs.find(b => b.batch_no === 'OLD').qty === 10);
+  const invM2b = db.q('SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?', owner, pM2, w2)[0];
+  t('拒绝后总库存不变(30)', invM2b.qty === 30, String(invM2b.qty));
+  // 全过期场景
+  const w3 = await createWarehouse(db, owner, '报废仓', 'C区');
+  await confirmPurchase(db, owner, await createPurchase(db, owner, { supplier_id: null, warehouse_id: w3 },
+    [{ product_id: pM2, qty: 5, price: 1, unit: '袋', batch_no: 'ALLOLD', expire_at: expPast }]));
+  const soM2c = await createSale(db, owner, { customer_id: null, warehouse_id: w3, pay_method: '', note: '' },
+    [{ product_id: pM2, qty: 1, price: 3, unit: '袋' }]);
+  const sM2c = await confirmSale(db, owner, soM2c);
+  t('该仓全过期 → insufficient_expired', !sM2c.ok && sM2c.error === 'insufficient_expired', JSON.stringify(sM2c));
+
   // ---------- 历史库存初始化 ----------
   console.log('\n[5] 历史库存初始化 INIT 批次');
   const pOld = await createProduct(db, owner, { name: '陈年老货', unit: '箱', cost_price: 20, sale_price: 30, track_batch: 1 });
