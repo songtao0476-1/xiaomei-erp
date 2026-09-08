@@ -1543,20 +1543,40 @@ export async function getWorkspaceInfo(db, workspaceId, userId) {
 }
 
 /* ================= 应收应付资金闭环（收款 / 付款 / 账龄） ================= */
-// 未结金额：dir=receive → sale 订单 total - settle（已收）；dir=pay → purchase 订单 total - settle（已付）
+// 支持三类单证：sale(销售) purchase(采购) service(售后工单,receive 维修应收)
+// 未结金额：dir=receive → 订单 total - settle（已收）；dir=pay → purchase 订单 total - settle（已付）
+// service 工单收款口径：已领料开工(progress)起的工单才允许收款；settle 字段即已收额，settle>=total 视为结清。
+const OK_TABLES = { sale: 'sales_orders', purchase: 'purchase_orders', service: 'service_orders' };
+const OK_DIR_TAB = { sale: 'customers', purchase: 'suppliers', service: 'customers' };
 async function unsettled(db, owner, dir, orderKind, orderId) {
-  const tbl = orderKind === 'sale' ? 'sales_orders' : 'purchase_orders';
-  const row = await first(db, `SELECT total, settle, status, customer_id, supplier_id FROM ${tbl} WHERE id=? AND owner=?`, [orderId, owner]);
+  const tbl = OK_TABLES[orderKind];
+  if (!tbl) return { error: 'bad_order_kind' };
+  // receive 只接 sale/service，pay 只接 purchase
+  if (dir === 'pay' && orderKind !== 'purchase') return { error: 'bad_order_kind' };
+  if (dir === 'receive' && orderKind === 'purchase') return { error: 'bad_order_kind' };
+  // 各单证表归属列不同：sale/service 有 customer_id，purchase 有 supplier_id
+  const colSel = orderKind === 'purchase' ? 'total, settle, status, supplier_id'
+    : 'total, settle, status, customer_id';
+  const row = await first(db,
+    `SELECT ${colSel} FROM ${tbl} WHERE id=? AND owner=?`,
+    [orderId, owner]);
   if (!row) return { error: 'not_found' };
-  if (row.status !== 'confirmed') return { error: row.status === 'cancelled' ? 'order_cancelled' : 'not_confirmed' };
+  if (orderKind === 'service') {
+    // 工单未领料开工(open)不产生应收；取消/完工(done)但未收完仍可补收
+    if (row.status === 'cancelled') return { error: 'order_cancelled' };
+    if (row.status === 'open') return { error: 'not_confirmed' };
+  } else {
+    if (row.status !== 'confirmed') return { error: row.status === 'cancelled' ? 'order_cancelled' : 'not_confirmed' };
+  }
   const total = Number(row.total || 0), settled = Number(row.settle || 0);
   return { order: row, total, settled, due: Math.max(0, +(total - settled).toFixed(2)) };
 }
 
-// 记录一笔收款/付款单：核销某张已确认订单的部分/全部未结金额
+// 记录一笔收款/付款单：核销某张已确认订单/进行中工单的部分或全部未结金额
 export async function createPayment(db, owner, { dir, order_kind, order_id, party_id, amount, method = '', note = '' }) {
   dir = dir === 'pay' ? 'pay' : 'receive';
-  order_kind = order_kind === 'purchase' ? 'purchase' : 'sale';
+  // order_kind 支持 sale|purchase|service；其余值兜底为 sale（历史行为）
+  if (order_kind !== 'purchase' && order_kind !== 'service') order_kind = 'sale';
   amount = Number(amount);
   if (!(amount > 0)) return { error: 'amount_required' };
   const u = await unsettled(db, owner, dir, order_kind, order_id);
@@ -1564,13 +1584,13 @@ export async function createPayment(db, owner, { dir, order_kind, order_id, part
   if (u.due < amount) return { error: 'over_payment', due: u.due };
   // party_id 未传时自动取订单上的往来单位
   if (!party_id) party_id = dir === 'receive' ? u.order.customer_id : u.order.supplier_id;
-  // 有往来单位时校验属于本人
+  // 有往来单位时校验属于本人（service 收款对客户）
   if (party_id) {
-    const ptab = dir === 'receive' ? 'customers' : 'suppliers';
+    const ptab = OK_DIR_TAB[order_kind];
     const p = await first(db, `SELECT id FROM ${ptab} WHERE id=? AND owner=?`, [party_id, owner]);
     if (!p) return { error: 'party_not_found' };
   }
-  const tbl = order_kind === 'sale' ? 'sales_orders' : 'purchase_orders';
+  const tbl = OK_TABLES[order_kind];
   const stmts = [
     db.prepare(`INSERT INTO payments(owner,dir,order_kind,order_id,party_id,amount,method,note,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
       .bind(owner, dir, order_kind, order_id, party_id || null, amount, method, note, Date.now()),
@@ -1586,7 +1606,7 @@ export async function voidPayment(db, owner, paymentId) {
   const p = await first(db, `SELECT id, dir, order_kind, order_id, amount, voided FROM payments WHERE id=? AND owner=?`, [paymentId, owner]);
   if (!p) return { error: 'not_found' };
   if (p.voided) return { error: 'already_voided' };
-  const tbl = p.order_kind === 'sale' ? 'sales_orders' : 'purchase_orders';
+  const tbl = OK_TABLES[p.order_kind] || 'sales_orders';
   await db.batch([
     db.prepare(`UPDATE ${tbl} SET settle = MAX(0, COALESCE(settle,0) - ?) WHERE id=? AND owner=?`).bind(p.amount, p.order_id, owner),
     db.prepare(`UPDATE payments SET voided=1 WHERE id=?`).bind(paymentId),
@@ -1596,12 +1616,17 @@ export async function voidPayment(db, owner, paymentId) {
 }
 
 export async function listPayments(db, owner, { dir, party_id, order_id, limit = 100 } = {}) {
-  let sql = `SELECT p.*, COALESCE(pr.name, sup.name) AS party_name, ord.code
-             FROM payments p
-             LEFT JOIN customers pr ON pr.id=p.party_id AND p.order_kind='sale'
-             LEFT JOIN suppliers sup ON sup.id=p.party_id AND p.order_kind='purchase'
-             LEFT JOIN sales_orders ord ON ord.id=p.order_id AND p.order_kind='sale'
-             WHERE p.owner=?`;
+  let sql = `SELECT p.*,
+      CASE WHEN p.order_kind='purchase' THEN sup.name ELSE cus.name END AS party_name,
+      CASE p.order_kind WHEN 'sale' THEN so.code WHEN 'service' THEN w.code ELSE po.code END AS order_code,
+      CASE p.order_kind WHEN 'sale' THEN so.total WHEN 'service' THEN w.total END AS order_total
+    FROM payments p
+    LEFT JOIN customers cus ON cus.id=p.party_id AND p.order_kind IN ('sale','service')
+    LEFT JOIN suppliers sup ON sup.id=p.party_id AND p.order_kind='purchase'
+    LEFT JOIN sales_orders so ON so.id=p.order_id AND p.order_kind='sale'
+    LEFT JOIN purchase_orders po ON po.id=p.order_id AND p.order_kind='purchase'
+    LEFT JOIN service_orders w ON w.id=p.order_id AND p.order_kind='service'
+    WHERE p.owner=?`;
   const args = [owner];
   if (dir === 'receive' || dir === 'pay') { sql += ` AND p.dir=?`; args.push(dir); }
   if (party_id) { sql += ` AND p.party_id=?`; args.push(party_id); }
@@ -1628,6 +1653,12 @@ export async function partyBalance(db, owner, kind, partyId) {
       `SELECT COALESCE(SUM(total),0) AS t FROM sales_returns WHERE owner=? AND customer_id=? AND status='confirmed'`,
       [owner, partyId]);
     receivable -= Number(ret?.t || 0);
+    // 并入售后工单维修应收（v3.1）：进行中/待结算/完工但未取消、归属该客户的工单款
+    const sv = await all(db,
+      `SELECT total, settle FROM service_orders
+       WHERE owner=? AND customer_id=? AND status IN ('progress','settle','done')`,
+      [owner, partyId]);
+    for (const r of sv) { receivable += Number(r.total || 0); settled += Number(r.settle || 0); }
   }
   if (receivable < 0) receivable = 0;
   return { party_id: partyId, total: +receivable.toFixed(2), settled: +settled.toFixed(2), due: +(receivable - settled).toFixed(2) };
@@ -1663,6 +1694,24 @@ export async function agingReport(db, owner, dir) {
   }
   const list = [...map.values()];
   if (isReceive) {
+    // 并入售后工单维修应收（v3.1）：进行中/待结算/完工但未取消的工单，按其创建时间分桶
+    const svcRows = await all(db,
+      `SELECT o.customer_id AS pid, o.total, o.settle, o.created_at, c.name AS party_name
+       FROM service_orders o LEFT JOIN customers c ON c.id=o.customer_id
+       WHERE o.owner=? AND o.customer_id IS NOT NULL AND o.status IN ('progress','settle','done')`, [owner]);
+    for (const r of svcRows) {
+      const due = +(Number(r.total || 0) - Number(r.settle || 0)).toFixed(2);
+      if (due <= 0) continue;
+      const pid = r.pid;
+      let m = map.get(pid);
+      if (!m) { m = { party_id: pid, party_name: r.party_name || '', phone: '', due_total: 0, b30: 0, b60: 0, b90: 0, b90p: 0 }; map.set(pid, m); }
+      m.due_total += due;
+      const age = Date.now() - Number(r.created_at || Date.now());
+      if (age <= 30 * DAY) m.b30 += due;
+      else if (age <= 60 * DAY) m.b60 += due;
+      else if (age <= 90 * DAY) m.b90 += due;
+      else m.b90p += due;
+    }
     // 冲减应收账龄：各客户已确认退货金额从 overdue 中扣（不从单桶扣，退货视为对该客户的整体冲减）
     const rets = await all(db,
       `SELECT customer_id AS pid, COALESCE(SUM(total),0) AS t FROM sales_returns
