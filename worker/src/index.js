@@ -25,6 +25,7 @@ import {
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
+  createRegisterCode, redeemRegisterCode, listRegisterCodes, revokeRegisterCode,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
   exportModuleCsv,
@@ -174,8 +175,40 @@ export default {
       if (r.error) return fail(r.error === 'invalid_code' ? '邀请码不存在' : (r.error === 'expired' ? '邀请码已过期' : (r.error === 'revoked' ? '邀请码已被撤销' : '邀请码已使用完')), 400);
       return json({ ok: true, workspace_name: r.workspace_name, role: r.role });
     }
-    // 开户注册：自助注册已下线，改为「客户发邮件 → 小莓大脑自动开户激活」
-    // 小莓大脑持有 ERP_REGISTER_SECRET，代客户建号并回复账号密码。系统非空时需携 secret 才放行。
+    // ---- 注册码管理（v3.11：小莓大脑/管理员持 ERP_REGISTER_SECRET 生成/查询/撤销一次性注册码）----
+    // 小莓大脑拿到注册码后离线交给客户，客户在注册页凭码自助开户。
+    // /api/auth/reg-codes          POST 生成注册码 {note?,max_uses?,ttl_hours?}
+    // /api/auth/reg-codes/list     GET  列出全部注册码
+    // /api/auth/reg-codes/revoke   POST 撤销注册码 {code}
+    const adminOk = () => {
+      const s = env.ERP_REGISTER_SECRET;
+      if (!s) return false;
+      // 支持 header 或 body；这里在函数内读 body 已不可复用，故仅走 header
+      const given = request.headers.get('x-register-secret') || request.headers.get('x-admin-secret') || '';
+      return given === s;
+    };
+    if ((p === '/api/auth/reg-codes' || p === '/api/auth/reg-codes/list' || p === '/api/auth/reg-codes/revoke') && env.ERP_REGISTER_SECRET) {
+      if (!adminOk()) return fail('未授权：缺少注册码管理密钥', 403);
+      if (p === '/api/auth/reg-codes' && method === 'POST') {
+        const b = await body(request);
+        const r = await createRegisterCode(env.DB, { note: b.note || '', max_uses: Number(b.max_uses) > 0 ? Number(b.max_uses) : 1, ttl_hours: b.ttl_hours != null ? Number(b.ttl_hours) : 168 });
+        return json({ ok: true, code: r.code, note: r.note, max_uses: r.max_uses, expires_at: r.expires_at });
+      }
+      if (p === '/api/auth/reg-codes/list' && method === 'GET') {
+        const rows = await listRegisterCodes(env.DB);
+        return json({ ok: true, rows });
+      }
+      if (p === '/api/auth/reg-codes/revoke' && method === 'POST') {
+        const b = await body(request);
+        if (!b.code) return fail('请输入要撤销的注册码');
+        const r = await revokeRegisterCode(env.DB, b.code);
+        if (r.error) return fail('注册码不存在', 404);
+        return json({ ok: true });
+      }
+    }
+    // 开户注册（v3.11）：自助注册凭「小莓大脑发放的一次性注册码」开通。
+    //   - 系统为空(首个 owner/演示库初始化) → 免码直通
+    //   - 系统非空 → 必须携带有效注册码 b.code；或小莓大脑携 ERP_REGISTER_SECRET 代为开户(向后兼容邮件自动开通通道)
     if (p === '/api/auth/register' && method === 'POST') {
       const b = await body(request);
       if (!b.email || !b.password || !b.name) return fail('邮箱/密码/姓名必填');
@@ -184,10 +217,23 @@ export default {
       if (await getUserByEmail(env.DB, b.email)) return fail('该邮箱已开通账号，可直接登录', 409);
       const hasWS = await systemHasWorkspaces(env.DB);
       const registerSecret = env.ERP_REGISTER_SECRET;
-      if (hasWS && registerSecret) {
-        // 非首用户须由小莓大脑携注册密钥开户（封死外部自助注册）
-        const given = (String(b.secret || '').trim()) || (request.headers.get('x-register-secret') || '');
-        if (given !== registerSecret) return fail('注册已关闭；请发邮件到 info@mbbm.asia 由小莓大脑开通账号', 403);
+      let role = 'owner';
+      if (hasWS) {
+        // 方式A：一次性注册码（客户自助，首选）→ 校验并原子消费
+        const givenCode = String(b.code || '').trim();
+        if (givenCode) {
+          const rd = await redeemRegisterCode(env.DB, givenCode);
+          if (!rd.ok) {
+            const msg = { invalid_code: '注册码不存在', revoked: '注册码已撤销', expired: '注册码已过期', exhausted: '注册码已使用完' }[rd.error] || '注册码无效';
+            return fail(msg, 400);
+          }
+          role = 'owner'; // 注册码一律开独立 owner 账套
+        } else {
+          // 方式B：小莓大脑携注册密钥代为开户（email worker 自动开通等既有通道保留）
+          const given = String(b.secret || '').trim() || (request.headers.get('x-register-secret') || '');
+          if (registerSecret && given === registerSecret) role = 'owner';
+          else return fail('注册已关闭，请向小莓大脑索取注册码开通账号', 403);
+        }
       }
       const id = await createUser(env.DB, {
         email: b.email, name: b.name, biz_name: b.biz_name || '',
@@ -197,7 +243,6 @@ export default {
       const cw = await createWorkspaceOfType(env.DB, id, { name: b.biz_name || (b.name + '的公司'), type: 'company', contact: b.contact || b.name, phone: b.phone || '', industry: b.industry || '' });
       if (cw.error) return fail(cw.error, 400);
       const wsid = cw.id;
-      const role = 'owner';
       const token = await createSession(env.DB, id, wsid);
       const u = await getUserById(env.DB, id);
       const wsRows = await listMyWorkspaces(env.DB, id);

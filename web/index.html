@@ -340,7 +340,7 @@ tbody tr:last-child td{border-bottom:none}
 </head>
 <body>
 
-<!-- ===== 登录 ===== -->
+<!-- ===== 登录 / 凭注册码开通 ===== -->
 <div id="authView" class="auth-wrap">
   <div class="auth-card">
     <div class="auth-head">
@@ -349,6 +349,7 @@ tbody tr:last-child td{border-bottom:none}
       <div class="auth-desc">网页 / 手机 / 平板 多端同步 · Cloudflare 云端一体</div>
     </div>
     <div id="authErr" class="auth-err"></div>
+    <!-- 登录 -->
     <form id="loginForm" autocomplete="off">
       <div class="form-row"><label>用户名</label><input type="text" id="inUser" placeholder="输入用户名" autocomplete="username" required></div>
       <div class="form-row"><label>登录密码</label>
@@ -356,12 +357,25 @@ tbody tr:last-child td{border-bottom:none}
       </div>
       <button type="submit" class="btn btn-primary btn-block" id="authBtn">登 录</button>
     </form>
-    <div class="auth-tip" style="margin-top:16px;padding:12px 14px;background:var(--bg2);border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--txt2);line-height:1.9">
-      <div style="font-weight:700;color:var(--txt);margin-bottom:2px">还没有账号？发邮件申请</div>
-      发一封申请邮件到 <b style="color:var(--red-hi)">info@mbbm.asia</b>，<b>小莓大脑</b> 收到后核验开通资格，通过后自动回复你的 ERP <b>用户名</b> 和 <b>随机登录密码</b>，用它们即可登录。
-      <div style="margin-top:4px;color:var(--txt2)">申请细节将在回复邮件中说明；未通过核验的申请将不发放账号。</div>
+    <!-- 凭注册码开通 -->
+    <form id="regForm" autocomplete="off" style="display:none">
+      <div class="form-row"><label>姓名 / 企业负责人</label><input type="text" id="rgName" placeholder="老板 / 负责人姓名" autocomplete="name" required></div>
+      <div class="form-row"><label>企业 / 公司名称（可后改）</label><input type="text" id="rgBiz" placeholder="如：中联重科服务中心" autocomplete="organization"></div>
+      <div class="form-row"><label>登录邮箱</label><input type="email" id="rgEmail" placeholder="your@email.com" autocomplete="email" required></div>
+      <div class="form-row"><label>设置登录密码</label>
+        <div class="pw-wrap"><input type="password" id="rgPw" placeholder="至少 6 位" autocomplete="new-password" required><span class="pw-toggle" onclick="togglePw(this)">👁</span></div>
+      </div>
+      <div class="form-row"><label>小莓大脑发放的注册码</label><input type="text" id="rgCode" placeholder="10 位注册码，向小莓大脑索取" style="text-transform:uppercase;letter-spacing:2px" required></div>
+      <button type="submit" class="btn btn-primary btn-block" id="regBtn">开通账号</button>
+    </form>
+    <div class="auth-tip" id="authTip" style="margin-top:16px;padding:12px 14px;background:var(--bg2);border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--txt2);line-height:1.9">
+      <div id="authTipTitle" style="font-weight:700;color:var(--txt);margin-bottom:2px">还没有账号？</div>
+      <span id="authTipBody">向<b style="color:var(--red-hi)">小莓大脑</b>索取一个<b style="color:var(--red-hi)">注册码</b>，凭码即可自助开通独立账套，无需邮件与截图审核。</span>
       <div style="font-weight:700;color:var(--txt);margin:8px 0 2px">演示体验</div>
       用户名 <b style="color:var(--red-hi)">mbbm</b> · 密码 <b style="color:var(--red-hi)">1234</b>
+    </div>
+    <div class="auth-switch" id="authSwitch">
+      <a id="authSwitchLink" onclick="toggleAuthMode()">还没有账号？凭注册码开通 →</a>
     </div>
   </div>
 </div>
@@ -560,6 +574,41 @@ $('#loginForm').addEventListener('submit',async e=>{
     enterApp(d);
   }catch(e2){err.textContent=e2&&e2.message?e2.message:(typeof e2==='string'?e2:'登录失败');err.style.display='block';}
   finally{btn.disabled=false;btn.textContent='登 录';}
+});
+/* ---- 凭注册码开通 / 登录 模式切换 ---- */
+let authMode='login';   // 'login' | 'register'
+function toggleAuthMode(){ setAuthMode(authMode==='login'?'register':'login'); }
+function setAuthMode(m){
+  authMode=m;
+  $('#loginForm').style.display = m==='login'?'block':'none';
+  $('#regForm').style.display  = m==='register'?'block':'none';
+  $('#authErr').style.display='none';
+  const link=$('#authSwitchLink');const tbody=$('#authTipBody');
+  if(m==='login'){
+    $('#authBtn').textContent='登 录';
+    link.textContent='还没有账号？凭注册码开通 →';
+    tbody.innerHTML='向<b style="color:var(--red-hi)">小莓大脑</b>索取注册码，凭码自助开通独立账套，免邮件与截图审核。';
+  } else {
+    $('#regBtn').textContent='开通账号';
+    link.textContent='← 已有账号？直接登录';
+    tbody.innerHTML='每个<b style="color:var(--red-hi)">注册码</b>一次性有效，开通后即自动建好你的独立账套。';
+  }
+}
+$('#regForm').addEventListener('submit',async e=>{
+  e.preventDefault();const err=$('#authErr');err.style.display='none';
+  const btn=$('#regBtn');
+  const name=$('#rgName').value.trim(),biz=$('#rgBiz').value.trim(),email=$('#rgEmail').value.trim(),pw=$('#rgPw').value,code=$('#rgCode').value.trim().toUpperCase();
+  if(!name||!email||!pw||!code){err.textContent='请填写姓名、邮箱、密码与注册码';err.style.display='block';return;}
+  if(pw.length<6){err.textContent='密码至少 6 位';err.style.display='block';return;}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){err.textContent='邮箱格式不正确';err.style.display='block';return;}
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>开通中…';
+  try{
+    const d=await post('/api/auth/register',{email,password:pw,name,biz_name:biz,code});
+    // 注册成功自动登录并进入（need_setup → 开账向导）
+    enterApp(d);
+    toast('🎉 账套已开通，欢迎使用小莓ERP系统！');
+  }catch(e2){err.textContent=e2&&e2.message?e2.message:(typeof e2==='string'?e2:'开通失败');err.style.display='block';}
+  finally{btn.disabled=false;btn.textContent='开通账号';}
 });
 async function enterApp(d){
   if(d.token){state.token=d.token;localStorage.setItem('erp_token',d.token);}

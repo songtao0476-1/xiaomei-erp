@@ -1,12 +1,7 @@
-# 小莓ERP系统 申请受理 Email Worker（v2 强核验版）
+# 小莓ERP系统 注册指引自动回复 Email Worker（v4 简化版）
 # 收件：info@mbbm.asia（zone email routing literal → 本 worker）
-# 处理：解析申请邮件 → AI 视觉核验订单截图真伪 + 收件人身份交叉比对
-#       → 通过则调 ERP /api/auth/register（ERP_REGISTER_SECRET）建号
-#       → 用 Cloudflare Email Sending 给申请人回信（用户名 = 申请邮箱、随机密码）
-# ⚠️ Secrets（wrangler secret put）：
-#   ERP_REGISTER_SECRET —— ERP 建号密钥（已注入）
-#   CF_API_TOKEN ——（可选）仅作 REST 回退：bindings(AI/SEB) 不可用时走 REST。未配不影响主流程。
-#   WX_ACCESS_TOKEN（可选）—— 莓食汇微信小商店/云开发订单查询凭据（有则启用订单号回查）
+# 处理：不再解析订单截图/身份核验，仅对任何来信自动回复「凭注册码自助开通」指引。
+# ⚠️ 无 Secrets：无需 ERP_REGISTER_SECRET / CF_API_TOKEN / WX_ACCESS_TOKEN（2026-09-09 v4 起）
 name = "xiaomei-erp-apply-mail"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
@@ -15,11 +10,7 @@ account_id = "d6aad4738b8d004b8c9192e939e06132"
 # 本 worker 不绑 fetch 路由，仅由 zone Email Routing 作为 action 调用（email handler 入口）。
 # 已建 zone email routing literal 规则：info@mbbm.asia → 本 worker（2026-09-09, rule 317374d0）。
 
-# ✅ 2026-09-09 改用 Cloudflare bindings，彻底摆脱对 CF_API_TOKEN(OAuth 会过期)的依赖：
-#  ai:  Workers AI 绑定 → env.AI.run()（视觉核验，免 token）
-#  SEB: Email Sending 绑定 → env.SEB.send()（回信，免 token）
-ai = { binding = "AI" }
-
+# ✅ v4：仅保留 Email Sending 绑定用于回信指引（免 token）。
 [[send_email]]
 name = "SEB"
 

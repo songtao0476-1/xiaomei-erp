@@ -1,4 +1,4 @@
-// 小莓进销存 —— 数据访问层（全部走 D1）
+// 小莓ERP系统 —— 数据访问层（全部走 D1）
 // 约定：所有写操作结束调用 bumpRevision 触发多端实时同步
 import { genToken, bytesToHex } from './util.js';
 
@@ -1685,6 +1685,61 @@ export async function revokeInvite(db, workspaceId, userId, codeId) {
   if (role !== 'owner' && role !== 'admin') return { error: 'forbidden' };
   await run(db, `UPDATE invite_codes SET revoked=1 WHERE id=? AND workspace_id=?`, [codeId, workspaceId]);
   return { ok: true };
+}
+
+// ---------- 全局注册码（v3.11：小莓大脑/管理员发放，客户凭码自助开户）----------
+// 与 invite_codes 的区别：注册码不挂某账套，客户凭码自建独立 owner 账套。
+
+// 生成 10 位注册码（大写字母+数字，去易混淆 I/O/0/1，带可读分段）
+function genRegisterCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  const buf = new Uint8Array(10);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < 10; i++) s += chars[buf[i] % chars.length];
+  return s;
+}
+
+// 生成注册码（小莓大脑/管理员通道；生成方通常无登录用户，created_by 可为空）
+export async function createRegisterCode(db, { note = '', max_uses = 1, ttl_hours = 168, created_by = null } = {}) {
+  // 唯一性重试
+  let code = genRegisterCode();
+  for (let i = 0; i < 5; i++) {
+    const exist = await first(db, `SELECT id FROM register_codes WHERE code=?`, [code]);
+    if (!exist) break;
+    code = genRegisterCode();
+  }
+  const expires_at = ttl_hours > 0 ? Date.now() + ttl_hours * 3600000 : null;
+  const r = await run(db,
+    `INSERT INTO register_codes(code, note, max_uses, used_count, expires_at, revoked, created_by, created_at)
+     VALUES(?,?,?,0,?,0,?,?)`,
+    [code, note, max_uses, expires_at, created_by, Date.now()]);
+  return { id: lid(r), code, note, max_uses, expires_at };
+}
+
+// 校验并消费注册码（注册时调用；有效则原子消费并返回 ok）
+export async function redeemRegisterCode(db, code) {
+  const c = await first(db, `SELECT * FROM register_codes WHERE code=?`, [String(code).toUpperCase().trim()]);
+  if (!c) return { error: 'invalid_code' };
+  if (c.revoked) return { error: 'revoked' };
+  if (c.expires_at && c.expires_at < Date.now()) return { error: 'expired' };
+  if (c.used_count >= c.max_uses) return { error: 'exhausted' };
+  const upd = await run(db, `UPDATE register_codes SET used_count = used_count + 1 WHERE id=? AND used_count < max_uses`, [c.id]);
+  const changed = upd && upd.meta ? Number(upd.meta.changes ?? 0) : 0;
+  if (!(changed > 0)) return { error: 'exhausted' };   // 并发竞争兜底
+  return { ok: true, code: c.code, note: c.note, id: c.id };
+}
+
+// 列出所有注册码（管理员/小莓大脑）
+export async function listRegisterCodes(db) {
+  return all(db, `SELECT id, code, note, max_uses, used_count, expires_at, revoked, created_by, created_at FROM register_codes ORDER BY created_at DESC`);
+}
+
+// 撤销注册码（软撤销；撤销后不可再用）
+export async function revokeRegisterCode(db, code) {
+  const r = await run(db, `UPDATE register_codes SET revoked=1 WHERE code=?`, [String(code).toUpperCase().trim()]);
+  const changed = r && r.meta && (r.meta.changes ?? r.meta.changes);
+  return changed > 0 ? { ok: true } : { error: 'not_found' };
 }
 
 // 退出账套（不能退出 owner 账套）

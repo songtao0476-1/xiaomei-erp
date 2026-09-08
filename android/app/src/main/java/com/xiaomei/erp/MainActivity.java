@@ -146,15 +146,17 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /* ================= 登录（纯账号密码；账号由 小莓大脑 邮件开通） ================= */
-    private void showLogin() {
+    /* ================= 登录 / 凭注册码开通（v3.11：账号凭小莓大脑发放的注册码自助开通，废邮件+截图） ================= */
+    private void showLogin() { authScreen(false); }
+
+    private void authScreen(boolean reg) {
         ui.post(() -> {
             root.removeAllViews();
             ScrollView sv = new ScrollView(this); sv.setFillViewport(true);
             LinearLayout wrap = new LinearLayout(this);
             wrap.setOrientation(LinearLayout.VERTICAL);
             wrap.setGravity(Gravity.CENTER);
-            wrap.setPadding(dp(24), dp(40), dp(24), dp(30));
+            wrap.setPadding(dp(24), dp(36), dp(24), dp(30));
             LinearLayout card = card(0);
             card.setPadding(dp(26), dp(30), dp(26), dp(26));
 
@@ -168,40 +170,76 @@ public class MainActivity extends AppCompatActivity {
             TextView sub = t("网页 / 手机 多端同步 · Cloudflare 云端一体", 12, C_DIM, false); sub.setGravity(Gravity.CENTER);
             wrap.addView(sub, lp(dp(6)));
 
-            // 账号密码登录（账号由小莓大脑邮件开通后发送）
-            final EditText user = input("用户名", "你申请开通的账号");
-            user.setInputType(0x21);
-            final EditText pw = input("密码", "小莓大脑发送给你的密码"); pw.setInputType(0x81);
-            wrap.addView(user, lp(dp(10)));
-            wrap.addView(pw, lp(dp(10)));
-
-            final Button go = btn("登 录", C_RED);
-            wrap.addView(go, lp(dp(14)));
-            // 申请入口提示
-            TextView apply = t("还没有账号？发邮件给 小莓大脑申请开通", 12.5f, C_SUB, false);
-            apply.setGravity(Gravity.CENTER);
-            apply.setPadding(0, dp(4), 0, dp(2));
-            apply.setOnClickListener(v -> toast("发邮件到 info@mbbm.asia 申请开通账号。小莓大脑收到后核验开通资格，通过即自动回复你的用户名与随机登录密码。请留意收件箱（含垃圾箱）"));
-            wrap.addView(apply, lp(dp(4)));
-            TextView applyAddr = t("申请邮箱：info@mbbm.asia", 11, C_DIM, false);
-            applyAddr.setGravity(Gravity.CENTER);
-            wrap.addView(applyAddr, lp(dp(2)));
-
-            go.setOnClickListener(v -> {
-                String u2 = text(user).trim(), p = text(pw);
-                if (u2.isEmpty() || p.isEmpty()) { toast("请输入用户名与密码"); return; }
-                hideKb(v);
-                go.setEnabled(false);
-                bg(() -> {
-                    try {
-                        JSONObject o = Api.post(MainActivity.this, "/api/auth/login", obj("username", u2, "password", p));
-                        final JSONObject res = o;
-                        ui.post(() -> handleAuth(res, u2));
-                    } catch (Exception e) {
-                        ui.post(() -> { go.setEnabled(true); toastErr(e); });
-                    }
+            if (!reg) {
+                // ---------- 登录 ----------
+                final EditText user = input("用户名", "你开通的账号");
+                user.setInputType(0x21);
+                final EditText pw = input("密码", "登录密码"); pw.setInputType(0x81);
+                wrap.addView(user, lp(dp(10)));
+                wrap.addView(pw, lp(dp(10)));
+                final Button go = btn("登 录", C_RED);
+                wrap.addView(go, lp(dp(14)));
+                go.setOnClickListener(v -> {
+                    String u2 = text(user).trim(), p = text(pw);
+                    if (u2.isEmpty() || p.isEmpty()) { toast("请输入用户名与密码"); return; }
+                    hideKb(v); go.setEnabled(false);
+                    bg(() -> {
+                        try {
+                            JSONObject o = Api.post(MainActivity.this, "/api/auth/login", obj("username", u2, "password", p));
+                            final JSONObject res = o;
+                            ui.post(() -> handleAuth(res, u2));
+                        } catch (Exception e) {
+                            ui.post(() -> { go.setEnabled(true); toastErr(e); });
+                        }
+                    });
                 });
-            });
+                TextView hint = t("还没有账号？可凭小莓大脑发放的注册码自助开通，无需邮件申请", 11, C_DIM, false);
+                hint.setGravity(Gravity.CENTER); hint.setPadding(0, dp(4), 0, 0);
+                wrap.addView(hint, lp(dp(10)));
+                TextView demo = t("演示：mbbm / 1234", 11, C_DIM, false); demo.setGravity(Gravity.CENTER);
+                wrap.addView(demo, lp(dp(4)));
+            } else {
+                // ---------- 凭注册码开通 ----------
+                final EditText nm = input("姓名 / 负责人", "老板 / 负责人姓名"); nm.setInputType(0x00);
+                final EditText biz = input("企业 / 公司名称（可后改）", "如：中联重科服务中心"); biz.setInputType(0x00);
+                final EditText em = input("登录邮箱", "your@email.com"); em.setInputType(0x21);
+                final EditText pw2 = input("设置登录密码", "至少 6 位"); pw2.setInputType(0x81);
+                final EditText code = input("注册码", "小莓大脑发放的 10 位注册码"); code.setInputType(0x01);
+                wrap.addView(nm, lp(dp(10)));
+                wrap.addView(biz, lp(dp(10)));
+                wrap.addView(em, lp(dp(10)));
+                wrap.addView(pw2, lp(dp(10)));
+                wrap.addView(code, lp(dp(10)));
+                final Button rgo = btn("开通账号", C_RED);
+                wrap.addView(rgo, lp(dp(14)));
+                rgo.setOnClickListener(v -> {
+                    String n = text(nm), b = text(biz), e2 = text(em), p2 = text(pw2), c = code.getText().toString().trim().toUpperCase();
+                    if (n.isEmpty() || e2.isEmpty() || p2.isEmpty() || c.isEmpty()) { toast("请填写姓名、邮箱、密码与注册码"); return; }
+                    if (p2.length() < 6) { toast("密码至少 6 位"); return; }
+                    hideKb(v); rgo.setEnabled(false);
+                    bg(() -> {
+                        try {
+                            JSONObject req = new JSONObject();
+                            req.put("email", e2); req.put("password", p2); req.put("name", n);
+                            req.put("biz_name", b); req.put("code", c);
+                            JSONObject o = Api.post(MainActivity.this, "/api/auth/register", req);
+                            final JSONObject res = o;
+                            ui.post(() -> { toast("🎉 账套已开通，欢迎使用小莓ERP系统！"); handleAuth(res, e2); });
+                        } catch (Exception e) {
+                            ui.post(() -> { rgo.setEnabled(true); toastErr(e); });
+                        }
+                    });
+                });
+                TextView note = t("每个注册码一次性有效，开通后自动建好你的独立账套", 11, C_DIM, false);
+                note.setGravity(Gravity.CENTER); note.setPadding(0, dp(4), 0, 0);
+                wrap.addView(note, lp(dp(10)));
+            }
+
+            // 底部模式切换
+            TextView toggle = t(reg ? "← 已有账号？直接登录" : "还没有账号？凭注册码开通 →", 13, C_RED_HI, true);
+            toggle.setGravity(Gravity.CENTER); toggle.setPadding(0, dp(8), 0, 0);
+            toggle.setOnClickListener(v -> authScreen(!reg));
+            wrap.addView(toggle, lp(dp(12)));
 
             card.addView(wrap);
             FrameLayout.LayoutParams cpl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -209,6 +247,7 @@ public class MainActivity extends AppCompatActivity {
             root.addView(card, cpl);
         });
     }
+
 
     /* 登录/注册成功后的统一路由：解析账套上下文，needSetup→开账向导，否则进主界面 */
     private void handleAuth(JSONObject o, String fallbackEmail) {
