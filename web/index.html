@@ -775,6 +775,7 @@ const NAV=[
   {id:'machines',label:'整机档案',icon:ICONS.machines},
   {id:'models',label:'机型/适配',icon:ICONS.models},
   {id:'parties',label:'往来单位',icon:ICONS.suppliers},
+  {id:'wreport',label:'网点报表',icon:'🏭'},
   {id:'reports',label:'报表分析',icon:ICONS.reports},
   {id:'ai',label:'AI 助手',icon:ICONS.ai},
   {id:'backup',label:'数据备份',icon:ICONS.backup},
@@ -794,6 +795,7 @@ const PAGE_META={
   machines:['整机档案','机号 · 底盘号 · 去向追踪 · 服务历史'],
   models:['机型 / 配件适配','整机型号 · 配件适用机型'],
   parties:['往来单位','供应商 · 客户'],
+  wreport:['网点报表','按中心库 / 服务站聚合经营大盘'],
   reports:['报表分析','销售趋势 · 排行'],
   ai:['AI 助手','自然语言查经营'],
   backup:['数据备份','一键备份到云端 R2'],
@@ -812,7 +814,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓进销存 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',parties:'renderParties',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
 async function showPage(id){
   state.page=id;closeSidebar();setTitle(id);renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
@@ -4692,3 +4694,91 @@ async function removeIe(a,b){
 }
 </script>
 
+<script>
+
+/* ================= 网点聚合报表（v3.5）================= */
+async function renderWhReport(){
+  await ensureBase();renderNav();
+  let d;
+  try{ d=await get('/api/reports/warehouses'); }catch(e){ toastErr(e); $('#content').innerHTML='<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">加载失败</div></div>'; return; }
+  const rows=(d&&d.rows)||[]; const tot=d&&d.total||{};
+  const moneyC=n=>money(n);
+  // 顶部汇总条
+  const kv=(label,val,sub)=>`<div style="background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:120px">
+      <div style="font-size:11px;color:var(--txt3)">${label}</div>
+      <div style="font-size:17px;font-weight:800;color:var(--txt)">${val}</div>${sub?`<div style="font-size:10.5px;color:var(--txt3)">${sub}</div>`:''}</div>`;
+  const kindTag=k=>whKindTag(k);
+  const cardOf=w=>{
+    return `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.04)" onclick="renderWhDetail(${w.id})">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <b style="font-size:15px">${esc(w.name)}</b>${kindTag(w.kind)}
+        ${w.code?'<span style="font-size:11px;color:var(--txt3)">'+esc(w.code)+'</span>':''}
+        <span style="margin-left:auto;font-size:12px;color:#2f7cf6;cursor:pointer">进入细项 →</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px">
+        <div><div style="font-size:10.5px;color:var(--txt3)">在库品类/件数</div><div style="font-weight:800">${num(w.stock_kinds)}<span style="font-size:11px;color:var(--txt3)"> 类</span> · ${num(w.stock_qty)}<span style="font-size:11px;color:var(--txt3)"> 件</span></div>
+          <div style="font-size:11px;color:var(--txt2)">库存成本 <b>${moneyC(w.stock_value)}</b></div></div>
+        <div><div style="font-size:10.5px;color:var(--txt3)">销售(累计)</div><div style="font-weight:800;color:#1d5fd0">${moneyC(w.sale_total)}</div>
+          <div style="font-size:11px;color:var(--txt2)">${num(w.sale_cnt)} 单 · 近30天 <b>${moneyC(w.sale_30d)}</b></div></div>
+        <div><div style="font-size:10.5px;color:var(--txt3)">销售毛利</div><div style="font-weight:800;color:#2f9e44">${moneyC(w.gross)}</div>
+          <div style="font-size:11px;color:var(--txt2)">工单 ${num(w.svc_cnt)} 张(进行 ${num(w.svc_active)})</div></div>
+        <div><div style="font-size:10.5px;color:var(--txt3)">整机在库</div><div style="font-weight:800">${num(w.machine_stock)} 台</div>
+          <div style="font-size:11px;color:var(--txt2)">${moneyC(w.sale_paid)} 已收 · <b style="color:#d64541">${moneyC(w.recv_unpaid)}</b> 未收</div></div>
+      </div>
+    </div>`;
+  };
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="showPage('warehouse')">🏪 网点/仓库管理</button><button class="btn btn-ghost" onclick="showPage('reports')">📈 报表分析</button></div></div>
+  ${rows.length?'':'<div class="empty"><div class="e-ico">🏭</div><div class="e-t">还没有网点/仓库</div><div class="e-s">先在「网点仓库」建立中心库与服务站</div></div>'}
+  ${rows.length?`<div class="panel" style="margin-bottom:14px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:4px 2px">
+      <b style="font-size:13px">全网点合计</b>
+      ${kv('累计销售', moneyC(tot.sale_total), tot.sale_cnt+' 单')}
+      ${kv('销售毛利', moneyC(tot.gross))}
+      ${kv('库存成本', moneyC(tot.stock_value), tot.stock_kinds+' 类 / '+tot.stock_qty+' 件')}
+      ${kv('工单金额', moneyC(tot.svc_amt), '未结 '+moneyC(tot.svc_unpaid))}
+      ${kv('在库整机', tot.machine_stock+' 台')}
+    </div></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px;align-items:start">${rows.map(cardOf).join('')}</div>`:''}
+  <div style="font-size:12px;color:var(--txt3);margin:14px 4px;line-height:1.7">💡 <b>口径</b>：销售额/毛利=已确认销售单；库存成本=在库件×成本价；工单未结=已结算待收。点击任一网点卡片查看近30天销售趋势与细项。</div>`;
+}
+async function renderWhDetail(id){
+  await ensureBase();renderNav();
+  let d;
+  try{ d=await get('/api/reports/warehouse?wh='+id); }catch(e){ toastErr(e); return; }
+  if(!d||!d.warehouse){ toast('网点不存在','err'); return renderWhReport(); }
+  const w=d.warehouse; const kindTag=k=>whKindTag(k);
+  const barOf=t=>{ const mx=Math.max(1,...t.map(x=>Number(x.amt))); return t.map(x=>{const pct=Number(x.amt)/mx*100;return `<div style="display:flex;align-items:center;gap:6px;margin:3px 0">
+      <span style="width:78px;font-size:11px;color:var(--txt2)">${x.day}</span>
+      <div style="flex:1;background:var(--line);border-radius:4px;height:14px;overflow:hidden"><div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#2f7cf6,#6aa6ff);border-radius:4px"></div></div>
+      <span style="width:92px;text-align:right;font-size:11px;font-weight:700">${money(x.amt)}</span></div>`;}).join(''); };
+  const tbl=(cols,rs)=>`<div class="table-wrap" style="margin-top:8px"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead>
+    <tbody>${rs.length?rs.map(r=>r).join(''):'<tr><td colspan="'+cols.length+'" class="empty">暂无数据</td></tr>'}</tbody></table></div>`;
+  const tf=t=>fmtDay(t);
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><button class="btn btn-ghost btn-sm" onclick="renderWhReport()">← 返回网点报表</button></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="showPage('warehouse')">🏪 网点管理</button></div></div>
+  <div class="panel" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="font-size:19px;font-weight:800">🏭 ${esc(w.name)}</div>${kindTag(w.kind)}
+      ${w.code?('<span style="font-size:12px;color:var(--txt3)">'+esc(w.code)+'</span>'):''}
+      <span style="margin-left:auto;font-size:12px;color:var(--txt3)">近30天销售 / 热销 / 低库存 / 调拨 / 最近销售</span>
+    </div>
+  </div>
+  <div class="panel"><div style="font-weight:700">📈 近30天销售趋势</div>${barOf(d.trend||[])}</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+    <div class="panel"><div style="font-weight:700">🔥 热销配件（按金额）</div>
+      ${tbl(['配件','数量','金额'],(d.topParts||[]).map(p=>`<tr><td>${esc(p.name)}</td><td>${num(p.qty)}</td><td class="money">${money(p.amt)}</td></tr>`))}</div>
+    <div class="panel"><div style="font-weight:700">⚠️ 该仓低库存件</div>
+      ${tbl(['配件','在库','预警'],(d.lowstock||[]).map(p=>`<tr><td>${esc(p.name)}</td><td style="color:#d64541;font-weight:700">${num(p.qty)}</td><td>${num(p.safety_stock)}</td></tr>`))}</div>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+    <div class="panel"><div style="font-weight:700">📤 调拨调出</div>
+      ${tbl(['单号','明细','时间'],(d.transferOut||[]).map(t=>`<tr><td>${esc(t.code)}</td><td>${num(t.items)} 项</td><td>${tf(t.created_at)}</td></tr>`))}</div>
+    <div class="panel"><div style="font-weight:700">📥 调拨调入</div>
+      ${tbl(['单号','明细','时间'],(d.transferIn||[]).map(t=>`<tr><td>${esc(t.code)}</td><td>${num(t.items)} 项</td><td>${tf(t.created_at)}</td></tr>`))}</div>
+  </div>
+  <div class="panel" style="margin-top:14px"><div style="font-weight:700">🧾 最近销售</div>
+    ${tbl(['单号','客户','金额','时间'],(d.recentSales||[]).map(s=>`<tr><td>${esc(s.code)}</td><td>${esc(s.customer_name||'散客')}</td><td class="money">${money(s.total)}</td><td>${tf(s.created_at)}</td></tr>`))}</div>`;
+}
+</script>

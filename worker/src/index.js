@@ -32,6 +32,7 @@ import {
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
   setProductModelFits, getProductModelFits, partsFitModel, setModelFits,
   listInterchangeables, addInterchangeable, removeInterchangeable, interchangeCandidates, listInterchangeableGroup,
+  warehouseReportList, warehouseReportDetail,
   listMachines, createMachine, updateMachine, deleteMachine, machineServiceHistory,
   listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
 } from './store.js';
@@ -1107,6 +1108,18 @@ export default {
         windowDays: url.searchParams.get('window_days') || 90,
         top: url.searchParams.get('top') || 10,
       }));
+    }
+    // 网点聚合报表（v3.5）：全部网点汇总卡片
+    if (p === '/api/reports/warehouses' && method === 'GET') {
+      return json(await warehouseReportList(db, wsid));
+    }
+    // 网点聚合报表：单网点下钻（趋势/低库存/调拨/近销）
+    if (p === '/api/reports/warehouse' && method === 'GET') {
+      const wh = Number(url.searchParams.get('wh') || 0);
+      if (!wh) return fail('wh required');
+      const d = await warehouseReportDetail(db, wsid, wh);
+      if (!d) return fail('warehouse_not_found', 404);
+      return json(d);
     }
 
     // ---- 工程机械行业（v3.0）：机型 / 配件适配 / 整机 / 售后工单 ----

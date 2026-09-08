@@ -3357,3 +3357,107 @@ export async function cancelServiceOrder(db, owner, oid) {
   await bumpRevision(db, owner);
   return { ok: true };
 }
+
+// ---------- 网点聚合报表（v3.5）----------
+// 口径统一说明：
+//  - 销售/采购毛利与金额仅统计 status='confirmed' 的单证。
+//  - 库存成本 = inventory.qty × product.cost_price（基准单位口径，与 reportProfit 一致）。
+//  - 毛利 = Σ qty×(price-cost)，按 sales_items JOIN sales_orders.warehouse_id 归网点。
+//  - 收款/付款 = 单证已核销累计（sales_orders.settle=销售已收 / purchase_orders.settle=采购已付，v3.1 核销累加）。
+function _wrep30d() { return Date.now() - 30 * 86400000; }
+
+// 全部网点汇总卡片（一次 GROUP BY 批量，不逐仓循环）
+export async function warehouseReportList(db, owner) {
+  const t30 = _wrep30d();
+  const [whs, inv, s30, sale, gross, purch, purch30, so, mach, sellSettle] = await Promise.all([
+    // 网点（全部仓库，含普通仓与中心库/服务站）
+    all(db, `SELECT id,name,kind,code,parent_id FROM warehouses WHERE owner=? ORDER BY (kind='hub') DESC, (kind='station') DESC, id ASC`, [owner]),
+    // 各仓库存
+    all(db, `SELECT i.warehouse_id AS wh, COUNT(DISTINCT i.product_id) AS kinds, COALESCE(SUM(i.qty),0) AS qty,
+                    COALESCE(SUM(i.qty*p.cost_price),0) AS val
+             FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.owner=? GROUP BY i.warehouse_id`, [owner]),
+    // 近30天销售
+    all(db, `SELECT warehouse_id AS wh, COUNT(*) AS cnt, COALESCE(SUM(total),0) AS amt
+             FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? GROUP BY warehouse_id`, [owner, t30]),
+    // 累计销售（金额、单数）
+    all(db, `SELECT warehouse_id AS wh, COUNT(*) AS cnt, COALESCE(SUM(total),0) AS amt
+             FROM sales_orders WHERE owner=? AND status='confirmed' GROUP BY warehouse_id`, [owner]),
+    // 累计销售毛利（按明细精确）
+    all(db, `SELECT so.warehouse_id AS wh, COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross
+             FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+             WHERE so.owner=? AND so.status='confirmed' GROUP BY so.warehouse_id`, [owner]),
+    // 累计采购额
+    all(db, `SELECT warehouse_id AS wh, COALESCE(SUM(total),0) AS amt
+             FROM purchase_orders WHERE owner=? AND status='confirmed' GROUP BY warehouse_id`, [owner]),
+    // 近30天采购
+    all(db, `SELECT warehouse_id AS wh, COALESCE(SUM(total),0) AS amt
+             FROM purchase_orders WHERE owner=? AND status='confirmed' AND created_at>=? GROUP BY warehouse_id`, [owner, t30]),
+    // 工单（累计）：总数、配件额、工时额、进行中状态数、未结款
+    all(db, `SELECT warehouse_id AS wh, COUNT(*) AS cnt,
+                    COALESCE(SUM(CASE WHEN status NOT IN ('cancelled') THEN parts_total ELSE 0 END),0) AS parts,
+                    COALESCE(SUM(CASE WHEN status NOT IN ('cancelled') THEN labor_fee ELSE 0 END),0) AS labor,
+                    COALESCE(SUM(CASE WHEN status IN ('open','progress','settle') THEN 1 ELSE 0 END),0) AS active,
+                    COALESCE(SUM(CASE WHEN status IN ('done','settle','progress') THEN total ELSE 0 END),0) AS svc_amt,
+                    COALESCE(SUM(CASE WHEN status IN ('settle','done') THEN (total-settle) ELSE 0 END),0) AS svc_unpaid
+             FROM service_orders WHERE owner=? GROUP BY warehouse_id`, [owner]),
+    // 在库整机台数
+    all(db, `SELECT warehouse_id AS wh, COUNT(*) AS cnt FROM machines WHERE owner=? AND status='instock' GROUP BY warehouse_id`, [owner]),
+    // 销售累计已收（settle）与应结未收
+    all(db, `SELECT warehouse_id AS wh, COALESCE(SUM(settle),0) AS paid, COALESCE(SUM(CASE WHEN settle<total THEN (total-settle) ELSE 0 END),0) AS recv_unpaid
+             FROM sales_orders WHERE owner=? AND status='confirmed' GROUP BY warehouse_id`, [owner]),
+  ]);
+
+  const idx = (rows) => { const m = {}; for (const r of rows || []) m[Number(r.wh)] = r; return m; };
+  const invM = idx(inv), s30M = idx(s30), saleM = idx(sale), grossM = idx(gross),
+        purchM = idx(purch), purch30M = idx(purch30), soM = idx(so), machM = idx(mach), settleM = idx(sellSettle);
+
+  const rows = (whs || []).map(w => {
+    const id = Number(w.id);
+    const i = invM[id] || {}, s30 = s30M[id] || {}, s = saleM[id] || {}, g = grossM[id] || {},
+          pu = purchM[id] || {}, pu30 = purch30M[id] || {}, so = soM[id] || {}, m = machM[id] || {}, st = settleM[id] || {};
+    return {
+      id, name: w.name, kind: w.kind || 'plain', code: w.code || '', parent_id: w.parent_id,
+      stock_kinds: Number(i.kinds || 0), stock_qty: Number(i.qty || 0), stock_value: Number(i.val || 0),
+      sale_30d: Number(s30.amt || 0), sale_30d_cnt: Number(s30.cnt || 0),
+      sale_total: Number(s.amt || 0), sale_cnt: Number(s.cnt || 0), gross: Number(g.gross || 0),
+      purch_total: Number(pu.amt || 0), purch_30d: Number(pu30.amt || 0),
+      svc_cnt: Number(so.cnt || 0), svc_active: Number(so.active || 0),
+      svc_parts: Number(so.parts || 0), svc_labor: Number(so.labor || 0),
+      svc_amt: Number(so.svc_amt || 0), svc_unpaid: Number(so.svc_unpaid || 0),
+      machine_stock: Number(m.cnt || 0),
+      sale_paid: Number(st.paid || 0), recv_unpaid: Number(st.recv_unpaid || 0),
+    };
+  });
+  // 汇总行（全部网点合计，便于顶栏展示）
+  const tot = { stock_kinds:0, stock_qty:0, stock_value:0, sale_total:0, sale_cnt:0, gross:0, purch_total:0, svc_amt:0, svc_unpaid:0, machine_stock:0 };
+  for (const r of rows) { tot.stock_kinds+=r.stock_kinds; tot.stock_qty+=r.stock_qty; tot.stock_value+=r.stock_value; tot.sale_total+=r.sale_total; tot.sale_cnt+=r.sale_cnt; tot.gross+=r.gross; tot.purch_total+=r.purch_total; tot.svc_amt+=r.svc_amt; tot.svc_unpaid+=r.svc_unpaid; tot.machine_stock+=r.machine_stock; }
+  return { rows, total: tot };
+}
+
+// 单网点下钻：近30天销售趋势 + 该仓库存结构(低库存件) + 调拨进出 + 最近销售
+export async function warehouseReportDetail(db, owner, whId) {
+  const w = await first(db, `SELECT id,name,kind,code,parent_id FROM warehouses WHERE id=? AND owner=?`, [whId, owner]);
+  if (!w) return null;
+  const t30 = _wrep30d();
+  const [trend, lowstock, transferOut, transferIn, recentSales, topParts] = await Promise.all([
+    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(total),0) AS amt, COUNT(*) AS cnt
+             FROM sales_orders WHERE owner=? AND status='confirmed' AND warehouse_id=? AND created_at>=?
+             GROUP BY day ORDER BY day`, [owner, whId, t30]),
+    all(db, `SELECT p.id,p.name,p.sku,p.safety_stock,COALESCE(SUM(i.qty),0) AS qty
+             FROM inventory i JOIN products p ON p.id=i.product_id
+             WHERE i.owner=? AND i.warehouse_id=? AND p.machine_model_id IS NULL
+             GROUP BY i.product_id HAVING qty<=p.safety_stock ORDER BY qty ASC LIMIT 20`, [owner, whId]),
+    all(db, `SELECT t.code,t.note,t.created_at,(SELECT COUNT(*) FROM transfer_items ti WHERE ti.transfer_id=t.id) AS items
+             FROM transfers t WHERE t.owner=? AND t.status='confirmed' AND t.from_wh=? ORDER BY t.id DESC LIMIT 10`, [owner, whId]),
+    all(db, `SELECT t.code,t.note,t.created_at,(SELECT COUNT(*) FROM transfer_items ti WHERE ti.transfer_id=t.id) AS items
+             FROM transfers t WHERE t.owner=? AND t.status='confirmed' AND t.to_wh=? ORDER BY t.id DESC LIMIT 10`, [owner, whId]),
+    all(db, `SELECT so.code,so.total,so.created_at,c.name AS customer_name
+             FROM sales_orders so LEFT JOIN customers c ON c.id=so.customer_id
+             WHERE so.owner=? AND so.status='confirmed' AND so.warehouse_id=? ORDER BY so.id DESC LIMIT 10`, [owner, whId]),
+    all(db, `SELECT p.name, SUM(si.qty) AS qty, SUM(si.qty*si.price) AS amt
+             FROM sales_items si JOIN sales_orders so ON so.id=si.order_id JOIN products p ON p.id=si.product_id
+             WHERE so.owner=? AND so.status='confirmed' AND so.warehouse_id=?
+             GROUP BY p.id ORDER BY amt DESC LIMIT 8`, [owner, whId]),
+  ]);
+  return { warehouse: w, trend, lowstock, transferOut, transferIn, recentSales, topParts };
+}
