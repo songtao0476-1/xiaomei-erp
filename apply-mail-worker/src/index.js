@@ -8,7 +8,8 @@
  *      2) 必须附一张莓食汇锡盟牛肉干订单截图（图片附件）
  *      3) AI 视觉判别：确为订单页 + 无明显 PS/伪造风险 + 关键要素齐全（订单号/收件人）
  *      4) 【身份交叉比对】截图内收件人姓名/电话 与 邮件自称姓名/电话 强一致（防拿他人订单冒名）
- *      5)（可选，配置微信凭据后）用订单号回查真实订单库确认存在/金额/收件人
+ *      5) 【商户归属】识别商品须指向 莓食汇(锡盟/牛肉干)，防"贴别家订单+改收件人"低成本伪造
+ *      6)（可选，配置微信凭据后）用订单号回查真实订单库确认存在/金额/收件人
  *    全部通过 → ERP register 建号 → 回信发 用户名(申请邮箱)+随机密码。
  *    任一不过 → 回信告知"未通过开通资格核验"，不发放账号。
  *
@@ -161,7 +162,7 @@ async function extractOrderFromShot(env, imageB64) {
     '字段（若无对应信息给 null）：' +
     '"is_order_page": true 或 false —— 该图是否为一笔电商/小程序订单详情页或订单列表的清晰截图；' +
     '"order_no": 订单号(字符串，去空格)；"amount": 订单应付金额(纯数字字符串，如"168.00")；' +
-    '"goods": 商品名摘要(如"锡盟牛肉干 500g x2")；' +
+    '"goods": 商品名摘要(务必保留商家/产地/品名关键词，如"锡盟牛肉干 500g x2")；' +
     '"receiver_name": 收件人姓名；"receiver_phone": 收件人手机号；"receiver_address": 收件地址摘要；' +
     '"order_time": 下单时间(原样)；"order_status": 订单状态(如"待发货/已支付/已发货")；' +
     '"ps_risk": 0-100 的整数，图片疑似被 P 图/涂抹/伪造/分辨率异常/文字重影或截图完整性可疑的程度，越高越可疑；' +
@@ -259,7 +260,14 @@ function verifyOrder(bodyText, vision) {
   if (!nameMatch && !phoneMatch) {
     return { pass: false, reason: '订单收件人与申请信息不一致，无法确认是本人订单', claimedName, claimedPhone };
   }
-  // ⑥（可选对接点）微信订单号回查：配 WX_ACCESS_TOKEN 后在此追加真实订单库核验。
+  // ⑥【商户归属校验】识别到的商品须指向莓食汇（锡盟/牛肉干/莓食汇），
+  //    防"贴一张别家电商订单页+改成自己收件人"的低成本伪造（缺商品信息时从严）。
+  const goodsTxt = String(vision.goods || '').toLowerCase();
+  const merchantHit = /(锡盟|牛肉干|莓食汇|beef|jerky)/.test(goodsTxt);
+  if (!merchantHit) {
+    return { pass: false, reason: '未能确认订单截图为本店(莓食汇)商品订单', claimedName, claimedPhone };
+  }
+  // ⑦（可选对接点）微信订单号回查：配 WX_ACCESS_TOKEN 后在此追加真实订单库核验。
   return { pass: true, reason: '', claimedName, claimedPhone };
 }
 
