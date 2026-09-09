@@ -25,6 +25,7 @@ import {
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
+  seedWorkspaceByIndustry, normIndustry, listIndustries,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
   RBAC_ACTIONS, RBAC_MODULES, hasPerm, roleModuleActions, listRbacRoles, rolePermMap, setRbacPerms, currentUserPermSummary, assignMemberRole,
   listDepartments, listDepartmentsTree, createDepartment, updateDepartment, deleteDepartment,
@@ -233,6 +234,10 @@ export default {
         return json({ ok: true });
       }
     }
+    // 行业清单（v3.20：注册/向导下拉数据源；公开免鉴权）
+    if (p === '/api/industries' && method === 'GET') {
+      return json({ ok: true, industries: listIndustries() });
+    }
     // 开户注册（v3.11）：自助注册凭「小莓大脑发放的一次性注册码」开通。
     //   - 系统为空(首个 owner/演示库初始化) → 免码直通
     //   - 系统非空 → 必须携带有效注册码 b.code；或小莓大脑携 ERP_REGISTER_SECRET 代为开户(向后兼容邮件自动开通通道)
@@ -270,12 +275,17 @@ export default {
       const cw = await createWorkspaceOfType(env.DB, id, { name: b.biz_name || (b.name + '的公司'), type: 'company', contact: b.contact || b.name, phone: b.phone || '', industry: b.industry || '' });
       if (cw.error) return fail(cw.error, 400);
       const wsid = cw.id;
+      // v3.20：注册选行业 → 自动预置该行业账套初始化数据（分类/仓库；幂等）
+      let seeded = null;
+      try { seeded = await seedWorkspaceByIndustry(env.DB, wsid, b.industry); }
+      catch (e) { seeded = null; }
       const token = await createSession(env.DB, id, wsid);
       const u = await getUserById(env.DB, id);
       const wsRows = await listMyWorkspaces(env.DB, id);
       const active = wsRows.find(w => w.id === wsid);
       return json({
         token, user: u, active_workspace_id: wsid, role,
+        seeded: seeded ? { industry: normIndustry(b.industry), seeded: seeded.seeded, categories: seeded.categories.length, warehouses: seeded.warehouses.length } : null,
         workspace: active || { id: wsid, name: '', status: 'initial', role },
         workspaces: wsRows,
         need_setup: !(active && active.status === 'opened'),
@@ -476,6 +486,10 @@ export default {
           await updateWorkspaceProfile(db, wid, {
             name: b.name, contact: b.contact, phone: b.phone, address: b.address, industry: b.industry,
           });
+          // v3.20：向导改行业时，若账套尚无业务数据 → 按行业补预置初始化数据（幂等）
+          if (b.industry != null && b.industry !== '') {
+            try { await seedWorkspaceByIndustry(db, wid, b.industry); } catch (e) {}
+          }
           notify(env, wsid, 'workspaces');
           return json({ ok: true });
         }

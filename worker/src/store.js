@@ -1772,6 +1772,94 @@ export async function createWorkspace(db, userId, { name, type = 'company', cont
   return createWorkspaceOfType(db, userId, { name, type, contact, phone, address, industry });
 }
 
+// ================= 行业预置账套模板（v3.20：注册/开账按行业自动预置初始化数据）=================
+// 每个行业给出开箱即用的「商品分类 + 仓库(网点)」清单。分类/仓库为空才预置（幂等），
+// 已被用户手动维护过的不覆盖。owner=workspace id（D1 用账套 id 当 owner 隔离）
+const INDUSTRY_SEEDS = {
+  '工程机械': {
+    categories: ['整机', '整机配件', '油品耗材', '工装工具', '维修工时服务', '二手整机'],
+    warehouses: [ // {name,kind,code,parent:'__HUB__'表示挂第一个hub下}
+      { name: '中心库', kind: 'hub', code: 'HUB' },
+      { name: '服务站库房', kind: 'station', code: 'STA', parent: 'HUB' },
+    ],
+  },
+  '汽配维修': {
+    categories: ['发动机件', '底盘件', '车身件', '电气件', '油液滤芯', '轮胎电瓶', '维修工时服务'],
+    warehouses: [{ name: '配件总仓', kind: 'plain' }],
+  },
+  '批发零售': {
+    categories: ['食品饮料', '日用百货', '家清个护', '酒水', '生鲜冻品', '其他'],
+    warehouses: [{ name: '总仓', kind: 'plain' }],
+  },
+  '餐饮': {
+    categories: ['食材原料', '酒水饮料', '一次性用品', '调料干货', '其他'],
+    warehouses: [{ name: '门店后厨仓', kind: 'plain' }],
+  },
+  '超市便利': {
+    categories: ['粮油副食', '零食饮料', '日用百货', '生鲜', '冷冻冷藏', '其他'],
+    warehouses: [{ name: '门店仓', kind: 'plain' }],
+  },
+  '服装鞋帽': {
+    categories: ['上衣', '裤装', '裙装', '鞋靴', '内衣配件', '其他'],
+    warehouses: [{ name: '总仓', kind: 'plain' }],
+  },
+  '电商': {
+    categories: ['爆款主营', '长尾商品', '包装耗材', '赠品配件', '其他'],
+    warehouses: [{ name: '发货仓', kind: 'plain' }],
+  },
+  '其他': {
+    categories: [],
+    warehouses: [],
+  },
+};
+
+// 返回行业清单（供前端下拉与后端校验）
+export function listIndustries() {
+  return Object.keys(INDUSTRY_SEEDS);
+}
+
+// 归一化行业（未知/空 → 其他），保证永远有模板兜底
+export function normIndustry(ind) {
+  const s = String(ind || '').trim();
+  return Object.prototype.hasOwnProperty.call(INDUSTRY_SEEDS, s) ? s : '其他';
+}
+
+// 按行业为账套预置分类+仓库。幂等：仅当该账套分类/仓库均为空才插入，避免污染用户手动结构。
+// 返回 { ok:true, categories, warehouses, seeded }；seeded=false 表示已有数据跳过
+export async function seedWorkspaceByIndustry(db, workspaceId, industry) {
+  const tpl = INDUSTRY_SEEDS[normIndustry(industry)];
+  const created = { categories: [], warehouses: [] };
+
+  // 分类：仅当账套还没有任何分类时预置
+  const catCnt = await first(db, `SELECT COUNT(*) AS c FROM categories WHERE owner=?`, [workspaceId]);
+  if (catCnt && catCnt.c === 0) {
+    for (let i = 0; i < tpl.categories.length; i++) {
+      const name = tpl.categories[i];
+      try { created.categories.push(await createCategory(db, workspaceId, name, i)); }
+      catch (e) { /* 同 owner 同名冲突静默跳过 */ }
+    }
+  }
+
+  // 仓库：仅当账套还没有任何仓库时预置（工程机械需先建 hub 再挂 station）
+  const whCnt = await first(db, `SELECT COUNT(*) AS c FROM warehouses WHERE owner=?`, [workspaceId]);
+  if (whCnt && whCnt.c === 0) {
+    const hubIds = {};
+    for (const w of tpl.warehouses) {
+      try {
+        const pid = w.parent === 'HUB' && hubIds.hub ? hubIds.hub : null;
+        const res = await createWarehouse(db, workspaceId, w.name, '', { kind: w.kind || 'plain', code: w.code, parent_id: pid });
+        const wid = (typeof res === 'object' && res !== null) ? res.id : res;
+        if (wid) {
+          created.warehouses.push(wid);
+          if ((w.kind === 'hub' || w.code === 'HUB') && !hubIds.hub) hubIds.hub = wid;
+        }
+      } catch (e) { /* 冲突静默 */ }
+    }
+  }
+
+  return { ok: true, seeded: (created.categories.length || created.warehouses.length) > 0, ...created };
+}
+
 // 查账套状态（null=无此账套/非成员）
 export async function getWorkspaceStatus(db, workspaceId, userId) {
   const r = await first(db,
@@ -1839,7 +1927,7 @@ export async function bootstrapLegacyWorkspace(db, userId, userName) {
 // 列出我的所有账套
 export async function listMyWorkspaces(db, userId) {
   return all(db,
-    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at, m.role
+    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at, w.industry, m.role
      FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
      WHERE m.user_id=? ORDER BY w.id`,
     [userId]);
