@@ -118,6 +118,13 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   total REAL DEFAULT 0,
   settle REAL DEFAULT 0,            -- 已付金额
   note TEXT,
+  machine_model_id INTEGER,          -- -> machine_models.id (采购整机机型)
+  machine_no TEXT DEFAULT '',        -- 采购单关联机号
+  receiver_emp_id INTEGER,           -- -> employees.id (收货/领料)
+  receiver_name TEXT DEFAULT '',
+  maker_emp_id INTEGER,              -- -> employees.id (制单人/采购员)
+  maker_name TEXT DEFAULT '',
+  maker_user_id INTEGER,             -- -> users.id (审计)
   created_at INTEGER NOT NULL,
   FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -152,6 +159,13 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   pay_method TEXT,
   settle REAL DEFAULT 0,            -- 已收/已付金额（收款核销后累加）
   note TEXT,
+  machine_model_id INTEGER,          -- -> machine_models.id (整机机型)
+  machine_no TEXT DEFAULT '',        -- 单台机号
+  receiver_emp_id INTEGER,           -- -> employees.id (领料人)
+  receiver_name TEXT DEFAULT '',     -- 领料人姓名快照
+  maker_emp_id INTEGER,              -- -> employees.id (制单人)
+  maker_name TEXT DEFAULT '',        -- 制单人姓名快照
+  maker_user_id INTEGER,             -- -> users.id (制单人账号,审计)
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)

@@ -833,10 +833,12 @@ export async function listPurchases(db, owner, { status, page = 1, pageSize = 30
   const params = [owner];
   if (status) { where.push('po.status = ?'); params.push(status); }
   const rows = await all(db,
-    `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name
+    `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name,
+            mm.name AS machine_model_name
      FROM purchase_orders po
      LEFT JOIN suppliers s ON s.id=po.supplier_id
      LEFT JOIN warehouses w ON w.id=po.warehouse_id
+     LEFT JOIN machine_models mm ON mm.id=po.machine_model_id
      WHERE ${where.join(' AND ')} ORDER BY po.id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
@@ -848,10 +850,12 @@ export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS
 export async function purchasePrintData(db, owner, id) {
   const o = await first(db,
     `SELECT po.*, w.name AS warehouse_name, w.location AS warehouse_location,
-            s.name AS supplier_name, s.contact AS supplier_contact, s.phone AS supplier_phone, s.note AS supplier_note
+            s.name AS supplier_name, s.contact AS supplier_contact, s.phone AS supplier_phone, s.note AS supplier_note,
+            mm.name AS machine_model_name
      FROM purchase_orders po
      LEFT JOIN warehouses w ON w.id=po.warehouse_id
      LEFT JOIN suppliers s ON s.id=po.supplier_id
+     LEFT JOIN machine_models mm ON mm.id=po.machine_model_id
      WHERE po.id=? AND po.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
@@ -865,6 +869,12 @@ export async function purchasePrintData(db, owner, id) {
     warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name, warehouse_location: o.warehouse_location,
     supplier_id: o.supplier_id, supplier_name: o.supplier_name, supplier_contact: o.supplier_contact,
     supplier_phone: o.supplier_phone, supplier_note: o.supplier_note,
+    // v3.19：机型/机号/领料人/制单人
+    machine_model_id: o.machine_model_id || null, machine_model_name: o.machine_model_name || '',
+    machine_no: o.machine_no || '',
+    receiver_emp_id: o.receiver_emp_id || null, receiver_name: o.receiver_name || '',
+    maker_emp_id: o.maker_emp_id || null, maker_name: o.maker_name || '',
+    maker_user_id: o.maker_user_id || null,
     due: Number(o.total || 0) - Number(o.settle || 0),
     qty_total: qtyTotal, items,
   };
@@ -878,10 +888,27 @@ export async function createPurchase(db, owner, data, items) {
     it.expire_at = it.expire_at ? String(it.expire_at).slice(0, 10) : '';
   }
   const code = await nextCode(db, owner, 'purchase_orders', 'PR');
+  // v3.19: 写入机型/机号/领料人/制单人。receiver_name/maker_name 冗余保留历史, 即使关联员工后改名也不丢。
+  const machine_model_id = data.machine_model_id ? Number(data.machine_model_id) : null;
+  const machine_no       = String(data.machine_no ?? '').trim();
+  const receiver_emp_id  = data.receiver_emp_id  ? Number(data.receiver_emp_id)  : null;
+  const receiver_name    = String(data.receiver_name ?? '').trim();
+  const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
+  const maker_name       = String(data.maker_name ?? '').trim();
+  const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
   const r = await run(db,
-    `INSERT INTO purchase_orders(owner,code,supplier_id,warehouse_id,status,total,note,created_at)
-     VALUES(?,?,?,?,?,?,?,?)`,
-    [owner, code, data.supplier_id || null, data.warehouse_id, 'draft', 0, data.note || '', Date.now()]);
+    `INSERT INTO purchase_orders(
+       owner, code, supplier_id, warehouse_id, status, total, note,
+       machine_model_id, machine_no,
+       receiver_emp_id, receiver_name,
+       maker_emp_id, maker_name, maker_user_id,
+       created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, data.supplier_id || null, data.warehouse_id, 'draft', 0, data.note || '',
+     machine_model_id, machine_no,
+     receiver_emp_id, receiver_name,
+     maker_emp_id, maker_name, maker_user_id,
+     Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
   await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at']);
@@ -989,10 +1016,12 @@ export async function listSales(db, owner, { status, page = 1, pageSize = 30 } =
   const params = [owner];
   if (status) { where.push('so.status = ?'); params.push(status); }
   const rows = await all(db,
-    `SELECT so.*, c.name AS customer_name, w.name AS warehouse_name
+    `SELECT so.*, c.name AS customer_name, w.name AS warehouse_name,
+            mm.name AS machine_model_name
      FROM sales_orders so
      LEFT JOIN customers c ON c.id=so.customer_id
      LEFT JOIN warehouses w ON w.id=so.warehouse_id
+     LEFT JOIN machine_models mm ON mm.id=so.machine_model_id
      WHERE ${where.join(' AND ')} ORDER BY so.id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
@@ -1009,10 +1038,12 @@ export async function salePrintData(db, owner, id) {
   const o = await first(db,
     `SELECT so.*, w.name AS warehouse_name, w.location AS warehouse_location,
             c.name AS customer_name, c.contact AS customer_contact, c.phone AS customer_phone,
-            c.note AS customer_note
+            c.note AS customer_note,
+            mm.name AS machine_model_name
      FROM sales_orders so
      LEFT JOIN warehouses w ON w.id=so.warehouse_id
      LEFT JOIN customers c ON c.id=so.customer_id
+     LEFT JOIN machine_models mm ON mm.id=so.machine_model_id
      WHERE so.id=? AND so.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
@@ -1026,6 +1057,12 @@ export async function salePrintData(db, owner, id) {
     warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name, warehouse_location: o.warehouse_location,
     customer_id: o.customer_id, customer_name: o.customer_name, customer_contact: o.customer_contact,
     customer_phone: o.customer_phone, customer_note: o.customer_note,
+    // v3.19：机型/机号/领料人/制单人
+    machine_model_id: o.machine_model_id || null, machine_model_name: o.machine_model_name || '',
+    machine_no: o.machine_no || '',
+    receiver_emp_id: o.receiver_emp_id || null, receiver_name: o.receiver_name || '',
+    maker_emp_id: o.maker_emp_id || null, maker_name: o.maker_name || '',
+    maker_user_id: o.maker_user_id || null,
     due: Number(o.total || 0) - Number(o.settle || 0),  // 未收款
     qty_total: qtyTotal, items,
   };
@@ -1033,10 +1070,27 @@ export async function salePrintData(db, owner, id) {
 
 export async function createSale(db, owner, data, items) {
   const code = await nextCode(db, owner, 'sales_orders', 'SA');
+  // v3.19: 写入机型/机号/领料人/制单人。冗余 name 字段保留历史快照, 即使员工后续改名/离职也不丢。
+  const machine_model_id = data.machine_model_id ? Number(data.machine_model_id) : null;
+  const machine_no       = String(data.machine_no ?? '').trim();
+  const receiver_emp_id  = data.receiver_emp_id  ? Number(data.receiver_emp_id)  : null;
+  const receiver_name    = String(data.receiver_name ?? '').trim();
+  const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
+  const maker_name       = String(data.maker_name ?? '').trim();
+  const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
   const r = await run(db,
-    `INSERT INTO sales_orders(owner,code,customer_id,warehouse_id,status,total,profit,pay_method,note,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?)`,
-    [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '', Date.now()]);
+    `INSERT INTO sales_orders(
+       owner, code, customer_id, warehouse_id, status, total, profit, pay_method, note,
+       machine_model_id, machine_no,
+       receiver_emp_id, receiver_name,
+       maker_emp_id, maker_name, maker_user_id,
+       created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '',
+     machine_model_id, machine_no,
+     receiver_emp_id, receiver_name,
+     maker_emp_id, maker_name, maker_user_id,
+     Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
   await writeSaleItems(db, owner, orderId, items);

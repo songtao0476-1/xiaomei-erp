@@ -1712,6 +1712,9 @@ async function renderOrderItems(){
   const mu=multiUnitMode();
   let total=0;
   let h=`<div class="item-line head"><div>商品</div><div>数量</div><div>单价</div><div>小计</div><div style="text-align:right"></div></div>`;
+  // v3.19：若单头选了"机型"，物料下拉只显示该机型的整机商品（machine_model_id 匹配）
+  const headMmid = (typeof curOrderExtras!=='undefined' && curOrderExtras && curOrderExtras.machine_model_id) ? Number(curOrderExtras.machine_model_id) : 0;
+  const prodOptList = headMmid ? (state.cache.products||[]).filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : (state.cache.products||[]);
   h+=orderItems.map((it,i)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
     const bu=!!(mu&&pp&&pp.big_unit&&Number(pp.big_ratio||0)>0);
@@ -1730,9 +1733,13 @@ async function renderOrderItems(){
       </select>`:'';
     const convTip=bu&&curUnit===pp.big_unit?`<span style="font-size:11px;color:var(--txt3)">折合 ${num(baseQty)} ${esc(pp.unit||'个')}</span>`:'';
     return `<div class="item-line" style="position:relative"><div>
-      <select class="oi-prod" onchange="oiChange(${i})">
-        <option value="">选择商品…</option>${state.cache.products.map(p=>`<option value="${p.id}" ${Number(p.id)===Number(it.product_id)?'selected':''} data-price="${p.sale_price}" data-cost="${p.cost_price}">${esc(p.name)}${p.sku?'（'+esc(p.sku)+'）':''}</option>`).join('')}
-      </select>${machSel}</div>
+      <div style="display:flex;gap:4px;align-items:center">
+        <select class="oi-prod" onchange="oiChange(${i})" style="flex:1;min-width:0">
+          <option value="">选择商品…</option>${prodOptList.map(p=>`<option value="${p.id}" ${Number(p.id)===Number(it.product_id)?'selected':''} data-price="${p.sale_price||0}" data-cost="${p.cost_price||0}" data-sku="${esc(p.sku||'')}" data-barcode="${esc(p.barcode||'')}" data-name="${esc(p.name)}">${esc(p.name)}${p.sku?'（'+esc(p.sku)+'）':''}${p.barcode?' [#'+esc(p.barcode)+']':''}</option>`).join('')}
+        </select>
+        <button type="button" class="btn btn-ghost btn-sm" title="按名称/编码/条码搜索商品" onclick="openProdFinder(${i})" style="padding:2px 6px;flex:0 0 auto">🔍</button>
+      </div>
+      ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
       <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
@@ -1779,6 +1786,85 @@ function oiMachPick(i){
 }
 function oiAdd(){orderItems.push({product_id:'',qty:'',price:'',unit:''});renderOrderItems()}
 function oiDel(i){orderItems.splice(i,1);renderOrderItems()}
+/* v3.19 物料可搜索：在第 i 行弹出商品搜索面板(按名称/SKU/条码模糊匹配); 选中回填该行 product_id/qty=1/自动价 */
+let _pfTarget = -1;
+async function openProdFinder(i){
+  _pfTarget = i;
+  $('#modalBox').innerHTML = `
+  <div class="modal-head"><div class="modal-title">🔍 搜索商品</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;max-height:70vh">
+    <input id="pf_input" placeholder="输入 商品名称 / 编码(SKU) / 条码，按回车或点击候选" autocomplete="off" style="font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt)">
+    <div style="font-size:12px;color:var(--txt3)">提示：候选按命中率排列（名称命中 > 编码/条码命中），前 20 条</div>
+    <div id="pf_results" style="overflow:auto;flex:1;border:1px solid var(--line);border-radius:6px;background:var(--bg)">
+      <div style="padding:18px;text-align:center;color:var(--txt3);font-size:12.5px">输入关键词开始搜索…</div>
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button></div>`;
+  openModal();
+  const inp = $('#pf_input');
+  inp.focus();
+  let timer=null;
+  inp.addEventListener('input', ()=>{
+    clearTimeout(timer);
+    const q = String(inp.value||'').trim();
+    timer = setTimeout(()=>{ renderProdFinderResults(q); }, 120);
+  });
+  inp.addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); renderProdFinderResults(String(inp.value||'').trim()); }
+    if(e.key==='Escape'){ closeModal(); }
+  });
+  // 第一次开启就列前 20 个备选
+  renderProdFinderResults('');
+}
+function renderProdFinderResults(q){
+  const box = $('#pf_results');
+  if(!box) return;
+  const prods = state.cache.products || [];
+  const headMmid = (typeof curOrderExtras!=='undefined' && curOrderExtras && curOrderExtras.machine_model_id) ? Number(curOrderExtras.machine_model_id) : 0;
+  // 若已选了头部机型，候选只允许该机型或非整机普通商品
+  const pool = headMmid ? prods.filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : prods;
+  const norm = s=>String(s||'').toLowerCase();
+  const qlow = norm(q);
+  const ranked = pool.map(p=>{
+    let score=0, label='';
+    if(q){
+      const name=norm(p.name), sku=norm(p.sku), bar=norm(p.barcode);
+      if(name.includes(qlow)){ score += name===qlow?100:60; label += '名称'; }
+      if(sku && sku.includes(qlow)){ score += sku===qlow?90:45; label += (label?'/':'')+'编码'; }
+      if(bar && bar.includes(qlow)){ score += bar===qlow?90:40; label += (label?'/':'')+'条码'; }
+      if(!score) return null;
+    } else {
+      score = 1; label = '常用';
+    }
+    return { p, score, label };
+  }).filter(Boolean).sort((a,b)=>b.score-a.score).slice(0,20);
+  if(!ranked.length){
+    box.innerHTML = `<div style="padding:18px;text-align:center;color:var(--txt3);font-size:12.5px">${q?'没有匹配的商品':'暂无可选商品'}</div>`; return;
+  }
+  box.innerHTML = ranked.map(({p,label})=>{
+    const price = Number(p.sale_price||p.cost_price||0);
+    return `<div class="pf-row" onclick="pickProductForRow(${p.id},'${(p.name||'').replace(/'/g,'')}',${price},'${(p.unit||'').replace(/'/g,'')}')"
+      style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line2);cursor:pointer">
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:600;color:var(--txt)">${esc(p.name)}</div>
+        <div style="font-size:11.5px;color:var(--txt3)">${label}${p.sku?'　编码: '+esc(p.sku):''}${p.barcode?'　条码: '+esc(p.barcode):''}${p.machine_model_id?'　🚜整机':''}</div>
+      </div>
+      <div style="text-align:right;color:var(--red-hi);font-weight:700">¥${price.toFixed(2)}</div>
+    </div>`;
+  }).join('');
+}
+function pickProductForRow(productId, name, price, unit){
+  const i = _pfTarget; if(i<0) return;
+  let row = orderItems.findIndex(it=>!it.product_id);
+  if(row<0){ orderItems.push({product_id:'',qty:'',price:'',unit:''}); row = orderItems.length-1; }
+  orderItems[row] = { product_id:productId, qty:1, price: Number(price||0), unit: unit||'' };
+  _pfTarget = -1;
+  closeModal();
+  renderOrderItems();
+  // 聚焦数量便于直接改
+  const box = document.getElementById('orderItems').children[row+1];
+  const q = box && box.querySelector('.oi-qty'); if(q){ q.focus(); q.select(); }
+}
 /* 多单位（v2.7）：切换录入单位后重新渲染，折合与合计即时更新 */
 /* 明细行定位：#orderItems 的第 0 个子元素是表头，行索引需 +1（老代码直接用 children[i] 会取到表头，
    导致第一行编辑时 querySelector('.oi-prod') 为 null 而报错；此处统一走 oiRow 并做兜底） */
@@ -1872,18 +1958,42 @@ async function renderSale(){
 
 /* ---------- 采购/销售 新建弹窗 ---------- */
 let curOrderType='sale'; // 当前新建弹窗类型（决定是否启用扫码条）
-function openOrderModal(type){
+// v3.19 单头扩展字段（机型/机号/领料人/制单人）；saveOrder 时整 body 传给后端
+let curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:'' };
+
+async function openOrderModal(type){
   curOrderType=type||'sale';
   orderItems=[{product_id:'',qty:'',price:''}];
   orderPriceMap=null;
+  curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:(state&&state.user&&state.user.id)||'' };
   const isP=type==='purchase';
   const partyOpts=(isP?supList:cusList).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  // v3.19：拉取机型列表 + 在职员工列表（领料人下拉用）。失败时降级为空数组，不阻塞弹窗
+  const [models,employees] = await Promise.all([
+    get('/api/machine-models').then(r=>(r&&r.rows)||[]).catch(()=>[]),
+    get('/api/hr/employees?status=active&pageSize=200').then(r=>(r&&r.rows)||[]).catch(()=>[])
+  ]);
+  const modelOpts = '<option value="">不指定</option>' + (models||[]).map(m=>`<option value="${m.id}" data-name="${esc(m.name)}" data-brand="${esc(m.brand||'')}">${esc(m.name)}${m.brand?' · '+esc(m.brand):''}</option>`).join('');
+  const empOpts = '<option value="">不指定</option>' + (employees||[]).map(e=>`<option value="${e.id}" data-name="${esc(e.name)}">${esc(e.name)}${e.emp_no?' #'+esc(e.emp_no):''}</option>`).join('');
+  // 当前用户作为默认制单人：从 /api/me 拿（state.user 通常没拿回员工 id；这里用 name 显示）
+  const me = (state&&state.user)||{};
+  const makerHint = `${esc(me.name||me.username||'当前用户')}${me.id?' (uid='+me.id+')':''}`;
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${isP?'新增采购单':'销售开单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
-    <div class="form-grid" style="margin-bottom:16px">
+    <div class="form-grid" style="margin-bottom:12px">
       <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
-      <div><label>入库/出库仓库</label><select id="o_wh">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+      <div><label>入库/出库仓库</label><select id="o_wh" onchange="if(curOrderType==='sale')fillMachSelects()">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+    </div>
+    <div class="form-grid" style="margin-bottom:14px">
+      <div><label>机型${isP?'(整机采购)':' (整机销售)'}<span style="color:var(--txt3);font-weight:400;font-size:11px"> 选整机机型后下面行自动限定</span></label>
+        <select id="o_machine_model" onchange="onHeadMachinePick()">${modelOpts}</select></div>
+      <div><label>机号<span style="color:var(--txt3);font-weight:400;font-size:11px"> 单台机号/底盘号</span></label>
+        <input id="o_machine_no" placeholder="如 ZE215E-0176" autocomplete="off"></div>
+      <div><label>领料人<span style="color:var(--txt3);font-weight:400;font-size:11px"> 在职员工</span></label>
+        <select id="o_receiver" onchange="syncReceiverName()">${empOpts}</select></div>
+      <div><label>制单人</label>
+        <input id="o_maker" value="${makerHint}" disabled style="background:var(--bg2);color:var(--txt2)"></div>
     </div>
     ${!isP?`<div class="scan-bar"><span class="scan-ico">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`:''}
     <div class="item-editor"><div id="orderItems"></div></div>
@@ -1893,6 +2003,24 @@ function openOrderModal(type){
   openModal();
   if(!isP){const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}}
   renderOrderItems();
+}
+// v3.19：头部机型变更后，把现有物料行限定为该机型的商品；保留已选的整机行
+function onHeadMachinePick(){
+  const sel = document.getElementById('o_machine_model');
+  if(!sel) return;
+  curOrderExtras.machine_model_id = sel.value ? Number(sel.value) : '';
+  // 把机型名也暂存以便 saveOrder 不需要再二次查询
+  const opt = sel.selectedOptions && sel.selectedOptions[0];
+  curOrderExtras._machine_model_name = opt ? (opt.getAttribute('data-name')||opt.textContent.split(' · ')[0].trim()) : '';
+  renderOrderItems();
+}
+// v3.19：同步领料人姓名快照（即使员工表后续改名/离职也不丢历史）
+function syncReceiverName(){
+  const sel = document.getElementById('o_receiver');
+  if(!sel) return;
+  curOrderExtras.receiver_emp_id = sel.value ? Number(sel.value) : '';
+  const opt = sel.selectedOptions && sel.selectedOptions[0];
+  curOrderExtras.receiver_name = opt ? (opt.getAttribute('data-name')||'') : '';
 }
 // 扫码命中：填入首个空商品行；全满则新增一行。回填默认售价并把焦点交给数量框。
 async function oiScanInput(){
@@ -1920,9 +2048,25 @@ async function saveOrder(type){
   if(isPurchaseType(type)&&!party)return toast('请选择供应商','err');
   if(!isPurchaseType(type)&&!party)return toast('请选择客户','err');
   if(!wh)return toast('请选择仓库','err');
-  const body={warehouse_id:wh,items:items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||'',machine_id:it.machine_id||null,
+  // v3.19：抓取单头扩展字段（机型/机号/领料人），制单人由后端从登录态兜底（前端传空也不影响）
+  syncReceiverName();
+  const mmid = $('#o_machine_model')?(($('#o_machine_model').value)?Number($('#o_machine_model').value):null):null;
+  const mno  = $('#o_machine_no')   ?(String($('#o_machine_no').value||'').trim()):'';
+  const reid = $('#o_receiver')     ?(($('#o_receiver').value)?Number($('#o_receiver').value):null):null;
+  const ren  = curOrderExtras.receiver_name || '';
+  // 制单人：尝试用现员工(若该 user 关联了员工档案)，否则只传 user_id
+  const muid = (state&&state.user&&state.user.id)||null;
+  const bodyItems = items.map(it=>({product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||'',machine_id:it.machine_id||null,
     // v3.0 批次：仅采购入库需要（销售出库由系统按 FEFO 自动扣批）
-    ...(isPurchaseType(type)?{batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}:{})}))};
+    ...(isPurchaseType(type)?{batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}:{})}));
+  const body={
+    warehouse_id:wh,
+    items: bodyItems,
+    // v3.19 单头扩展字段
+    machine_model_id:mmid, machine_no:mno,
+    receiver_emp_id:reid,   receiver_name:ren,
+    maker_user_id:muid,
+  };
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
   try{await post('/api/'+(isPurchaseType(type)?'purchases':'sales'),body);
     toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty()}
@@ -4165,6 +4309,12 @@ async function openPrintOrder(type,id){
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
       ${whLoc?`<span>地址：${esc(whLoc)}</span>`:''}
     </div>
+    ${(d.machine_model_name||d.machine_no||d.receiver_name||d.maker_name)?`<div class="kv" style="background:#fafbfc;padding:4px 8px;border-radius:4px;margin:6px 0">
+      ${d.machine_model_name?`<span>机型：<b style="color:#1d5fd0">${esc(d.machine_model_name)}</b></span>`:''}
+      ${d.machine_no?`<span>机号：<b style="color:#1d5fd0">${esc(d.machine_no)}</b></span>`:''}
+      ${d.receiver_name?`<span>领料人：<b>${esc(d.receiver_name)}</b></span>`:''}
+      ${d.maker_name?`<span>制单人：<b>${esc(d.maker_name)}</b></span>`:''}
+    </div>`:''}
     <table>
       <thead><tr><th style="width:26px">#</th>${cfg.showPrice?`<th style="width:14%">条码</th>`:''}<th>商品名称</th><th style="width:36px">单位</th><th class="r" style="width:52px">数量</th>${cfg.showPrice?`<th class="r" style="width:70px">单价</th>`:''}<th class="r" style="width:78px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -4178,9 +4328,24 @@ async function openPrintOrder(type,id){
     ${d.note?`<div class="note">备注：${esc(d.note)}</div>`:''}
     <div class="cap">本单所列商品经清点无误后签收；如有异议请在 ${new Date().toISOString().slice(0,10)} 前提出。</div>
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
-    <div class="foot"><div class="bl">经手人：<span class="underline"></span></div>
-      ${isSale?'<div class="bl">客户签收：<span class="underline"></span></div>':'<div class="bl">仓库验收：<span class="underline"></span></div>'}</div>
-    <div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${esc(cfg.foot||'')}</div>
+    <div class="foot">${(()=>{
+      // v3.19 三栏签字：销售=制单人/领料人/客户签收；采购=制单人/收货人/仓库验收
+      const makerName = esc(d.maker_name||'');
+      const receiverName = esc(d.receiver_name||'');
+      const makerShown = makerName ? `<b style="color:var(--txt)">${makerName}</b>` : '<span class="underline"></span>';
+      const recvShown  = receiverName ? `<b style="color:var(--txt)">${receiverName}</b>` : '<span class="underline"></span>';
+      return `
+        <div class="bl" style="width:32%">${isSale?'制单人':'制单/采购员'}：${makerShown}</div>
+        <div class="bl" style="width:32%">${isSale?'领料人':'收货人'}：${recvShown}</div>
+        <div class="bl" style="width:32%">${isSale?'客户签收':'仓库验收'}：<span class="underline"></span></div>`;
+    })()}</div>
+    ${(()=>{
+      // v3.19 自动把联系电话/地址拼进默认页脚（若用户没自定义过 cfg.foot）
+      let base = cfg.foot || (isSale?'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿':'采购员：＿＿＿＿　仓库验收：＿＿＿＿　日期：＿＿＿＿');
+      const tail = [cfg.tel?`联系电话：${esc(cfg.tel)}`:'', cfg.addr?`地址：${esc(cfg.addr)}`:''].filter(Boolean).join('　');
+      const final = tail ? `${base}${base?'　·　':''}${tail}` : base;
+      return `<div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${final}</div>`;
+    })()}
   </div></body></html>`;
   // v3.16b：销售/采购单打印前先弹「打印预览」确认，再调用系统打印；避免误触直接弹 OS 打印框
   openDocPrintPreview(doc, isSale?'销售出库单':'采购入库单', type, id);
