@@ -50,6 +50,9 @@ import {
   warehouseReportList, warehouseReportDetail,
   listMachines, createMachine, updateMachine, deleteMachine, machineServiceHistory,
   listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
+  serviceReturnItem, serviceTransferToSale, finishServiceOrder,
+  listInvoices, createInvoice, voidInvoice,
+  serviceCommissionSetting, setServiceCommissionSetting, calcServiceCommission, listServiceCommissions, payServiceCommission,
   addExpense, updateExpense, voidExpense, listExpenses, expensesByCategory,
   financeTransactions, financeOverview, financePnl,
 } from './store.js';
@@ -99,6 +102,26 @@ function notify(env, owner, table) {
       body: JSON.stringify({ type: 'update', table, ts: Date.now() }),
     })).catch(() => {});
   } catch (e) {}
+}
+
+// 服务工单全流程(v3.21)错误码 → 中文文案
+const SVC_ERR = {
+  not_found: '工单不存在', not_issued: '尚未领料开工', bad_status: '当前状态不可执行该操作',
+  item_not_found: '领料行不存在', qty_required: '数量必须大于0', over_return: '退库数量超过已领未退余量',
+  over_transfer: '转销数量超过已领未转余量', lines_required: '请选择要转销的配件行', no_valid_lines: '没有可转销的有效行',
+  sale_confirm_failed: '转销销售单确认失败', amount_required: '金额必须大于0', over_invoice: '开票金额超过可开票余额',
+  already_void: '已作废', already_paid: '已发放', tech_required: '请先指定维修技师(领料人)',
+  unsettled_first: '工单尚未收齐全款，不能完工', unsettled: '工单尚有未收款', tech_not_found: '技师不存在',
+  no_items: '工单没有领料明细', insufficient: '配件库存不足', insufficient_expired: '含已过期批次不可出库',
+  insufficient_expiring: '未过期批次可售量不足', order_cancelled: '订单已取消', already: '已完成',
+};
+function svcErrMsg(r) {
+  const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
+  if (r && r.error === 'over_invoice' && r.max !== undefined) return `${base}（最多 ${r.max}）`;
+  if (r && (r.error === 'over_return' || r.error === 'over_transfer') && r.avail !== undefined) return `${base}（可用 ${r.avail}）`;
+  if (r && r.error === 'unsettled_first' && r.due !== undefined) return `工单尚欠 ${r.due}，先核销收款再完工`;
+  if (r && r.error === 'unsettled' && r.due !== undefined) return `工单尚欠 ${r.due}`;
+  return base;
 }
 
 function openStream(request, env, owner) {
@@ -1716,6 +1739,7 @@ export default {
       notify(env, wsid, 'service_orders'); return json(r);
     }
     {
+      // 工单主记录 GET/PUT
       const m = p.match(/^\/api\/service-orders\/(\d+)$/);
       if (m) {
         const oid = +m[1];
@@ -1731,22 +1755,96 @@ export default {
           if (r.error) return fail(r.error === 'locked_items' ? '已领料出库，明细不可再改' : r.error, 400);
           notify(env, wsid, 'service_orders'); return json({ ok: true });
         }
+      }
+    }
+    // 工单状态流转 / 领料后续动作 / 退库 / 转销 / 提成 / 完工
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/confirm$/);
+      if (m && method === 'POST') { if (!(await may('service','audit'))) return fail('no_permission', 403);
+        const r = await confirmServiceOrder(db, wsid, +m[1]); if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true }); } }
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/cancel$/);
+      if (m && method === 'POST') { if (!(await may('service','delete'))) return fail('no_permission', 403);
+        const r = await cancelServiceOrder(db, wsid, +m[1]); if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true }); } }
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/items\/return$/);
+      if (m && method === 'POST') { if (!(await may('service','audit'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await serviceReturnItem(db, wsid, +m[1], +b.item_id, Number(b.qty), (b.operator||'').trim());
+        if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json(r); } }
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/transfer-sale$/);
+      if (m && method === 'POST') { if (!(await may('service','audit'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await serviceTransferToSale(db, wsid, +m[1], b.lines || [], b.sale || {}, (b.operator||'').trim());
+        if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); notify(env, wsid, 'sales_orders'); return json(r); } }
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/commission$/);
+      if (m && method === 'POST') { if (!(await may('service','audit'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const rate = b && (b.labor_rate !== undefined || b.parts_rate !== undefined)
+          ? { labor_rate: b.labor_rate, parts_rate: b.parts_rate } : undefined;
+        const r = await calcServiceCommission(db, wsid, +m[1], { commit: true, rate });
+        if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); return json(r); } }
+    { const m = p.match(/^\/api\/service-orders\/(\d+)\/finish$/);
+      if (m && method === 'POST') { if (!(await may('service','audit'))) return fail('no_permission', 403);
+        const r = await finishServiceOrder(db, wsid, +m[1]); if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); return json({ ok: true }); } }
+
+    // ---- v3.21 发票台账 + 提成台账 + 提成比例配置 ----
+    if (p === '/api/invoices' && method === 'GET') {
+      return json(await listInvoices(db, wsid, {
+        order_kind: url.searchParams.get('order_kind') || '', order_id: Number(url.searchParams.get('order_id') || 0),
+        status: url.searchParams.get('status') || '',
+      }));
+    }
+    if (p === '/api/invoices' && method === 'POST') {
+      if (!(await may('finance','create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await createInvoice(db, wsid, {
+        order_kind: b.order_kind, order_id: +b.order_id, party_id: b.party_id ? +b.party_id : null,
+        customer_name: b.customer_name || '', invoice_type: b.invoice_type || '普通发票',
+        amount: b.amount, parts_amt: b.parts_amt, labor_amt: b.labor_amt, note: b.note || '',
+      });
+      if (r.error) return fail(svcErrMsg(r), 400);
+      notify(env, wsid, 'service_orders'); return json(r);
+    }
+    {
+      const invM = p.match(/^\/api\/invoices\/(\d+)\/void$/);
+      if (invM) {
         if (method === 'POST') {
-          // /api/service-orders/:id/confirm 领料+状态流转；/api/service-orders/:id/cancel 取消
-          if (p === `/api/service-orders/${oid}/confirm`) {
-            if (!(await may('service','audit'))) return fail('no_permission', 403);
-            const r = await confirmServiceOrder(db, wsid, oid);
-            if (r.error) return fail(r.error === 'no_items' ? '工单没有领料明细' : (r.error === 'insufficient' ? '配件库存不足' : (r.error === 'insufficient_expired' ? '含已过期批次不可出库' : (r.error === 'insufficient_expiring' ? '未过期批次可售量不足' : r.error))), 400);
-            notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });
-          }
-          if (p === `/api/service-orders/${oid}/cancel`) {
-            if (!(await may('service','delete'))) return fail('no_permission', 403);
-            const r = await cancelServiceOrder(db, wsid, oid);
-            if (r.error) return fail(r.error, 400);
-            notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });
-          }
+          if (!(await may('finance','create'))) return fail('no_permission', 403);
+          const r = await voidInvoice(db, wsid, +invM[1]);
+          if (r.error) return fail(svcErrMsg(r), 400);
+          notify(env, wsid, 'service_orders'); return json({ ok: true });
         }
       }
+    }
+    if (p === '/api/service-commissions' && method === 'GET') {
+      return json(await listServiceCommissions(db, wsid, {
+        order_id: Number(url.searchParams.get('order_id') || 0), tech_emp_id: Number(url.searchParams.get('tech_emp_id') || 0),
+      }));
+    }
+    {
+      const cM = p.match(/^\/api\/service-commissions\/(\d+)\/pay$/);
+      if (cM) {
+        if (method === 'POST') {
+          if (!(await may('finance','create'))) return fail('no_permission', 403);
+          const r = await payServiceCommission(db, wsid, +cM[1]);
+          if (r.error) return fail(svcErrMsg(r), 400);
+          notify(env, wsid, 'service_orders'); return json({ ok: true });
+        }
+      }
+    }
+    if (p === '/api/settings/commission-rate' && method === 'GET') {
+      return json(await serviceCommissionSetting(db, wsid));
+    }
+    if (p === '/api/settings/commission-rate' && method === 'POST') {
+      if (!(await may('finance','edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await setServiceCommissionSetting(db, wsid, { labor_rate: b.labor_rate, parts_rate: b.parts_rate });
+      if (r.error) return fail(svcErrMsg(r), 400);
+      return json(r);
     }
 
     return fail('not_found', 404);

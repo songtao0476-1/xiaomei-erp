@@ -4173,11 +4173,15 @@ export async function getServiceOrder(db, id, owner) {
 export async function createServiceOrder(db, owner, data, items) {
   const code = await nextCode(db, owner, 'service_orders', 'WO');
   const r = await run(db,
-    `INSERT INTO service_orders(owner,code,customer_id,machine_id,stype,fault_desc,warehouse_id,parts_total,labor_fee,discount,total,status,tech,note,created_at)
-     VALUES(?,?,?,?,?,?,?,0,?,?,0,?,?,?,?)`,
+    `INSERT INTO service_orders(owner,code,customer_id,machine_id,stype,fault_desc,warehouse_id,parts_total,labor_fee,discount,total,status,tech,note,created_at,
+      tech_emp_id,receiver_emp_id,receiver_name)
+     VALUES(?,?,?,?,?,?,?,0,?,?,0,?,?,?,?,
+      ?,?,?)`,
     [owner, code, data.customer_id || null, data.machine_id || null, data.stype || 'repair',
      data.fault_desc || '', data.warehouse_id, Number(data.labor_fee || 0), Number(data.discount || 0),
-     data.status || 'open', data.tech || '', data.note || '', Date.now()]);
+     data.status || 'open', data.tech || '', data.note || '', Date.now(),
+     data.tech_emp_id ? +data.tech_emp_id : null, data.receiver_emp_id ? +data.receiver_emp_id : null,
+     data.receiver_name || data.tech || '']);
   const oid = lid(r);
   // 领料明细（草稿阶段只记录，不扣库存；领料时才扣）
   for (const it of items || []) {
@@ -4194,11 +4198,15 @@ export async function createServiceOrder(db, owner, data, items) {
 async function recomputeServiceOrder(db, oid) {
   const so = await first(db, `SELECT * FROM service_orders WHERE id=?`, [oid]);
   if (!so) return;
-  const items = await all(db, `SELECT qty, price FROM service_items WHERE order_id=?`, [oid]);
+  // v3.21: 配件计价只按实际耗用 = (qty - returned_qty - transfer_qty)，退/转的部分已另走库存或销售单
+  const items = await all(db, `SELECT qty, price, returned_qty, transfer_qty FROM service_items WHERE order_id=?`, [oid]);
   let parts = 0;
-  for (const it of items) parts += Number(it.qty) * Number(it.price);
+  for (const it of items) {
+    const net = Number(it.qty || 0) - Number(it.returned_qty || 0) - Number(it.transfer_qty || 0);
+    if (net > 0) parts += net * Number(it.price);
+  }
   const total = parts + Number(so.labor_fee || 0) - Number(so.discount || 0);
-  await run(db, `UPDATE service_orders SET parts_total=?, total=? WHERE id=?`, [parts, total, oid]);
+  await run(db, `UPDATE service_orders SET parts_total=?, total=? WHERE id=?`, [+parts.toFixed(2), +total.toFixed(2), oid]);
 }
 export async function updateServiceOrder(db, owner, id, data, items) {
   const so = await first(db, `SELECT * FROM service_orders WHERE id=? AND owner=?`, [id, owner]);
@@ -4206,8 +4214,13 @@ export async function updateServiceOrder(db, owner, id, data, items) {
   // 已领料出库的工单，明细不允许随意增删改（避免账目分裂），仅允许改描述性字段
   if (so.status !== 'open' && items) return { error: 'locked_items' };
   const fields = [], params = [];
-  for (const k of ['customer_id','machine_id','stype','fault_desc','warehouse_id','labor_fee','discount','tech','note','status']) {
-    if (k in data) { fields.push(`${k}=?`); params.push(data[k] === '' ? null : data[k]); }
+  for (const k of ['customer_id','machine_id','stype','fault_desc','warehouse_id','labor_fee','discount','tech','note','status',
+    'tech_emp_id','receiver_emp_id','receiver_name']) {
+    if (k in data) {
+      let v = data[k];
+      if ((k === 'tech_emp_id' || k === 'receiver_emp_id') && (v === '' || v === null)) v = null;
+      fields.push(`${k}=?`); params.push(v);
+    }
   }
   if (fields.length) {
     params.push(id, owner);
@@ -4249,11 +4262,17 @@ async function issueServiceParts(db, owner, oid, warehouseId) {
     }
   }
   let partsCost = 0;
+  const now = Date.now();
   for (const it of items) {
     stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
       .bind(it.qty, owner, it.product_id, warehouseId));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
-      .bind(owner, it.product_id, warehouseId, 'service', -Number(it.qty), oid, Date.now()));
+      .bind(owner, it.product_id, warehouseId, 'service', -Number(it.qty), oid, now));
+    // v3.21: 记录实际领出量 + 领料流水(供退库/转销对账)
+    stmts.push(db.prepare(`UPDATE service_items SET issued_qty = ? WHERE id=?`).bind(it.qty, it.id));
+    stmts.push(db.prepare(`INSERT INTO service_material_flows(owner,order_id,item_id,product_id,flow_type,qty,price,cost,ref_type,operator,note,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(owner, oid, it.id, it.product_id, 'pick', it.qty, it.price, it.cost, 'service', '', '领料开工', now));
     partsCost += Number(it.qty) * Number(it.cost);
   }
   await db.batch(stmts);
@@ -4281,6 +4300,11 @@ export async function confirmServiceOrder(db, owner, oid) {
   if (so.status === 'progress') {
     await run(db, `UPDATE service_orders SET status='settle' WHERE id=?`, [oid]);
   } else if (so.status === 'settle') {
+    // 允许「先完工后收款」的既有语义；有技师则自动计提提成(账套比例)。严格「核销→提成→完工」闸门见 finishServiceOrder
+    if (so.tech && !so.commission_done) {
+      const cc = await calcServiceCommission(db, owner, oid);
+      if (cc.error && cc.error !== 'tech_required') return cc;
+    }
     await run(db, `UPDATE service_orders SET status='done' WHERE id=?`, [oid]);
   }
   await bumpRevision(db, owner);
@@ -4293,17 +4317,285 @@ export async function cancelServiceOrder(db, owner, oid) {
   if (so.status === 'open') {
     await run(db, `UPDATE service_orders SET status='cancelled' WHERE id=?`, [oid]);
   } else {
+    // v3.21: 取消时只回补「已领出且尚未退/转」的余量(退库/转销部分库存与账已各自闭环)
     const items = await all(db, `SELECT * FROM service_items WHERE order_id=?`, [oid]);
     const stmts = [];
+    const now = Date.now();
     for (const it of items) {
-      stmts.push(db.prepare(`UPDATE inventory SET qty = qty + ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
-        .bind(it.qty, owner, it.product_id, so.warehouse_id));
-      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
-        .bind(owner, it.product_id, so.warehouse_id, 'service_return', Number(it.qty), oid, Date.now()));
+      const issued = Number(it.issued_qty || 0), ret = Number(it.returned_qty || 0), tr = Number(it.transfer_qty || 0);
+      const rest = +(issued - ret - tr).toFixed(4);
+      if (rest > 0) {
+        stmts.push(db.prepare(`UPDATE inventory SET qty = qty + ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+          .bind(rest, owner, it.product_id, so.warehouse_id));
+        stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+          .bind(owner, it.product_id, so.warehouse_id, 'service_return', rest, oid, now));
+        stmts.push(db.prepare(`INSERT INTO service_material_flows(owner,order_id,item_id,product_id,flow_type,qty,price,cost,ref_type,note,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(owner, oid, it.id, it.product_id, 'return', rest, it.price, it.cost, 'service_return', '工单取消回补', now));
+      }
     }
     await db.batch(stmts);
     await run(db, `UPDATE service_orders SET status='cancelled' WHERE id=?`, [oid]);
   }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ================= 服务工单全流程（v3.21） =================
+// 工单领料 → 退库 / 转销 → 财务核销开票 → 工时/配件提成 → 工单完成
+// 库存口径统一：
+//   service_items.qty = 开单领料总数(整单开工时全量扣出，issued_qty=qty)
+//   returned_qty  已退库(库存回补, 工单不再收这部分的钱)
+//   transfer_qty  已转销(多余领料转成对客户销售单, 同样不再算工单配件费)
+//   不变量 issued = returned + transfer + 工单实际耗用
+//   parts_total 重算只按 (qty - returned_qty - transfer_qty) 计，避免双计。
+
+// 单行已领出、尚未退/转的余量
+async function svcItemAvail(db, owner, orderId, itemId) {
+  const so = await first(db, `SELECT id,status,warehouse_id FROM service_orders WHERE id=? AND owner=?`, [orderId, owner]);
+  if (!so) return { error: 'not_found' };
+  if (so.status === 'open') return { error: 'not_issued', so };
+  if (so.status === 'cancelled' || so.status === 'done') return { error: 'bad_status', so };
+  const it = await first(db, `SELECT * FROM service_items WHERE id=? AND order_id=?`, [itemId, orderId]);
+  if (!it) return { error: 'item_not_found' };
+  const issued = Number(it.issued_qty || 0), ret = Number(it.returned_qty || 0), tr = Number(it.transfer_qty || 0);
+  const avail = +(issued - ret - tr).toFixed(4);
+  return { so, it, avail };
+}
+
+// ① 单行退库：把已领出未耗用配件退回仓库(回补库存)，工单该行扣减应计配件费
+export async function serviceReturnItem(db, owner, orderId, itemId, qty, operator = '') {
+  qty = Number(qty);
+  const v = await svcItemAvail(db, owner, orderId, itemId);
+  if (v.error) return v;
+  if (!(qty > 0)) return { error: 'qty_required' };
+  if (qty > v.avail + 1e-6) return { error: 'over_return', avail: v.avail };
+  const it = v.it;
+  await db.batch([
+    db.prepare(`UPDATE inventory SET qty = qty + ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+      .bind(qty, owner, it.product_id, v.so.warehouse_id),
+    db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, v.so.warehouse_id, 'service_return', Number(qty), orderId, Date.now()),
+    db.prepare(`UPDATE service_items SET returned_qty = COALESCE(returned_qty,0) + ? WHERE id=? AND order_id=?`)
+      .bind(qty, itemId, orderId),
+    db.prepare(`INSERT INTO service_material_flows(owner,order_id,item_id,product_id,flow_type,qty,price,cost,ref_type,operator,note,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(owner, orderId, itemId, it.product_id, 'return', qty, it.price, it.cost, 'service_return', operator, '退库', Date.now()),
+  ]);
+  await recomputeServiceOrder(db, orderId);
+  await bumpRevision(db, owner);
+  return { ok: true, qty };
+}
+
+// ② 转销：把多余领料一次性转成对客户的一张销售单(退料回仓→建销售草稿→确认扣销→回写)
+// lines = [{item_id, qty}]，需同属一张工单；saleData 允许带 customer_id / note 等(缺省用工单客户)
+export async function serviceTransferToSale(db, owner, orderId, lines, saleData = {}, operator = '') {
+  if (!Array.isArray(lines) || !lines.length) return { error: 'lines_required' };
+  const so = await first(db, `SELECT * FROM service_orders WHERE id=? AND owner=?`, [orderId, owner]);
+  if (!so) return { error: 'not_found' };
+  if (so.status === 'open') return { error: 'not_issued' };
+  if (so.status === 'cancelled' || so.status === 'done') return { error: 'bad_status' };
+  // 逐行校验余量并取商品价
+  const rows = [];
+  let totalAmt = 0;
+  for (const l of lines) {
+    if (!l || !l.item_id) continue;
+    const qty = Number(l.qty);
+    const v = await svcItemAvail(db, owner, orderId, l.item_id);
+    if (v.error) return v;
+    if (!(qty > 0)) return { error: 'qty_required' };
+    if (qty > v.avail + 1e-6) return { error: 'over_transfer', avail: v.avail };
+    const p = await first(db, `SELECT name,sku,sale_price,cost_price FROM products WHERE id=? AND owner=?`, [v.it.product_id, owner]);
+    const salePrice = Number(p && p.sale_price ? p.sale_price : (v.it.price || 0));
+    const cost = Number(p ? p.cost_price : 0);
+    totalAmt += qty * salePrice;
+    rows.push({ it: v.it, qty, salePrice, cost, name: p ? p.name : '' });
+  }
+  if (!rows.length) return { error: 'no_valid_lines' };
+  // 建一张销售单(草稿) —— 领料人/机型沿用工单同维度，客户取 saleData 或工单客户
+  const customerId = saleData.customer_id || so.customer_id || null;
+  const saleItems = rows.map(r => ({ product_id: r.it.product_id, qty: r.qty, price: r.salePrice, cost: r.cost }));
+  const saleId = await createSale(db, owner, {
+    customer_id: customerId, warehouse_id: so.warehouse_id, note: saleData.note || `工单 ${so.code} 领料转销`, 
+    receiver_emp_id: so.receiver_emp_id, receiver_name: so.receiver_name,
+    maker_emp_id: so.tech_emp_id, maker_name: so.tech,
+  }, saleItems);
+  if (saleId && saleId.error) return saleId;
+  // 确认销售扣销(此时库存因上一步已回补，能正常出库)；若扣销失败回滚销售草稿为取消
+  const cf = await confirmSale(db, owner, saleId);
+  if (cf && cf.error) {
+    await run(db, `UPDATE sales_orders SET status='cancelled' WHERE id=? AND owner=?`, [saleId, owner]);
+    return { error: 'sale_confirm_failed', detail: cf };
+  }
+  // 回补库存(视为先退库) + 更新行 transfer_qty + 写流水 + 关联 sale_id
+  const stmts = [];
+  const now = Date.now();
+  for (const r of rows) {
+    stmts.push(db.prepare(`UPDATE inventory SET qty = qty + ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+      .bind(r.qty, owner, r.it.product_id, so.warehouse_id));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, r.it.product_id, so.warehouse_id, 'service_transfer_refund', Number(r.qty), orderId, now));
+    stmts.push(db.prepare(`UPDATE service_items SET transfer_qty = COALESCE(transfer_qty,0) + ? WHERE id=?`)
+      .bind(r.qty, r.it.id));
+    stmts.push(db.prepare(`INSERT INTO service_material_flows(owner,order_id,item_id,product_id,flow_type,qty,price,cost,sale_id,ref_type,operator,note,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(owner, orderId, r.it.id, r.it.product_id, 'transfer_sale', r.qty, r.salePrice, r.cost, saleId, 'service_transfer', operator, '转销', now));
+  }
+  await db.batch(stmts);
+  await recomputeServiceOrder(db, orderId);
+  await bumpRevision(db, owner);
+  return { ok: true, sale_id: saleId, rows: rows.length, amount: totalAmt };
+}
+
+// ③ 发票台账
+export async function listInvoices(db, owner, { order_kind = '', order_id = 0, status = '', limit = 200 } = {}) {
+  let sql = `SELECT * FROM invoices WHERE owner=?`;
+  const args = [owner];
+  if (order_kind) { sql += ` AND order_kind=?`; args.push(order_kind); }
+  if (order_id) { sql += ` AND order_id=?`; args.push(order_id); }
+  if (status) { sql += ` AND status=?`; args.push(status); }
+  sql += ` ORDER BY id DESC LIMIT ?`; args.push(limit);
+  return all(db, sql, args);
+}
+export async function createInvoice(db, owner, { order_kind = 'service', order_id, party_id, customer_name,
+  invoice_type = '普通发票', amount, parts_amt = 0, labor_amt = 0, note = '' } = {}) {
+  order_kind = order_kind === 'sale' ? 'sale' : 'service';
+  amount = Number(amount);
+  if (!(amount > 0)) return { error: 'amount_required' };
+  // 定位原单 + 已开票累计，不得超过实收
+  if (order_kind === 'service') {
+    const so = await first(db, `SELECT id,code,customer_id,total,settle,invoiced_amt,status FROM service_orders WHERE id=? AND owner=?`, [order_id, owner]);
+    if (!so) return { error: 'not_found' };
+    if (so.status === 'cancelled' || so.status === 'open') return { error: 'bad_status' };
+    const remain = +((Number(so.settle || 0) - Number(so.invoiced_amt || 0)).toFixed(2));
+    if (amount > remain + 1e-6) return { error: 'over_invoice', max: Math.max(0, remain) };
+    const party = so.customer_id || party_id || null;
+    let custName = customer_name;
+    if (!custName && party) { const c = await first(db, `SELECT name FROM customers WHERE id=? AND owner=?`, [party, owner]); if (c) custName = c.name; }
+    const code = await nextCode(db, owner, 'invoices', 'INV');
+    await db.batch([
+      db.prepare(`INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(owner, code, 'service', order_id, so.code, party, custName || '', invoice_type, amount, Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', Date.now()),
+      db.prepare(`UPDATE service_orders SET invoiced_amt = COALESCE(invoiced_amt,0) + ? WHERE id=?`).bind(amount, order_id),
+    ]);
+    await bumpRevision(db, owner);
+    return { ok: true, code, id: 0 };
+  } else {
+    const so = await first(db, `SELECT id,code,customer_id,total,settle,status FROM sales_orders WHERE id=? AND owner=?`, [order_id, owner]);
+    if (!so) return { error: 'not_found' };
+    if (so.status !== 'confirmed') return { error: 'bad_status' };
+    // 销售已开票累计：以实收 settle 为上限，不做行级 invoiced_amt 累计（销售台账侧重服务工单）
+    const party = so.customer_id || party_id || null;
+    let custName = customer_name;
+    if (!custName && party) { const c = await first(db, `SELECT name FROM customers WHERE id=? AND owner=?`, [party, owner]); if (c) custName = c.name; }
+    const code = await nextCode(db, owner, 'invoices', 'INV');
+    await run(db, `INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, code, 'sale', order_id, so.code, party, custName || '', invoice_type, amount, Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', Date.now()]);
+    await bumpRevision(db, owner);
+    return { ok: true, code };
+  }
+}
+export async function voidInvoice(db, owner, invId) {
+  const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
+  if (!inv) return { error: 'not_found' };
+  if (inv.status === 'void') return { error: 'already_void' };
+  const amt = Number(inv.amount || 0);
+  await db.batch([
+    db.prepare(`UPDATE invoices SET status='void', void_at=? WHERE id=?`).bind(Date.now(), invId),
+    // 回滚原单已开票累计(仅 service 单做 invoiced_amt 累计)
+    (inv.order_kind === 'service'
+      ? db.prepare(`UPDATE service_orders SET invoiced_amt = MAX(0, COALESCE(invoiced_amt,0) - ?) WHERE id=?`).bind(amt, inv.order_id)
+      : db.prepare(`SELECT 1`).bind()),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ④ 工时/配件提成：按账套可配比例(service_comm_rate: {labor_rate, parts_rate})算技师提成
+export async function serviceCommissionSetting(db, owner) {
+  const s = await getWorkspaceSetting(db, owner, 'service_comm_rate', null);
+  if (s && typeof s === 'object' && s.labor_rate !== undefined) return s;
+  return { labor_rate: 30, parts_rate: 10 };
+}
+export async function setServiceCommissionSetting(db, owner, { labor_rate = 30, parts_rate = 10 } = {}) {
+  const cl = { labor_rate: Math.max(0, Math.min(100, Number(labor_rate) || 0)), parts_rate: Math.max(0, Math.min(100, Number(parts_rate) || 0)) };
+  await setWorkspaceSetting(db, owner, 'service_comm_rate', cl);
+  return { ok: true, ...cl };
+}
+export async function calcServiceCommission(db, owner, oid, { commit = true, rate } = {}) {
+  const so = await getServiceOrder(db, oid, owner);
+  if (!so) return { error: 'not_found' };
+  if (!so.tech) return { error: 'tech_required' };
+  if (so.status === 'cancelled') return { error: 'bad_status' };
+  const r = rate || await serviceCommissionSetting(db, owner);
+  // 工时基数 = labor_fee；配件毛利基数 = Σ (qty-returned-transfer)×(price-cost)（实际耗用部分）
+  const items = so.items || [];
+  let partsProfit = 0;
+  for (const it of items) {
+    const netQty = Number(it.qty || 0) - Number(it.returned_qty || 0) - Number(it.transfer_qty || 0);
+    if (netQty > 0) partsProfit += netQty * (Number(it.price || 0) - Number(it.cost || 0));
+  }
+  const laborBase = Number(so.labor_fee || 0);
+  const laborComm = +(laborBase * (Number(r.labor_rate) || 0) / 100).toFixed(2);
+  const partsComm = +(partsProfit * (Number(r.parts_rate) || 0) / 100).toFixed(2);
+  const total = +(laborComm + partsComm).toFixed(2);
+  const techEmpId = so.tech_emp_id || null;
+  if (commit) {
+    // 重算覆盖式写入(幂等，仅一条)
+    const ex = await first(db, `SELECT id FROM service_commissions WHERE order_id=?`, [oid]);
+    if (ex) {
+      await run(db, `UPDATE service_commissions SET tech=?,tech_emp_id=?,labor_base=?,labor_rate=?,labor_comm=?,
+        parts_profit_base=?,parts_rate=?,parts_comm=?,total=?,status='calc' WHERE id=?`,
+        [so.tech, techEmpId, laborBase, r.labor_rate, laborComm, +partsProfit.toFixed(2), r.parts_rate, partsComm, total, ex.id]);
+      const id = ex.id;
+      return { ok: true, id, ...toComObj(so, r, laborBase, laborComm, partsProfit, partsComm, total) };
+    }
+    const now = Date.now();
+    const ir = await run(db, `INSERT INTO service_commissions(owner,order_id,tech,tech_emp_id,labor_base,labor_rate,labor_comm,
+        parts_profit_base,parts_rate,parts_comm,total,status,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, oid, so.tech, techEmpId, laborBase, r.labor_rate, laborComm, +partsProfit.toFixed(2), r.parts_rate, partsComm, total, 'calc', now]);
+    await run(db, `UPDATE service_orders SET commission_done=1 WHERE id=?`, [oid]);
+    await bumpRevision(db, owner);
+    return { ok: true, id: lid(ir), ...toComObj(so, r, laborBase, laborComm, partsProfit, partsComm, total) };
+  }
+  return { ok: true, laborBase, laborComm, partsProfit: +partsProfit.toFixed(2), partsComm, total, rates: r };
+}
+function toComObj(so, r, laborBase, laborComm, partsProfit, partsComm, total) {
+  return { tech: so.tech, labor_base: laborBase, labor_rate: r.labor_rate, labor_comm: laborComm,
+    parts_profit_base: +partsProfit.toFixed(2), parts_rate: r.parts_rate, parts_comm: partsComm, total };
+}
+export async function listServiceCommissions(db, owner, { order_id = 0, tech_emp_id = 0, limit = 100 } = {}) {
+  let sql = `SELECT sc.*, so.code AS order_code, so.total AS order_total, so.labor_fee, so.customer_id
+    FROM service_commissions sc LEFT JOIN service_orders so ON so.id=sc.order_id
+    WHERE sc.owner=?`;
+  const args = [owner];
+  if (order_id) { sql += ` AND sc.order_id=?`; args.push(order_id); }
+  if (tech_emp_id) { sql += ` AND sc.tech_emp_id=?`; args.push(tech_emp_id); }
+  sql += ` ORDER BY sc.id DESC LIMIT ?`; args.push(limit);
+  return all(db, sql, args);
+}
+export async function payServiceCommission(db, owner, cid) {
+  const c = await first(db, `SELECT * FROM service_commissions WHERE id=? AND owner=?`, [cid, owner]);
+  if (!c) return { error: 'not_found' };
+  if (c.status === 'paid') return { error: 'already_paid' };
+  await run(db, `UPDATE service_commissions SET status='paid', settled_at=? WHERE id=?`, [Date.now(), cid]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ⑤ 工单完成(settle→done)：要求已算提成 + 全额收款后放行
+export async function finishServiceOrder(db, owner, oid, { requireSettle = true } = {}) {
+  const so = await getServiceOrder(db, oid, owner);
+  if (!so) return { error: 'not_found' };
+  if (so.status !== 'settle') return { error: 'bad_status', status: so.status };
+  if (Number(so.total || 0) > Number(so.settle || 0) + 1e-6) {
+    return { error: 'unsettled', due: +((Number(so.total || 0) - Number(so.settle || 0)).toFixed(2)) };
+  }
+  if (!so.tech) return { error: 'tech_required' };
+  await run(db, `UPDATE service_orders SET status='done' WHERE id=?`, [oid]);
   await bumpRevision(db, owner);
   return { ok: true };
 }

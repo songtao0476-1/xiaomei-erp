@@ -105,7 +105,7 @@ async function main() {
   t('撤销全部后客户欠款=1400', Math.abs(Number(bal2.due) - 1400) < 0.001, 'due=' + bal2.due);
 
   console.log('\n[5] 取消/完工工单边界 + 交叉账套');
-  // 完工(done) 后仍可补收（done 不在拒绝列）
+  // 完工(done) 后仍可补收（confirm 保持既有「先完工后收款」语义）
   const sv2 = await createServiceOrder(db, owner, {
     customer_id: cust.id, machine_id: mc.id, stype: 'maintain', warehouse_id: wh,
     fault_desc: '更换机油', labor_fee: 300, discount: 50,

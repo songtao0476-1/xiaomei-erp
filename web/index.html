@@ -5782,9 +5782,10 @@ async function renderService(){
       <td>${svcStTag(s.status)}</td>
       <td style="text-align:right">
         <button class="btn btn-ghost btn-sm" onclick="openSvcDetail(${s.id})">查看</button>
+        <button class="btn btn-sm" style="border:1px solid #1d5fd0;color:#1d5fd0" onclick="openSvcFlow(${s.id})">领料全流程</button>
         ${s.status==='open'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">领料开工</button>`:''}
         ${s.status==='progress'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">转待结算</button>`:''}
-        ${s.status==='settle'?`<button class="btn btn-primary btn-sm" onclick="svcAdvance(${s.id})">完工</button>`:''}
+        ${s.status==='settle'?`<button class="btn btn-primary btn-sm" onclick="svcFinish(${s.id})">完工</button>`:''}
         ${(s.status==='open'||s.status==='progress'||s.status==='settle')?`<button class="btn btn-ghost btn-sm" onclick="svcCancel(${s.id})">取消</button>`:''}
       </td></tr>`).join('')}
     </tbody></table></div>
@@ -6033,6 +6034,210 @@ async function svcAdvance(id){
 async function svcCancel(id){
   if(!confirm('取消该工单？已领料的将自动回补库存。'))return;
   try{await post(`/api/service-orders/${id}/cancel`);toast('已取消');await renderService();await refreshSvcBadge()}catch(e){toastErr(e)}
+}
+/* ============ 服务领料全流程 v3.21（领料→退库/转销→核销开票→提成→完工） ============ */
+async function svcEmployees(){ if(!state._svcEmps){ try{state._svcEmps=(await get('/api/hr/employees?status=active&pageSize=200')).rows||[]}catch(e){state._svcEmps=[]} } return state._svcEmps; }
+function svcEmpSelect(selId,val,extraOn){ 
+  return `<select id="${selId}" ${extraOn?`onchange="${extraOn}"`:''}><option value="">— 不指定(可手填技师名)</option></select>`; 
+}
+async function svcFillEmpSelect(selId,val){
+  const sel=$('#'+selId); if(!sel)return;
+  const emps=await svcEmployees();
+  sel.innerHTML='<option value="">— 不指定 —</option>'+emps.map(e=>`<option value="${e.id}" ${String(val)==String(e.id)?'selected':''}>${esc(e.name)}${e.emp_no?' #'+esc(e.emp_no):''}</option>`).join('');
+  sel.dataset.empName = val ? (emps.find(e=>String(e.id)==String(val))||{}).name||'' : '';
+}
+function svcEmpNameById(emps,id){ return (emps.find(e=>String(e.id)==String(id))||{}).name||''; }
+
+// 打开工单「领料全流程」面板
+async function openSvcFlow(id){
+  let so;
+  try{ so=await get('/api/service-orders/'+id); }catch(e){ return toastErr(e); }
+  state._svcFlowId=id;
+  const [invs,comms,emps] = await Promise.all([
+    get('/api/invoices?order_kind=service&order_id='+id).catch(()=>({rows:[]})),
+    get('/api/service-commissions?order_id='+id).catch(()=>({rows:[]})),
+    svcEmployees(),
+  ]);
+  state._svcFlowInvs=(invs&&invs.rows)||[]; state._svcFlowComms=(comms&&comms.rows)||[]; state._svcEmps=emps;
+  await svcFlowRender();
+}
+async function svcFlowRender(){
+  const id=state._svcFlowId; let so;
+  try{ so=await get('/api/service-orders/'+id); }catch(e){ return toastErr(e); }
+  state._svcDetail=so;
+  const emps=state._svcEmps||[];
+  const parts=so.items||[];
+  const invoiceable = so.status!=='open'&&so.status!=='cancelled'&&Number(so.settle||0)>0;
+  const remainInv = Math.max(0,+(Number(so.settle||0)-Number(so.invoiced_amt||0)).toFixed(2));
+  const recName = esc(so.receiver_name || so.tech || (so.tech_emp_id?svcEmpNameById(emps,so.tech_emp_id):'') || '—');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🔧 ${esc(so.code)} · 领料全流程</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="max-height:70vh;overflow:auto">
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:12px;margin-bottom:10px">
+      <div style="background:var(--bg2);border-radius:8px;padding:6px;text-align:center">状态<br>${svcStTag(so.status)}</div>
+      <div style="background:var(--bg2);border-radius:8px;padding:6px;text-align:center">技师<br><b>${esc(so.tech||'—')}</b></div>
+      <div style="background:var(--bg2);border-radius:8px;padding:6px;text-align:center">领料人<br><b>${recName}</b></div>
+      <div style="background:var(--bg2);border-radius:8px;padding:6px;text-align:center">应收→已收<br><b>${money(so.total)}→${money(Number(so.settle||0))}</b></div>
+    </div>
+
+    <!-- ① 领料 / 退库 / 转销 -->
+    <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px;margin-bottom:12px">
+      <div style="font-weight:700;margin-bottom:6px">① 工单领料 · 退库 · 转销 <span style="font-weight:400;color:var(--txt3);font-size:11px">已领 ${svcIssuedSum(parts)} / 退 ${svcReturnedSum(parts)} / 转 ${svcTransferredSum(parts)}</span></div>
+      ${!parts.length?'<div style="color:var(--txt3);font-size:12px">无领料明细</div>':`
+      <div class="table-wrap"><table><thead><tr><th>配件</th><th style="text-align:center">领用</th><th style="text-align:center">已领</th><th style="text-align:center">退库</th><th style="text-align:center">转销</th><th style="text-align:right">剩余可退/转</th><th style="text-align:center">操作</th></tr></thead>
+      <tbody>${parts.map(it=>{
+        const issued=Number(it.issued_qty||0), ret=Number(it.returned_qty||0), tr=Number(it.transfer_qty||0);
+        const rest=Math.max(0,+(issued-ret-tr).toFixed(2));
+        const canAct = (so.status==='progress'||so.status==='settle') && rest>0;
+        const over=rest>0;
+        return `<tr>
+          <td>${esc(it.product_name)}<div style="font-size:11px;color:var(--txt3)">${esc(it.sku||'')}</div></td>
+          <td style="text-align:center">${num(it.qty)}</td>
+          <td style="text-align:center">${num(it.issued_qty||0)}</td>
+          <td style="text-align:center;color:#e07800">${ret?num(ret):'0'}</td>
+          <td style="text-align:center;color:#1d5fd0">${tr?num(tr):'0'}</td>
+          <td style="text-align:right"><b>${num(rest)}</b></td>
+          <td style="text-align:center;white-space:nowrap">
+            ${canAct?`<button class="btn btn-ghost btn-sm" onclick="svcReturnPrompt(${so.id},${it.id},${rest})">退库</button>
+            <button class="btn btn-ghost btn-sm" style="color:#1d5fd0" onclick="svcTransferPrompt(${so.id},${it.id},${rest})">转销</button>`:(over?'<span style="color:var(--txt3);font-size:11px">已处理</span>':'<span style="color:var(--txt3);font-size:11px">—</span>')}
+          </td></tr>`;
+      }).join('')}</tbody></table></div>`}
+      ${(so.status==='progress'||so.status==='settle')&&svcIssuedSum(parts)>0?`<button class="btn btn-ghost btn-sm" style="margin-top:6px" onclick="svcTransferAllPrompt(${so.id})">将全部剩余领料一键转销为销售单</button>`:''}
+    </div>
+
+    <!-- ② 收款核销 -->
+    <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px;margin-bottom:12px">
+      <div style="font-weight:700;margin-bottom:6px">② 财务核销收款</div>
+      ${so.status==='open'||so.status==='cancelled'?'<div style="color:var(--txt3);font-size:12px">未开工/已取消，暂不可收款</div>':
+        `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:13px">应收 <b class="money">${money(so.total)}</b> · 已收 <b class="money">${money(Number(so.settle||0))}</b> · 欠 <b class="money" style="color:${(Number(so.total)-Number(so.settle||0))>0.005?'#e07800':'#1a9e63'}">${money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))}</b></span>
+          <button class="btn btn-primary btn-sm" onclick="openSvcPay(${so.id})">💴 收款</button></div>`}
+    </div>
+
+    <!-- ③ 开票 -->
+    <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px;margin-bottom:12px">
+      <div style="font-weight:700;margin-bottom:6px">③ 核销开票（发票台账）</div>
+      ${invoiceable&&remainInv>0?`
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+          <select id="svi_type"><option>普通发票</option><option>增值税专用发票</option><option>电子发票</option><option>收据</option></select>
+          <input id="svi_parts" type="number" step="any" placeholder="配件¥" style="width:80px">
+          <input id="svi_labor" type="number" step="any" placeholder="工时¥" style="width:80px">
+          <span style="font-size:12px;color:var(--txt3)">合计自动=应收余额, 可拆配件/工时</span>
+          <button class="btn btn-primary btn-sm" onclick="svcAddInvoice(${so.id},${remainInv})">开票 ¥${remainInv}</button>
+        </div>`:`<div style="color:var(--txt3);font-size:12px;margin-bottom:6px">${invoiceable?'（已全量开票）':'（需先收齐款项后方可开票）'}</div>`}
+      ${(state._svcFlowInvs||[]).length?`<div class="table-wrap"><table><thead><tr><th>票号</th><th>类型</th><th style="text-align:right">金额</th><th>拆分</th><th>状态</th><th></th></tr></thead>
+        <tbody>${state._svcFlowInvs.map(iv=>`<tr><td>${esc(iv.code)}</td><td>${esc(iv.invoice_type)}</td>
+          <td style="text-align:right"><span class="money">${money(iv.amount)}</span></td>
+          <td style="font-size:11px;color:var(--txt3)">件${money(iv.parts_amt)} 工${money(iv.labor_amt)}</td>
+          <td>${iv.status==='issued'?'<span class="tag green">已开</span>':'<span class="tag gray">已作废</span>'}</td>
+          <td>${iv.status==='issued'?`<button class="btn btn-ghost btn-sm" onclick="svcVoidInvoice(${iv.id})">作废</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:''}
+    </div>
+
+    <!-- ④ 提成 -->
+    <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px;margin-bottom:12px">
+      <div style="font-weight:700;margin-bottom:6px">④ 工时 / 配件提成 ${so.commission_done?`<span class="tag green">已计提</span>`:''}</div>
+      ${(state._svcFlowComms||[]).length?`<div class="table-wrap"><table><thead><tr><th>技师</th><th style="text-align:right">工时×%</th><th style="text-align:right">工时提成</th><th style="text-align:right">配件毛利×%</th><th style="text-align:right">配件提成</th><th style="text-align:right">合计</th><th>状态</th><th></th></tr></thead>
+        <tbody>${state._svcFlowComms.map(c=>`<tr><td>${esc(c.tech||'')}</td>
+          <td style="text-align:right">${money(c.labor_base)}×${c.labor_rate}%</td><td style="text-align:right">${money(c.labor_comm)}</td>
+          <td style="text-align:right">${money(c.parts_profit_base)}×${c.parts_rate}%</td><td style="text-align:right">${money(c.parts_comm)}</td>
+          <td style="text-align:right"><b>${money(c.total)}</b></td>
+          <td>${c.status==='paid'?'<span class="tag green">已发放</span>':'<span class="tag amber">已计提</span>'}</td>
+          <td>${c.status==='calc'?`<button class="btn btn-ghost btn-sm" onclick="svcPayCommission(${c.id})">发放</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:`<div style="color:var(--txt3);font-size:12px">尚未计提提成</div>`}
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:12px">
+        <span>工时费率<input id="svi_lr" type="number" step="any" value="${so.commission_done?30:''}" placeholder="30" style="width:60px">%</span>
+        <span>配件费率<input id="svi_pr" type="number" step="any" placeholder="10" style="width:60px">%</span>
+        <button class="btn btn-primary btn-sm" onclick="svcCalcCommission(${so.id})">计提 / 重算提成</button>
+        <span style="color:var(--txt3)">(留空用账套默认比例)</span>
+      </div>
+    </div>
+
+    <!-- ⑤ 完成 -->
+    <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px">
+      <div style="font-weight:700;margin-bottom:6px">⑤ 工单完成（严格：需已核销收齐 + 已计提提成）</div>
+      ${so.status==='settle'?`<button class="btn btn-primary" onclick="svcFinish(${so.id})">🏁 完工确认</button>
+        <span style="font-size:12px;color:var(--txt3);margin-left:8px">未收齐或未计提将被拦截</span>`
+        :(so.status==='done'?'<span style="color:#1a9e63;font-weight:600">✓ 已完工</span>'
+        :`<span style="color:var(--txt3);font-size:12px">${so.status==='open'?'需先「确认领料并开工」':'需先推进到待结算'} → 收齐 → 完工</span>`)}
+    </div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="openSvcDetail(${so.id})">返回工单详情</button>
+    <button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+  try{ await svcFillEmpSelect('svi_tech',null); }catch(e){}
+}
+function svcIssuedSum(parts){ return num(parts.reduce((s,x)=>s+Number(x.issued_qty||0),0)); }
+function svcReturnedSum(parts){ return num(parts.reduce((s,x)=>s+Number(x.returned_qty||0),0)); }
+function svcTransferredSum(parts){ return num(parts.reduce((s,x)=>s+Number(x.transfer_qty||0),0)); }
+function svcTransferAllPrompt(id){
+  const so=state._svcDetail; if(!so)return;
+  const parts=(so.items||[]).filter(it=>Number(it.issued_qty||0)>Number(it.returned_qty||0)+Number(it.transfer_qty||0));
+  if(!parts.length)return toast('没有可转销的剩余领料','err');
+  const lines=parts.map(it=>({item_id:it.id,qty:+(Number(it.issued_qty||0)-Number(it.returned_qty||0)-Number(it.transfer_qty||0)).toFixed(2)}));
+  if(!confirm(`将 ${lines.length} 行剩余领料一次性转销为对客户的销售单？\n（多余领料按售价转给客户，工单不再收这部分配件费）`))return;
+  svcDoTransfer(id,lines);
+}
+function svcTransferPrompt(id,itemId,rest){
+  const qty=prompt('输入转销数量(≤'+rest+')：',rest);
+  if(qty===null)return;
+  svcDoTransfer(id,[{item_id:itemId,qty:Number(qty)}]);
+}
+async function svcDoTransfer(id,lines){
+  if(!lines.length)return;
+  try{
+    const r=await post(`/api/service-orders/${id}/transfer-sale`,{lines});
+    if(r.error){toastErr(r);return}
+    toast(`已转销 ${r.rows} 行 → 销售单 SA${r.sale_id}，金额 ${money(r.amount)}`);await svcFlowRender();await renderService();
+  }catch(e){toastErr(e)}
+}
+function svcReturnPrompt(id,itemId,rest){
+  const qty=prompt('输入退库数量(≤'+rest+')：',rest);
+  if(qty===null)return;
+  svcDoReturn(id,itemId,Number(qty));
+}
+async function svcDoReturn(id,itemId,qty){
+  if(!(qty>0))return toast('数量需>0','err');
+  try{
+    const r=await post(`/api/service-orders/${id}/items/return`,{item_id:itemId,qty});
+    if(r.error){toastErr(r);return}
+    toast(`已退库 ${qty}`);await svcFlowRender();await renderService();await refreshSvcBadge();
+  }catch(e){toastErr(e)}
+}
+async function svcAddInvoice(id,remainInv){
+  const ptype=$('#svi_type').value, pa=Number($('#svi_parts').value||0), la=Number($('#svi_labor').value||0);
+  const amt=(pa+la)||remainInv;
+  if(!(amt>0))return toast('开票金额需>0','err');
+  if(amt>remainInv+0.001)return toast(`开票金额超过可开 ${remainInv}`,'err');
+  try{
+    const r=await post('/api/invoices',{order_kind:'service',order_id:id,invoice_type:ptype,amount:amt,parts_amt:pa||amt,labor_amt:la||0});
+    if(r.error){toastErr(r);return}
+    toast(`已开票 ${money(amt)} (${r.code})`);state._svcFlowInvs=(await get('/api/invoices?order_kind=service&order_id='+id)).rows||[];await svcFlowRender();
+  }catch(e){toastErr(e)}
+}
+async function svcVoidInvoice(invId){
+  if(!confirm('作废该发票？工单已开票额将相应减少。'))return;
+  try{ const r=await post('/api/invoices/'+invId+'/void'); if(r.error){toastErr(r);return} toast('已作废');state._svcFlowInvs=(await get('/api/invoices?order_kind=service&order_id='+state._svcFlowId)).rows||[];await svcFlowRender(); }catch(e){toastErr(e)}
+}
+async function svcCalcCommission(id){
+  const lr=$('#svi_lr')?$('#svi_lr').value:''; const pr=$('#svi_pr')?$('#svi_pr').value:'';
+  const body={};
+  if(lr!=='')body.labor_rate=Number(lr); if(pr!=='')body.parts_rate=Number(pr);
+  try{
+    const r=await post(`/api/service-orders/${id}/commission`,body);
+    if(r.error){toastErr(r);return}
+    toast(`提成已计提：工时${money(r.labor_comm)} + 配件${money(r.parts_comm)} = ${money(r.total)}`);await svcFlowRender();
+  }catch(e){toastErr(e)}
+}
+async function svcPayCommission(cid){
+  if(!confirm('确认向该技师发放此笔提成？'))return;
+  try{ const r=await post('/api/service-commissions/'+cid+'/pay'); if(r.error){toastErr(r);return} toast('已标记发放');await svcFlowRender(); }catch(e){toastErr(e)}
+}
+async function svcFinish(id){
+  try{
+    const r=await post(`/api/service-orders/${id}/finish`);
+    if(r.error){toastErr(r);return}
+    toast('工单已完工');await svcFlowRender();await renderService();await refreshSvcBadge();
+  }catch(e){toastErr(e)}
 }
 </script>
 

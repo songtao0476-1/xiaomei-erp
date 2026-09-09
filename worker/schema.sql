@@ -835,3 +835,99 @@ CREATE INDEX IF NOT EXISTS idx_emp_owner   ON employees(owner);
 CREATE INDEX IF NOT EXISTS idx_emp_dept    ON employees(owner, department_id);
 CREATE INDEX IF NOT EXISTS idx_emp_status  ON employees(owner, employee_status);
 CREATE INDEX IF NOT EXISTS idx_emp_user    ON employees(user_id);
+
+-- ========== 服务工单全流程（v3.21） ==========
+-- 工单领料 → 退库/转销 → 财务核销开票 → 工时/配件提成 → 工单完成
+-- 分区 19)
+
+-- 19.1) 工单主表扩展：技师/领料人选员工、开票/提成进度
+--   tech_emp_id   维修技师(employees.id)；tech 保留姓名快照(从员工选也写回)
+--   receiver_emp_id 领料人(employees.id, 到仓领料人)；receiver_name 姓名快照
+--   invoiced_amt  该工单已开票金额累计(发票台账累加)
+--   commission_done 是否已完成提成结算(1/0)
+ALTER TABLE service_orders ADD COLUMN tech_emp_id     INTEGER;
+ALTER TABLE service_orders ADD COLUMN receiver_emp_id INTEGER;
+ALTER TABLE service_orders ADD COLUMN receiver_name   TEXT DEFAULT '';
+ALTER TABLE service_orders ADD COLUMN invoiced_amt    REAL DEFAULT 0;
+ALTER TABLE service_orders ADD COLUMN commission_done INTEGER DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_so_tech_emp   ON service_orders(tech_emp_id);
+CREATE INDEX IF NOT EXISTS idx_so_recv_emp   ON service_orders(receiver_emp_id);
+
+-- 19.2) 工单领料明细行扩展：单行领出/退库/转销进度
+--   issued_qty   已实际领出数(从仓库扣料)；qty 为开单预算/领用总数，issued 可能分批
+--   returned_qty 已退库回仓数
+--   transfer_qty 已转销数(生成对客户销售单并扣销)
+--   不变量: issued_qty = returned_qty + transfer_qty + (仍在工单耗用/待定数)
+--   库存口径: 扣料 = qty(领出)；退库回补 = returned_qty；转销 = 销售单另行扣销且冲工单
+ALTER TABLE service_items ADD COLUMN issued_qty    REAL DEFAULT 0;
+ALTER TABLE service_items ADD COLUMN returned_qty  REAL DEFAULT 0;
+ALTER TABLE service_items ADD COLUMN transfer_qty  REAL DEFAULT 0;
+
+-- 19.3) 工单物料动作流水（领料/退库/转销 每笔审计，供冲销与对账）
+CREATE TABLE IF NOT EXISTS service_material_flows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  order_id INTEGER NOT NULL,
+  item_id INTEGER,                -- service_items.id(可空，兼容整单领料)
+  product_id INTEGER NOT NULL,
+  flow_type TEXT NOT NULL,        -- pick领出 | return退库 | transfer_sale转销 | refund冲正
+  qty REAL NOT NULL,              -- 本笔数量(正数)
+  price REAL DEFAULT 0,           -- 售价口径快照
+  cost REAL DEFAULT 0,            -- 成本口径快照
+  sale_id INTEGER,                -- 转销生成的 sales_orders.id
+  ref_type TEXT,                  -- service领料 | service_return退库 | transfer转销(联动销售单) 用于对应 stock_logs
+  operator TEXT DEFAULT '',
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(order_id) REFERENCES service_orders(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_smf_order ON service_material_flows(order_id);
+CREATE INDEX IF NOT EXISTS idx_smf_item  ON service_material_flows(item_id);
+CREATE INDEX IF NOT EXISTS idx_smf_owner ON service_material_flows(owner, flow_type);
+
+-- 19.4) 发票台账（工单/销售 收款后可开票；amount 可拆 配件+工时）
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,             -- INV-YYYYMMDD-001
+  order_kind TEXT,                -- sale | service
+  order_id INTEGER NOT NULL,
+  order_code TEXT,                -- 冗余原单号便于对账展示
+  party_id INTEGER,               -- customer_id
+  customer_name TEXT,
+  invoice_type TEXT DEFAULT '普通发票', -- 普通发票/增值税专用发票/电子发票/收据
+  amount REAL NOT NULL,           -- 开票金额
+  parts_amt REAL DEFAULT 0,       -- 配件金额(service 拆分)
+  labor_amt REAL DEFAULT 0,       -- 工时金额(service 拆分)
+  status TEXT DEFAULT 'issued',   -- issued已开具 | void已作废
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  void_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_inv_owner ON invoices(owner);
+CREATE INDEX IF NOT EXISTS idx_inv_order ON invoices(order_kind, order_id);
+CREATE INDEX IF NOT EXISTS idx_inv_status ON invoices(owner, status);
+
+-- 19.5) 工时/配件提成
+CREATE TABLE IF NOT EXISTS service_commissions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  order_id INTEGER NOT NULL,
+  tech TEXT,                      -- 技师姓名快照
+  tech_emp_id INTEGER,            -- 技师 employees.id
+  labor_base REAL DEFAULT 0,      -- 工时费基数
+  labor_rate REAL DEFAULT 30,     -- 工时提成 %
+  labor_comm REAL DEFAULT 0,      -- 工时提成额 = labor_base×rate/100
+  parts_profit_base REAL DEFAULT 0, -- 配件毛利基数(Σ qty×(price-cost))
+  parts_rate REAL DEFAULT 10,     -- 配件毛利提成 %
+  parts_comm REAL DEFAULT 0,      -- 配件提成额
+  total REAL DEFAULT 0,           -- 提成合计
+  status TEXT DEFAULT 'calc',     -- calc已计提 | paid已发放
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER,
+  FOREIGN KEY(order_id) REFERENCES service_orders(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sc_order ON service_commissions(order_id);
+CREATE INDEX IF NOT EXISTS idx_sc_tech ON service_commissions(owner, tech_emp_id);
