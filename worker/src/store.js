@@ -65,6 +65,25 @@ export const getUserByIdentifier = (db, idt) =>
     : first(db, `SELECT * FROM users WHERE username=? OR email=?`, [idt, `${idt}@mbbm.asia`]);
 export const getUserById = (db, id) => first(db, `SELECT id,email,name,biz_name,created_at FROM users WHERE id=?`, [id]);
 
+// ---------- 用户偏好（外观主题等多端同步设置） ----------
+// 表 user_prefs(user_id PK, theme, updated_at)；迁移 014_user_prefs.sql
+export const THEMES = ['auto', 'dark', 'ocean', 'sunrise', 'forest', 'graphite', 'indigo', 'rose', 'contrast'];
+export function normTheme(t) { return THEMES.includes(t) ? t : 'auto'; }
+export async function getUserPrefs(db, userId) {
+  const r = await first(db, `SELECT theme FROM user_prefs WHERE user_id=?`, [userId]);
+  return { theme: r ? normTheme(r.theme) : 'auto' };
+}
+// 只更新传入的字段；theme 非法值一律归一为 auto
+export async function putUserPrefs(db, userId, patch = {}) {
+  const cur = await getUserPrefs(db, userId);
+  const theme = patch.theme === undefined ? cur.theme : normTheme(patch.theme);
+  await run(db,
+    `INSERT INTO user_prefs(user_id, theme, updated_at) VALUES(?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme, updated_at=excluded.updated_at`,
+    [userId, theme, Date.now()]);
+  return { theme };
+}
+
 // ---------- 分类 ----------
 export const listCategories = (db, owner) => all(db, `SELECT * FROM categories WHERE owner=? ORDER BY sort,id`, [owner]);
 export async function createCategory(db, owner, name, sort = 0) {
@@ -209,11 +228,11 @@ export async function createProduct(db, owner, data) {
     if (dup) return { error: 'model_dup' };
   }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,track_batch,shelf_life_days,expire_warn_days,machine_model_id,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, sku, data.name, data.category_id || null, data.spec || '', data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
-     data.big_unit || '', data.big_ratio || 1, mc, data.model || '',
+     data.big_unit || '', data.big_ratio || 1, mc, data.model || '', data.note || '',
      data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid, Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
@@ -283,10 +302,10 @@ export async function createParty(db, table, owner, data) {
   const isCus = table === 'customers';
   const r = await run(db,
     isCus
-      ? `INSERT INTO ${table}(owner,name,contact,phone,note,tier_id) VALUES(?,?,?,?,?,?)`
-      : `INSERT INTO ${table}(owner,name,contact,phone,note) VALUES(?,?,?,?,?)`,
-    isCus ? [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.tier_id || null]
-          : [owner, data.name, data.contact || '', data.phone || '', data.note || '']);
+      ? `INSERT INTO ${table}(owner,name,contact,phone,note,address,tier_id) VALUES(?,?,?,?,?,?,?)`
+      : `INSERT INTO ${table}(owner,name,contact,phone,note,address) VALUES(?,?,?,?,?,?)`,
+    isCus ? [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null]
+          : [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '']);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -294,10 +313,10 @@ export async function updateParty(db, table, owner, id, data) {
   const isCus = table === 'customers';
   await run(db,
     isCus
-      ? `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, tier_id=? WHERE id=? AND owner=?`
-      : `UPDATE ${table} SET name=?, contact=?, phone=?, note=? WHERE id=? AND owner=?`,
-    isCus ? [data.name, data.contact || '', data.phone || '', data.note || '', data.tier_id || null, id, owner]
-          : [data.name, data.contact || '', data.phone || '', data.note || '', id, owner]);
+      ? `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=?, tier_id=? WHERE id=? AND owner=?`
+      : `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=? WHERE id=? AND owner=?`,
+    isCus ? [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null, id, owner]
+          : [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', id, owner]);
   await bumpRevision(db, owner);
 }
 export async function deleteParty(db, table, owner, id) {
@@ -1453,6 +1472,31 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
   const hasSettle = orderTable === 'sales_orders' || orderTable === 'purchase_orders';
   stmts.push(db.prepare(`UPDATE ${orderTable} SET status='cancelled'${hasSettle ? ', settle=0' : ''} WHERE id=? AND owner=?`).bind(orderId, owner));
 
+  // 批次台账同步回滚（v3.11 bug 修复）：销售出库走 FEFO 扣批(consumeBatchesFefo)、采购入库建批(addBatchStock)，
+  // 单据作废时除回滚库存主量外，必须把该单产生的批次量反号冲回，并追加反向 batch_moves 流水（审计可追溯）。
+  // transfers 不涉批次（无 addBatchStock/consumeBatchesFefo 调用），service 领料在工单作废逻辑另置。
+  const batchRefTypes = orderTable === 'sales_orders' ? ['sale']
+    : orderTable === 'purchase_orders' ? ['purchase'] : null;
+  if (batchRefTypes) {
+    const bWhere = batchRefTypes.map(() => 'ref_type = ?').join(' OR ');
+    const bLogs = await all(db,
+      `SELECT batch_id, product_id, warehouse_id, qty_change FROM batch_moves
+       WHERE owner=? AND ref_id=? AND (${bWhere})`, [owner, orderId, ...batchRefTypes]);
+    if (bLogs.length) {
+      const now = Date.now();
+      for (const bl of bLogs) {
+        // qty_change 出批为负(回滚相加)、入批为正(回滚相减)，统一用 减去原值 实现反号
+        stmts.push(db.prepare(
+          `UPDATE product_batches SET qty = qty - ?, updated_at = ? WHERE id = ? AND owner = ?`)
+          .bind(bl.qty_change, now, bl.batch_id, owner));
+        stmts.push(db.prepare(
+          `INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at)
+           VALUES(?,?,?,?,?,?,?,?)`)
+          .bind(owner, bl.batch_id, bl.product_id, bl.warehouse_id, -bl.qty_change, cancelLogType, orderId, now));
+      }
+    }
+  }
+
   await db.batch(stmts);
   // 整机销售回退（v3.2）：取消销售单时，把经该单售出的机器置回在库 instock（保留原仓库、清客户/日期/成交价）
   let machinesReverted = 0;
@@ -2143,19 +2187,21 @@ export async function signShare(db, token, { role, signerName, imageData, ip }) 
   if (!s) return { error: 'not_found' };
   if (s.revoked) return { error: 'revoked' };
   if (s.expires_at && Date.now() > Number(s.expires_at)) return { error: 'expired' };
+  // BUG-6 修复：同一角色已签字则拒绝重复提交（防接口绕过 UI 覆盖重签）；
+  // 三方签署完成后拒绝再改签（防 signed 态被任意重写签名内容）。
   const existing = await first(db, `SELECT id FROM shared_signatures WHERE share_id=? AND role=?`, [s.id, role]);
+  if (existing) return { error: 'already_signed' };
+  if (s.status === 'signed') return { error: 'already_completed' };
   await run(db,
     `INSERT INTO shared_signatures(share_id,role,signer_name,image_data,signed_at,ip)
-     VALUES(?,?,?,?,?,?)
-     ON CONFLICT(share_id,role) DO UPDATE SET signer_name=excluded.signer_name, image_data=excluded.image_data, signed_at=excluded.signed_at, ip=excluded.ip`,
+     VALUES(?,?,?,?,?,?)`,
     [s.id, role, t, img, Date.now(), ip || '']);
-  // 状态推进：按当前已签角色数自动推进 sent -> partial -> signed（覆盖重签角色数不变，状态保持）
+  // 状态推进：按当前已签角色数自动推进 sent -> partial -> signed
   const c = await shareSigCount(db, s.id);
   const next = shareStatusOfCount(c);
   await run(db, `UPDATE shared_docs SET status=? WHERE id=?`, [next, s.id]);
-  // 留痕：首次签字与覆盖重签都记录事件（重签不改已签状态，但仍写入时间线便于审计）
-  await logShareEvent(db, s.id, 'sign', role, t,
-    existing ? `更新签字（${shareRoleLabel(role)}重签）` : `提交「${shareRoleLabel(role)}」签字`, ip);
+  // 留痕：仅记录本次首签事件（重复签字已在上面被拒绝，不再产生时间线）
+  await logShareEvent(db, s.id, 'sign', role, t, `提交「${shareRoleLabel(role)}」签字`, ip);
   return { ok: true };
 }
 
@@ -3515,4 +3561,323 @@ export async function warehouseReportDetail(db, owner, whId) {
              GROUP BY p.id ORDER BY amt DESC LIMIT 8`, [owner, whId]),
   ]);
   return { warehouse: w, trend, lowstock, transferOut, transferIn, recentSales, topParts };
+}
+
+// ---------- 客户关系管理（CRM v4.0）----------
+// 客户列表 + 经营聚合（用于 CRM 客户页）
+export function crmCustomerList(db, owner, kw = '') {
+  const like = kw ? ` AND (c.name LIKE ? OR c.contact LIKE ? OR c.phone LIKE ?)` : '';
+  const args = kw ? [`%${kw}%`, `%${kw}%`, `%${kw}%`] : [];
+  return all(db, `SELECT c.*, pt.name AS tier_name,
+      (SELECT COALESCE(SUM(o.total),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed') AS total_sales,
+      (SELECT COUNT(*) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed') AS sales_count,
+      (SELECT o.created_at FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed' ORDER BY o.created_at DESC LIMIT 1) AS last_trade_at,
+      (SELECT COUNT(*) FROM customer_activities a WHERE a.customer_id=c.id) AS activity_count,
+      (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed') AS due_est
+    FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id
+    WHERE c.owner=?${like} ORDER BY c.id DESC`, [owner, ...args]);
+}
+// 客户 360 详情：档案 + 应收余额 + 最近交易 + 跟进时间线 + 商机
+export async function crmCustomerDetail(db, owner, id) {
+  const row = await first(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.id=? AND c.owner=?`, [id, owner]);
+  if (!row) return null;
+  const bal = await partyBalance(db, owner, 'customer', id);
+  const [activities, opps, recentSales] = await Promise.all([
+    all(db, `SELECT a.*, u.name AS by_name FROM customer_activities a LEFT JOIN users u ON u.id=a.created_by WHERE a.owner=? AND a.customer_id=? ORDER BY a.id DESC LIMIT 50`, [owner, id]),
+    all(db, `SELECT * FROM customer_opportunities WHERE owner=? AND customer_id=? ORDER BY id DESC`, [owner, id]),
+    all(db, `SELECT id,code,total,settle,status,created_at FROM sales_orders WHERE owner=? AND customer_id=? AND status='confirmed' ORDER BY id DESC LIMIT 10`, [owner, id]),
+  ]);
+  return { ...row, balance: bal.error ? { due: 0, total: 0, settled: 0 } : bal, activities, opportunities: opps, recent_sales: recentSales };
+}
+// 客户 CRM 扩展字段更新（等级/信用额度/来源/行业/区域/销售归属/下次跟进）
+export async function crmUpdateCustomer(db, owner, id, d) {
+  await run(db, `UPDATE customers SET source=?, industry=?, region=?, level=?, credit_limit=?, sales_owner=?, next_follow_at=? WHERE id=? AND owner=?`,
+    [d.source || '', d.industry || '', d.region || '', d.level || 'B', Number(d.credit_limit) || 0, d.sales_owner || '', d.next_follow_at ? +d.next_follow_at : null, id, owner]);
+  await bumpRevision(db, owner);
+}
+// 跟进记录
+export async function addCustomerActivity(db, owner, customerId, d) {
+  const now = Date.now();
+  const r = await run(db, `INSERT INTO customer_activities(owner,customer_id,kind,content,next_follow_at,created_by,created_at) VALUES(?,?,?,?,?,?,?)`,
+    [owner, customerId, d.kind || 'other', d.content || '', d.next_follow_at ? +d.next_follow_at : null, d.created_by || 0, now]);
+  await run(db, `UPDATE customers SET last_contact_at=?, next_follow_at=COALESCE(?, next_follow_at) WHERE id=? AND owner=?`,
+    [now, d.next_follow_at ? +d.next_follow_at : null, customerId, owner]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export function listCustomerActivities(db, owner, customerId) {
+  return all(db, `SELECT a.* FROM customer_activities a WHERE a.owner=? AND a.customer_id=? ORDER BY a.id DESC`, [owner, customerId]);
+}
+export async function deleteCustomerActivity(db, owner, id) {
+  await run(db, `DELETE FROM customer_activities WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+// 线索
+export function listLeads(db, owner) {
+  return all(db, `SELECT * FROM customer_leads WHERE owner=? ORDER BY id DESC`, [owner]);
+}
+export async function createLead(db, owner, d) {
+  const r = await run(db, `INSERT INTO customer_leads(owner,name,phone,source,note,status,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, d.name, d.phone || '', d.source || '', d.note || '', d.status || 'new', Date.now(), d.created_by || 0]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export async function updateLead(db, owner, id, d) {
+  await run(db, `UPDATE customer_leads SET name=?, phone=?, source=?, note=?, status=? WHERE id=? AND owner=?`,
+    [d.name, d.phone || '', d.source || '', d.note || '', d.status || 'new', id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deleteLead(db, owner, id) {
+  await run(db, `DELETE FROM customer_leads WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+// 线索转客户：先查重，再落客户并标记线索已转化
+export async function convertLeadToCustomer(db, owner, id, d) {
+  const l = await first(db, `SELECT * FROM customer_leads WHERE id=? AND owner=?`, [id, owner]);
+  if (!l) return { error: 'not_found' };
+  const dup = await first(db, `SELECT id FROM customers WHERE owner=? AND name=?`, [owner, l.name]);
+  if (dup) return { error: 'duplicate_customer' };
+  const r = await run(db, `INSERT INTO customers(owner,name,contact,phone,note,source) VALUES(?,?,?,?,?,?)`,
+    [owner, l.name, d.contact || '', l.phone || '', l.note || '', l.source || '']);
+  const cid = lid(r);
+  await run(db, `UPDATE customer_leads SET status='converted' WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { id: cid };
+}
+// 商机（销售漏斗）
+export function listOpportunities(db, owner) {
+  return all(db, `SELECT o.*, c.name AS customer_name FROM customer_opportunities o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.owner=? ORDER BY o.id DESC`, [owner]);
+}
+export async function createOpportunity(db, owner, d) {
+  const r = await run(db, `INSERT INTO customer_opportunities(owner,customer_id,name,stage,amount,expect_close_at,win_rate,note,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    [owner, d.customer_id || null, d.name, d.stage || 'qualify', Number(d.amount) || 0, d.expect_close_at || '', Number(d.win_rate) || 0, d.note || '', Date.now(), d.created_by || 0]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export async function updateOpportunity(db, owner, id, d) {
+  const stage = d.stage || 'qualify';
+  const closedAt = (stage === 'won' || stage === 'lost') ? Date.now() : null;
+  await run(db, `UPDATE customer_opportunities SET customer_id=?, name=?, stage=?, amount=?, expect_close_at=?, win_rate=?, note=?, closed_at=COALESCE(?,closed_at) WHERE id=? AND owner=?`,
+    [d.customer_id || null, d.name, stage, Number(d.amount) || 0, d.expect_close_at || '', Number(d.win_rate) || 0, d.note || '', closedAt, id, owner]);
+  await bumpRevision(db, owner);
+}
+export async function deleteOpportunity(db, owner, id) {
+  await run(db, `DELETE FROM customer_opportunities WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+}
+// CRM 首页概览：客户分层 / 应收 / 待跟进 / 线索 / 商机漏斗
+export async function crmOverview(db, owner) {
+  const now = Date.now();
+  const weekEnd = now + 7 * 86400000;
+  const cutoff = now - 30 * 86400000;
+  const [cTot, cByLev, dueCus, overdueCus, followDue, followWeek, leadCnt, funnel] = await Promise.all([
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=?`, [owner]),
+    all(db, `SELECT COALESCE(level,'B') AS level, COUNT(*) AS n FROM customers WHERE owner=? GROUP BY level`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0 AND (SELECT MAX(o.created_at) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed' AND o.total>o.settle)<=?`, [owner, cutoff]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<?`, [owner, now]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, weekEnd]),
+    first(db, `SELECT COUNT(*) AS n FROM customer_leads WHERE owner=? AND status IN ('new','contacting')`, [owner]),
+    all(db, `SELECT stage, COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS amount FROM customer_opportunities WHERE owner=? GROUP BY stage`, [owner]),
+  ]);
+  const byLevel = {}; (cByLev || []).forEach(r => { byLevel[r.level] = r.n; });
+  const funnelMap = {}; (funnel || []).forEach(r => { funnelMap[r.stage] = { cnt: r.cnt, amount: r.amount }; });
+  return {
+    customers: { total: cTot?.n || 0, by_level: byLevel, receivable: dueCus?.n || 0, overdue: overdueCus?.n || 0 },
+    followup: { due: followDue?.n || 0, week: followWeek?.n || 0 },
+    leads: { active: leadCnt?.n || 0 },
+    funnel: funnelMap,
+  };
+}
+
+/* ================= 财务管理（资金流水 / 费用 / 经营损益 / 应收应付） ================= */
+// 费用类别（市面进销存覆盖不全的通用开支，一并纳入口径）
+export const EXPENSE_CATEGORIES = ['房租','员工工资','水电燃气','物流运费','营销推广','办公用品','维修保养','税费','其他'];
+
+async function fillPartyNames(db, owner, rows) {
+  const ids = [...new Set(rows.map(r => r.party_id).filter(Boolean))];
+  if (!ids.length) return;
+  const ph = ids.map(() => '?').join(',');
+  const [sups, cus] = await Promise.all([
+    all(db, `SELECT id,name FROM suppliers WHERE owner=? AND id IN (${ph})`, [owner, ...ids]),
+    all(db, `SELECT id,name FROM customers WHERE owner=? AND id IN (${ph})`, [owner, ...ids]),
+  ]);
+  const map = new Map();
+  sups.forEach(s => { map.set(Number(s.id), { name: s.name, kind: 'supplier' }); });
+  cus.forEach(c => {
+    const ex = map.get(Number(c.id));
+    map.set(Number(c.id), ex ? ex : { name: c.name, kind: 'customer' });
+  });
+  for (const r of rows) {
+    const m = map.get(Number(r.party_id));
+    if (m) { r.party_name = m.name; if (!r.party_kind) r.party_kind = m.kind; }
+  }
+}
+
+export async function addExpense(db, owner, d, uid) {
+  const amount = +Math.max(0, Number(d.amount || 0)).toFixed(2);
+  if (!amount || amount <= 0) return { error: 'amount_required' };
+  const r = await run(db,
+    `INSERT INTO expenses(owner,category,amount,method,party_id,order_kind,order_id,note,voided,created_by,created_at)
+     VALUES(?,?,?,?,?,?,?,?,0,?,?)`,
+    [owner, String(d.category || '其他'), amount, String(d.method || '现金'),
+     d.party_id ? Number(d.party_id) : null, d.order_kind || null, d.order_id ? Number(d.order_id) : null,
+     String(d.note || '').slice(0, 500), uid || null, Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+
+export async function updateExpense(db, owner, id, d) {
+  const ex = await first(db, `SELECT id FROM expenses WHERE id=? AND owner=?`, [id, owner]);
+  if (!ex) return { error: 'not_found' };
+  const amount = +Math.max(0, Number(d.amount || 0)).toFixed(2);
+  if (!amount) return { error: 'amount_required' };
+  await run(db, `UPDATE expenses SET category=?, amount=?, method=?, party_id=?, note=? WHERE id=? AND owner=?`,
+    [String(d.category || '其他'), amount, String(d.method || '现金'),
+     d.party_id ? Number(d.party_id) : null, String(d.note || '').slice(0, 500), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+export async function voidExpense(db, owner, id) {
+  await run(db, `UPDATE expenses SET voided=1 WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 费用列表 + 汇总（口径：未作废）
+export async function listExpenses(db, owner, f = {}) {
+  const from = Number(f.from || 0), to = Number(f.to || Date.now());
+  const conds = ['owner=?', 'created_at>=?', 'created_at<=?'];
+  const params = [owner, from, to];
+  if (f.category) { conds.push('category=?'); params.push(String(f.category)); }
+  if (f.method) { conds.push('method=?'); params.push(String(f.method)); }
+  if (f.q) { conds.push('note LIKE ? ESCAPE \'\\\''); params.push('%' + String(f.q).replace(/[%_\\]/g, m => '\\' + m) + '%'); }
+  const where = conds.join(' AND ');
+  const [rows, agg] = await Promise.all([
+    all(db, `SELECT e.* FROM expenses e WHERE ${where} ORDER BY e.created_at DESC, e.id DESC`, params),
+    first(db, `SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM expenses WHERE ${where} AND voided=0`, params),
+  ]);
+  await fillPartyNames(db, owner, rows);
+  return { rows, total: Number(agg?.v || 0), count: Number(agg?.n || 0) };
+}
+
+// 费用按类别汇总（占比/环比上月）
+export async function expensesByCategory(db, owner, from = 0, to = Date.now()) {
+  return all(db, `SELECT category, COALESCE(SUM(amount),0) AS amount, COUNT(*) AS cnt
+    FROM expenses WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=?
+    GROUP BY category ORDER BY amount DESC`, [owner, from, to]);
+}
+
+// 资金流水台账：收款(客户) + 付款(供应商) + 费用，统一口径返回
+export async function financeTransactions(db, owner, f = {}) {
+  const from = Number(f.from || 0), to = Number(f.to || Date.now());
+  const kind = f.kind || 'all';           // all | receive | pay | fee
+  const method = f.method || '';
+  const q = (f.q || '').trim();
+  const like = q ? '%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%' : '';
+  const rows = [];
+  if (kind !== 'fee') {
+    const conds = ['p.owner=?', 'p.created_at>=?', 'p.created_at<=?'];
+    const params = [owner, from, to];
+    if (kind === 'receive') conds.push("p.dir='receive'");
+    if (kind === 'pay') conds.push("p.dir='pay'");
+    if (method) { conds.push('p.method=?'); params.push(method); }
+    if (like) { conds.push('(p.note LIKE ? ESCAPE \'\\\' OR so.code LIKE ? ESCAPE \'\\\' OR po.code LIKE ? ESCAPE \'\\\')'); params.push(like, like, like); }
+    const pRows = await all(db, `SELECT p.id, p.amount, p.method, p.party_id, p.order_kind, p.order_id, p.note, p.voided, p.created_at,
+        p.dir AS kind, NULL AS category, COALESCE(so.code, po.code) AS order_no
+      FROM payments p
+      LEFT JOIN sales_orders so ON so.id=p.order_id AND so.owner=p.owner AND p.order_kind='sale'
+      LEFT JOIN purchase_orders po ON po.id=p.order_id AND po.owner=p.owner AND p.order_kind='purchase'
+      WHERE ${conds.join(' AND ')}`, params);
+    pRows.forEach(r => { r.source = 'payment'; r.party_kind = r.kind === 'receive' ? 'customer' : 'supplier'; });
+    rows.push(...pRows);
+  }
+  if (kind === 'all' || kind === 'fee') {
+    const conds = ['e.owner=?', 'e.created_at>=?', 'e.created_at<=?'];
+    const params = [owner, from, to];
+    if (method) { conds.push('e.method=?'); params.push(method); }
+    if (like) { conds.push('e.note LIKE ? ESCAPE \'\\\''); params.push(like); }
+    const eRows = await all(db, `SELECT e.id, e.amount, e.method, e.party_id, e.order_kind, e.order_id, e.note, e.voided, e.created_at,
+        'fee' AS kind, e.category, NULL AS order_no
+      FROM expenses e WHERE ${conds.join(' AND ')}`, params);
+    eRows.forEach(r => { r.source = 'expense'; r.party_kind = null; });
+    rows.push(...eRows);
+  }
+  await fillPartyNames(db, owner, rows);
+  rows.sort((a, b) => b.created_at - a.created_at || b.id - a.id);
+  return rows;
+}
+
+// 财务概览：本月收支/费用、累计结余、应收应付、近30天现金流
+export async function financeOverview(db, owner) {
+  const now = Date.now(), D = 86400000;
+  const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0); const monthStart = ms.getTime();
+  const cut30 = now - 30 * D;
+  const [mIn, mOut, mFee, aIn, aOut, aFee, recv, pay, payByDay, expByDay, overdue] = await Promise.all([
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='receive' AND voided=0 AND created_at>=?`, [owner, monthStart]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='pay' AND voided=0 AND created_at>=?`, [owner, monthStart]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0 AND created_at>=?`, [owner, monthStart]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='receive' AND voided=0`, [owner]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='pay' AND voided=0`, [owner]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0`, [owner]),
+    agingReport(db, owner, 'receive'),
+    agingReport(db, owner, 'pay'),
+    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day,
+        COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
+        COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
+      FROM payments WHERE owner=? AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
+    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(amount),0) AS fee
+      FROM expenses WHERE owner=? AND voided=0 AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
+  ]);
+  const dayMap = new Map();
+  payByDay.forEach(r => dayMap.set(r.day, { day: r.day, income: Number(r.income || 0), expense: Number(r.expense || 0), fee: 0 }));
+  expByDay.forEach(r => { const d = dayMap.get(r.day) || { day: r.day, income: 0, expense: 0, fee: 0 }; d.fee = Number(r.fee || 0); dayMap.set(r.day, d); });
+  const byDay = [...dayMap.values()].sort((a, b) => a.day < b.day ? -1 : 1);
+  const ov = v => Number(v?.v || 0);
+  const monthIncome = ov(mIn), monthExpense = ov(mOut), monthFee = ov(mFee);
+  const cumIncome = ov(aIn), cumExpense = ov(aOut), cumFee = ov(aFee);
+  const overdueTop = (recv.rows || []).filter(r => r.b90p > 0).slice(0, 6);
+  return {
+    month: { income: monthIncome, expense: monthExpense, fee: monthFee, net: +(monthIncome - monthExpense - monthFee).toFixed(2) },
+    cum: { income: +cumIncome.toFixed(2), expense: +cumExpense.toFixed(2), fee: +cumFee.toFixed(2), net: +(+cumIncome - cumExpense - cumFee).toFixed(2) },
+    receivable: { total_due: +recv.total_due.toFixed(2) },
+    payable: { total_due: +pay.total_due.toFixed(2) },
+    byDay,
+    overdue_top: overdueTop,
+  };
+}
+
+// 经营损益（利润表）：收入 - 成本 = 毛利，再扣期间费用 = 净利
+export async function financePnl(db, owner, days = 30, from = 0, to = 0) {
+  days = Math.min(Math.max(Number(days) || 30, 1), 3650);
+  const t = Date.now();
+  const f = Number(from || 0), t2 = Number(to || t);
+  const fromTs = f > 0 ? f : (t - days * 86400000);
+  const [pf, feeAgg, trend, feeByDay] = await Promise.all([
+    reportProfit(db, owner, fromTs, t2),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=?`, [owner, fromTs, t2]),
+    reportProfitByDay(db, owner, fromTs, t2),
+    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(amount),0) v FROM expenses
+      WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=? GROUP BY day`, [owner, fromTs, t2]),
+  ]);
+  const fees = Number(feeAgg?.v || 0);
+  const feeMap = new Map(feeByDay.map(r => [r.day, Number(r.v || 0)]));
+  const byDay = (trend || []).map(d => {
+    const fee = feeMap.get(d.day) || 0;
+    const gross = Number(d.gross || 0);
+    const revenue = Number(d.revenue || 0);
+    const net = +(gross - fee).toFixed(2);
+    return { day: d.day, revenue, cost: +(revenue - gross).toFixed(2), gross, fee, net, margin: revenue > 0 ? +((gross / revenue) * 100).toFixed(1) : 0 };
+  });
+  const revenue = Number(pf.revenue || 0), gross = Number(pf.gross || 0);
+  const net = +(gross - fees).toFixed(2);
+  return {
+    days, from: fromTs, to: t2,
+    revenue, cost: Number(pf.cost || 0), gross,
+    margin: revenue > 0 ? +((gross / revenue) * 100).toFixed(1) : 0,
+    purchased: Number(pf.purchased || 0), inventory_value: Number(pf.inventory_value || 0),
+    fees, net, net_margin: revenue > 0 ? +((net / revenue) * 100).toFixed(1) : 0,
+    byDay,
+  };
 }

@@ -6,6 +6,7 @@ import {
 } from './util.js';
 import {
   getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
+  getUserPrefs, putUserPrefs,
   listCategories, createCategory, updateCategory, deleteCategory,
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, createBulkProducts, productStockByWarehouse, findProductByCode,
@@ -27,6 +28,10 @@ import {
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
   createRegisterCode, redeemRegisterCode, listRegisterCodes, revokeRegisterCode,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
+  crmOverview, crmCustomerList, crmCustomerDetail, crmUpdateCustomer,
+  addCustomerActivity, listCustomerActivities, deleteCustomerActivity,
+  listLeads, createLead, updateLead, deleteLead, convertLeadToCustomer,
+  listOpportunities, createOpportunity, updateOpportunity, deleteOpportunity,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
   exportModuleCsv,
   listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
@@ -36,6 +41,8 @@ import {
   warehouseReportList, warehouseReportDetail,
   listMachines, createMachine, updateMachine, deleteMachine, machineServiceHistory,
   listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
+  addExpense, updateExpense, voidExpense, listExpenses, expensesByCategory,
+  financeTransactions, financeOverview, financePnl,
 } from './store.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
@@ -144,13 +151,24 @@ export default {
         if (method === 'GET') {
           const r = await getShareByToken(env.DB, token);
           if (r.error) return new Response(renderShareError(r.error), { status: r.error === 'not_found' ? 404 : 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
-          return new Response(renderShareHtml(r), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+          // 传当前完整 URL 供在线确认页渲染二维码（扫码直达同页电子单据）
+          return new Response(renderShareHtml(r, new URL(request.url).href), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
         }
         if (method === 'POST') {
           const b = await body(request);
           const ip = request.headers.get('cf-connecting-ip') || '';
           const r = await signShare(env.DB, token, { role: String(b.role || ''), signerName: b.name, imageData: b.image_data, ip });
-          if (r.error) return json({ error: r.error }, 400);
+          if (r.error) {
+            // BUG-6 修复：重复签字 / 已签署完成 返回明确的业务错误码与中文提示
+            if (r.error === 'already_signed') return json({ error: '该角色已签字，请勿重复提交' }, 409);
+            if (r.error === 'already_completed') return json({ error: '该单据已完成三方签署，不可再签字' }, 410);
+            if (r.error === 'bad_role') return json({ error: '签字角色无效' }, 400);
+            if (r.error === 'name_required') return json({ error: '请填写姓名' }, 400);
+            if (r.error === 'bad_signature') return json({ error: '签名图像无效或过大' }, 400);
+            if (r.error === 'revoked') return json({ error: '该分享已被出库方撤销' }, 410);
+            if (r.error === 'expired') return json({ error: '该分享链接已过期' }, 410);
+            return json({ error: r.error }, 400);
+          }
           return json({ ok: true });
         }
       }
@@ -162,7 +180,8 @@ export default {
       if (m && method === 'GET') {
         const st = await getStatementByToken(env.DB, m[1]);
         if (st.error) return new Response(renderStatementError(st.error), { status: st.error === 'not_found' ? 404 : 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return new Response(renderStatementHtml(st), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        // 传当前完整 URL 供打印版对账单渲染二维码（扫码直达电子对账单）
+        return new Response(renderStatementHtml(st, new URL(request.url).href), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       }
     }
 
@@ -303,6 +322,15 @@ export default {
       const wsRows = await listMyWorkspaces(db, uid);
       const act = wsRows.find(w => w.id === wsid);
       return json({ user: auth.user, active_workspace_id: wsid, role: act ? act.role : wsGate && wsGate.role, workspace: act, need_setup: !(act && act.status === 'opened') });
+    }
+    // ---- 用户偏好（外观主题等多端同步；用户级，不随账套变化）----
+    if (p === '/api/me/prefs' && method === 'GET') {
+      return json({ prefs: await getUserPrefs(db, uid) });
+    }
+    if (p === '/api/me/prefs' && method === 'PUT') {
+      const b = await body(request);
+      const prefs = await putUserPrefs(db, uid, { theme: b.theme });
+      return json({ ok: true, prefs });
     }
     if (p === '/api/sync' && method === 'GET') return json({ revision: await getRevision(db, wsid) });
 
@@ -512,6 +540,147 @@ export default {
     if (p === '/api/statement-links' && method === 'DELETE') {
       const b = await body(request);
       await revokeStatementLink(db, wsid, +b.id); notify(env, wsid, 'statement-links'); return json({ ok: true });
+    }
+
+    // ---- 客户关系管理（CRM v4.0）：概览 / 客户360 / 跟进 / 线索 / 商机 ----
+    if (p === '/api/crm/overview' && method === 'GET') return json(await crmOverview(db, wsid));
+    if (p === '/api/crm/customers' && method === 'GET') {
+      const kw = url.searchParams.get('kw') || '';
+      return json({ rows: await crmCustomerList(db, wsid, kw) });
+    }
+    {
+      const m = p.match(/^\/api\/crm\/customers\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') {
+          const d = await crmCustomerDetail(db, wsid, id);
+          if (!d) return fail('not found', 404);
+          return json(d);
+        }
+        if (method === 'PUT') {
+          await crmUpdateCustomer(db, wsid, id, await body(request));
+          notify(env, wsid, 'customers');
+          return json({ ok: true });
+        }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/crm\/customers\/(\d+)\/activities$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') return json({ rows: await listCustomerActivities(db, wsid, id) });
+        if (method === 'POST') {
+          const b = await body(request);
+          if (!b.content) return fail('跟进内容必填', 400);
+          const r = await addCustomerActivity(db, wsid, id, b);
+          notify(env, wsid, 'customers');
+          return json({ id: r.id });
+        }
+      }
+    }
+    if (p === '/api/crm/activities' && method === 'DELETE') {
+      const b = await body(request);
+      await deleteCustomerActivity(db, wsid, +b.id);
+      notify(env, wsid, 'customers');
+      return json({ ok: true });
+    }
+    if (p === '/api/crm/leads' && method === 'GET') return json({ rows: await listLeads(db, wsid) });
+    if (p === '/api/crm/leads' && method === 'POST') {
+      const b = await body(request);
+      if (!b.name) return fail('线索名称必填', 400);
+      const r = await createLead(db, wsid, { ...b, created_by: uid });
+      notify(env, wsid, 'customer_leads');
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/crm\/leads\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { await updateLead(db, wsid, id, await body(request)); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteLead(db, wsid, id); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/crm\/leads\/(\d+)\/convert$/);
+      if (m) {
+        if (method === 'POST') {
+          const b = await body(request);
+          const r = await convertLeadToCustomer(db, wsid, +m[1], b);
+          if (r.error) return fail(r.error === 'duplicate_customer' ? '已存在同名客户' : '线索不存在', 400);
+          notify(env, wsid, 'customers');
+          return json({ id: r.id });
+        }
+      }
+    }
+    if (p === '/api/crm/opportunities' && method === 'GET') return json({ rows: await listOpportunities(db, wsid) });
+    if (p === '/api/crm/opportunities' && method === 'POST') {
+      const b = await body(request);
+      if (!b.name) return fail('商机名称必填', 400);
+      const r = await createOpportunity(db, wsid, { ...b, created_by: uid });
+      notify(env, wsid, 'customer_opportunities');
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/crm\/opportunities\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { await updateOpportunity(db, wsid, id, await body(request)); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
+        if (method === 'DELETE') { await deleteOpportunity(db, wsid, id); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
+      }
+    }
+
+    // ---- 财务管理（资金流水 / 费用 / 经营损益 / 应收应付） ----
+    if (p === '/api/finance/overview' && method === 'GET') return json(await financeOverview(db, wsid));
+    if (p === '/api/finance/transactions' && method === 'GET') {
+      const q = url.searchParams;
+      return json({ rows: await financeTransactions(db, wsid, {
+        from: +(q.get('from') || 0), to: +(q.get('to') || Date.now()),
+        kind: q.get('kind') || 'all', method: q.get('method') || '', q: q.get('q') || '',
+      }) });
+    }
+    if (p === '/api/finance/pnl' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await financePnl(db, wsid, +(q.get('days') || 30), +(q.get('from') || 0), +(q.get('to') || 0)));
+    }
+    if (p.startsWith('/api/finance/expenses/categories') && method === 'GET') {
+      const q = url.searchParams;
+      return json({ rows: await expensesByCategory(db, wsid, +(q.get('from') || 0), +(q.get('to') || Date.now())) });
+    }
+    if (p === '/api/finance/expenses' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listExpenses(db, wsid, {
+        from: +(q.get('from') || 0), to: +(q.get('to') || Date.now()),
+        category: q.get('category') || '', method: q.get('method') || '', q: q.get('q') || '',
+      }));
+    }
+    if (p === '/api/finance/expenses' && method === 'POST') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await addExpense(db, wsid, b, uid);
+      if (r.error) return fail('金额必须大于 0', 400);
+      notify(env, wsid, 'expenses');
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/finance\/expenses\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') {
+          if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+          const b = await body(request);
+          const r = await updateExpense(db, wsid, id, b);
+          if (r.error) return fail('金额必须大于 0', 400);
+          notify(env, wsid, 'expenses'); return json({ ok: true });
+        }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/finance\/expenses\/(\d+)\/void$/);
+      if (m && method === 'POST') {
+        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        await voidExpense(db, wsid, +m[1]);
+        notify(env, wsid, 'expenses'); return json({ ok: true });
+      }
     }
 
     // ---- 销售价目表（价格带 v1.6）----
