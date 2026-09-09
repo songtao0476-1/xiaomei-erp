@@ -1,6 +1,18 @@
 // 公开分享单据 SSR 渲染（HTML 字符串）
 // 出库方生成的短链 /share/:token 与签字确认 /share/:token [POST]
 // 用法：getShareByToken 返回 { doc, share, signatures }，传给 renderShareHtml 输出 HTML。
+import qrcode from './qrcode.js';
+
+// 在线确认页二维码：内容为当前分享页完整 URL，扫码直达同一页面（无 DOM 依赖，输出内联 SVG）
+function shareQrSvg(text) {
+  try {
+    const q = qrcode(0, 'M');
+    q.addData(String(text));
+    q.make();
+    return q.createSvgTag(3, 4)
+      .replace('<svg ', '<svg style="width:88px;height:88px;display:block" ');
+  } catch (e) { return ''; }
+}
 
 export function fmtTs(ts) {
   const d = new Date(ts);
@@ -15,6 +27,8 @@ export function escHtml(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+const SHARE_ROLE_LABEL = { customer: '客户', handler: '经手人', reviewer: '复核' };
 
 export function num2chnSafe(n) {
   n = Math.round((Number(n) || 0) * 100) / 100;
@@ -60,14 +74,14 @@ export function renderShareError(code) {
   };
   const msg = map[code] || '出错了';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${msg} · 小莓进销存</title>
+  <title>${msg} · 小莓ERP系统</title>
   <style>body{font-family:"PingFang SC",sans-serif;background:#f5f6f8;color:#222;margin:0;padding:40px 16px}
   .card{max-width:480px;margin:80px auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 4px 18px rgba(0,0,0,.06);text-align:center}
   h1{font-size:18px;margin:0 0 8px;color:#666} p{font-size:13px;color:#888;margin:0}</style></head>
   <body><div class="card"><h1>📄 ${msg}</h1><p>如有疑问请联系出库方。</p></div></body></html>`;
 }
 
-export function renderShareHtml(r) {
+export function renderShareHtml(r, pageUrl) {
   const d = r.doc;
   const sg = r.signatures || [];
   const sigMap = {};
@@ -91,6 +105,12 @@ export function renderShareHtml(r) {
   </tr>`).join('');
   const title = isSale ? '销售出库单' : '采购入库单';
 
+  // ---- 流转状态 / 进度 / 时间线 ----
+  // v3.16b：only render roles that are enabled for this workspace
+  const neededRoles = (r.share && Array.isArray(r.share.needed_roles) && r.share.needed_roles.length)
+    ? r.share.needed_roles : ['customer', 'handler', 'reviewer'];
+  const stepDefs = neededRoles.map(k => ({ role: k, label: SHARE_ROLE_LABEL[k] || k }));
+  const roleLabel = (k) => SHARE_ROLE_LABEL[k] || (k === 'customer' ? '客户' : k);
   const sigPanel = (role, label) => {
     const s = sigMap[role];
     const isDone = !!s;
@@ -110,13 +130,12 @@ export function renderShareHtml(r) {
       </div>
     </div>`;
   };
-
-  // ---- 流转状态 / 进度 / 时间线 ----
   const statusMap = { sent: ['待签字', '#5B7CFA'], partial: ['部分签字', '#F59E0B'], signed: ['签署完成', '#10B981'] };
   const stKey = (r.share && r.share.status) || 'sent';
   const [stLabel, stColor] = statusMap[stKey] || statusMap.sent;
-  const signedN = sg.length, totalN = 3, pct = Math.round(signedN / totalN * 100);
-  const stepDefs = [{ role: 'customer', label: '客户' }, { role: 'handler', label: '经手人' }, { role: 'reviewer', label: '复核' }];
+  const totalN = neededRoles.length;
+  const signedN = neededRoles.filter(k => !!sigMap[k]).length;
+  const pct = totalN ? Math.round(signedN / totalN * 100) : 100;
   let firstUnsigned = -1;
   for (let i = 0; i < totalN; i++) if (!sigMap[stepDefs[i].role]) { firstUnsigned = i; break; }
   const flowSteps = stepDefs.map((sd, i) => {
@@ -125,15 +144,16 @@ export function renderShareHtml(r) {
     const cls = done ? 'done' : (i === firstUnsigned && stKey !== 'signed' ? 'on' : '');
     return `${line}<div class="flow-step ${cls}"><span class="dot"></span><br>${sd.label}${done ? ' ✓' : ''}</div>`;
   }).join('');
+  const sigPanelsHtml = neededRoles.map(k => sigPanel(k, roleLabel(k))).join('');
   const fdt = (ts) => { const x = new Date(ts); const p = n => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`; };
-  const evtLabels = { create: '创建分享', regen: '重新生成分享', sign: '三方签字', revoke: '撤销分享' };
+  const evtLabels = { create: '创建分享', regen: '重新生成分享', sign: '签字', revoke: '撤销分享' };
   const evtRoles = { customer: '客户', handler: '经手人', reviewer: '复核' };
   const tlItems = (r.events || []).map(e => {
     const who = e.actor_name || (e.role ? `「${evtRoles[e.role] || e.role}」` : '');
     return `<div class="tl-item"><div>${escHtml(evtLabels[e.event] || e.event)}${who ? ` · ${escHtml(who)}` : ''}${e.detail ? `（${escHtml(e.detail)}）` : ''}</div><div class="tl-time">${fdt(e.created_at)}</div></div>`;
   }).join('');
   const underSignHint = stKey === 'signed'
-    ? '<div style="margin-top:12px"><b style="color:#10B981">✅ 三方已全部签署完成，本单电子签署完结。</b></div>'
+    ? '<div style="margin-top:12px"><b style="color:#10B981">✅ 所需签字方已全部签署完成，本单电子签署完结。</b></div>'
     : `<div style="color:#666">当前等待 <b>${stepDefs[firstUnsigned >= 0 ? firstUnsigned : 0].label}</b> 签字</div>`;
 
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -146,6 +166,8 @@ export function renderShareHtml(r) {
     h1.co{font-size:22px;text-align:center;letter-spacing:3px;font-weight:700}
     h2.title{font-size:18px;text-align:center;margin:8px 0 16px;letter-spacing:2px}
     .top-row{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#555;border-bottom:1px solid #eee;padding-bottom:6px;margin-bottom:10px}
+    .head-qr{display:flex;align-items:center;gap:8px;border:1px dashed #ccc;border-radius:8px;padding:4px 8px}
+    .head-qr span{font-size:11px;color:#888;white-space:nowrap;writing-mode:vertical-lr;letter-spacing:2px}
     .kv{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;margin-bottom:14px}
     .kv b{font-weight:600}
     table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
@@ -190,7 +212,9 @@ export function renderShareHtml(r) {
   <div class="tip">📨 出库方邀请您在线确认 ${escHtml(title)} <b>${escHtml(d.code || '')}</b>。请在下方对应角色区域完成签字确认。</div>
   <div class="sheet">
     <h1 class="co">${escHtml(isSale ? (partyName === '—' ? '电子单据' : (partyName + ' · 出库单')) : (partyName + ' · 入库单'))}</h1>
-    <div class="top-row"><span>单据编号：<b>${escHtml(d.code || '')}</b></span><span>日期：${fmtTs(d.created_at)}</span></div>
+    <div class="top-row"><span>单据编号：<b>${escHtml(d.code || '')}</b></span><span>日期：${fmtTs(d.created_at)}</span>
+      ${pageUrl ? `<div class="head-qr">${shareQrSvg(pageUrl)}<span>扫码查看电子单据</span></div>` : ''}
+    </div>
     <h2 class="title">${escHtml(title)}</h2>
     <div class="kv">
       <span>${isSale ? '客户' : '供应商'}：<b>${escHtml(partyName)}</b></span>
@@ -220,18 +244,16 @@ export function renderShareHtml(r) {
     ${underSignHint}
   </div>
   <div class="sheet">
-    <div style="font-size:14px;font-weight:600;margin-bottom:10px">✍ 在线签字确认（三方独立签名）</div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:10px">✍ 在线签字确认（${totalN === 3 ? '三方独立签名' : (totalN === 1 ? '单方签名' : '签字确认')}${totalN < 3 ? ' · 未启用的角色无需签字' : ''}）</div>
     <div class="sign-block">
-      ${sigPanel('customer', '客户签字')}
-      ${sigPanel('handler', '经手人')}
-      ${sigPanel('reviewer', '复核')}
+      ${sigPanelsHtml}
     </div>
   </div>
   <div class="sheet">
     <div style="font-size:14px;font-weight:600;margin-bottom:6px">📅 流转记录</div>
     <div class="tl">${tlItems || '<div style="color:#999;font-size:13px">暂无记录</div>'}</div>
   </div>
-  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓进销存 · erp.mbbm.asia 在线生成</div>
+  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓ERP系统 · erp.mbbm.asia 在线生成</div>
   </div>
   <script>
   (function(){
@@ -262,7 +284,8 @@ export function renderShareHtml(r) {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ role: btn.dataset.role, name, image_data: dataUrl })
           });
-          if (!r.ok) throw new Error('提交失败');
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || '提交失败');
           location.reload();
         } catch (e) { alert('提交失败：' + e.message); btn.disabled = false; btn.textContent = '签字确认'; }
       });

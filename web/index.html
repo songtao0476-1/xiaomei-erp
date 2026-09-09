@@ -1156,10 +1156,10 @@ async function renderProducts(){
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button><button class="btn btn-ghost" onclick="openLabelPrint()">🖨 标签打印</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
-    <thead><tr><th style="width:52px">图</th><th>商品</th><th>SKU</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <thead><tr><th style="width:52px">图</th><th>商品</th><th>编码 / 条码</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
     <tbody>${list.map(p=>{const st=Number(p.total_qty||0),ss=Number(p.safety_stock||0);const isMach=!!p.machine_model_id;const mName=isMach?mdlName(p.machine_model_id):'';const low=!isMach&&st<=ss&&st>0;const out=st<=0;
       return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">'+(isMach?'🚜':'📦')+'</div>'}</td><td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${isMach?'<span class="tag tag-blue" style="margin-left:6px">整机</span>':unitTag(p)}${isMach?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">机型：<b>${esc(mName||p.model||'—')}</b> · 按台销售</div>`:(p.material_code?`<div style="font-size:11px;color:#1d5fd0;margin-top:2px;font-weight:700">🔖 ${esc(p.material_code)}${p.model?(' · '+esc(p.model)):''}</div>`:(p.model?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${esc(p.model)}</div>`:''))}</td>
-      <td>${esc(p.material_code||p.sku||'—')}</td><td>${isMach?'<span style="color:var(--txt3);font-size:12px">整机</span>':catName(p.category_id)}</td>
+      <td>${esc(p.material_code||p.sku||'—')}${p.barcode?`<div style="font-size:11px;color:var(--txt3);white-space:nowrap">▮▮ ${esc(p.barcode)}</div>`:''}</td><td>${isMach?'<span style="color:var(--txt3);font-size:12px">整机</span>':catName(p.category_id)}</td>
       <td class="money">${money(p.sale_price)}</td><td class="money down">${money(p.cost_price)}</td>
       <td class="num" style="text-align:right">${isMach?`<b>${num(st)}</b> 台`:('<b>'+num(st)+'</b>')}</td>
       <td>${isMach?(out?'<span class="tag tag-danger">售罄</span>':'<span class="tag tag-done">在库可售</span>'):(out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>')}</td>
@@ -1229,6 +1229,7 @@ async function openProductModal(p){
     <div><label>物料编码</label><input id="p_material_code" value="${esc(p.material_code||'')}" placeholder="如：WL-1001" oninput="matCodeSyncSku(this.value)"></div>
     <div><label>机型 / 型号</label><input id="p_model" value="${esc(p.model||'')}" placeholder="如：iPhone 15 128G"></div>
     <div><label>SKU</label><input id="p_sku" value="${esc(p.sku||p.material_code||'')}" placeholder="选填，可留空自动=物料编码" oninput="skuEdited=true"></div>
+    <div><label>条形码</label><input id="p_barcode" value="${esc(p.barcode||'')}" placeholder="商品条码（如 EAN-13），可扫码查商品"></div>
     <div class="full"><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div><label>售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required></div>
     <div><label>成本价（元）</label><input id="p_cost_price" type="number" step="0.01" min="0" value="${p.cost_price??''}"></div>
@@ -1284,7 +1285,7 @@ async function saveProduct(e){
   if(mc)sku=mc;else if(!sku&&state.skuEdited)sku='';
   if(!mc&&!sku)sku=''; // 全空则留空
   const body={name:$('#p_name').value.trim(),sku,
-    material_code:mc,model:$('#p_model').value.trim(),
+    material_code:mc,barcode:($('#p_barcode')&&$('#p_barcode').value.trim())||'',model:$('#p_model').value.trim(),
     category_id:$('#p_cat').value?Number($('#p_cat').value):null,sale_price:Number($('#p_sale_price').value||0),
     cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),
     big_unit:$('#p_big_unit').value.trim()||'',big_ratio:Number($('#p_big_ratio').value||1),
@@ -3556,7 +3557,11 @@ async function stComplete(id){
     let msg=`过账完成：调整 ${r.adjusted_items} 项（盘盈 +${num(r.gain)} / 盘亏 -${num(r.loss)}）`;
     if(r.warnings&&r.warnings.length){msg+=' ⚠ 批次差额：'+r.warnings.join('；');toast(msg,'warn');}
     else toast(msg);
-    dirty();await openStockTakeDetail(id);
+    dirty();
+    await openStockTakeDetail(id);
+    // v3.16b：过账后自动生成固化差异报告 → 弹查看
+    const t2=await get('/api/stocktakes/'+id).catch(()=>null);
+    if(t2&&t2.report){ if(confirm('盘点差异报告已自动生成，是否立即查看/打印？'))openStockTakeReportHist(); }
   }catch(e){toastErr(e)}
 }
 
@@ -3578,6 +3583,7 @@ async function openStockTakeReport(){
       <div><b style="font-size:16px">盘点差异报表</b><span style="font-size:12.5px;color:var(--txt3);margin-left:8px">统计已过账盘点单</span></div>
       <div style="display:flex;gap:6px">
         ${[['warehouse','按仓库'],['category','按分类'],['kind','按盘盈/盘亏']].map(([g,lb])=>`<span class="fchip${group===g?' on':''}" onclick="stReportGroup('${g}')">${lb}</span>`).join('')}
+        <button class="btn btn-ghost btn-sm" onclick="closeStockTakeReport();openStockTakeReportHist()">🗂 历次固化</button>
         <button class="btn btn-ghost btn-sm" onclick="closeStockTakeReport()">✕ 关闭</button>
       </div></div>
     <div style="padding:16px 20px">
@@ -3605,6 +3611,93 @@ async function openStockTakeReport(){
   window.closeStockTakeReport=()=>{const m=document.getElementById('stReportModal');if(m)m.remove();};
   window.stReportGroup=(g)=>{const m=document.getElementById('stReportModal');if(m&&m.__load)m.__load(g)};
   await load('warehouse');
+}
+
+/* ---------- 盘点差异固化报告历史（v3.16b：过账自动落库，可查/打印/CSV） ---------- */
+async function openStockTakeReportHist(){
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">🗂 盘点差异报告 · 历次固化</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" id="strHistBody" style="min-width:640px"><div style="text-align:center;color:var(--txt2);padding:30px">加载中…</div></div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+    <button class="btn btn-primary" onclick="stReportCsv()">📤 导出 CSV</button>
+  </div>`;
+  openModal();
+  try{
+    const d=await get('/api/stocktake-reports?pageSize=100');
+    const rows=d.rows||[];
+    $('#strHistBody').innerHTML = rows.length ? `<div style="font-size:12px;color:var(--txt3);margin-bottom:8px">共 ${d.total||rows.length} 条 · 每次盘点过账自动固化一份，可追溯历史</div>
+    <div class="table-wrap"><table style="width:100%;font-size:13px"><thead><tr>
+      <th>报告号</th><th>关联盘点单</th><th>仓库</th><th class="r">差异项</th><th class="r">盘盈</th><th class="r">盘亏</th><th class="r">净额(成本)</th><th class="r">报损原因</th><th>过账时间</th><th></th></tr></thead><tbody>
+    ${rows.map(r=>{
+      const rb=(r.reason_breakdown||[]).map(x=>`${esc(x.reason)}:${num(x.qty)}`).join('；');
+      return `<tr style="border-top:1px solid var(--line)">
+        <td><b>${esc(r.report_no||'R-'+r.id)}</b></td>
+        <td>${esc(r.take_code||'#'+r.stock_take_id)}</td>
+        <td>${esc(r.warehouse_name||'—')}${r.kind==='partial'?'<span class="tag tag-warn" style="margin-left:4px;font-size:10px">抽盘</span>':''}</td>
+        <td class="r">${num(r.diff_items)}/${num(r.total_items)}</td>
+        <td class="r" style="color:var(--red-hi)">+${num(r.gain_qty)}</td>
+        <td class="r" style="color:var(--ok)">-${num(r.loss_qty)}</td>
+        <td class="r">${money(Number(r.adj_amount))}</td>
+        <td style="font-size:11.5px;color:var(--txt2);max-width:160px">${esc(rb||'—')}</td>
+        <td style="font-size:11.5px;color:var(--txt3)">${printFmtDate(r.created_at)}</td>
+        <td><button class="btn btn-ghost btn-sm" onclick="printStockTakeReport(${r.stock_take_id})">🖨 打印</button></td></tr>`}).join('')}
+    </tbody></table></div>` : '<div class="empty"><div class="e-ico">🗂</div><div class="e-t">暂无固化差异报告</div><div class="e-s">完成盘点过账后会自动在此生成一份可追溯报告</div></div>';
+    state._strHistRows=rows;
+  }catch(e){toastErr(e)}
+}
+// 打印某盘点单的固化差异报告（复用已完成盘点单版式）
+async function printStockTakeReport(takeId){
+  let t;
+  try{ t=await get('/api/stocktakes/'+takeId); }catch(e){toastErr(e);return}
+  const rep=t.report;
+  const cfg=printCfg();
+  const items=(t.items||[]).filter(it=>it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs((it.counted_qty||0)-(it.expected_qty||0))>0.0001);
+  const rows=items.map((it,i)=>{const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
+    return `<tr><td class="c">${i+1}</td><td class="l">${esc(it.sku||'')}</td><td class="l">${esc(it.product_name||'')}</td>
+      <td class="c">${esc(it.unit||'')}</td><td class="r">${num(exp)}</td><td class="r">${num(cnt)}</td>
+      <td class="r">${dl>0?'盘盈 +'+num(dl):'盘亏 '+num(dl)}</td><td class="r">${money(Math.abs(dl*Number(it.cost_price||0)))}</td>
+      <td class="c">${esc(it.loss_reason||'')}</td></tr>`;}).join('');
+  const rb=(rep&&rep.reason_breakdown||[]).map(x=>`${esc(x.reason)}:${num(x.qty)}（${money(x.amount)}）`).join('　');
+  const doc=`<!doctype html><html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box;margin:0;padding:0}body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111}
+  @page{size:A4;margin:12mm}.sheet{width:100%;max-width:186mm;margin:0 auto}
+  h1.co{font-size:20px;text-align:center;letter-spacing:2px}.meta-co{text-align:center;font-size:12px;color:#555;margin:4px 0 2px}
+  h2.title{text-align:center;font-size:17px;margin:6px 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
+  .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}.kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
+  table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}th,td{border:1px solid #444;padding:5px 6px}
+  tr{page-break-inside:avoid}th{background:#eee}.c{text-align:center}.r{text-align:right}.l{text-align:left}
+  .sums{margin-top:8px;font-size:13px;line-height:1.8}.red{color:#A3001D;font-weight:700}.grn{color:#0a7a3d;font-weight:700}
+  .foot{margin-top:24px;display:flex;justify-content:space-between;font-size:13px}.foot .bl{width:45%}
+  .foot .underline{display:inline-block;min-width:150px;border-bottom:1px solid #444;height:18px}
+  @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><div class="sheet">
+    <h1 class="co">${esc(cfg.co||'')}</h1>
+    <h2 class="title">库 存 盘 点 差 异 报 告</h2>
+    <div class="row"><span>报告编号：${esc((rep&&rep.report_no)||t.code+'-R')}</span><span>日期：${printFmtDate(rep?rep.created_at:t.created_at)}</span></div>
+    <div class="kv"><span>关联盘点单：<b>${esc(t.code||'')}</b></span><span>仓库：<b>${esc(t.warehouse_name||'')}</b></span>
+      <span>类型：${t.kind==='partial'?'抽盘/分区':'全盘'}</span><span>过账人：${esc((rep&&rep.generated_by)||t.reviewed_by||'')}</span></div>
+    <table><thead><tr><th style="width:26px">#</th><th>编码</th><th>商品名称</th><th style="width:36px">单位</th>
+      <th class="r">账面数</th><th class="r">实盘数</th><th class="r">差异</th><th class="r">差异金额</th><th>报损原因</th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="9" style="text-align:center;color:#888">无差异明细</td></tr>'}</tbody></table>
+    <div class="sums">共 ${num((rep&&rep.diff_items)||0)} 项有差异 / ${num((rep&&rep.total_items)||0)} 项参与盘点
+      <br>盘盈：<span class="red">+${num(rep?rep.gain_qty:0)}</span>（${money(rep?rep.gain_amount:0)}）　盘亏：<span class="grn">-${num(rep?rep.loss_qty:0)}</span>（${money(rep?rep.loss_amount:0)}）
+      <br>报损原因：${rb||'无'}
+    </div>
+    <div class="foot"><div class="bl">盘点人签字：<span class="underline"></span></div><div class="bl">复核签字：<span class="underline"></span></div></div>
+    <div style="text-align:center;font-size:11px;color:#666;margin-top:12px">${esc(cfg.foot||'')}</div>
+  </div></body></html>`;
+  buildPrintFrame(doc);
+}
+// 导出固化差异报告 CSV
+function stReportCsv(){
+  const rows=state._strHistRows||[];
+  if(!rows.length)return toast('暂无可导出数据','err');
+  const head=['报告号','关联盘点单','仓库','差异项','盘盈数量','盘亏数量','盘盈金额','盘亏金额','报损原因','过账时间'];
+  const ls=rows.map(r=>{const rb=(r.reason_breakdown||[]).map(x=>x.reason+':'+x.qty).join('；');
+    return [r.report_no||r.id,r.take_code||'',r.warehouse_name||'',(r.diff_items||0)+'/'+(r.total_items||0),r.gain_qty||0,r.loss_qty||0,r.gain_amount||0,r.loss_amount||0,rb,new Date(r.created_at).toLocaleString('zh-CN')].join(',');});
+  const csv='\ufeff'+head.join(',')+'\n'+ls.join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download='盘点差异报告_'+new Date().toISOString().slice(0,10)+'.csv';a.click();
+  toast('已导出');
 }
 
 
@@ -3825,9 +3918,33 @@ async function openPrintOrder(type,id){
       ${isSale?'<div class="bl">客户签收：<span class="underline"></span></div>':'<div class="bl">仓库验收：<span class="underline"></span></div>'}</div>
     <div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${esc(cfg.foot||'')}</div>
   </div></body></html>`;
-  // 打印前允许调整模板：用配置面板 + iframe 预览
-  buildPrintFrame(doc);
+  // v3.16b：销售/采购单打印前先弹「打印预览」确认，再调用系统打印；避免误触直接弹 OS 打印框
+  openDocPrintPreview(doc, isSale?'销售出库单':'采购入库单', type, id);
 }
+// 打印预览：在模态中 iframe 预览单据版式，确认后「打印」再走 buildPrintFrame（含设置入口）
+function openDocPrintPreview(doc, title, type, id){
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">🖨 ${esc(title||'单据')} 打印预览</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="padding:0;display:flex;flex-direction:column;gap:10px;min-width:660px;max-width:760px">
+    <div style="font-size:12px;color:var(--txt3);padding:4px 4px 0">请核对下方版式与金额无误后点击「打印」；如需调整抬头/电话等，可先「模板设置」。</div>
+    <iframe id="printPreviewFrame" style="width:100%;height:640px;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+    <button class="btn btn-ghost" onclick="openPrintSettings()">⚙ 模板设置</button>
+    <button class="btn btn-primary" onclick="doPrintFromPreview('${type}',${id})">🖨 打印</button>
+  </div>`;
+  openModal();
+  const f=document.getElementById('printPreviewFrame'); if(f){f.srcdoc=doc;}
+  // 存当前打印文档，供「打印」按钮复用
+  state._pendingPrintDoc=doc;
+}
+function doPrintFromPreview(type,id){
+  const doc=state._pendingPrintDoc;
+  if(!doc){toast('预览文档缺失，请重新打开','err');return}
+  buildPrintFrame(doc);
+  if(document.getElementById('modalBox'))closeModal();
+}
+
 function buildPrintFrame(doc){
   let f=document.getElementById('erpPrintFrame');
   // height 取大（A4 多页高度），避免 WebKit/Safari 下 0 高 iframe 只捕获首屏/空白导致「打印不全」
@@ -3911,9 +4028,13 @@ function renderShareModalHtml(sh, type, id, isNew){
   };
   const statusKey = revoked?'revoked':(sh.status||'sent');
   const statusShow = revoked?{label:'已撤销',cls:'tag-cancel'}:statusMap[statusKey]||statusMap.sent;
-  const signedCount=sigs.length, totalCount=3;
+  // v3.16b：启用角色可配。signedCount 只统计启用角色里的签字；requiredCount=启用角色数
+  const neededRoles = Array.isArray(sh.needed_roles)&&sh.needed_roles.length ? sh.needed_roles : ['customer','handler','reviewer'];
+  const totalCount = sh.required_count || neededRoles.length || 3;
+  const enabledSigCount = sigs.filter(s=>neededRoles.includes(s.role)).length;
+  const signedCount = Math.min(enabledSigCount, totalCount);
   const statusHtml=`<span class="tag ${statusShow.cls}" style="font-size:12px">${statusShow.label}</span>
-      <span style="font-size:12px;color:var(--txt2);margin-left:6px">已完成 ${signedCount}/${totalCount}</span>`;
+      <span style="font-size:12px;color:var(--txt2);margin-left:6px">已完成 ${signedCount}/${totalCount}${totalCount<3?`（未启用 ${3-totalCount} 方）`:''}</span>`;
   const sigsHtml=sigs.length?sigs.map(s=>`<div class="share-sig ${s.role}"><b>${sigLabels[s.role]||s.role}</b> 已签：${esc(s.signer_name)}（${new Date(s.signed_at).toLocaleString('zh-CN')}）</div>`).join(''):'<div style="color:var(--txt3);font-size:13px">暂未签字</div>';
   // 流转记录时间线（按时间倒序，后端已按 id DESC 排序）
   const events=sh.events||[];
@@ -3941,6 +4062,7 @@ function renderShareModalHtml(sh, type, id, isNew){
         </div>
         <div style="font-size:12px;color:var(--txt3);margin-top:6px">链接含 48 位 token，删除链接即失效。</div>
         <div style="display:flex;gap:6px;margin-top:14px;align-items:center">
+          <button class="btn btn-ghost btn-sm" onclick="openShareRoleSetting('${type}',${id})">⚙ 签字设置</button>
           <button class="btn btn-primary btn-sm" onclick="regenShare('${type}',${id})">🔄 重新生成（新 token，旧链接立即失效）</button>
           ${!revoked?`<button class="btn btn-ghost btn-sm" onclick="revokeShare('${type}',${id},${sh.id})">⛔ 撤销分享</button>`:''}
         </div>
@@ -4000,6 +4122,39 @@ async function revokeShare(type,id,sid){
   if(!confirm('撤销后该链接将无法访问，但历史签字仍可查。确认？'))return;
   try{ await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share/'+sid+'/revoke',{}); toast('已撤销'); openShareDialog(type,id); }
   catch(e){toastErr(e)}
+}
+/* ---------- 电子签字角色开关（v3.16b）---------- */
+// 账套级：开启哪些角色必须签字。关闭某方则分享/公开签字页不再要求、不再展示该方。
+const SHARE_ROLE_META=[
+  {k:'customer', label:'客户签字', desc:'客户/买方签收确认'},
+  {k:'handler',  label:'经手人签字', desc:'业务经手人'},
+  {k:'reviewer', label:'复核签字', desc:'内部复核/审批'},
+];
+async function openShareRoleSetting(type,id){
+  let cur=[];
+  try{ const d=await get('/api/share-roles'); cur=(d&&d.roles)||[]; }catch(_){}
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">⚙ 单据签字设置</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:380px">
+    <div style="font-size:12px;color:var(--txt2);line-height:1.7;margin-bottom:10px">选择哪些角色需要签字，其余自动跳过（签署完成即视为完成）。改动对整个账套生效，历史签字保留。</div>
+    ${SHARE_ROLE_META.map(m=>{const on=cur.includes(m.k);return `
+      <label class="roleToggle" style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer">
+        <input type="checkbox" class="roleChk" data-k="${m.k}" ${on?'checked':''} style="width:17px;height:17px;margin-top:2px">
+        <span><b>${m.label}</b><div style="font-size:12px;color:var(--txt3)">${m.desc}</div></span>
+      </label>`}).join('')}
+    <div id="roleWarn" style="font-size:12px;color:var(--danger);display:none;margin-top:2px">至少保留 1 个签字角色</div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="saveShareRoles('${type}',${id})">保存设置</button></div>`;
+  openModal();
+}
+async function saveShareRoles(type,id){
+  const chks=[...document.querySelectorAll('.roleChk')];
+  const roles=chks.filter(c=>c.checked).map(c=>c.getAttribute('data-k'));
+  if(!roles.length){$('#roleWarn').style.display='block';return}
+  try{
+    await post('/api/share-roles',{roles});
+    toast('签字角色设置已保存（对已发链接即时生效）'); closeModal();
+  }catch(e){toastErr(e)}
 }
 
 </script>

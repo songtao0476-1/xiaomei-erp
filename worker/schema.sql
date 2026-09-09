@@ -713,3 +713,35 @@ CREATE TABLE IF NOT EXISTS user_prefs (
   theme      TEXT NOT NULL DEFAULT 'auto',  -- auto|dark|ocean|sunrise|forest|graphite|indigo|rose|contrast
   updated_at INTEGER NOT NULL
 );
+
+-- 9) 账套级 KV 设置（016：电子签字角色开关等通用设置）
+CREATE TABLE IF NOT EXISTS workspace_settings (
+  owner INTEGER NOT NULL,
+  key   TEXT    NOT NULL,
+  value TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(owner, key)
+);
+CREATE INDEX IF NOT EXISTS idx_ws_settings_owner ON workspace_settings(owner);
+
+-- 10) 盘点差异报告固化（016：盘点过账自动生成，可历史追溯/打印）
+CREATE TABLE IF NOT EXISTS stock_take_reports (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner         INTEGER NOT NULL,
+  stock_take_id INTEGER NOT NULL,
+  report_no     TEXT,
+  total_items   INTEGER DEFAULT 0,
+  diff_items    INTEGER DEFAULT 0,
+  gain_qty      REAL    DEFAULT 0,
+  gain_amount   REAL    DEFAULT 0,
+  loss_qty      REAL    DEFAULT 0,
+  loss_amount   REAL    DEFAULT 0,
+  adj_qty       REAL    DEFAULT 0,
+  adj_amount    REAL    DEFAULT 0,
+  reason_breakdown TEXT,
+  created_at    INTEGER NOT NULL,
+  generated_by  TEXT,
+  FOREIGN KEY(stock_take_id) REFERENCES stock_takes(id)
+);
+CREATE INDEX IF NOT EXISTS idx_str_owner ON stock_take_reports(owner);
+CREATE INDEX IF NOT EXISTS idx_str_st   ON stock_take_reports(stock_take_id);

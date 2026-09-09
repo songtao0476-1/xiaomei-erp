@@ -19,6 +19,7 @@ import {
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
+  getShareRoles, setShareRoles,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, listStockLogs, reportCashFlow, getRevision,
@@ -34,6 +35,7 @@ import {
   listOpportunities, createOpportunity, updateOpportunity, deleteOpportunity,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
   submitStockTakeForReview, rejectStockTake, stockTakeDiffReport,
+  getStockTakeReport, listStockTakeReports,
   exportModuleCsv,
   listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
@@ -1060,6 +1062,17 @@ export default {
         await revokeShare(db, wsid, +m[1], u ? u.name : ''); return json({ ok: true });
       }
     }
+    // 电子签字角色开关（v3.16b）：GET 读启用角色，POST {roles:[...]} 设置（每账套）
+    if (p === '/api/share-roles') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      if (method === 'GET') return json({ roles: await getShareRoles(db, wsid) });
+      if (method === 'POST') {
+        const b = await body(request).catch(() => ({}));
+        const r = await setShareRoles(db, wsid, b.roles);
+        if (r.error) return fail(r.error, 400);
+        return json({ roles: r.roles });
+      }
+    }
 
     // ---- 调拨单 ----
     if (p === '/api/transfers' && method === 'GET') return json(await listTransfers(db, wsid, { page: +(url.searchParams.get('page') || 1) }));
@@ -1217,6 +1230,14 @@ export default {
         from: q.get('from') || undefined, to: q.get('to') || undefined,
       }));
     }
+    // 盘点差异报告固化（v3.16b）：过账自动生成的报告历史，可查/可打印
+    if (p === '/api/stocktake-reports' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listStockTakeReports(db, wsid, {
+        page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30),
+        takeId: q.get('take_id') || undefined,
+      }));
+    }
     if (p === '/api/stocktakes' && method === 'GET') {
       const q = url.searchParams;
       return json(await listStockTakes(db, wsid, {
@@ -1245,6 +1266,7 @@ export default {
         t.items = await getStockTakeItems(db, wsid, +m[1]);
         // 同组单（多仓盘点）附带其它仓单据便于切换
         if (t.batch_no) t.batch_mates = await listStockTakes(db, wsid, { batch_no: t.batch_no, pageSize: 50 }).then(x => x.rows);
+        if (t.status === 'completed') t.report = await getStockTakeReport(db, wsid, +m[1]);
         return json(t);
       }
     }

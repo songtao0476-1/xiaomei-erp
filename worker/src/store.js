@@ -2313,6 +2313,8 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
   let adjusted = 0, gain = 0, loss = 0, lossAmount = 0, gainAmount = 0;
   const warnings = [];
   const batchProducts = new Set();
+  const lossByReason = {};   // v3.16b：报损原因 -> {qty, amount}
+  const totalItems = items.length;
   for (const it of items) {
     if (it.counted_qty === null || it.counted_qty === undefined) continue; // 未盘跳过（视为 0 差异）
     const expected = Number(it.expected_qty || 0);
@@ -2320,7 +2322,12 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
     const delta = +(counted - expected).toFixed(4);
     if (delta === 0) continue;
     const cost = Number(it.cost_price || 0) || 0;
-    if (delta > 0) { gain += delta; gainAmount += delta * cost; } else { loss += -delta; lossAmount += -delta * cost; }
+    if (delta > 0) { gain += delta; gainAmount += delta * cost; } else {
+      loss += -delta; lossAmount += -delta * cost;
+      const reason = (it.loss_reason || '未填').trim() || '未填';
+      if (!lossByReason[reason]) lossByReason[reason] = { qty: 0, amount: 0 };
+      lossByReason[reason].qty += -delta; lossByReason[reason].amount += -delta * cost;
+    }
     adjusted++;
     // 批次商品：走 reconcileBatchDelta 同步维护批次(盘盈计入盘点批 / 盘亏FEFO含过期清账)，
     // 否则直接改 inventory.qty 会让批次台账与总库存漂移。
@@ -2342,11 +2349,55 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
   if (loss_note !== undefined) { sets.push('loss_note=?'); a.push(loss_note === '' ? null : String(loss_note).slice(0, 500)); }
   a.push(id, owner);
   stmts.push(db.prepare(`UPDATE stock_takes SET ${sets.join(',')} WHERE id=? AND owner=?`).bind(...a));
+  // v3.16b：过账完成自动固化差异报告（落库可历史追溯/打印）
+  stmts.push(buildStockTakeReportInsert(db, owner, id, t.code, {
+    totalItems, adjusted, gain, loss, gainAmount, lossAmount, lossByReason, reviewer: reviewer || t.reviewer || null,
+  }));
   if (stmts.length) await db.batch(stmts);
   await bumpRevision(db, owner);
   const r = { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2), gain_amount: +gainAmount.toFixed(2), loss_amount: +lossAmount.toFixed(2), batch_items: batchProducts.size };
   if (warnings.length) r.warnings = warnings;
   return r;
+}
+
+// 构造盘点差异报告的 INSERT statement（v3.16b：过账时固化，供历史追溯/打印）
+function buildStockTakeReportInsert(db, owner, takeId, code, o) {
+  const netQty = +(o.gain - o.loss).toFixed(2);
+  const netAmount = +(o.gainAmount - o.lossAmount).toFixed(2);
+  const reasonsArr = Object.entries(o.lossByReason).map(([k, v]) => ({ reason: k, qty: +Number(v.qty).toFixed(2), amount: +Number(v.amount).toFixed(2) }));
+  return db.prepare(`INSERT INTO stock_take_reports
+    (owner, stock_take_id, report_no, total_items, diff_items, gain_qty, gain_amount, loss_qty, loss_amount,
+     adj_qty, adj_amount, reason_breakdown, created_at, generated_by)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(owner, takeId, (code ? code + '-R' : 'R-' + takeId), o.totalItems, o.adjusted,
+      +o.gain.toFixed(2), +o.gainAmount.toFixed(2), +o.loss.toFixed(2), +o.lossAmount.toFixed(2),
+      netQty, netAmount, JSON.stringify(reasonsArr), Date.now(), o.reviewer || null);
+}
+
+// 盘点差异报告固化查询：按某盘点单取报告
+export async function getStockTakeReport(db, owner, takeId) {
+  const r = await first(db,
+    `SELECT r.*, st.code AS take_code, st.batch_no, st.kind, st.operator_name, w.name AS warehouse_name
+     FROM stock_take_reports r LEFT JOIN stock_takes st ON st.id=r.stock_take_id
+     LEFT JOIN warehouses w ON w.id=st.warehouse_id
+     WHERE r.stock_take_id=? AND r.owner=?`, [takeId, owner]);
+  if (!r) return null;
+  try { r.reason_breakdown = JSON.parse(r.reason_breakdown || '[]'); } catch (_) { r.reason_breakdown = []; }
+  return r;
+}
+// 列报告（历史可查）：可按盘点单号/日期
+export async function listStockTakeReports(db, owner, { page = 1, pageSize = 30, takeId } = {}) {
+  const cond = ['r.owner=?']; const args = [owner];
+  if (takeId) { cond.push('r.stock_take_id=?'); args.push(Number(takeId)); }
+  const total = (await first(db, `SELECT COUNT(*) AS c FROM stock_take_reports r WHERE ${cond.join(' AND ')}`, args))?.c || 0;
+  const rows = await all(db,
+    `SELECT r.*, st.code AS take_code, st.batch_no, st.kind, w.name AS warehouse_name
+     FROM stock_take_reports r LEFT JOIN stock_takes st ON st.id=r.stock_take_id
+     LEFT JOIN warehouses w ON w.id=st.warehouse_id
+     WHERE ${cond.join(' AND ')} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+    [...args, pageSize, (page - 1) * pageSize]);
+  for (const r of rows) { try { r.reason_breakdown = JSON.parse(r.reason_breakdown || '[]'); } catch (_) { r.reason_breakdown = []; } }
+  return { total, page, pageSize, rows };
 }
 
 export async function cancelStockTake(db, owner, id) {
@@ -2411,12 +2462,46 @@ async function hashTokenHex(token) {
   return bytesToHex(new Uint8Array(buf));
 }
 
+// ---- 账套级 KV 设置（workspace_settings）----
+// 通用 key-value；key='share_sign_roles' 存签字启用角色 JSON 数组（016）
+export async function getWorkspaceSetting(db, owner, key, dft = null) {
+  const row = await first(db, `SELECT value FROM workspace_settings WHERE owner=? AND key=?`, [owner, key]);
+  if (!row) return dft;
+  try { return JSON.parse(row.value); } catch (_) { return dft; }
+}
+export async function setWorkspaceSetting(db, owner, key, value) {
+  const j = JSON.stringify(value);
+  await run(db, `INSERT INTO workspace_settings(owner,key,value,updated_at) VALUES(?,?,?,?)
+    ON CONFLICT(owner,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+    [owner, key, j, Date.now()]);
+  return { ok: true };
+}
+// 启用的签字角色：默认三方全开；账套可关掉某方（则该角色不再要求签字、不再展示给签署方）
+export async function getShareRoles(db, owner) {
+  const enabled = await getWorkspaceSetting(db, owner, 'share_sign_roles', null);
+  if (Array.isArray(enabled) && enabled.length) {
+    // 白名单收敛 + 保序
+    return SHARE_ROLES.filter(r => enabled.includes(r));
+  }
+  return SHARE_ROLES.slice();
+}
+export async function setShareRoles(db, owner, roles) {
+  if (!Array.isArray(roles)) return { error: 'bad_roles' };
+  const clean = SHARE_ROLES.filter(r => roles.includes(r)); // 至少留一
+  if (!clean.length) return { error: 'at_least_one' };
+  await setWorkspaceSetting(db, owner, 'share_sign_roles', clean);
+  return { roles: clean };
+}
+
 // ---- 分享流转状态机 ----
-// status: sent=待签字 / partial=部分签字 / signed=三方已签完成 / （撤销沿用 revoked=1）
+// status: sent=待签字 / partial=部分签字 / signed=启用角色全部签完 / （撤销沿用 revoked=1）
 const SHARE_ROLES = ['customer', 'handler', 'reviewer'];
 const SHARE_ROLE_LABEL = { customer: '客户', handler: '经手人', reviewer: '复核' };
 function shareRoleLabel(r) { return SHARE_ROLE_LABEL[r] || r; }
-function shareStatusOfCount(n) { return n >= SHARE_ROLES.length ? 'signed' : (n > 0 ? 'partial' : 'sent'); }
+function shareStatusOfCount(n, enabledCount) {
+  const need = Math.max(1, enabledCount || SHARE_ROLES.length);
+  return n >= need ? 'signed' : (n > 0 ? 'partial' : 'sent');
+}
 async function shareSigCount(db, shareId) {
   const row = await first(db, `SELECT COUNT(*) AS c FROM shared_signatures WHERE share_id=?`, [shareId]);
   return row ? Number(row.c) : 0;
@@ -2472,9 +2557,16 @@ export async function getShareByToken(db, token) {
     `SELECT role, signer_name, signed_at FROM shared_signatures WHERE share_id=?`, [s.id]);
   const events = await all(db,
     `SELECT event, role, actor_name, detail, created_at, ip FROM shared_events WHERE share_id=? ORDER BY id DESC`, [s.id]);
+  // 仅对启用角色计数：signed 需启用角色全部签完
+  const enabledRoles = await getShareRoles(db, s.owner);
+  const need = Math.max(1, enabledRoles.length);
+  const status = shareStatusOfCount(sigs.length, enabledRoles.length);
+  const neededRoles = enabledRoles;             // 前端据此渲染需签角色
+  const requiredCount = need;
   return {
     doc: snap,
-    share: { id: s.id, order_kind: s.order_kind, created_at: s.created_at, note: s.note, status: shareStatusOfCount(sigs.length), revoked: !!s.revoked },
+    share: { id: s.id, order_kind: s.order_kind, created_at: s.created_at, note: s.note, status, revoked: !!s.revoked,
+             needed_roles: neededRoles, required_count: requiredCount },
     signatures: sigs,
     events,
   };
@@ -2501,9 +2593,11 @@ export async function signShare(db, token, { role, signerName, imageData, ip }) 
     `INSERT INTO shared_signatures(share_id,role,signer_name,image_data,signed_at,ip)
      VALUES(?,?,?,?,?,?)`,
     [s.id, role, t, img, Date.now(), ip || '']);
-  // 状态推进：按当前已签角色数自动推进 sent -> partial -> signed
-  const c = await shareSigCount(db, s.id);
-  const next = shareStatusOfCount(c);
+  // 状态推进：仅需启用角色全部签完即 signed（016：可关闭某角色不再要求）
+  const enabledRoles = await getShareRoles(db, s.owner);
+  const doneCount = (await all(db, `SELECT role FROM shared_signatures WHERE share_id=?`, [s.id]))
+    .filter(r => enabledRoles.includes(r.role)).length;
+  const next = shareStatusOfCount(doneCount, enabledRoles.length);
   await run(db, `UPDATE shared_docs SET status=? WHERE id=?`, [next, s.id]);
   // 留痕：仅记录本次首签事件（重复签字已在上面被拒绝，不再产生时间线）
   await logShareEvent(db, s.id, 'sign', role, t, `提交「${shareRoleLabel(role)}」签字`, ip);
@@ -2518,11 +2612,16 @@ export async function listShareForOrder(db, owner, orderKind, orderId) {
   if (!shares.length) return { rows: [] };
   const ids = shares.map(s => s.id);
   // 简化：签名靠逐 share 拉，列表场景分享数有限（一般 1 个订单 1 个分享）
+  const enabledRoles = await getShareRoles(db, owner);
+  const need = Math.max(1, enabledRoles.length);
   const out = [];
   for (const s of shares) {
     const sigs = await all(db, `SELECT role, signer_name, signed_at, image_data FROM shared_signatures WHERE share_id=?`, [s.id]);
     const events = await all(db, `SELECT event, role, actor_name, detail, created_at, ip FROM shared_events WHERE share_id=? ORDER BY id DESC`, [s.id]);
-    out.push({ ...s, status: shareStatusOfCount(sigs.length), signatures: sigs, events });
+    // 只统计启用角色里的签字数（016：关闭某角色后，历史该角色签名不再计入完成）
+    const doneCount = sigs.filter(sg => enabledRoles.includes(sg.role)).length;
+    out.push({ ...s, status: shareStatusOfCount(doneCount, enabledRoles.length), signatures: sigs, events,
+               needed_roles: enabledRoles, required_count: need });
   }
   return { rows: out };
 }
