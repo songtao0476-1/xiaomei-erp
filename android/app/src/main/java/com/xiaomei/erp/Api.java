@@ -14,7 +14,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-/** 小莓进销存 —— 云端 API 客户端（HttpURLConnection，零第三方依赖，后台线程调用） */
+/** 小莓ERP系统 —— 云端 API 客户端（HttpURLConnection，零第三方依赖，后台线程调用） */
 public class Api {
     public static final String BASE = BuildConfig.SERVER_BASE;
     private static final String PREF = "xiaomei_erp";

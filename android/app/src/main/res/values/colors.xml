@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">小莓进销存</string>
+    <string name="app_name">小莓ERP系统</string>
     <!-- MBBM 红黑主题 -->
     <color name="bg_black">#0A0B0E</color>
     <color name="bg_panel">#171A21</color>

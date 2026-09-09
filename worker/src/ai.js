@@ -1,4 +1,4 @@
-// 小莓进销存 —— Workers AI 智能层
+// 小莓ERP系统 —— Workers AI 智能层
 // 自然语言问数：关键词路由到真实报表数据 + AI 口语化作答（AI 失败自动降级模板）
 import { reportOverview, reportSalesByDay, reportTopProducts, reportLowStock } from './store.js';
 
@@ -47,7 +47,7 @@ export async function aiAnswer(db, owner, question, AI, model, fallback) {
 
 async function genNarrative(question, intent, data, AI, model, fallback) {
   const ctx = JSON.stringify(data);
-  const prompt = `你是小莓进销存 AI 经营助手。用一句简洁口语化中文回答，不要列表、不要解释过程。\n用户问题：${question}\n数据：${ctx}`;
+  const prompt = `你是小莓ERP系统 AI 经营助手。用一句简洁口语化中文回答，不要列表、不要解释过程。\n用户问题：${question}\n数据：${ctx}`;
   try {
     let out = await AI.run(model, { prompt, max_tokens: 220 });
     const t = out?.response || out?.text || out?.result;

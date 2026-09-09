@@ -1,8 +1,21 @@
 // 往来对账单自助门户 SSR（HTML 字符串）
 // 出库方为某客户/供应商生成对账短链，对方免登录打开即见自己账上的往来明细与结余，可打印。
 import { fmtTs, escHtml, num2chnSafe } from './shareRender.js';
+import qrcode from './qrcode.js';
 
 const DAY = 86400000;
+
+// 电子对账单二维码：内容为对账短链完整 URL，扫码直达自助门户（无 DOM 依赖，输出内联 SVG）
+function statementQrSvg(text) {
+  try {
+    const q = qrcode(0, 'M');
+    q.addData(String(text));
+    q.make();
+    return q.createSvgTag(3, 4)
+      .replace('<svg ', '<svg style="width:92px;height:92px;display:block" ');
+  } catch (e) { return ''; }
+}
+
 function ageBucket(due, createdTs) {
   const age = Date.now() - Number(createdTs);
   if (age <= 30 * DAY) return '30天以内';
@@ -15,14 +28,14 @@ export function renderStatementError(code) {
   const map = { not_found: '对账链接无效或不存在', revoked: '该对账链接已被作废', not_available: '暂无对账数据' };
   const msg = map[code] || '出错了';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${msg} · 小莓进销存</title>
+  <title>${msg} · 小莓ERP系统</title>
   <style>body{font-family:"PingFang SC",sans-serif;background:#f5f6f8;color:#222;margin:0;padding:40px 16px}
   .card{max-width:480px;margin:80px auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 4px 18px rgba(0,0,0,.06);text-align:center}
   h1{font-size:18px;margin:0 0 8px;color:#666} p{font-size:13px;color:#888;margin:0}</style></head>
   <body><div class="card"><h1>🧾 ${msg}</h1><p>如有疑问请联系对账单位。</p></div></body></html>`;
 }
 
-export function renderStatementHtml(st) {
+export function renderStatementHtml(st, pageUrl) {
   const p = st.party || {};
   const direction = st.direction || '应收';
   const orderRows = (st.orders || []).map(o => {
@@ -87,7 +100,9 @@ export function renderStatementHtml(st) {
   <div class="sheet">
     <h1 class="co">${escHtml(p.name || '往来单位')}</h1>
     <h2 class="doc">${wsTitle} · ${escHtml(direction)}对账</h2>
-    <div class="headline"><span>单位：<b>${escHtml(p.name || '—')}</b></span><span>生成时间：${fmtTs(st.generated_at)}</span></div>
+    <div class="headline"><div><div>单位：<b>${escHtml(p.name || '—')}</b></div><div style="margin-top:6px;font-size:12px;color:#666">生成时间：${fmtTs(st.generated_at)}</div></div>
+      ${pageUrl ? `<div style="text-align:center;border:1px dashed #ccc;border-radius:8px;padding:6px 8px">${statementQrSvg(pageUrl)}<div style="font-size:11px;color:#888;margin-top:3px">扫码查看电子对账单</div></div>` : ''}
+    </div>
     <div class="balance">
       <span>联系人：${escHtml(p.contact || '—')}</span>
       <span>电话：${escHtml(p.phone || '—')}</span>
@@ -121,6 +136,6 @@ export function renderStatementHtml(st) {
   </div>` : ''}
 
   <div class="actions"><button onclick="window.print()">🖨 打印 / 存为 PDF</button></div>
-  <div class="foot">本对账单由 小莓进销存 · erp.mbbm.asia 实时生成 · 如有疑问请联系对账单位</div>
+  <div class="foot">本对账单由 小莓ERP系统 · erp.mbbm.asia 实时生成 · 如有疑问请联系对账单位</div>
   </div></body></html>`;
 }

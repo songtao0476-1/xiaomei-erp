@@ -1,4 +1,4 @@
-// 小莓进销存 —— Durable Object 实时同步网关
+// 小莓ERP系统 —— Durable Object 实时同步网关
 // 网页端 GET /api/stream 建立 SSE；任意一端写数据后 worker 调 broadcast 推送 update 事件
 export class Realtime {
   constructor(state, env) {

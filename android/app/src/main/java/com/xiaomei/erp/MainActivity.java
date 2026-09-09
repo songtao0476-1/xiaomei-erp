@@ -30,23 +30,20 @@ import java.util.List;
 
 /** 小莓ERP系统 —— 安卓端（红黑主题 · 纯动态视图 · 零二进制图片资源） */
 public class MainActivity extends AppCompatActivity {
-    // 主题色
-    private static final int C_BG = Color.rgb(10, 11, 14);
-    private static final int C_PANEL = Color.rgb(23, 26, 33);
-    private static final int C_PANEL2 = Color.rgb(30, 34, 43);
-    private static final int C_LINE = Color.rgb(38, 43, 54);
-    private static final int C_RED = Color.rgb(229, 57, 53);
-    private static final int C_RED_HI = Color.rgb(255, 90, 82);
-    private static final int C_TXT = Color.rgb(237, 239, 244);
-    private static final int C_SUB = Color.rgb(162, 169, 184);
-    private static final int C_DIM = Color.rgb(107, 114, 128);
-    private static final int C_GREEN = Color.rgb(52, 211, 153);
-    private static final int C_AMBER = Color.rgb(251, 191, 36);
+    // ===== 主题配色（可切换；由 applyTheme() 赋值）=====
+    // 当前生效主题 id：auto|dark|ocean|sunrise|forest|graphite|indigo|rose|contrast
+    private String themeId = "auto";
+    private int C_BG, C_TOP, C_PANEL, C_PANEL2, C_LINE, C_LINE2;
+    private int C_RED, C_RED_HI, C_RED_DEEP;
+    private int C_TXT, C_SUB, C_DIM;
+    private int C_GREEN, C_AMBER, C_BLUE;
+    private int C_OK, C_WARN, C_DANGER;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private LinearLayout mainContent;      // 各 tab 内容容器
     private View currentAuth;
+    private boolean atLogin = true;   // 当前是否停留在登录/注册页（切主题后决定重建哪个界面）
     private int curTab = 0;
     private List<JSONObject> prodCache = new ArrayList<>();
     private String userEmail = "";
@@ -82,8 +79,136 @@ public class MainActivity extends AppCompatActivity {
     // UI 线程安全执行网络
     private interface Cb { void run(JSONObject o) throws Exception; }
 
+    /* ================= 主题切换（8 套 + 跟随系统 + 云端同步） ================= */
+    // 与网页端 erp.mbbm.asia 保持一致的同名主题；auto=跟随系统（深→dark，浅→ocean）
+    private static final String[] THEME_IDS = {"auto", "dark", "ocean", "sunrise", "forest", "graphite", "indigo", "rose", "contrast"};
+    private static final String[] THEME_NAMES = {"🌗 跟随系统", "⚫🔴 暗夜红黑", "⚪🔵 商务蓝白", "⚪🟠 暖橙暖白", "⚫🟢 翠绿自然", "⚫🔘 石墨灰", "⚫🟣 靛蓝夜", "⚪🌸 樱花粉白", "⬛🟥 高对比"};
+    // 调色板顺序：bg, top, panel, panel2, line, line2, accent, accentHi, accentDeep, txt, sub, dim, green, amber, blue, ok, warn, danger
+    private static final int[][] THEME_PAL = {
+        null, // auto（运行时落位）
+        {(int)0xFF0A0B0EL, (int)0xFF0D0F13L, (int)0xFF171A21L, (int)0xFF1E222BL, (int)0xFF262B36L, (int)0xFF333A47L, (int)0xFFE53935L, (int)0xFFFF5A52L, (int)0xFFA3001DL, (int)0xFFEDEFF4L, (int)0xFFA2A9B8L, (int)0xFF6B7280L, (int)0xFF34D399L, (int)0xFFFBBF24L, (int)0xFF60A5FAL, (int)0xFF22C55EL, (int)0xFFF59E0BL, (int)0xFFEF4444L}, // dark
+        {(int)0xFFF1F5F9L, (int)0xFFE2E8F0L, (int)0xFFFFFFFFL, (int)0xFFF8FAFCL, (int)0xFFE2E8F0L, (int)0xFFCBD5E1L, (int)0xFF2563EBL, (int)0xFF3B82F6L, (int)0xFF1D4ED8L, (int)0xFF0F172AL, (int)0xFF475569L, (int)0xFF94A3B8L, (int)0xFF10B981L, (int)0xFFF59E0BL, (int)0xFF3B82F6L, (int)0xFF16A34AL, (int)0xFFD97706L, (int)0xFFDC2626L}, // ocean
+        {(int)0xFFFFF7EDL, (int)0xFFFFE4C2L, (int)0xFFFFFFFFL, (int)0xFFFFF8F1L, (int)0xFFFFE4C2L, (int)0xFFFBD3A1L, (int)0xFFF97316L, (int)0xFFFB923CL, (int)0xFFC2410CL, (int)0xFF1F1F1FL, (int)0xFF6B5D4FL, (int)0xFFA8A29EL, (int)0xFF10B981L, (int)0xFFEAB308L, (int)0xFF3B82F6L, (int)0xFF16A34AL, (int)0xFFD97706L, (int)0xFFDC2626L}, // sunrise
+        {(int)0xFF0F1410L, (int)0xFF141D17L, (int)0xFF1A2620L, (int)0xFF1F2D25L, (int)0xFF2A3A30L, (int)0xFF34493DL, (int)0xFF22C55EL, (int)0xFF4ADE80L, (int)0xFF15803DL, (int)0xFFE8F3ECL, (int)0xFFA4BBA9L, (int)0xFF7A8E80L, (int)0xFF22C55EL, (int)0xFFEAB308L, (int)0xFF60A5FAL, (int)0xFF22C55EL, (int)0xFFEAB308L, (int)0xFFEF4444L}, // forest
+        {(int)0xFF121417L, (int)0xFF171A1EL, (int)0xFF1D2126L, (int)0xFF24282EL, (int)0xFF2E343BL, (int)0xFF3B424AL, (int)0xFF3B7BE0L, (int)0xFF5C93EAL, (int)0xFF2557A8L, (int)0xFFE6E9EEL, (int)0xFF9AA3AEL, (int)0xFF6E7783L, (int)0xFF34D399L, (int)0xFFFBBF24L, (int)0xFF60A5FAL, (int)0xFF22C55EL, (int)0xFFF59E0BL, (int)0xFFEF4444L}, // graphite
+        {(int)0xFF0B0F1EL, (int)0xFF111731L, (int)0xFF171E38L, (int)0xFF1E2545L, (int)0xFF2A3357L, (int)0xFF38416BL, (int)0xFF6366F1L, (int)0xFF818CF8L, (int)0xFF4338CAL, (int)0xFFE8EAF6L, (int)0xFFA5AACBL, (int)0xFF767C9EL, (int)0xFF34D399L, (int)0xFFFBBF24L, (int)0xFF60A5FAL, (int)0xFF22C55EL, (int)0xFFF59E0BL, (int)0xFFF87171L}, // indigo
+        {(int)0xFFFFF1F4L, (int)0xFFFBD5DFL, (int)0xFFFFFFFFL, (int)0xFFFFF5F8L, (int)0xFFFBD5DFL, (int)0xFFF6B9C9L, (int)0xFFE11D48L, (int)0xFFF43F5EL, (int)0xFF9F1239L, (int)0xFF2A1219L, (int)0xFF6B4453L, (int)0xFFA98A95L, (int)0xFF10B981L, (int)0xFFF59E0BL, (int)0xFF3B82F6L, (int)0xFF16A34AL, (int)0xFFD97706L, (int)0xFFDC2626L}, // rose
+        {(int)0xFFFFFFFFL, (int)0xFF000000L, (int)0xFFFFFFFFL, (int)0xFFFFFFFFL, (int)0xFF000000L, (int)0xFF000000L, (int)0xFFB3001BL, (int)0xFFD4001FL, (int)0xFF7A0012L, (int)0xFF000000L, (int)0xFF1A1A1AL, (int)0xFF4A4A4AL, (int)0xFF006100L, (int)0xFF7A4B00L, (int)0xFF0033A0L, (int)0xFF006100L, (int)0xFF7A4B00L, (int)0xFFB3001BL}, // contrast
+    };
+    private static int themeIndex(String id) {
+        for (int i = 0; i < THEME_IDS.length; i++) if (THEME_IDS[i].equals(id)) return i;
+        return -1;
+    }
+    private String themePref() {
+        return getSharedPreferences("xiaomei_erp", MODE_PRIVATE).getString("theme", "auto");
+    }
+    private boolean sysDark() {
+        int mask = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return mask == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+    private boolean isLight() {
+        return (0.299 * Color.red(C_BG) + 0.587 * Color.green(C_BG) + 0.114 * Color.blue(C_BG)) > 140;
+    }
+    /** 应用主题（非法 id 归一 auto）；必须在使用任何 C_* 之前调用 */
+    private void applyTheme(String id) {
+        int i = themeIndex(id);
+        if (i < 0) i = 0;
+        themeId = THEME_IDS[i];
+        String eff = "auto".equals(themeId) ? (sysDark() ? "dark" : "ocean") : themeId;
+        int k = themeIndex(eff);
+        if (k < 1) k = 1;
+        int[] p = THEME_PAL[k];
+        C_BG = p[0]; C_TOP = p[1]; C_PANEL = p[2]; C_PANEL2 = p[3]; C_LINE = p[4]; C_LINE2 = p[5];
+        C_RED = p[6]; C_RED_HI = p[7]; C_RED_DEEP = p[8];
+        C_TXT = p[9]; C_SUB = p[10]; C_DIM = p[11];
+        C_GREEN = p[12]; C_AMBER = p[13]; C_BLUE = p[14];
+        C_OK = p[15]; C_WARN = p[16]; C_DANGER = p[17];
+    }
+    private void applyChromeColors() {
+        try {
+            getWindow().setStatusBarColor(C_BG);
+            getWindow().setNavigationBarColor(C_BG);
+            if (root != null) root.setBackgroundColor(C_BG);
+            // 浅色主题 → 状态栏图标改用深色，避免白字白底看不见
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                View dv = getWindow().getDecorView();
+                int f = dv.getSystemUiVisibility();
+                f = isLight() ? (f | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (f & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                dv.setSystemUiVisibility(f);
+            }
+        } catch (Exception e) { /* 忽略 */ }
+    }
+    /** 切换主题：本地持久化 + 立即生效 + 云端同步 */
+    private void setThemeId(String id) {
+        getSharedPreferences("xiaomei_erp", MODE_PRIVATE).edit().putString("theme", id).apply();
+        applyTheme(id);
+        applyChromeColors();
+        syncThemeCloud(id);
+        rebuildForTheme();
+    }
+    /** 只重建视图、不重建 Activity —— 保住开单草稿等内存状态 */
+    private void rebuildForTheme() {
+        if (atLogin) { showLogin(); return; }
+        if (needSetup) { showSetup(); return; }
+        buildMain(curTab);
+    }
+    private void syncThemeCloud(final String id) {
+        bg(() -> {
+            try {
+                JSONObject b = new JSONObject();
+                b.put("theme", id);
+                Api.put(MainActivity.this, "/api/me/prefs", b);
+            } catch (Exception e) { /* 离线忽略 */ }
+        });
+    }
+    /** 登录后拉取云端外观偏好：云端为具体主题且本地不同 → 以云端为准（多端一致） */
+    private void loadThemeCloud() {
+        bg(() -> {
+            try {
+                JSONObject o = Api.get(MainActivity.this, "/api/me/prefs");
+                JSONObject p = o != null ? o.optJSONObject("prefs") : null;
+                final String remote = p == null ? "" : p.optString("theme", "");
+                if (remote == null || remote.isEmpty() || "auto".equals(remote)) {
+                    if (!"auto".equals(themePref())) syncThemeCloud(themePref());
+                    return;
+                }
+                if (!remote.equals(themePref())) {
+                    ui.post(() -> {
+                        getSharedPreferences("xiaomei_erp", MODE_PRIVATE).edit().putString("theme", remote).apply();
+                        applyTheme(remote);
+                        applyChromeColors();
+                        rebuildForTheme();
+                    });
+                }
+            } catch (Exception e) { /* 接口不可用不阻断 */ }
+        });
+    }
+    /** 当前主题显示名（去掉 emoji 前缀） */
+    private String themeLabel() {
+        int i = themeIndex(themePref());
+        if (i < 0) i = 0;
+        String n = THEME_NAMES[i];
+        int sp = n.indexOf(' ');
+        return sp > 0 ? n.substring(sp + 1) : n;
+    }
+    /** 主题选择面板 */
+    private void showThemePicker() {
+        int cur = themeIndex(themePref());
+        if (cur < 0) cur = 0;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("🎨 外观主题")
+            .setSingleChoiceItems(THEME_NAMES, cur, (d, which) -> {
+                setThemeId(THEME_IDS[which]);
+                d.dismiss();
+                toast("已切换：" + THEME_NAMES[which].replaceAll("^[^ ]+ ", ""));
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        applyTheme(themePref());     // 必须先于任何 C_* 使用
         getWindow().setStatusBarColor(C_BG);
         getWindow().setNavigationBarColor(C_BG);
         root = new FrameLayout(this);
@@ -117,6 +242,7 @@ public class MainActivity extends AppCompatActivity {
                     boolean ns = o.optBoolean("need_setup", ws != null && "initial".equals(ws.optString("status")));
                     activeWsId = wsid; activeWsName = wsName; activeRole = role; needSetup = ns;
                     Api.saveWorkspace(this, wsid, wsName, role, ns);
+                    loadThemeCloud();   // 登录后同步云端外观偏好（与网页端一致）
                     refreshWsList();
                     if (ns) showSetup();
                     else buildMain();
@@ -150,6 +276,7 @@ public class MainActivity extends AppCompatActivity {
     private void showLogin() { authScreen(false); }
 
     private void authScreen(boolean reg) {
+        atLogin = true;
         ui.post(() -> {
             root.removeAllViews();
             ScrollView sv = new ScrollView(this); sv.setFillViewport(true);
@@ -271,7 +398,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /* ================= 主界面：底部导航 ================= */
-    private void buildMain() {
+    private void buildMain() { buildMain(0); }
+    private void buildMain(final int tabIdx) {
+        atLogin = false;
         ui.post(() -> {
             root.removeAllViews();
             LinearLayout col = new LinearLayout(this);
@@ -281,7 +410,7 @@ public class MainActivity extends AppCompatActivity {
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.setPadding(dp(16), dp(10), dp(16), dp(10));
-            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            top.setBackgroundColor(C_TOP);
             View mark = markView(dp(24));
             top.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
             topWsName = t(activeWsName.isEmpty() ? "我的账套" : activeWsName, 16, C_TXT, true);
@@ -293,6 +422,12 @@ public class MainActivity extends AppCompatActivity {
             who.setClickable(true);
             who.setOnClickListener(v -> switchTab(4));
             top.addView(who);
+            // 外观主题入口（与网页端一致，多端同步）
+            TextView thm = t("🎨", 15, C_SUB, false);
+            thm.setPadding(dp(10), 0, dp(2), 0);
+            thm.setClickable(true);
+            thm.setOnClickListener(v -> showThemePicker());
+            top.addView(thm);
             // 内容区
             mainContent = new LinearLayout(this);
             mainContent.setOrientation(LinearLayout.VERTICAL);
@@ -304,7 +439,7 @@ public class MainActivity extends AppCompatActivity {
             col.addView(nav);
             root.addView(col, new ViewGroup.LayoutParams(-1, -1));
             refreshWsList();
-            switchTab(0);
+            switchTab(tabIdx);
         });
     }
 
@@ -374,7 +509,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout navBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(Color.rgb(13, 15, 19));
+        bar.setBackgroundColor(C_TOP);
         String[] items = {"工作台", "商品", "开单", "工单", "我的"};
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
@@ -1114,7 +1249,7 @@ public class MainActivity extends AppCompatActivity {
         if ("cancelled".equals(s)) return "已取消";
         return s == null || s.isEmpty() ? "" : s;
     }
-    private static int svcStColor(String s) {
+    private int svcStColor(String s) {   // 非 static：状态色随当前主题变化
         if ("done".equals(s)) return C_GREEN;
         if ("progress".equals(s)) return C_AMBER;
         if ("settle".equals(s)) return C_RED_HI;
@@ -1582,6 +1717,14 @@ public class MainActivity extends AppCompatActivity {
         out.setTextColor(C_RED);
         out.setOnClickListener(v -> logout(true));
         col.addView(out, lp(dp(12)));
+        // 外观主题（与网页端同源，跟随账号同步）
+        col.addView(section("外观"));
+        LinearLayout tcard = card(0);
+        tcard.addView(t("🎨 外观主题", 15, C_TXT, true));
+        tcard.addView(t("当前：" + themeLabel() + " · 手机与网页自动同步", 12, C_DIM, false));
+        tcard.setClickable(true);
+        tcard.setOnClickListener(v -> showThemePicker());
+        col.addView(tcard, lp(dp(12)));
         TextView about = t("小莓ERP系统\n网页 / 手机多端同步 · 账号由小莓大脑邮件开通", 12, C_DIM, false);
         about.setGravity(Gravity.CENTER);
         about.setPadding(0, dp(30), 0, 0);
@@ -1682,6 +1825,7 @@ public class MainActivity extends AppCompatActivity {
 
     /* ================= 期初建账 / 开账向导 ================= */
     private void showSetup() {
+        atLogin = false;
         ui.post(() -> {
             if (needSetup) { } // needSetup 保持 true，顶部导航业务被门禁
             root.removeAllViews();
@@ -1693,7 +1837,7 @@ public class MainActivity extends AppCompatActivity {
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.setPadding(dp(16), dp(12), dp(16), dp(12));
-            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            top.setBackgroundColor(C_TOP);
             TextView ttl = t("「" + activeWsName + "」开账引导", 16, C_TXT, true);
             top.addView(ttl, new LinearLayout.LayoutParams(0, -2, 1));
             TextView skip = t("退出", 13, C_SUB, false);
@@ -1799,7 +1943,7 @@ public class MainActivity extends AppCompatActivity {
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.setPadding(dp(16), dp(12), dp(16), dp(12));
-            top.setBackgroundColor(Color.rgb(13, 15, 19));
+            top.setBackgroundColor(C_TOP);
             TextView ttl = t("「" + activeWsName + "」开账 · 建商品", 16, C_TXT, true);
             top.addView(ttl, new LinearLayout.LayoutParams(0, -2, 1));
             TextView skip = t("退出", 13, C_SUB, false);

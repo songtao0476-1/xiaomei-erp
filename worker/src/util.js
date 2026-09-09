@@ -1,4 +1,4 @@
-// 小莓进销存 —— 通用工具：加密 / JWT / CORS / 响应
+// 小莓ERP系统 —— 通用工具：加密 / JWT / CORS / 响应
 // 全用 Web Crypto，零 node:crypto 依赖（Workers 原生）
 
 export function json(data, status = 200, extra = {}) {
