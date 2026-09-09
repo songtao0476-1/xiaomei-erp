@@ -2534,6 +2534,19 @@ export async function revokeShare(db, owner, shareId, actorName = '') {
   return { ok: true };
 }
 
+// BUG-FIX(v3.16)：批量撤销某订单下全部 active 分享（force 重新生成前清场）。
+// 与单 share revoke 区别：本函数按 (owner, order_kind, order_id, revoked=0) 锁定整批。
+export async function revokeAllActiveShares(db, owner, orderKind, orderId, actorName = '') {
+  const rows = await all(db,
+    `SELECT id FROM shared_docs WHERE owner=? AND order_kind=? AND order_id=? AND revoked=0`,
+    [owner, orderKind, orderId]);
+  for (const s of rows) {
+    await run(db, `UPDATE shared_docs SET revoked=1 WHERE id=? AND owner=?`, [s.id, owner]);
+    await logShareEvent(db, s.id, 'revoke', null, actorName, '撤销分享链接（force 重建）', '');
+  }
+  return { revoked: rows.length };
+}
+
 // ========== 销售退货（v1.5：原单红冲）==========
 // 从已确认销售单发起退货；确认后回补库存 + 冲减应收 + 回冲毛利。
 // 退货单自身留痕，不改原销售单，避免破坏审计链。

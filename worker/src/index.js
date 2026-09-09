@@ -18,7 +18,7 @@ import {
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
-  createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare,
+  createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, listStockLogs, reportCashFlow, getRevision,
@@ -1012,9 +1012,14 @@ export default {
         if (method === 'POST') {
           const b = await body(request).catch(()=>({}));
           const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404);
+          // BUG-FIX(v3.16)：force=true 时撤销该订单全部 active 分享再创建新链，
+          // 用于「打开弹窗时旧 share 仍 active 但 token 不可恢复」的兜底——
+          // 前端再打开弹窗就能拿到 url + 二维码。force=false（默认）保留原有 reuse 语义。
+          let force = !!(b && b.force);
+          if (force) await revokeAllActiveShares(db, wsid, 'sales', id);
           const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'sales', orderId: id, createdBy: uid, note: b.note || '', ip: request.headers.get('cf-connecting-ip') || '' });
           const shareUrl = r.token ? `${url.origin}/share/${r.token}` : null;
-          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, force, expires_at: r.share.expires_at, revoked: r.share.revoked });
         }
         if (method === 'GET') return json(await listShareForOrder(db, wsid, 'sales', id));
       }
@@ -1036,9 +1041,13 @@ export default {
         if (method === 'POST') {
           const b = await body(request).catch(()=>({}));
           const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404);
+          // BUG-FIX(v3.16)：force=true 时撤销该订单全部 active 分享再创建新链，
+          // 用于「打开弹窗时旧 share 仍 active 但 token 不可恢复」的兜底。
+          let force = !!(b && b.force);
+          if (force) await revokeAllActiveShares(db, wsid, 'purchases', id);
           const r = await createOrReuseShare(db, { owner: wsid, orderKind: 'purchases', orderId: id, createdBy: uid, note: b.note || '', ip: request.headers.get('cf-connecting-ip') || '' });
           const shareUrl = r.token ? `${url.origin}/share/${r.token}` : null;
-          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, expires_at: r.share.expires_at, revoked: r.share.revoked });
+          return json({ share_id: r.share.id, url: shareUrl, token: r.token, reused: r.reused, force, expires_at: r.share.expires_at, revoked: r.share.revoked });
         }
         if (method === 'GET') return json(await listShareForOrder(db, wsid, 'purchases', id));
       }

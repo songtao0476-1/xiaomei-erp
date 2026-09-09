@@ -3872,8 +3872,16 @@ async function openShareDialog(type,id,newUrl){
   openModal();
   try{
     let r=await get('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share');
-    // 若从未分享过，自动创建一次（POST 返回里才带 url/token 明文）
-    if((!r.rows||!r.rows.length) && !newUrl){
+    const rows0=r.rows||[];
+    // BUG-FIX(v3.16)：复用旧 share 时 token 不可恢复，URL/二维码都拿不到。
+    // 策略：若已有 active share（旧链未撤销）但拿不到 url → 自动 force-regen
+    // 生成一条新链拿 url；同时不破坏 regen 按钮的显式交互。
+    if(!newUrl && rows0.length && rows0[0] && !rows0[0].revoked){
+      const cr=await post('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share',{force:true});
+      if(cr&&cr.url) newUrl=cr.url;
+      r=await get('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share');
+    } else if((!r.rows||!r.rows.length) && !newUrl){
+      // 若从未分享过，自动创建一次（POST 返回里才带 url/token 明文）
       const cr=await post('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share',{});
       if(cr&&cr.url) newUrl=cr.url;
       r=await get('/api/'+ (type==='sale'?'sales':'purchases') +'/'+id+'/share');
@@ -3981,13 +3989,12 @@ function copyShareUrl(){
 }
 async function regenShare(type,id){
   if(!confirm('重新生成将立即让旧链接失效（已签字保留），确认？'))return;
-  // 后端目前是"已存在则复用"——为重新生成，先 revoke 旧的再 POST
+  // BUG-FIX(v3.16)：后端 force=true 自动撤销 active 链 + 创建新链，
+  // 省去前端先 GET 再逐条 revoke 的两次往返。
   try{
-    const cur=await get('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share');
-    for(const s of (cur.rows||[])) if(!s.revoked) await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share/'+s.id+'/revoke',{});
-  }catch(e){}
-  try{ const cr=await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share',{}); openShareDialog(type,id,cr&&cr.url?cr.url:null); }
-  catch(e){toastErr(e)}
+    const cr=await post('/api/'+(type==='sale'?'sales':'purchases')+'/'+id+'/share',{force:true});
+    openShareDialog(type,id,cr&&cr.url?cr.url:null);
+  }catch(e){toastErr(e)}
 }
 async function revokeShare(type,id,sid){
   if(!confirm('撤销后该链接将无法访问，但历史签字仍可查。确认？'))return;
