@@ -1998,35 +1998,97 @@ export async function resetSettleOnCancel(db, orderTable, orderId, owner) {
   await run(db, `UPDATE ${orderTable} SET settle=0 WHERE id=? AND owner=?`, [orderId, owner]);
 }
 
-// ========== 库存盘点（v1.3） ==========
-// 建盘点单：锁定某仓库账面库存快照（仅纳入该仓有库存的商品），实盘后按差异(盘盈/盘亏)过账
-export async function createStockTake(db, owner, { warehouse_id, note = '' }) {
-  if (!warehouse_id) return { error: 'warehouse_required' };
-  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
-  if (!wh) return { error: 'warehouse_not_found' };
-  const code = await nextCode(db, owner, 'stock_takes', 'PD');
-  const r = await run(db,
-    `INSERT INTO stock_takes(owner,code,warehouse_id,status,note,created_at) VALUES(?,?,?,?,?,?)`,
-    [owner, code, warehouse_id, 'counting', note || '', Date.now()]);
-  const takeId = lid(r);
-  // 快照该仓账面库存≠0 的商品（expected_qty = 当前系统数量）
-  const inv = await all(db,
-    `SELECT product_id, qty FROM inventory WHERE owner=? AND warehouse_id=? AND qty<>0 ORDER BY product_id`,
-    [owner, warehouse_id]);
-  const stmts = inv.map(it => db.prepare(`INSERT INTO stock_take_items(take_id,product_id,expected_qty) VALUES(?,?,?)`).bind(takeId, it.product_id, it.qty));
-  if (stmts.length) await db.batch(stmts);
-  await bumpRevision(db, owner);
-  return { id: takeId, code, itemCount: inv.length };
+// ========== 库存盘点（v1.3 → v1.4 增强：抽盘/分区/多仓/审批/差异报表） ==========
+// 盘点单状态机：draft(草稿) → counting(盘点中) → reviewing(待复核) → completed(已过账) | cancelled(已撤销)
+// kind=full 全盘(快照该仓库存≠0 全部商品)；kind=partial 抽盘/分区(仅快照 scope 指定的商品清单)
+// 多仓：一次传 warehouse_ids 数组 → 每仓各建一单，共享同一 batch_no(组单号)。
+
+function escScopeArr(scope) {
+  // scope 形如 [1,2,3] 或 {type:'ids',ids:[...]} 或字符串逗号分隔 → 归一为数字数组
+  if (!scope) return null;
+  if (Array.isArray(scope)) return scope.map(Number).filter(n => Number.isFinite(n) && n > 0);
+  if (typeof scope === 'object' && scope !== null && Array.isArray(scope.ids)) return scope.ids.map(Number).filter(n => Number.isFinite(n) && n > 0);
+  const str = String(scope).trim();
+  if (!str || str === '[]' || str === 'null') return null;
+  return str.split(/[,，\s]+/).map(Number).filter(n => Number.isFinite(n) && n > 0);
 }
 
-export async function listStockTakes(db, owner, { status, page = 1, pageSize = 30 } = {}) {
+// 为单仓建一张盘点单并快照明细；返回 { id, code, itemCount }
+async function createSingleTake(db, owner, { warehouse_id, kind, section, scope, operator_name, note, batch_no }) {
+  const code = await nextCode(db, owner, 'stock_takes', 'PD');
+  const r = await run(db,
+    `INSERT INTO stock_takes(owner,code,warehouse_id,status,kind,section,scope,batch_no,operator_name,note,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, warehouse_id, 'counting', kind || 'full', section || null,
+      scope && scope.length ? JSON.stringify(scope) : null, batch_no || null, operator_name || null, note || '', Date.now()]);
+  const takeId = lid(r);
+  // 快照：full=该仓库存≠0 全部；partial=仅 scope 清单（库存可为 0，便于盘账外/抽盘）
+  let inv;
+  if (kind === 'partial' && scope && scope.length) {
+    const marks = scope.map(() => '?').join(',');
+    inv = await all(db,
+      `SELECT i.product_id, i.qty, r.zone||'-'||r.row||'-'||r.col||'-'||r.level AS rack_code
+       FROM inventory i
+       LEFT JOIN racks r ON r.owner=i.owner AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id
+       WHERE i.owner=? AND i.warehouse_id=? AND i.product_id IN (${marks})
+       UNION
+       SELECT p.id AS product_id, 0 AS qty, NULL AS rack_code
+       FROM products p
+       WHERE p.owner=? AND p.machine_model_id IS NULL
+         AND p.id IN (${marks})
+         AND NOT EXISTS (SELECT 1 FROM inventory x WHERE x.owner=p.owner AND x.warehouse_id=? AND x.product_id=p.id)
+       ORDER BY product_id`,
+      [owner, warehouse_id, ...scope, owner, ...scope, warehouse_id]);
+  } else {
+    inv = await all(db,
+      `SELECT i.product_id, i.qty, r.zone||'-'||r.row||'-'||r.col||'-'||r.level AS rack_code
+       FROM inventory i
+       LEFT JOIN racks r ON r.owner=i.owner AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id
+       WHERE i.owner=? AND i.warehouse_id=? AND i.qty<>0 ORDER BY i.product_id`,
+      [owner, warehouse_id]);
+  }
+  const stmts = inv.map(it => db.prepare(
+    `INSERT INTO stock_take_items(take_id,product_id,expected_qty,rack_code) VALUES(?,?,?,?)`)
+    .bind(takeId, it.product_id, it.qty, it.rack_code || null));
+  if (stmts.length) await db.batch(stmts);
+  return { id: takeId, code: 'PD-' + takeId, itemCount: inv.length };
+}
+
+export async function createStockTake(db, owner, { warehouse_ids, warehouse_id, kind = 'full', section, scope, operator_name, note = '' }) {
+  const whIds = warehouse_ids && warehouse_ids.length ? warehouse_ids.map(Number) : (warehouse_id ? [Number(warehouse_id)] : []);
+  if (!whIds.length) return { error: 'warehouse_required' };
+  for (const wid of whIds) {
+    const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [wid, owner]);
+    if (!wh) return { error: 'warehouse_not_found' };
+  }
+  const ids = escScopeArr(scope);
+  if (kind === 'partial' && (!ids || !ids.length)) return { error: 'scope_required' }; // 抽盘必须给商品范围
+  const batchNo = whIds.length > 1 ? ('PB-' + String(Date.now()).slice(-8) + '-' + whIds.join('')) : null;
+  const created = [];
+  for (const wid of whIds) {
+    const one = await createSingleTake(db, owner, { warehouse_id: wid, kind, section, scope: ids, operator_name, note, batch_no: batchNo });
+    created.push(one);
+  }
+  await bumpRevision(db, owner);
+  return { ids: created.map(c => c.id), codes: created.map(c => c.code), itemCount: created.reduce((s, c) => s + c.itemCount, 0) };
+}
+
+export async function listStockTakes(db, owner, { status, kind, warehouse_id, batch_no, page = 1, pageSize = 30 } = {}) {
+  const cond = ['st.owner=?'];
+  const args = [owner];
+  if (status) { cond.push('st.status=?'); args.push(status); }
+  if (kind) { cond.push('st.kind=?'); args.push(kind); }
+  if (warehouse_id) { cond.push('st.warehouse_id=?'); args.push(Number(warehouse_id)); }
+  if (batch_no) { cond.push('st.batch_no=?'); args.push(batch_no); }
+  args.push(pageSize, (page - 1) * pageSize);
   const rows = await all(db,
     `SELECT st.*, w.name AS warehouse_name,
             (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id) AS item_count,
-            (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id AND counted_qty IS NOT NULL) AS counted_count
+            (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id AND counted_qty IS NOT NULL) AS counted_count,
+            (SELECT COUNT(*) FROM stock_take_items WHERE take_id=st.id
+              AND counted_qty IS NOT NULL AND ABS(counted_qty-expected_qty)>0.0001) AS diff_count
      FROM stock_takes st LEFT JOIN warehouses w ON w.id=st.warehouse_id
-     WHERE st.owner=? ${status ? 'AND st.status=?' : ''} ORDER BY st.id DESC LIMIT ? OFFSET ?`,
-    status ? [owner, status, pageSize, (page - 1) * pageSize] : [owner, pageSize, (page - 1) * pageSize]);
+     WHERE ${cond.join(' AND ')} ORDER BY st.id DESC LIMIT ? OFFSET ?`, args);
   return { rows, page, pageSize };
 }
 
@@ -2035,45 +2097,81 @@ export const getStockTake = (db, id, owner) =>
 
 export async function getStockTakeItems(db, id, owner) {
   return all(db,
-    `SELECT i.*, p.name AS product_name, p.unit, p.sku
+    `SELECT i.*, p.name AS product_name, p.unit, p.sku, p.cost_price, p.category_id, c.name AS category_name
      FROM stock_take_items i
      JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
      LEFT JOIN products p ON p.id=i.product_id
+     LEFT JOIN categories c ON c.id=p.category_id
      WHERE i.take_id=?
      ORDER BY i.id`, [owner, id]);
 }
 
-// 录入实盘数（仅属本账套且未完成的盘点单可改）
-export async function setStockTakeItemCount(db, owner, itemId, counted) {
+// 录入实盘数 / 盘亏报损原因 / 库位（仅 counting 状态可改；reviewing 后锁定）
+export async function setStockTakeItemCount(db, owner, itemId, { counted, loss_reason } = {}) {
   const it = await first(db,
     `SELECT i.id, i.take_id, t.status, t.owner FROM stock_take_items i
      JOIN stock_takes t ON t.id=i.take_id AND t.owner=? WHERE i.id=?`, [owner, itemId]);
   if (!it || it.owner !== owner) return { error: 'not_found' };
-  if (it.status === 'completed' || it.status === 'cancelled') return { error: 'locked' };
-  const c = (counted === '' || counted === null || counted === undefined) ? null : Number(counted);
-  if (c !== null && !(c >= 0)) return { error: 'bad_value' };
-  await run(db, `UPDATE stock_take_items SET counted_qty=? WHERE id=?`, [c, itemId]);
+  if (it.status !== 'counting') return { error: 'locked' }; // reviewing/completed/cancelled 均锁定
+  const sets = []; const args = [];
+  if (counted !== undefined) {
+    const c = (counted === '' || counted === null || counted === undefined) ? null : Number(counted);
+    if (c !== null && !(c >= 0)) return { error: 'bad_value' };
+    sets.push('counted_qty=?'); args.push(c);
+  }
+  if (loss_reason !== undefined) { sets.push('loss_reason=?'); args.push(loss_reason === '' ? null : String(loss_reason).slice(0, 100)); }
+  if (!sets.length) return { error: 'nothing' };
+  args.push(itemId);
+  await run(db, `UPDATE stock_take_items SET ${sets.join(',')} WHERE id=?`, args);
   return { ok: true };
 }
 
-// 完成盘点：每条已实盘且差异≠0 的商品，按 delta=counted-expected 过账库存 + 记 stock_logs(type=stocktake)
-export async function completeStockTake(db, owner, id) {
+// 提交复核：counting → reviewing（锁定录入），记录提交时间。未盘项视为账面不变(差异0)。
+export async function submitStockTakeForReview(db, owner, id) {
+  const t = await getStockTake(db, id, owner);
+  if (!t) return { error: 'not_found' };
+  if (t.status !== 'counting') return { error: t.status === 'completed' ? 'already' : t.status === 'cancelled' ? 'cancelled' : 'not_counting' };
+  // 若单仓批次组单，同 batch_no 的其它单不可在尚有未提交时独立过账 —— 但允许逐仓提交
+  const diffCount = await first(db,
+    `SELECT COUNT(*) AS c FROM stock_take_items i WHERE i.take_id=? AND i.counted_qty IS NOT NULL AND ABS(i.counted_qty-i.expected_qty)>0.0001`, [id]);
+  await run(db, `UPDATE stock_takes SET status='reviewing', submitted_at=? WHERE id=? AND owner=?`, [Date.now(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true, diff_count: diffCount ? Number(diffCount.c) : 0 };
+}
+
+// 复核驳回：reviewing → counting（允许继续改）
+export async function rejectStockTake(db, owner, id, reason = '') {
+  const t = await getStockTake(db, id, owner);
+  if (!t) return { error: 'not_found' };
+  if (t.status !== 'reviewing') return { error: 'not_reviewing' };
+  await run(db, `UPDATE stock_takes SET status='counting', note=COALESCE(note,'') || ? WHERE id=? AND owner=?`,
+    [(reason ? ('\n[驳回] ' + reason.slice(0, 300)) : ''), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 过账（复核通过）：reviewing → completed。每条已实盘且差异≠0 的商品按 delta 过账 + 记流水。
+// loss_reason 自动落到 stock_logs.ref_type?（stock_logs 无该列）—— 原因记入 item.loss_reason 供报表查询。
+export async function completeStockTake(db, owner, id, { reviewer, loss_note } = {}) {
   const t = await getStockTake(db, id, owner);
   if (!t) return { error: 'not_found' };
   if (t.status === 'completed') return { error: 'already' };
   if (t.status === 'cancelled') return { error: 'cancelled' };
+  if (t.status !== 'reviewing') return { error: 'not_reviewed' }; // 必须先提交复核才能过账
   const items = await all(db,
-    `SELECT i.* FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=? WHERE i.take_id=?`,
+    `SELECT i.*, p.cost_price FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
+     LEFT JOIN products p ON p.id=i.product_id WHERE i.take_id=?`,
     [owner, id]);
   const stmts = [];
-  let adjusted = 0, gain = 0, loss = 0;
+  let adjusted = 0, gain = 0, loss = 0, lossAmount = 0, gainAmount = 0;
   for (const it of items) {
-    if (it.counted_qty === null || it.counted_qty === undefined) continue; // 未盘跳过
+    if (it.counted_qty === null || it.counted_qty === undefined) continue; // 未盘跳过（视为 0 差异）
     const expected = Number(it.expected_qty || 0);
     const counted = Number(it.counted_qty || 0);
     const delta = +(counted - expected).toFixed(4);
     if (delta === 0) continue;
-    if (delta > 0) gain += delta; else loss += -delta;
+    const cost = Number(it.cost_price || 0) || 0;
+    if (delta > 0) { gain += delta; gainAmount += delta * cost; } else { loss += -delta; lossAmount += -delta * cost; }
     adjusted++;
     stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
@@ -2081,10 +2179,14 @@ export async function completeStockTake(db, owner, id) {
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, t.warehouse_id, 'stocktake', delta, id, Date.now()));
   }
-  stmts.push(db.prepare(`UPDATE stock_takes SET status='completed', completed_at=? WHERE id=? AND owner=?`).bind(Date.now(), id, owner));
-  if (stmts.length > 1) await db.batch(stmts);
+  const sets = ["status='completed'", 'completed_at=?', 'reviewed_by=?'];
+  const a = [Date.now(), reviewer || t.reviewer || null];
+  if (loss_note !== undefined) { sets.push('loss_note=?'); a.push(loss_note === '' ? null : String(loss_note).slice(0, 500)); }
+  a.push(id, owner);
+  stmts.push(db.prepare(`UPDATE stock_takes SET ${sets.join(',')} WHERE id=? AND owner=?`).bind(...a));
+  if (stmts.length) await db.batch(stmts);
   await bumpRevision(db, owner);
-  return { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2) };
+  return { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2), gain_amount: +gainAmount.toFixed(2), loss_amount: +lossAmount.toFixed(2) };
 }
 
 export async function cancelStockTake(db, owner, id) {
@@ -2095,6 +2197,49 @@ export async function cancelStockTake(db, owner, id) {
   await run(db, `UPDATE stock_takes SET status='cancelled' WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+// 差异汇总报表：按 (仓库/分类/状态/日期范围) 聚合已完成盘点单的盘盈盘亏数量与金额、报损原因分布
+export async function stockTakeDiffReport(db, owner, { group = 'warehouse', from, to, status = 'completed' } = {}) {
+  const cond = ['i.counted_qty IS NOT NULL', 'ABS(i.counted_qty-i.expected_qty)>0.0001', 'st.owner=?'];
+  const args = [owner];
+  if (status && status !== 'all') { cond.push('st.status=?'); args.push(status); }
+  if (from) { cond.push('st.created_at>=?'); args.push(Number(from)); }
+  if (to) { cond.push('st.created_at<=?'); args.push(Number(to)); }
+  let sel, by;
+  if (group === 'category') { sel = 'COALESCE(c.name,\'未分类\') AS key'; by = 'c.name'; }
+  else if (group === 'warehouse') { sel = 'COALESCE(w.name,\'未知仓\') AS key'; by = 'w.name'; }
+  else { sel = `CASE WHEN i.counted_qty>i.expected_qty THEN '盘盈' ELSE '盘亏' END AS key`; by = '1'; }
+  const rows = await all(db,
+    `SELECT ${sel},
+            SUM(CASE WHEN i.counted_qty>i.expected_qty THEN (i.counted_qty-i.expected_qty) ELSE 0 END) AS gain_qty,
+            SUM(CASE WHEN i.counted_qty<i.expected_qty THEN (i.expected_qty-i.counted_qty) ELSE 0 END) AS loss_qty,
+            SUM((i.counted_qty-i.expected_qty)*COALESCE(p.cost_price,0)) AS amount_diff,
+            SUM(CASE WHEN i.counted_qty<i.expected_qty AND i.loss_reason IS NOT NULL THEN 1 ELSE 0 END) AS reason_items,
+            COUNT(*) AS items
+     FROM stock_take_items i
+     JOIN stock_takes st ON st.id=i.take_id
+     JOIN products p ON p.id=i.product_id
+     LEFT JOIN warehouses w ON w.id=st.warehouse_id
+     LEFT JOIN categories c ON c.id=p.category_id
+     WHERE ${cond.join(' AND ')} GROUP BY ${by} ORDER BY items DESC`, args);
+  // 报损原因分布（独立 args，避免与上面分组查询的 args 混淆）
+  const rCond = ['i.counted_qty IS NOT NULL', 'i.counted_qty<i.expected_qty', 'st.owner=?'];
+  const rArgs = [owner];
+  if (status && status !== 'all') { rCond.push('st.status=?'); rArgs.push(status); }
+  if (from) { rCond.push('st.created_at>=?'); rArgs.push(Number(from)); }
+  if (to) { rCond.push('st.created_at<=?'); rArgs.push(Number(to)); }
+  const reasons = await all(db,
+    `SELECT COALESCE(i.loss_reason,'未填') AS reason, COUNT(*) AS cnt, SUM(i.expected_qty-i.counted_qty) AS qty
+     FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
+     WHERE ${rCond.join(' AND ')}
+     GROUP BY reason ORDER BY cnt DESC`, rArgs);
+  const totals = rows.reduce((s, r) => {
+    s.gain_qty += Number(r.gain_qty || 0); s.loss_qty += Number(r.loss_qty || 0);
+    s.amount_diff += Number(r.amount_diff || 0); s.items += Number(r.items || 0);
+    return s;
+  }, { gain_qty: 0, loss_qty: 0, amount_diff: 0, items: 0 });
+  return { rows, reasons, totals: { ...totals, gain_qty: +totals.gain_qty.toFixed(2), loss_qty: +totals.loss_qty.toFixed(2), amount_diff: +totals.amount_diff.toFixed(2) } };
 }
 
 

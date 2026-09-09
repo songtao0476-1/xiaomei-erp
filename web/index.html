@@ -293,6 +293,10 @@ tbody tr:last-child td{border-bottom:none}
 .tag-danger{background:rgba(239,68,68,.15);color:var(--danger)}
 .tag-info{background:rgba(96,165,250,.15);color:var(--blue)}
 .tag-muted{background:var(--muted-bg);color:var(--txt3)}
+/* 筛选/多选 chip（库存盘点 · 通用） */
+.fchip{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--txt2);background:transparent;border:1px solid var(--line2);cursor:pointer;user-select:none;transition:.15s;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fchip.on{color:var(--txt);background:var(--red-soft);border-color:var(--red);box-shadow:0 0 0 1px var(--red-soft)}
+.fchip .nav-badge{background:var(--red);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;line-height:16px}
 
 /* ===== 仪表盘图表 ===== */
 .chart-bars{display:flex;align-items:flex-end;gap:6px;height:180px;padding-top:10px}
@@ -518,6 +522,7 @@ tbody tr:last-child td{border-bottom:none}
         <button class="iconbtn" title="外观主题" onclick="openThemePanel()">🎨</button>
       </div>
     </div>
+    <div id="moduleSubNav" style="display:none"></div>
     <div class="content" id="content"></div>
   </div>
 </div>
@@ -550,7 +555,7 @@ const ICONS = {
   models:'🚜',machines:'🚛',service:'🔧',machine:'🏗️',fit:'🔩',wrench:'🛠️',warehouse:'🏬',store:'🏪',crm:'🤝',finance:'💳'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
-  activeWs:null,role:'',wsName:'',
+  activeWs:null,role:'',wsName:'',invSub:null,
   cache:{categories:[],warehouses:[],products:[]},editing:null,skuEdited:false};
 
 /* ================= 基础工具 ================= */
@@ -970,15 +975,11 @@ async function boot(){
 const NAV=[
   {id:'dash',label:'工作台',icon:ICONS.dash},
   {id:'products',label:'商品管理',icon:ICONS.products},
-  {id:'inventory',label:'库存',icon:ICONS.inventory,badge:()=>state.lowCount||null},
-  {id:'warehouse',label:'网点仓库',icon:ICONS.warehouse},
+  {id:'inventory',label:'库存管理',icon:ICONS.inventory,badge:()=>state.lowCount||null},
   {id:'purchase',label:'采购进货',icon:ICONS.purchase},
   {id:'sale',label:'销售开单',icon:ICONS.sale},
   {id:'finance',label:'财务管理',icon:ICONS.finance},
   {id:'crm',label:'客户关系',icon:ICONS.crm},
-  {id:'transfer',label:'调拨',icon:ICONS.transfer},
-  {id:'stocktake',label:'库存盘点',icon:ICONS.stocktake},
-  {id:'batches',label:'批次效期',icon:ICONS.batches,badge:()=>state.expireAlertCount||null},
   {id:'service',label:'售后工单',icon:ICONS.service,badge:()=>state.svcOpenCount||null},
   {id:'machines',label:'整机档案',icon:ICONS.machines},
   {id:'models',label:'机型/适配',icon:ICONS.models},
@@ -992,7 +993,7 @@ const NAV=[
 const PAGE_META={
   dash:['工作台','经营概况一览'],
   products:['商品管理','档案 · 价格 · 低库存预警'],
-  inventory:['库存','实时库存 · 多仓分布'],
+  inventory:['库存管理','实时库存 · 调拨 · 盘点 · 批次 · 网点仓库'],
   warehouse:['网点仓库','中心库 · 服务站 · 网点层级'],
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
@@ -1025,8 +1026,46 @@ function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent
 
 /* ================= 视图分发 ================= */
 const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+
+/* ================= 库存管理模块（归集库存类业务） =================
+   把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
+   通过 #moduleSubNav 常驻子导航条切换子页；各子页沿用既有 renderXxx 独立实现，
+   故点击子tab=正常导航到该页，页面内部的所有 onclick / 刷新逻辑不受影响。 */
+const INV_MODULE={
+  pages:[
+    ['inventory','🗃️','实时库存','实时库存 · 多仓分布 · 低库存预警',()=>state.lowCount||null],
+    ['transfer','🔁','调拨','跨仓调拨',null],
+    ['stocktake','🔍','库存盘点','账实核对 · 盘盈盘亏 · 抽盘',null],
+    ['batches','🏷️','批次效期','批次台账 · 临期过期预警',()=>state.expireAlertCount||null],
+    ['warehouse','🏭','网点仓库','中心库 · 服务站 · 网点层级',null],
+  ],
+};
+const INV_PAGE_IDS=INV_MODULE.pages.map(x=>x[0]);
+function isInvPage(id){return INV_PAGE_IDS.indexOf(id)>=0}
+function drawInvModuleNav(){
+  const strip=$('#moduleSubNav');
+  if(!isInvPage(state.invSub)&&!isInvPage(state.page)){strip.style.display='none';strip.innerHTML='';return;}
+  const act=isInvPage(state.invSub)?state.invSub:state.page;
+  strip.style.display='flex';
+  strip.innerHTML=`<div style="display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap">
+    <span style="font-size:12.5px;color:var(--txt3);margin-right:4px">库存管理</span>
+    ${INV_MODULE.pages.map(([id,ic,lb,sub,bd])=>`<div onclick="showPage('${id}')" title="${sub}"
+        style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:600;
+        color:${act===id?'var(--txt)':'var(--txt2)'};background:${act===id?'var(--red-soft)':'transparent'};transition:.15s">
+      <span>${ic}</span><span>${lb}</span>${bd&&bd()?`<span class="nav-badge">${bd()}</span>`:''}</div>`).join('')}
+  </div>`;
+}
 async function showPage(id){
-  state.page=id;closeSidebar();setTitle(id);renderNav();
+  state.page=id;closeSidebar();
+  // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
+  if(isInvPage(id)){
+    state.invSub=id;state.page='inventory';
+    setTitle('inventory');
+    const sub=INV_MODULE.pages.find(x=>x[0]===id);
+    $('#pageSub').textContent=(sub?sub[3]:'');document.title='小莓ERP系统 · 库存管理 · '+(sub?sub[2]:'');
+    drawInvModuleNav();
+  }else{state.invSub=null;drawInvModuleNav();setTitle(id);}
+  renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   if(id==='products'||id==='parties'||id==='crm')$('#topSearchWrap').style.display='block';else $('#topSearchWrap').style.display='none';
   try{const fn=window[RENDER_MAP[id]||'renderDash'];if(fn)await fn();}catch(e){toastErr(e)}
@@ -3268,51 +3307,137 @@ boot();
    视图渲染层：库存盘点（v1.3）—— 账实核对 / 盘盈盘亏
    ============================================================ */
 
-const ST_STATUS={counting:['进行中','tag-warn'],completed:['已完成','tag-done'],cancelled:['已撤销','tag-muted']};
+const ST_STATUS={counting:['盘点中','tag-warn'],reviewing:['待复核','tag-info'],completed:['已过账','tag-done'],cancelled:['已撤销','tag-muted']};
 function stStatusTag(s){const m=ST_STATUS[s]||['—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`}
+const ST_LOSS_REASONS=['破损','丢失','过期/临期报废','录入错误','多发/少发','其他'];
+let _stFilter={status:'',kind:''};
 
 async function renderStockTake(){
   await ensureBase();renderNav();
+  let qs=_stFilter.status||_stFilter.kind?`?${[_stFilter.status&&('status='+_stFilter.status),_stFilter.kind&&('kind='+_stFilter.kind)].filter(Boolean).join('&')}`:'';
   let d;
-  try{d=await get('/api/stocktakes')}catch(e){toastErr(e);d={rows:[]}}
+  try{d=await get('/api/stocktakes'+qs)}catch(e){toastErr(e);d={rows:[]}}
   const rows=d.rows||[];
+  const chip=(k,v,lb)=>{const on=_stFilter[k]===v;return `<span class="fchip${on?' on':''}" onclick="_stFilter.${k}=${on?'\'\'':JSON.stringify(v)};renderStockTake()">${lb}</span>`};
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">盘点单</b></div>
-    <div class="toolbar-right"><button class="btn btn-ghost" onclick="exportStockTakes()">📤 导出Excel</button><button class="btn btn-primary" onclick="openStockTakeModal()">＋ 新建盘点单</button></div></div>
+  <div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">库存盘点</b>
+    <span style="display:inline-flex;gap:4px;margin-left:8px">
+      ${chip('status','','全部')}${chip('status','counting','盘点中')}${chip('status','reviewing','待复核')}${chip('status','completed','已过账')}${chip('status','cancelled','已撤销')}
+    </span></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="openStockTakeReport()">📊 差异报表</button><button class="btn btn-ghost" onclick="exportStockTakes()">📤 导出Excel</button><button class="btn btn-primary" onclick="openStockTakeModal()">＋ 新建盘点单</button></div></div>
   ${rows.length?`<div class="panel"><div class="table-wrap"><table>
-    <thead><tr><th>单号</th><th>仓库</th><th>状态</th><th style="text-align:right">已盘/总项</th><th>建单时间</th><th style="text-align:right">操作</th></tr></thead>
-    <tbody>${rows.map(t=>`<tr>
-      <td><b>${esc(t.code)}</b></td>
+    <thead><tr><th>单号</th><th>类型</th><th>仓库</th><th>状态</th><th style="text-align:right">进度(已盘/差异/总)</th><th>盘点人</th><th>建单时间</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(t=>{
+      const kindT=t.kind==='partial'?`<span class="tag tag-warn">抽盘</span>`:`<span class="tag tag-done">全盘</span>`;
+      return `<tr>
+      <td><b>${esc(t.code)}</b>${t.section?`<div style="color:var(--txt3);font-size:11.5px">分区:${esc(t.section)}</div>`:''}</td>
+      <td>${kindT}</td>
       <td>${esc(t.warehouse_name||'—')}</td>
       <td>${stStatusTag(t.status)}</td>
-      <td style="text-align:right">${num(t.counted_count||0)} / ${num(t.item_count||0)}</td>
+      <td style="text-align:right">${num(t.counted_count||0)} / <span style="color:${Number(t.diff_count||0)>0?'var(--red)':'var(--txt3)'}">${num(t.diff_count||0)}</span> / ${num(t.item_count||0)}</td>
+      <td>${esc(t.operator_name||'—')}</td>
       <td>${fmtTime(t.created_at)}</td>
-      <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStockTakeDetail(${t.id})">${t.status==='counting'?'继续盘点':'查看'}</button>
+      <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStockTakeDetail(${t.id})">${t.status==='counting'||t.status==='reviewing'?'处理':'查看'}</button>
       ${t.status==='counting'?`<button class="btn btn-danger btn-sm" onclick="stCancel(${t.id})">撤销</button>`:''}</td>
-    </tr>`).join('')}
+    </tr>`}).join('')}
     </tbody></table></div></div>`
-  :'<div class="empty"><div class="e-ico">🔍</div><div class="e-t">还没有盘点单</div><div class="e-s">点击右上角「新建盘点单」，选仓库后逐品录入实盘数，系统自动核算盘盈/盘亏并过账</div></div>'}`;
+  :'<div class="empty"><div class="e-ico">🔍</div><div class="e-t">还没有盘点单</div><div class="e-s">点击右上角「新建盘点单」，可选多仓库 / 全盘或抽盘（按分类或指定商品），逐品录入实盘数后提交复核、过账自动核算盘盈/盘亏</div></div>'}`;
+}
+
+// 抽盘商品范围（模块级，避免重复声明；新建弹窗维护此数组）
+let _stScopeMode='category', _stScopeCats=[], _stScopeProds=[], _stScopeCache=[];
+function stChip(vals,id,lb){
+  const on=vals.indexOf(id)>=0;
+  return `<span class="fchip${on?' on':''}" onclick="stToggleScope('${id}')">${esc(lb)}</span>`;
+}
+function stToggleScope(sel){
+  if(_stScopeMode==='category'){const i=_stScopeCats.indexOf(Number(sel));i>=0?_stScopeCats.splice(i,1):_stScopeCats.push(Number(sel));}
+  else{const n=Number(sel);const i=_stScopeProds.indexOf(n);i>=0?_stScopeProds.splice(i,1):_stScopeProds.push(n);}
+  stRenderScopePicker();
+}
+function stScopeResolvedProducts(){
+  // 返回抽盘实际商品 id 清单：分类模式下把所选分类商品展开；手动模式直接用所选商品
+  if(_stScopeMode==='category'){
+    const cset=new Set(_stScopeCats);
+    return (state.cache.products||[]).filter(p=>cset.has(Number(p.category_id))).map(p=>Number(p.id));
+  }
+  return _stScopeProds.slice();
+}
+function stRenderScopePicker(){
+  const el=$('#st_scopeArea');if(!el)return;
+  const prods=state.cache.products||[];
+  const cats=(state.cache.categories||[]);
+  let inner;
+  if(_stScopeMode==='category'){
+    inner=`<div style="font-size:12.5px;color:var(--txt3);margin-bottom:6px">按分类整盘（包含该类全部在库商品）：</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${cats.length?cats.map(c=>stChip(_stScopeCats,c.id,c.name)).join(''):'<span style="color:var(--txt3)">暂无分类，可切到「手动选商品」</span>'}</div>`;
+  }else{
+    inner=`<div style="font-size:12.5px;color:var(--txt3);margin-bottom:6px">勾选要抽盘的商品（共 ${prods.length} 个）：</div>
+      <div style="max-height:210px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;display:flex;flex-wrap:wrap;gap:6px">
+      ${prods.slice(0,600).map(p=>stChip(_stScopeProds,p.id,(p.name||'#')+(p.sku?' ·'+p.sku:''))).join('')||'<span style="color:var(--txt3)">暂无商品</span>'}</div>`;
+  }
+  el.innerHTML=inner;
+  const sel=stScopeResolvedProducts();
+  const hit=$('#st_scopeHit');if(hit)hit.textContent='已选 '+sel.length+' 个商品';
 }
 
 function openStockTakeModal(){
   const whs=state.cache.warehouses||[];
-  if(!whs.length){toast('请先在「库存」中创建至少一个仓库','err');return;}
+  if(!whs.length){toast('请先创建仓库（可在「网点仓库」新增）','err');return;}
+  _stScopeMode='category';_stScopeCats=[];_stScopeProds=[];
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">新建盘点单</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body"><div class="form-grid">
-    <div class="full"><label>盘点仓库 *</label><select id="st_wh">${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>盘点仓库（可多选，一次生成多张单据）*</label>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${whs.map(w=>`<span class="fchip" data-wh="${w.id}" onclick="stToggleWh(this)">${esc(w.name)}</span>`).join('')}</div>
+      <span style="font-size:12px;color:var(--txt3)">至少选 1 个仓库</span></div>
+    <div class="full"><label>盘点类型</label>
+      <div style="display:flex;gap:8px">
+        <label style="display:flex;gap:5px;align-items:center"><input type="radio" name="st_kind" value="full" checked onchange="stKindChange('full')"> 全盘</label>
+        <label style="display:flex;gap:5px;align-items:center"><input type="radio" name="st_kind" value="partial" onchange="stKindChange('partial')"> 抽盘 / 分区盘点</label>
+      </div></div>
+    <div class="full" id="st_scopeWrap" style="display:none">
+      <label>抽盘范围（盘哪些商品）</label>
+      <div style="display:flex;gap:6px;margin-bottom:6px">
+        <span class="fchip${_stScopeMode==='category'?' on':''}" onclick="_stScopeMode='category';_stScopeProds=[];stRenderScopePicker();stSyncScopeFchip()">按分类</span>
+        <span class="fchip${_stScopeMode==='manual'?' on':''}" onclick="_stScopeMode='manual';_stScopeCats=[];stRenderScopePicker();stSyncScopeFchip()">手动选商品</span>
+        <span id="st_scopeHit" style="font-size:12px;color:var(--red);align-self:center"></span>
+      </div>
+      <div id="st_scopeArea"></div>
+    </div>
+    <div class="half"><label>分区 / 库位名（可选）</label><input id="st_section" placeholder="如：A区 / 一楼东库"></div>
+    <div class="half"><label>盘点人</label><input id="st_operator" placeholder="默认当前登录人"></div>
     <div class="full"><label>备注</label><input id="st_note" placeholder="如：月底全盘 / 抽盘 A 区"></div>
-  </div>
-  <div style="font-size:12.5px;color:var(--txt3);margin-top:8px">将自动快照该仓库当前账面库存（仅含库存&gt;0 的商品），建单后即可逐品录入实盘数。</div></div>
+  </div></div>
   <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
   <button type="button" class="btn btn-primary" onclick="stCreate()">生成盘点单</button></div>`;
-  openModal();
+  // 初选第一个仓库
+  const firstWh=$('#modalBox [data-wh]');if(firstWh)firstWh.classList.add('on');
+  stRenderScopePicker();openModal();
+}
+function stToggleWh(el){el.classList.toggle('on')}
+function stKindChange(k){const wrap=$('#st_scopeWrap');wrap.style.display=k==='partial'?'block':'none';if(k==='full'){_stScopeCats=[];_stScopeProds=[];}if(k==='partial')stRenderScopePicker();}
+function stSyncScopeFchip(){
+  // 同步「按分类/手动」两个 fchip 高亮
+  const el=$('#st_scopeWrap');if(!el)return;
+  el.querySelectorAll('.fchip').forEach(c=>{const t=c.textContent;if(t==='按分类'||t==='手动选商品')c.classList.toggle('on',(_stScopeMode==='category'&&t==='按分类')||(_stScopeMode==='manual'&&t==='手动选商品'))});
 }
 async function stCreate(){
-  const wh=$('#st_wh').value;
+  const whEls=[...document.querySelectorAll('#modalBox [data-wh].on')].map(e=>Number(e.dataset.wh));
+  if(!whEls.length){toast('请至少选择一个仓库','err');return;}
+  const kind=document.querySelector('input[name=st_kind]:checked').value;
+  let scope=null;
+  if(kind==='partial'){
+    scope=stScopeResolvedProducts();
+    if(!scope.length){toast('抽盘需至少选择一个商品或分类','err');return;}
+  }
+  const body={warehouse_ids:whEls,kind,scope,section:$('#st_section').value.trim(),operator_name:$('#st_operator').value.trim()||(state.user&&state.user.name),note:$('#st_note').value.trim()};
   try{
-    const r=await post('/api/stocktakes',{warehouse_id:Number(wh),note:$('#st_note').value.trim()});
-    toast('已生成盘点单 '+r.code);closeModal();await openStockTakeDetail(r.id);
+    const r=await post('/api/stocktakes',body);
+    const msg=`已生成 ${r.ids.length} 张盘点单${r.codes.length>1?'（组单，可逐仓处理）':''}：${r.codes.join(' / ')}`;
+    toast(msg);closeModal();dirty();
+    await renderStockTake();
+    if(r.ids.length===1)await openStockTakeDetail(r.ids[0]);
   }catch(e){toastErr(e)}
 }
 async function stCancel(id){
@@ -3321,65 +3446,161 @@ async function stCancel(id){
 }
 
 let _stTake=null;
+let _stShow='all'; // all | diff | unpicked
+function stSetShow(v){_stShow=v;openStockTakeDetail(_stTake.id)}
 async function openStockTakeDetail(id){
   let t;
   try{t=await get('/api/stocktakes/'+id)}catch(e){toastErr(e);return;}
   _stTake=t;
   const items=t.items||[];
   const counting=t.status==='counting';
-  const rowsHtml=items.map(it=>{
+  const reviewing=t.status==='reviewing';
+  const done=t.status==='completed';
+  let rows=items;
+  if(_stShow==='diff')rows=rows.filter(it=>{const d=Number(it.counted_qty)-Number(it.expected_qty);return it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs(d)>0.0001});
+  if(_stShow==='unpicked')rows=rows.filter(it=>it.counted_qty===null||it.counted_qty===undefined);
+  const rowsHtml=rows.map(it=>{
     const exp=Number(it.expected_qty||0);
     const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
     const diff=(cnt===null)?null:+(cnt-exp).toFixed(2);
+    const loss=cnt!==null&&diff<0;
     const diffHtml=cnt===null?'<span style="color:var(--txt3)">未盘</span>'
       :(diff>0?`<span class="up">盘盈 +${num(diff)}</span>`:diff<0?`<span class="down">盘亏 ${num(diff)}</span>`:'<span class="tag tag-done">相符</span>');
+    const reasonSel=(!done&&!reviewing)||true
+      ?`<select id="st_r_${it.id}" onchange="stReason(${it.id},this.value)" style="width:120px;font-size:12px" ${reviewing?'disabled':''}><option value="">—</option>${ST_LOSS_REASONS.map(x=>`<option value="${x}"${it.loss_reason===x?' selected':''}>${x}</option>`).join('')}</select>`
+      :(it.loss_reason||'—');
     return `<tr>
-      <td style="max-width:240px;white-space:normal"><b>${esc(it.product_name||'商品#'+it.product_id)}</b>${it.sku?`<br><span style="color:var(--txt3);font-size:12px">${esc(it.sku)}</span>`:''}</td>
+      <td style="max-width:220px;white-space:normal"><b>${esc(it.product_name||'商品#'+it.product_id)}</b>${it.rack_code?`<br><span style="color:var(--txt3);font-size:11.5px">库位 ${esc(it.rack_code)}</span>`:''}${it.sku?`<br><span style="color:var(--txt3);font-size:11.5px">${esc(it.sku)}</span>`:''}</td>
       <td class="num" style="text-align:right">${num(exp)} <span style="color:var(--txt3)">${esc(it.unit||'')}</span></td>
-      <td style="text-align:right">${counting?`<input id="stc_${it.id}" type="number" step="0.01" min="0" value="${cnt===null?'':cnt}" placeholder="实盘" style="width:92px;text-align:right" onchange="stCount(${it.id},this.value)">`:(cnt===null?'—':num(cnt))}</td>
+      <td style="text-align:right">${counting||reviewing?`<input id="stc_${it.id}" type="number" step="0.01" min="0" value="${cnt===null?'':cnt}" placeholder="实盘" style="width:92px;text-align:right" ${reviewing?'disabled':''} onchange="stCount(${it.id},this.value)">`:done?(cnt===null?'—':num(cnt)):(cnt===null?'—':num(cnt))}</td>
       <td style="text-align:right">${diffHtml}</td>
+      <td style="text-align:right">${reasonSel}</td>
+      ${loss&&it.cost_price?`<td class="num" style="text-align:right;color:var(--ok)">-${money(Math.abs(diff)*Number(it.cost_price))}</td>`:`<td style="text-align:right;color:var(--txt3)">${diff&&diff>0&&it.cost_price?'+'+money(diff*Number(it.cost_price)):'—'}</td>`}
     </tr>`;
   }).join('');
-  // 已完成时从明细核算盘盈/盘亏
-  let gain=0,loss=0,adj=0;
+  // 核算盘盈/盘亏数量与金额
+  let gain=0,loss=0,adj=0,gainAmt=0,lossAmt=0;
   for(const it of items){
     if(it.counted_qty===null||it.counted_qty===undefined)continue;
-    const d=+(Number(it.counted_qty)-Number(it.expected_qty)).toFixed(2);
-    if(d>0){gain+=d;adj++}else if(d<0){loss+=-d;adj++}
+    const d=+(Number(it.counted_qty)-Number(it.expected_qty)).toFixed(4);
+    if(Math.abs(d)<0.0001)continue;
+    const cost=Number(it.cost_price||0)||0;adj++;
+    if(d>0){gain+=d;gainAmt+=d*cost}else{loss+=-d;lossAmt+=-d*cost}
   }
-  const done=t.status==='completed';
+  const viewChip=(k,lb)=>{const on=_stShow===k;return `<span class="fchip${on?' on':''}" onclick="stSetShow('${k}')">${lb}</span>`};
+  const subTab=counting||reviewing;
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left">
     <button class="btn btn-ghost btn-sm" onclick="renderStockTake()">← 返回</button>
-    <b style="font-size:15px">${esc(t.code)}</b> ${stStatusTag(t.status)}
-    <span style="color:var(--txt3);font-size:12.5px">仓库：${esc(t.warehouse_name||'—')} · 建单 ${fmtTime(t.created_at)}</span>
+    <b style="font-size:15px">${esc(t.code)}</b> ${stStatusTag(t.status)} ${t.kind==='partial'?'<span class="tag tag-warn">抽盘</span>':''}
+    <span style="color:var(--txt3);font-size:12.5px">${t.batch_no&&t.batch_mates&&t.batch_mates.length>1?'组单 · '+(t.batch_mates.length)+'仓 ':'仓库：'}${esc(t.warehouse_name||'—')} · 建单 ${fmtTime(t.created_at)}</span>
     <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="printStockTakeSheet(${t.id})">🖨 打印盘点表</button>
   </div>
-  ${counting?`<div class="toolbar-right"><button class="btn btn-primary" onclick="stComplete(${t.id})">✓ 完成盘点并过账</button></div>`:''}</div>
+  <div class="toolbar-right">
+    ${counting?`<button class="btn btn-primary" onclick="stSubmitReview(${t.id})">✓ 提交复核</button>`:''}
+    ${reviewing?`<button class="btn btn-primary" onclick="stComplete(${t.id})">✅ 复核通过·过账</button><button class="btn btn-ghost" onclick="stReject(${t.id})">↩ 驳回重盘</button>`:''}
+  </div></div>
+  ${t.batch_no&&t.batch_mates&&t.batch_mates.length>1?`<div class="toolbar" style="padding-top:0"><div class="toolbar-left" style="flex-wrap:wrap;gap:6px">同批次组单：${t.batch_mates.map(m=>`<span class="fchip${m.id===t.id?' on':''}" onclick="openStockTakeDetail(${m.id})">${esc(m.warehouse_name||('单#'+m.id))} ${stStatusTag(m.status)}</span>`).join('')}</div></div>`:''}
   <div class="panel"><div class="panel-head"><div class="panel-title">盘点明细（账面 → 实盘）</div>
-    <div style="font-size:12.5px;color:var(--txt3)">已盘 ${num(items.filter(i=>i.counted_qty!==null&&i.counted_qty!==undefined).length)} / ${num(items.length)} 项</div></div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      ${subTab?`<span style="display:inline-flex;gap:4px">${viewChip('all','全部 '+items.length)}${viewChip('diff','有差异')}${viewChip('unpicked','未盘')}</span>`:''}
+      <span style="font-size:12.5px;color:var(--txt3)">已盘 ${num(items.filter(i=>i.counted_qty!==null&&i.counted_qty!==undefined).length)}/${num(items.length)} 项</span>
+    </div></div>
   <div class="panel-body"><div class="table-wrap"><table>
-    <thead><tr><th>商品</th><th style="text-align:right">账面</th><th style="text-align:right">实盘</th><th style="text-align:right">差异</th></tr></thead>
-    <tbody>${rowsHtml||'<tr><td colspan="4" class="empty">该仓库暂无库存商品</td></tr>'}</tbody>
+    <thead><tr><th>商品</th><th style="text-align:right">账面</th><th style="text-align:right">实盘</th><th style="text-align:right">差异</th><th>盘亏原因${reviewing?'（复核可补填）':''}</th><th style="text-align:right">差异金额</th></tr></thead>
+    <tbody>${rowsHtml||'<tr><td colspan="6" class="empty">无符合条件的商品</td></tr>'}</tbody>
   </table></div></div></div>
-  ${done?`<div class="panel"><div class="panel-head"><div class="panel-title">过账结果</div></div>
-    <div class="panel-body" style="display:flex;gap:32px">
-      <div><div class="stat-label">调整项数</div><div class="stat-value">${num(adj)}</div></div>
-      <div><div class="stat-label">盘盈合计</div><div class="stat-value up">+${num(gain)}</div></div>
-      <div><div class="stat-label">盘亏合计</div><div class="stat-value down">-${num(loss)}</div></div>
-    </div></div>`:''}`;
+  ${(!counting)?`<div class="panel"><div class="panel-head"><div class="panel-title">${done?'过账结果':'复核摘要'}</div></div>
+    <div class="panel-body" style="display:flex;gap:40px;flex-wrap:wrap">
+      <div><div class="stat-label">差异项数</div><div class="stat-value">${num(adj)}</div></div>
+      <div><div class="stat-label">盘盈数量</div><div class="stat-value up">+${num(gain)}</div><div class="stat-foot">金额 +${money(gainAmt)}</div></div>
+      <div><div class="stat-label">盘亏数量</div><div class="stat-value down">-${num(loss)}</div><div class="stat-foot">金额 -${money(lossAmt)}</div></div>
+      <div><div class="stat-label">复核人</div><div class="stat-value" style="font-size:15px">${esc(t.reviewed_by||t.reviewer||'—')}</div><div class="stat-foot">${t.completed_at?('过账 '+fmtTime(t.completed_at)):'（待复核通过）'}</div></div>
+    </div>
+    ${t.loss_note?`<div style="padding:0 20px 16px;font-size:12.5px;color:var(--txt2)">整体报损说明：${esc(t.loss_note)}</div>`:''}
+  </div>`:''}`;
 }
 async function stCount(itemId,val){
   try{await put('/api/stocktakes/'+_stTake.id+'/items/'+itemId,{counted:val===''?null:val});dirty();}catch(e){toastErr(e)}
 }
+async function stReason(itemId,val){
+  try{await put('/api/stocktakes/'+_stTake.id+'/items/'+itemId,{loss_reason:val});dirty();}catch(e){toastErr(e)}
+}
+async function stSubmitReview(id){
+  const t=_stTake;
+  const unpicked=(t.items||[]).filter(i=>i.counted_qty===null||i.counted_qty===undefined).length;
+  const noReason=(t.items||[]).filter(i=>i.counted_qty!==null&&i.counted_qty<Number(i.expected_qty)&&!i.loss_reason).length;
+  let warn='';
+  if(unpicked)warn+=`有 ${unpicked} 项未盘（将视为账面不变）。`;
+  if(noReason)warn+=`有 ${noReason} 项盘亏未填原因（建议补齐以便复盘）。`;
+  if(warn&&!confirm('确认提交复核？\n'+warn))return;
+  if(!confirm('提交后将锁定录入，交由复核人核对差异。确定提交？'))return;
+  try{const r=await post('/api/stocktakes/'+id+'/submit',{});toast(`已提交复核，差异 ${num(r.diff_count)} 项`);dirty();await openStockTakeDetail(id);}catch(e){toastErr(e)}
+}
+async function stReject(id){
+  const reason=window.prompt('驳回原因（将退回「盘点中」继续修改）：','存在数据问题需重盘');
+  if(reason===null)return;
+  try{await post('/api/stocktakes/'+id+'/reject',{reason});toast('已驳回重盘');dirty();await openStockTakeDetail(id);}catch(e){toastErr(e)}
+}
 async function stComplete(id){
-  if(!confirm('完成盘点将按实盘数调整库存（盘盈入库/盘亏出库）并生成库存流水，完成后不可再修改。确定？'))return;
+  const reviewer=window.prompt('复核人姓名：',_stTake&&_stTake.reviewer||(state.user&&state.user.name)||'');
+  if(reviewer===null)return;
+  const lossNote=window.prompt('整体报损说明（可选，直接确定跳过）：','')||'';
+  if(!confirm('过账将按实盘数调整库存（盘盈入库/盘亏出库）并生成库存流水，完成后不可修改。确定过账？'))return;
   try{
-    const r=await post('/api/stocktakes/'+id+'/complete',{});
-    toast(`盘点完成：调整 ${r.adjusted_items} 项（盘盈 ${num(r.gain)} / 盘亏 ${num(r.loss)}）`);
+    const r=await post('/api/stocktakes/'+id+'/complete',{reviewer,loss_note:lossNote});
+    toast(`过账完成：调整 ${r.adjusted_items} 项（盘盈 +${num(r.gain)} / 盘亏 -${num(r.loss)}）`);
     dirty();await openStockTakeDetail(id);
   }catch(e){toastErr(e)}
 }
+
+/* ---------- 盘点差异报表（按仓库 / 分类聚合盘盈盘亏金额） ---------- */
+async function openStockTakeReport(){
+  const modal=document.createElement('div');
+  modal.id='stReportModal';
+  modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999;display:flex;align-items:center;justify-content:center;padding:20px';
+  modal.onclick=e=>{if(e.target===modal){modal.remove();}};
+  document.body.appendChild(modal);
+  const load=async(group)=>{
+    let d;
+    try{d=await get('/api/stocktakes/report?group='+group)}catch(e){toastErr(e);d={rows:[],reasons:[],totals:{}}}
+    const rows=d.rows||[];const reasons=d.reasons||[];const to=d.totals||{};
+    const headRow=group==='kind'?'类型':(group==='category'?'商品分类':'仓库');
+    modal.innerHTML=`
+    <div style="background:var(--panel);border-radius:16px;max-width:880px;width:100%;max-height:90vh;overflow:auto;border:1px solid var(--line)">
+    <div style="padding:16px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)">
+      <div><b style="font-size:16px">盘点差异报表</b><span style="font-size:12.5px;color:var(--txt3);margin-left:8px">统计已过账盘点单</span></div>
+      <div style="display:flex;gap:6px">
+        ${[['warehouse','按仓库'],['category','按分类'],['kind','按盘盈/盘亏']].map(([g,lb])=>`<span class="fchip${group===g?' on':''}" onclick="stReportGroup('${g}')">${lb}</span>`).join('')}
+        <button class="btn btn-ghost btn-sm" onclick="closeStockTakeReport()">✕ 关闭</button>
+      </div></div>
+    <div style="padding:16px 20px">
+    ${rows.length?`<table style="width:100%;border-collapse:collapse;font-size:13.5px"><thead>
+      <tr style="background:var(--panel2);text-align:left">
+        <th style="padding:8px">${headRow}</th><th style="padding:8px;text-align:right">盘盈数量</th><th style="padding:8px;text-align:right">盘亏数量</th>
+        <th style="padding:8px;text-align:right">净差异金额(按成本)</th><th style="padding:8px;text-align:right">差异项</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr style="border-bottom:1px solid var(--line)"><td style="padding:8px"><b>${esc(r.key)}</b></td>
+        <td style="padding:8px;text-align:right;color:var(--red-hi)">+${num(r.gain_qty)}</td>
+        <td style="padding:8px;text-align:right;color:var(--ok)">-${num(r.loss_qty)}</td>
+        <td style="padding:8px;text-align:right">${money(Number(r.amount_diff))}</td>
+        <td style="padding:8px;text-align:right">${num(r.items)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr style="font-weight:700"><td style="padding:8px">合计</td>
+        <td style="padding:8px;text-align:right;color:var(--red-hi)">+${num(to.gain_qty)}</td>
+        <td style="padding:8px;text-align:right;color:var(--ok)">-${num(to.loss_qty)}</td>
+        <td style="padding:8px;text-align:right">${money(to.amount_diff)}</td>
+        <td style="padding:8px;text-align:right">${num(to.items)}</td></tr></tfoot></table>`
+      :'<div class="empty"><div class="e-ico">📊</div><div class="e-t">暂无已过账的差异记录</div><div class="e-s">完成盘点并过账后，盘盈/盘亏会自动汇聚到这里</div></div>'}
+    ${reasons.length?`<div style="margin-top:16px"><div class="panel-title" style="font-weight:700;margin-bottom:8px">盘亏报损原因分布</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">${reasons.map(r=>`<div style="border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px"><b>${esc(r.reason)}</b><span style="color:var(--txt3);margin-left:6px">${num(r.cnt)} 项 · 亏 ${num(r.qty)}</span></div>`).join('')}</div></div>`:''}
+    </div></div>`;
+    modal.__load=load;
+  };
+  modal.__load=load;
+  window.closeStockTakeReport=()=>{const m=document.getElementById('stReportModal');if(m)m.remove();};
+  window.stReportGroup=(g)=>{const m=document.getElementById('stReportModal');if(m&&m.__load)m.__load(g)};
+  await load('warehouse');
+}
+
 
 /* ---------- 盘点表打印（空表供实盘填写 / 已完成作盘盈盘亏记录） ---------- */
 async function printStockTakeSheet(id){

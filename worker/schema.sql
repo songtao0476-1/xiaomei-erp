@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS products (
   category_id INTEGER,
   spec TEXT,
   unit TEXT DEFAULT '个',
+  big_unit TEXT DEFAULT '',             -- 大单位名（v2.7 多单位，迁移002；此前 schema.sql 遗漏合并）
+  big_ratio REAL DEFAULT 1,             -- 1 大单位 = 多少个基准单位
   cost_price REAL DEFAULT 0,         -- 进货价
   sale_price REAL DEFAULT 0,         -- 售价
   image_key TEXT,                    -- R2 key
@@ -86,7 +88,8 @@ CREATE TABLE IF NOT EXISTS suppliers (
   name TEXT NOT NULL,
   contact TEXT,
   phone TEXT,
-  note TEXT
+  note TEXT,
+  address TEXT                    -- 经营地址（v3.11+ 迁移011：原有表单一直提交但后端未落库）
 );
 CREATE INDEX IF NOT EXISTS idx_sup_owner ON suppliers(owner);
 
@@ -98,6 +101,7 @@ CREATE TABLE IF NOT EXISTS customers (
   contact TEXT,
   phone TEXT,
   note TEXT,
+  address TEXT,                -- 经营地址（v3.11+ 迁移011：原有表单一直提交但后端未落库）
   tier_id INTEGER               -- 价格等级（价格带）：NULL=默认售价。见 price_tiers
 );
 CREATE INDEX IF NOT EXISTS idx_cus_owner ON customers(owner);
@@ -319,8 +323,17 @@ CREATE TABLE IF NOT EXISTS stock_takes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner INTEGER NOT NULL,
   code TEXT NOT NULL,                -- PD-YYYYMMDD-001
-  warehouse_id INTEGER NOT NULL,     -- 盘点仓库（单仓盘点）
-  status TEXT NOT NULL DEFAULT 'draft',  -- draft | counting | completed | cancelled
+  warehouse_id INTEGER NOT NULL,     -- 盘点仓库（单仓盘点；多仓建单时一仓一单、共享 batch_no）
+  status TEXT NOT NULL DEFAULT 'draft',  -- draft | counting | reviewing(待复核) | completed | cancelled
+  kind TEXT NOT NULL DEFAULT 'full', -- full=全盘 | partial=抽盘/分区
+  scope TEXT,                        -- JSON: 抽盘范围 product_id 数组（partial 专用；null=全盘）
+  section TEXT,                      -- 分区/库位名（可选）
+  batch_no TEXT,                     -- 组单号（多仓一次建单同组共享）
+  operator_name TEXT,                -- 盘点人
+  reviewer TEXT,                     -- 复核人
+  loss_note TEXT,                    -- 整体报损说明
+  submitted_at INTEGER,              -- 提交复核时间
+  reviewed_by TEXT,                  -- 实际过账复核人
   note TEXT,
   created_at INTEGER NOT NULL,
   completed_at INTEGER,
@@ -336,6 +349,8 @@ CREATE TABLE IF NOT EXISTS stock_take_items (
   product_id INTEGER NOT NULL,
   expected_qty REAL DEFAULT 0,       -- 建单时系统账面数量
   counted_qty REAL DEFAULT NULL,     -- 实盘数量（NULL=未盘）
+  loss_reason TEXT,                  -- 盘亏报损原因（破损/丢失/过期/录入错等）
+  rack_code TEXT,                    -- 该货品库位编码（展示用）
   FOREIGN KEY(take_id) REFERENCES stock_takes(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
@@ -691,3 +706,10 @@ CREATE TABLE IF NOT EXISTS interchangeables (
 );
 CREATE INDEX IF NOT EXISTS idx_ie_owner_pid ON interchangeables(owner, product_id);
 CREATE INDEX IF NOT EXISTS idx_ie_owner_alt ON interchangeables(owner, alt_product_id);
+
+-- 8) 用户偏好（外观主题等多端同步设置；用户级，不随账套切换变化）
+CREATE TABLE IF NOT EXISTS user_prefs (
+  user_id    INTEGER PRIMARY KEY,
+  theme      TEXT NOT NULL DEFAULT 'auto',  -- auto|dark|ocean|sunrise|forest|graphite|indigo|rose|contrast
+  updated_at INTEGER NOT NULL
+);

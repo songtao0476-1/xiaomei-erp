@@ -33,6 +33,7 @@ import {
   listLeads, createLead, updateLead, deleteLead, convertLeadToCustomer,
   listOpportunities, createOpportunity, updateOpportunity, deleteOpportunity,
   createStockTake, listStockTakes, getStockTake, getStockTakeItems, setStockTakeItemCount, completeStockTake, cancelStockTake,
+  submitStockTakeForReview, rejectStockTake, stockTakeDiffReport,
   exportModuleCsv,
   listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
@@ -1199,18 +1200,33 @@ export default {
       }
     }
 
-    // ---- 库存盘点（账实核对 / 盘盈盘亏）----
+    // ---- 库存盘点（账实核对 / 盘盈盘亏 / 抽盘 / 审批流 / 差异报表）----
+    if (p === '/api/stocktakes/report' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await stockTakeDiffReport(db, wsid, {
+        group: q.get('group') || 'warehouse', status: q.get('status') || 'completed',
+        from: q.get('from') || undefined, to: q.get('to') || undefined,
+      }));
+    }
     if (p === '/api/stocktakes' && method === 'GET') {
       const q = url.searchParams;
-      return json(await listStockTakes(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
+      return json(await listStockTakes(db, wsid, {
+        status: q.get('status') || '', kind: q.get('kind') || '',
+        warehouse_id: q.get('warehouse_id') || '', batch_no: q.get('batch_no') || '',
+        page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30),
+      }));
     }
     if (p === '/api/stocktakes' && method === 'POST') {
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
-      const r = await createStockTake(db, wsid, { warehouse_id: b.warehouse_id ? +b.warehouse_id : 0, note: b.note || '' });
-      if (r.error) return fail(r.error === 'warehouse_required' ? '请选择盘点仓库' : (r.error === 'warehouse_not_found' ? '仓库不存在' : r.error), 400);
+      const r = await createStockTake(db, wsid, {
+        warehouse_ids: b.warehouse_ids || (b.warehouse_id ? [b.warehouse_id] : []),
+        warehouse_id: b.warehouse_id, kind: b.kind || 'full', section: b.section || '',
+        scope: b.scope, operator_name: b.operator_name || '', note: b.note || '',
+      });
+      if (r.error) return fail(r.error === 'warehouse_required' ? '请选择盘点仓库' : (r.error === 'warehouse_not_found' ? '仓库不存在' : (r.error === 'scope_required' ? '抽盘需选择盘点范围' : r.error)), 400);
       notify(env, wsid, 'stocktakes');
-      return json({ id: r.id, code: r.code, itemCount: r.itemCount });
+      return json({ ids: r.ids, codes: r.codes, itemCount: r.itemCount });
     }
     {
       const m = p.match(/^\/api\/stocktakes\/(\d+)$/);
@@ -1218,6 +1234,8 @@ export default {
         const t = await getStockTake(db, wsid, +m[1]);
         if (!t) return fail('not found', 404);
         t.items = await getStockTakeItems(db, wsid, +m[1]);
+        // 同组单（多仓盘点）附带其它仓单据便于切换
+        if (t.batch_no) t.batch_mates = await listStockTakes(db, wsid, { batch_no: t.batch_no, pageSize: 50 }).then(x => x.rows);
         return json(t);
       }
     }
@@ -1225,8 +1243,29 @@ export default {
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/items\/(\d+)$/);
       if (m && method === 'PUT') {
         const b = await body(request);
-        const r = await setStockTakeItemCount(db, wsid, +m[2], b.counted);
+        const r = await setStockTakeItemCount(db, wsid, +m[2], { counted: b.counted, loss_reason: b.loss_reason });
         if (r.error) return fail(r.error === 'locked' ? '盘点单已锁定' : (r.error === 'bad_value' ? '实盘数无效' : 'not found'), 400);
+        notify(env, wsid, 'stocktakes');
+        return json({ ok: true });
+      }
+    }
+    {
+      // 提交复核（counting → reviewing）
+      const m = p.match(/^\/api\/stocktakes\/(\d+)\/submit$/);
+      if (m && method === 'POST') {
+        const r = await submitStockTakeForReview(db, wsid, +m[1]);
+        if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : (r.error === 'not_counting' ? '当前状态不可提交' : 'not found')), 400);
+        notify(env, wsid, 'stocktakes');
+        return json(r);
+      }
+    }
+    {
+      // 复核驳回（reviewing → counting）
+      const m = p.match(/^\/api\/stocktakes\/(\d+)\/reject$/);
+      if (m && method === 'POST') {
+        const b = await body(request);
+        const r = await rejectStockTake(db, wsid, +m[1], b.reason || '');
+        if (r.error) return fail(r.error === 'not_reviewing' ? '当前状态不可驳回' : 'not found', 400);
         notify(env, wsid, 'stocktakes');
         return json({ ok: true });
       }
@@ -1235,8 +1274,9 @@ export default {
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/complete$/);
       if (m && method === 'POST') {
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
-        const r = await completeStockTake(db, wsid, +m[1]);
-        if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : 'not found'), 400);
+        const b = await body(request);
+        const r = await completeStockTake(db, wsid, +m[1], { reviewer: b.reviewer, loss_note: b.loss_note });
+        if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : (r.error === 'not_reviewed' ? '请先提交复核' : 'not found')), 400);
         notify(env, wsid, 'stocktakes');
         return json(r);
       }
