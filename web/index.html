@@ -335,6 +335,7 @@ tbody tr:last-child td{border-bottom:none}
 .toast{background:var(--panel2);border:1px solid var(--line2);color:var(--txt);padding:11px 18px;border-radius:12px;font-size:13.5px;box-shadow:var(--shadow);animation:slideDown .25s;display:flex;align-items:center;gap:9px}
 .toast.ok{border-color:rgba(34,197,94,.4)}.toast.ok::before{content:'✓';color:var(--ok);font-weight:800}
 .toast.err{border-color:rgba(239,68,68,.4)}.toast.err::before{content:'✕';color:var(--danger);font-weight:800}
+.toast.warn{border-color:rgba(245,158,11,.45)}.toast.warn::before{content:'⚠';color:var(--amber);font-weight:800}
 @keyframes slideDown{from{transform:translateY(-12px);opacity:0}to{transform:translateY(0);opacity:1}}
 
 /* ===== loading ===== */
@@ -1549,8 +1550,11 @@ function openAdjustModal(){
 async function saveAdjust(){
   const pid=Number($('#a_prod').value),wh=Number($('#a_wh').value),q=Number($('#a_qty').value);
   if(!pid||!wh||!q)return toast('请完整填写','err');
-  try{await post('/api/inventory/adjust',{product_id:pid,warehouse_id:wh,delta:q,note:$('#a_note').value});toast('已调整');closeModal();await renderInventory();dirty()}
-  catch(e){toastErr(e)}
+  try{
+    const r=await post('/api/inventory/adjust',{product_id:pid,warehouse_id:wh,delta:q,note:$('#a_note').value});
+    if(r&&r.warning)toast('已调整，注意：'+r.warning,'warn');else toast('已调整');
+    closeModal();await renderInventory();dirty();
+  }catch(e){toastErr(e)}
 }
 /* 低库存开关 + 状态 */
 state.lowOnly=false;state.curWh='';
@@ -3549,7 +3553,9 @@ async function stComplete(id){
   if(!confirm('过账将按实盘数调整库存（盘盈入库/盘亏出库）并生成库存流水，完成后不可修改。确定过账？'))return;
   try{
     const r=await post('/api/stocktakes/'+id+'/complete',{reviewer,loss_note:lossNote});
-    toast(`过账完成：调整 ${r.adjusted_items} 项（盘盈 +${num(r.gain)} / 盘亏 -${num(r.loss)}）`);
+    let msg=`过账完成：调整 ${r.adjusted_items} 项（盘盈 +${num(r.gain)} / 盘亏 -${num(r.loss)}）`;
+    if(r.warnings&&r.warnings.length){msg+=' ⚠ 批次差额：'+r.warnings.join('；');toast(msg,'warn');}
+    else toast(msg);
     dirty();await openStockTakeDetail(id);
   }catch(e){toastErr(e)}
 }

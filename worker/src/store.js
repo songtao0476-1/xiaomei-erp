@@ -462,15 +462,135 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
   const rows = await all(db, sql, params);
   return { rows, page, pageSize };
 }
-export async function adjustInventory(db, owner, productId, warehouseId, delta, note = '') {
+// 库存调整：直接改 inventory.qty。若商品启用批次(track_batch=1)，必须同步维护批次，保持
+//   「该仓 inventory.qty == Σ product_batches.qty(同仓)」自洽，避免批次台账与总库存漂移。
+//   delta>0 → 计入调整/盘点批；delta<0 → FEFO 出批(含已过期，盘亏/报废可把过期清零)。
+// 判断某商品是否启用批次/效期管理
+async function isBatchProduct(db, owner, productId) {
+  const p = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [productId, owner]);
+  return !!(p && Number(p.track_batch) === 1);
+}
+
+// 批次差额自洽：对一个批次商品在该仓执行 ±delta，同步维护 inventory + product_batches + 流水 + batch_moves。
+//  - delta>0（盘盈/盘多/调整入）→ 计入一个通用批（默认 '盘点调整'，可传 batchNo；cost 取商品当前成本）；
+//  - delta<0（盘亏/盘少/调整出）→ FEFO 出批（含已过期，允许把过期/临期报废清账）。
+// 返回 { ok, warning }；warning 表示批次记录不足以覆盖负差（库存已按实盘下调，剩余批次差额需人工核对）。
+async function reconcileBatchDelta(db, owner, productId, warehouseId, delta, refType, refId, { batchNo = '', note = '', allowExpired = true, cost } = {}) {
+  const d = Number(delta || 0);
+  if (!d) return { ok: true, warning: null };
+  const now = Date.now();
+  if (d > 0) {
+    const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [productId, owner]);
+    const pc = Number(cost || (p ? p.cost_price : 0)) || 0;
+    const no = String(batchNo || '').trim() || (refType === 'stocktake' ? '盘点盘盈' : '库存调整');
+    const bid = await addBatchStock(db, owner, { productId, warehouseId, batchNo: no, qty: d, cost: pc, refType, refId: refId || 0, note: note || '' });
+    await run(db, `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`, [owner, productId, warehouseId, d, d]);
+    await run(db, `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`,
+      [owner, productId, warehouseId, refType, d, refId || 0, now]);
+    return { ok: true, warning: null, batch_id: bid };
+  }
+  // 负差：先 FEFO 扣（含已过期）
+  const need = -d;
+  const { shortage } = await consumeBatchesFefo(db, owner, productId, warehouseId, need, refType, refId, { allowExpired });
+  let warning = null;
+  if (shortage > 0) {
+    // 批次记录不足以覆盖该负差（既有漂移 / 批次残缺）：仍按实盘下调库存（实盘为物理真值），
+    // 并把仍剩的批次差额在「库存调整」批上做一次抹平，避免批次总数虚高。
+    // 做法：若该仓其余批总量充足则按剩余可清零批次抹平；否则保留 warning 供人工核对。
+    const remain = await first(db,
+      `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1`,
+      [owner, productId, warehouseId]);
+    const rq = Number(remain && remain.q || 0);
+    if (rq > 0) {
+      const rm = Math.min(shortage, rq);
+      await consumeBatchesFefo(db, owner, productId, warehouseId, rm, refType, refId, { allowExpired: true });
+      const still = Math.round((shortage - rm) * 1000000) / 1000000;
+      if (still > 0.0001) warning = '批次记录与实盘存在差额，请到批次台账核对';
+    } else {
+      warning = '批次记录不足，请到批次台账核对';
+    }
+  }
+  await run(db, `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+    ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`, [owner, productId, warehouseId, d, d]);
+  await run(db, `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`,
+    [owner, productId, warehouseId, refType, d, refId || 0, now]);
+  return { ok: true, warning };
+}
+
+// 批次跨仓调拨：把 from_wh 的具体批次(按 FEFO 顺序)整体搬到 to_wh，保持 批号/到期日/成本 一致。
+// 目标仓需新批次时须先执行 INSERT 拿到 id 才能写 batch_moves，故本函数自执行(与 addBatchStock 同语义)。
+// 返回 { ok, moved, shortage }。
+async function transferBatchPool(db, owner, productId, fromWh, toWh, qty) {
+  let need = Number(qty || 0);
+  const moved = [];
+  if (need <= 0) return { ok: true, moved, shortage: 0 };
+  const rows = await all(db,
+    `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+     AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))
+     ORDER BY (expire_at IS NULL OR expire_at='') ASC, expire_at ASC, id ASC`, [owner, productId, fromWh]);
+  const now = Date.now();
+  const stmts = [];
+  for (const b of rows) {
+    if (need <= 0) break;
+    const take = Math.min(need, Number(b.qty || 0));
+    if (take <= 0) continue;
+    stmts.push(db.prepare(`UPDATE product_batches SET qty=qty-?, updated_at=? WHERE id=? AND owner=?`).bind(take, now, b.id, owner));
+    stmts.push(db.prepare(`INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+      .bind(owner, b.id, productId, fromWh, -take, 'transfer_out', 0, now));
+    const dst = await first(db,
+      `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND batch_no=? AND IFNULL(expire_at,'')=? LIMIT 1`,
+      [owner, productId, toWh, String(b.batch_no || '').trim(), String(b.expire_at || '').trim()]);
+    if (dst) {
+      const nq = Number(dst.qty || 0) + take;
+      const nc = nq > 0 ? Math.round(((Number(dst.qty || 0) * Number(dst.cost || 0) + take * Number(b.cost || 0)) / nq) * 10000) / 10000 : Number(b.cost || 0);
+      stmts.push(db.prepare(`UPDATE product_batches SET qty=?, cost=?, status=1, updated_at=? WHERE id=? AND owner=?`).bind(nq, nc, now, dst.id, owner));
+      stmts.push(db.prepare(`INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+        .bind(owner, dst.id, productId, toWh, take, 'transfer_in', 0, now));
+      moved.push({ batch_id: dst.id, batch_no: b.batch_no, expire_at: b.expire_at, qty: take, cost: Number(b.cost || 0) });
+    } else {
+      const ir = await run(db,
+        `INSERT INTO product_batches(owner,product_id,warehouse_id,batch_no,produced_at,expire_at,qty,cost,status,note,created_at,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,1,?,?,?)`,
+        [owner, productId, toWh, String(b.batch_no || '').trim() || null, String(b.produced_at || '').trim() || null, String(b.expire_at || '').trim() || null,
+         take, Number(b.cost || 0), '', now, now]);
+      const dstId = lid(ir);
+      stmts.push(db.prepare(`INSERT INTO batch_moves(owner,batch_id,product_id,warehouse_id,qty_change,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+        .bind(owner, dstId, productId, toWh, take, 'transfer_in', 0, now));
+      moved.push({ batch_id: dstId, batch_no: b.batch_no, expire_at: b.expire_at, qty: take, cost: Number(b.cost || 0) });
+    }
+    need = Math.round((need - take) * 1000000) / 1000000;
+  }
+  if (stmts.length) await db.batch(stmts);
+  return { ok: true, moved, shortage: need > 0 ? need : 0 };
+}
+
+export async function adjustInventory(db, owner, productId, warehouseId, delta, note = '', opts = {}) {
+  const d = Number(delta || 0);
+  if (!d) return { ok: true };
+  const isBatch = await isBatchProduct(db, owner, productId);
+  if (isBatch && !opts.noBatch) {
+    // 已启用批次的商品：仅当该仓已有批次行时才同步维护批次（日常调库保持批次自洽）；
+    // 若尚无任何批次（历史期初建账阶段），保持旧语义只改 inventory，交由「补建初始批次」统一 INIT。
+    const hasAny = await first(db,
+      `SELECT 1 AS x FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? LIMIT 1`,
+      [owner, productId, warehouseId]);
+    if (hasAny) {
+      const batchNo = opts.batchNo || String(note || '').trim();
+      const res = await reconcileBatchDelta(db, owner, productId, warehouseId, d, 'adjust', 0, { batchNo, note: note || '' });
+      if (res.warning) return { ok: true, warning: res.warning };
+      return { ok: true, batch: true };
+    }
+  }
   await db.batch([
     db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
                 ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
-      .bind(owner, productId, warehouseId, delta, delta),
+      .bind(owner, productId, warehouseId, d, d),
     db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,0,?)`)
-      .bind(owner, productId, warehouseId, 'adjust', delta, Date.now()),
+      .bind(owner, productId, warehouseId, 'adjust', d, Date.now()),
   ]);
   await bumpRevision(db, owner);
+  return { ok: true };
 }
 
 // ---------- 批次与保质期（v3.0）----------
@@ -622,15 +742,17 @@ export async function addBatchStock(db, owner, { productId, warehouseId, batchNo
 }
 
 // 出批（销售出库）：FEFO——有到期日的优先出，到期日越早越先；同到期日按 id 升序
-export async function consumeBatchesFefo(db, owner, productId, warehouseId, qty, refType = 'sale', refId = null) {
+export async function consumeBatchesFefo(db, owner, productId, warehouseId, qty, refType = 'sale', refId = null, opts = {}) {
   let need = Number(qty || 0);
   const used = [];
   if (need <= 0) return { used, shortage: 0 };
   // FEFO 只卖「未过期」批次：已过期(expire_at < 今日)默认冻结不出，避免把过期货卖出。
   // 与 listBatches 的 active 语义一致；无到期日的批(散货/常备)照常可出。
+  // opts.allowExpired=true 时（盘点盘亏/报废/调整），允许把过期批一并清账。
+  const expFilter = opts.allowExpired ? '' : `AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`;
   const rows = await all(db,
     `SELECT * FROM product_batches WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
-     AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))
+     ${expFilter}
      ORDER BY (expire_at IS NULL OR expire_at='') ASC, expire_at ASC, id ASC`, [owner, productId, warehouseId]);
   const now = Date.now();
   for (const b of rows) {
@@ -1070,13 +1192,38 @@ export async function confirmTransfer(db, owner, tid) {
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
   const items = await all(db, `SELECT * FROM transfer_items WHERE transfer_id=?`, [tid]);
-  // 出仓库存预校验：任一商品不足则整体拒绝（不产生任何扣减/加增，保持两仓原子一致）
+  // 出仓库存预校验：普通商品看 inventory.qty；批次商品看「该仓可搬(未过期)批总量」，任一不足则整体拒绝
   for (const it of items) {
-    const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.from_wh]);
-    if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    if (await isBatchProduct(db, owner, it.product_id)) {
+      const av = await first(db,
+        `SELECT COALESCE(SUM(qty),0) AS q FROM product_batches
+         WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
+           AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
+        [owner, it.product_id, o.from_wh]);
+      if (Number(av?.q || 0) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    } else {
+      const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.from_wh]);
+      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+    }
   }
   const stmts = [];
+  const batchWarn = [];
   for (const it of items) {
+    // 批次商品：整批搬移(保批号/效期/成本)，批次自洽 + inventory 同步 A- B+
+    if (await isBatchProduct(db, owner, it.product_id)) {
+      const tb = await transferBatchPool(db, owner, it.product_id, o.from_wh, o.to_wh, Number(it.qty));
+      if (tb.shortage > 0) batchWarn.push(`商品#${it.product_id} 批次搬移不足 ${tb.shortage}`);
+      stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
+        .bind(it.qty, owner, it.product_id, o.from_wh));
+      stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+        ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+        .bind(owner, it.product_id, o.to_wh, it.qty, it.qty));
+      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, o.from_wh, 'transfer_out', -Number(it.qty), tid, Date.now()));
+      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, o.to_wh, 'transfer_in', Number(it.qty), tid, Date.now()));
+      continue;
+    }
     stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
       .bind(it.qty, owner, it.product_id, o.from_wh));
     stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
@@ -1090,7 +1237,7 @@ export async function confirmTransfer(db, owner, tid) {
   stmts.push(db.prepare(`UPDATE transfers SET status='confirmed' WHERE id=?`).bind(tid));
   await db.batch(stmts);
   await bumpRevision(db, owner);
-  return { ok: true };
+  return { ok: true, warnings: batchWarn.length ? batchWarn : undefined };
 }
 
 // 多单位换算（v2.7）：若明细行 unit === 商品大单位名且 big_ratio>0，把 qty(用户录入数) 换算为基准数量写回 it.qty；
@@ -2164,6 +2311,8 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
     [owner, id]);
   const stmts = [];
   let adjusted = 0, gain = 0, loss = 0, lossAmount = 0, gainAmount = 0;
+  const warnings = [];
+  const batchProducts = new Set();
   for (const it of items) {
     if (it.counted_qty === null || it.counted_qty === undefined) continue; // 未盘跳过（视为 0 差异）
     const expected = Number(it.expected_qty || 0);
@@ -2173,6 +2322,15 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
     const cost = Number(it.cost_price || 0) || 0;
     if (delta > 0) { gain += delta; gainAmount += delta * cost; } else { loss += -delta; lossAmount += -delta * cost; }
     adjusted++;
+    // 批次商品：走 reconcileBatchDelta 同步维护批次(盘盈计入盘点批 / 盘亏FEFO含过期清账)，
+    // 否则直接改 inventory.qty 会让批次台账与总库存漂移。
+    if (await isBatchProduct(db, owner, it.product_id)) {
+      batchProducts.add(it.product_id);
+      const rb = await reconcileBatchDelta(db, owner, it.product_id, t.warehouse_id, delta, 'stocktake', id,
+        { batchNo: (delta > 0 ? '盘点盘盈-' : '盘点盘亏-') + t.code, note: t.code, cost });
+      if (rb.warning) warnings.push(`商品#${it.product_id}: ${rb.warning}`);
+      continue;
+    }
     stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
       .bind(owner, it.product_id, t.warehouse_id, delta, delta));
@@ -2186,7 +2344,9 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
   stmts.push(db.prepare(`UPDATE stock_takes SET ${sets.join(',')} WHERE id=? AND owner=?`).bind(...a));
   if (stmts.length) await db.batch(stmts);
   await bumpRevision(db, owner);
-  return { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2), gain_amount: +gainAmount.toFixed(2), loss_amount: +lossAmount.toFixed(2) };
+  const r = { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2), gain_amount: +gainAmount.toFixed(2), loss_amount: +lossAmount.toFixed(2), batch_items: batchProducts.size };
+  if (warnings.length) r.warnings = warnings;
+  return r;
 }
 
 export async function cancelStockTake(db, owner, id) {
