@@ -745,3 +745,79 @@ CREATE TABLE IF NOT EXISTS stock_take_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_str_owner ON stock_take_reports(owner);
 CREATE INDEX IF NOT EXISTS idx_str_st   ON stock_take_reports(stock_take_id);
+
+-- 11) 自定义角色（owner 可建角色并配权限矩阵；内置角色保留 key 语义）
+CREATE TABLE IF NOT EXISTS rbac_roles (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner      INTEGER NOT NULL,              -- 账套
+  role_key   TEXT    NOT NULL,              -- 预置: owner/admin/operator/viewer;自定义: user定义
+  name       TEXT    NOT NULL,              -- 显示名
+  builtin    INTEGER DEFAULT 0,
+  scope      TEXT    DEFAULT 'all',
+  active     INTEGER DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, role_key)
+);
+CREATE INDEX IF NOT EXISTS idx_rr_owner ON rbac_roles(owner);
+
+-- 12) 角色→模块动作 权限位
+CREATE TABLE IF NOT EXISTS rbac_perms (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner      INTEGER NOT NULL,
+  role_key   TEXT    NOT NULL,
+  module     TEXT    NOT NULL,
+  actions    TEXT    DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner, role_key, module)
+);
+CREATE INDEX IF NOT EXISTS idx_rp_owner ON rbac_perms(owner, role_key);
+
+-- 13) 部门（树形）
+CREATE TABLE IF NOT EXISTS departments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner      INTEGER NOT NULL,
+  name       TEXT    NOT NULL,
+  parent_id  INTEGER DEFAULT 0,
+  leader_id  INTEGER,
+  sort       INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, parent_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_dept_owner ON departments(owner);
+
+-- 14) 岗位字典
+CREATE TABLE IF NOT EXISTS positions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner      INTEGER NOT NULL,
+  name       TEXT    NOT NULL,
+  category   TEXT    DEFAULT '管理',
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, name)
+);
+CREATE INDEX IF NOT EXISTS idx_pos_owner ON positions(owner);
+
+-- 15) 员工档案（HR 花名册）
+CREATE TABLE IF NOT EXISTS employees (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner       INTEGER NOT NULL,
+  emp_no      TEXT,
+  name        TEXT    NOT NULL,
+  gender      TEXT    DEFAULT '',
+  phone       TEXT    DEFAULT '',
+  email       TEXT    DEFAULT '',
+  department_id INTEGER,
+  position_id INTEGER,
+  hire_date   INTEGER,
+  birthday    INTEGER,
+  id_number   TEXT    DEFAULT '',
+  address     TEXT    DEFAULT '',
+  user_id     INTEGER,
+  employee_status TEXT DEFAULT 'active',
+  remark      TEXT    DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_emp_owner   ON employees(owner);
+CREATE INDEX IF NOT EXISTS idx_emp_dept    ON employees(owner, department_id);
+CREATE INDEX IF NOT EXISTS idx_emp_status  ON employees(owner, employee_status);
+CREATE INDEX IF NOT EXISTS idx_emp_user    ON employees(user_id);

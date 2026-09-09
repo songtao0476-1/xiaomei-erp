@@ -230,6 +230,19 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .nav-item.active::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--red)}
 .nav-item .ico{width:19px;height:19px;flex-shrink:0;opacity:.9}
 .nav-badge{margin-left:auto;background:var(--red);color:#fff;font-size:11px;padding:1px 7px;border-radius:10px;font-weight:700}
+/* 017 分组折叠导航 */
+.nav-group{margin-bottom:2px}
+.nav-group-h{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:9px;color:var(--txt3);font-size:12px;font-weight:700;letter-spacing:.5px;cursor:pointer;user-select:none;text-transform:uppercase}
+.nav-group-h:hover{color:var(--txt2);background:var(--panel2)}
+.nav-group-h .grp-caret{width:14px;font-size:11px;color:var(--txt4);flex-shrink:0;text-align:center}
+.nav-group-h .grp-ico{font-size:13px}
+.nav-group.open .nav-group-h{color:var(--txt2)}
+.nav-group-bd{padding-left:6px}
+.nav-group-bd .nav-item{margin-bottom:1px}
+.nav-sub{font-size:13.5px;font-weight:500}
+.nav-ai{margin:6px 0 10px;padding:12px 14px;background:linear-gradient(120deg,rgba(91,124,250,.14),rgba(91,124,250,.05));border:1px solid rgba(91,124,250,.25);border-radius:12px;font-weight:700}
+.nav-ai .nav-hint{margin-left:auto;font-size:10.5px;color:var(--blue,#5B7CFA);font-weight:600;background:rgba(91,124,250,.12);padding:2px 7px;border-radius:9px}
+.nav-ai.active{background:linear-gradient(120deg,var(--red-soft),transparent);border-color:var(--red-soft)}
 .side-foot{padding:14px 16px;border-top:1px solid var(--line)}
 .user-box{display:flex;align-items:center;gap:10px;padding:8px}
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--line2),var(--line));display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--red-hi);font-size:14px;flex-shrink:0}
@@ -556,8 +569,14 @@ const ICONS = {
   models:'🚜',machines:'🚛',service:'🔧',machine:'🏗️',fit:'🔩',wrench:'🛠️',warehouse:'🏬',store:'🏪',crm:'🤝',finance:'💳'
 };
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
-  activeWs:null,role:'',wsName:'',invSub:null,
+  activeWs:null,role:'',wsName:'',invSub:null,perms:{},openGroups:{},
   cache:{categories:[],warehouses:[],products:[]},editing:null,skuEdited:false};
+
+// RBAC 权限判定（017）：module 域 × action(view/create/edit/audit/delete)
+// state.perms = { sale:['view','create'], ... }，来自 /api/me.perms 或 /api/rbac/summary
+function can(mod,act){if(!mod)return true;const m=(state.perms||{})[mod];if(!m){return true;}return m==='*'||m.indexOf(act)>=0;}
+async function loadPerms(){try{const d=await get('/api/rbac/summary');state.role=d.role||state.role;state.perms=d.modules||state.perms;}catch(e){}}
+function applyPerms(d){ if(d&&d.perms) state.perms=d.perms; if(d&&d.role) state.role=d.role; }
 
 /* ================= 基础工具 ================= */
 const $=s=>document.querySelector(s);
@@ -730,6 +749,7 @@ async function enterApp(d){
   renderUser();
   loadThemeCloud();   // 登录后拉取云端外观偏好（多端一致）
   // boot also calls this; safe to call twice
+  await loadPerms();       // RBAC：拉取当前用户模块权限
   await refreshWs();
   await ensureBase();
   if(d.need_setup){ openSetup(); return; }   // 未开账 → 期初建账向导
@@ -929,7 +949,7 @@ async function switchWs(id){
     await ensureBase();
     // update /api/me check for need_setup
     const me=await get('/api/me');
-    state.role=me.role;state.wsName=(me.workspace&&me.workspace.name)||'';
+    applyPerms(me);state.wsName=(me.workspace&&me.workspace.name)||'';
     renderWsSwitch();renderUser();
     if(me.need_setup){openSetup();return;}
     showPage('dash');
@@ -972,35 +992,65 @@ async function boot(){
   catch(e){/* token 失效静默回登录 */logout(true);}
 }
 
-/* ================= 导航 ================= */
-const NAV=[
-  {id:'dash',label:'工作台',icon:ICONS.dash},
-  {id:'products',label:'商品管理',icon:ICONS.products},
-  {id:'inventory',label:'库存管理',icon:ICONS.inventory,badge:()=>state.lowCount||null},
-  {id:'purchase',label:'采购进货',icon:ICONS.purchase},
-  {id:'sale',label:'销售开单',icon:ICONS.sale},
-  {id:'finance',label:'财务管理',icon:ICONS.finance},
-  {id:'crm',label:'客户关系',icon:ICONS.crm},
-  {id:'service',label:'售后工单',icon:ICONS.service,badge:()=>state.svcOpenCount||null},
-  {id:'machines',label:'整机档案',icon:ICONS.machines},
-  {id:'models',label:'机型/适配',icon:ICONS.models},
-  {id:'parties',label:'往来单位',icon:ICONS.suppliers},
-  {id:'wreport',label:'网点报表',icon:'🏭'},
-  {id:'reports',label:'报表分析',icon:ICONS.reports},
-  {id:'ai',label:'AI 助手',icon:ICONS.ai},
-  {id:'backup',label:'数据备份',icon:ICONS.backup},
-  {id:'export',label:'数据导出',icon:ICONS.export},
+/* ================= 导航（一二级分组可折叠，017） =================
+   一级=分组父级(点击折叠/展开)，二级=功能页(点击 showPage)。
+   AI 助手作为独立置顶大按钮。菜单可见性由 RBAC 控制：
+   每页对应一个 RBAC module，未授 view 则整页从菜单隐藏（后端仍校验敏感写动作）。
+*/
+// 页 → RBAC 模块（用于 can('module','view') 菜单过滤；空串=全员可见如工作台/AI）
+const PAGE_MOD={
+  dash:'',ai:'',employees:'employees',rbac:'rbac',backup:'backup',
+  products:'products',purchase:'purchase',sale:'sale',inventory:'inventory',warehouse:'warehouse',
+  transfer:'inventory',stocktake:'inventory',batches:'inventory',finance:'finance',
+  crm:'crm',service:'service',machines:'machines',models:'models',parties:'parties',
+  wreport:'reports',reports:'reports',export:'reports',
+};
+const NAV_GROUPS=[
+  // AI 助手：置顶独立位
+  {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
+  {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance]]},
+  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory]]},
+  {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
+  {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
+  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
 ];
+// 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
+const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon}))).concat([{id:'ai',label:'AI 助手',icon:ICONS.ai}]);
+// 页面在哪个组
+function groupOfPage(id){
+  if(id==='ai')return'ai';
+  for(const g of NAV_GROUPS){if(g.pages.some(p=>p[0]===id))return g.id;}
+  return null;
+}
+function groupVisible(g){
+  // top 组(AI)恒显示；其它组按成员页 view 权限过滤（全部隐藏则整组隐藏）
+  if(g.top)return true;
+  return g.pages.some(([id])=>!PAGE_MOD[id]||can(PAGE_MOD[id],'view'));
+}
+function groupItemsVisible(g){
+  return g.pages.filter(([id])=>!PAGE_MOD[id]||can(PAGE_MOD[id],'view'));
+}
+function navBadge(id){
+  if(id==='inventory'&&state.lowCount)return state.lowCount;
+  if(id==='service'&&state.svcOpenCount)return state.svcOpenCount;
+  return null;
+}
+function toggleGroup(gid){
+  state.openGroups[gid]=!state.openGroups[gid];renderNav();
+}
+// 进入某页时自动展开其组
+function openGroupOf(page){const g=groupOfPage(page);if(g&&g!=='ai')state.openGroups[g]=true;}
 const PAGE_META={
   dash:['工作台','经营概况一览'],
-  products:['商品管理','档案 · 价格 · 低库存预警'],
+  ai:['AI 助手','自然语言查经营 · 智能问答 · 经营洞察'],
+  products:['商品管理','档案 · 编码条码 · 图片 · 价格 · 低库存预警'],
   inventory:['库存管理','实时库存 · 调拨 · 盘点 · 批次 · 网点仓库'],
   warehouse:['网点仓库','中心库 · 服务站 · 网点层级'],
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   finance:['财务管理','资金流水 · 经营损益 · 应收应付 · 费用'],
   transfer:['库存调拨','跨仓调拨'],
-  stocktake:['库存盘点','账实核对 · 盘盈盘亏'],
+  stocktake:['库存盘点','账实核对 · 盘盈盘亏 · 差异报告'],
   batches:['批次效期','批次台账 · 临期过期预警 · FEFO 出库'],
   service:['售后工单','进厂维修 · 保养 · 领料出库 · 工时费'],
   machines:['整机档案','机号 · 底盘号 · 去向追踪 · 服务历史'],
@@ -1009,12 +1059,33 @@ const PAGE_META={
   parties:['往来单位','供应商 · 客户'],
   wreport:['网点报表','按中心库 / 服务站聚合经营大盘'],
   reports:['报表分析','销售趋势 · 排行'],
-  ai:['AI 助手','自然语言查经营'],
+  employees:['员工管理','组织架构 · 花名册 · 部门岗位 · 账号绑定'],
+  rbac:['角色与权限','角色 · 模块动作权限矩阵 · 成员授权'],
   backup:['数据备份','一键备份到云端 R2'],
   export:['数据导出','全模块 CSV 导出 · Excel 兼容'],
 };
 function renderNav(){
-  $('#sideNav').innerHTML=NAV.map(n=>`<div class="nav-item${state.page===n.id?' active':''}" onclick="showPage('${n.id}')"><span class="ico">${n.icon}</span><span>${n.label}</span>${n.badge&&n.badge()?`<span class="nav-badge">${n.badge()}</span>`:''}</div>`).join('');
+  const active=state.page;
+  const html=[];
+  for(const g of NAV_GROUPS){
+    if(!groupVisible(g))continue;
+    if(g.top){
+      const on=active==='ai';
+      html.push(`<div class="nav-item nav-ai${on?' active':''}" onclick="showPage('ai')"><span class="ico">${ICONS.ai}</span><span>AI 助手</span><span class="nav-hint">问经营</span></div>`);
+      continue;
+    }
+    const items=groupItemsVisible(g);
+    if(!items.length)continue;
+    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active);
+    html.push(`<div class="nav-group${effOpen?' open':''}">
+      <div class="nav-group-h" onclick="toggleGroup('${g.id}')"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span></div>
+      ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
+        const b=navBadge(id);
+        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+      }).join('')+`</div>`:''}
+    </div>`);
+  }
+  $('#sideNav').innerHTML=html.join('');
 }
 function toggleSidebar(){$('#sidebar').classList.toggle('open')}
 function closeSidebar(){$('#sidebar').classList.remove('open')}
@@ -1026,7 +1097,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓ERP系统 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport'};
 
 /* ================= 库存管理模块（归集库存类业务） =================
    把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
@@ -3276,6 +3347,196 @@ async function doBackup(){
   try{const r=await post('/api/backup');$('#bkResult').innerHTML=`<div class="tag tag-done" style="font-size:13px;padding:8px 16px">✅ 备份成功 · ${(r.bytes/1024).toFixed(1)}KB · ${esc(r.key)}</div>`;toast('备份完成');}
   catch(e){$('#bkResult').innerHTML='<div style="color:var(--danger);font-size:13px">备份失败：'+esc(e.error||e)+'</div>';toastErr(e)}
   finally{btn.disabled=false;btn.textContent='立即备份到云端'}
+}
+
+/* ================= 员工管理（HRM，017） ================= */
+let _hrTab='roster', _hrDept=0, _hrPos=0, _hrStatus='', _hrKw='';
+const HR_STATUS={active:['在职','tag-done'],leave:['停用','tag-warn'],resigned:['离职','tag-muted']};
+function hrRoleCn(r){return {owner:'老板',admin:'管理员',operator:'员工',viewer:'只读'}[r]||r}
+function hrStatusTag(s){const m=HR_STATUS[s]||['—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`}
+async function renderEmployees(){
+  if(!can('employees','view')){toast('无查看员工权限');return showPage('dash');}
+  renderNav();
+  const tab=(id,lb,ic)=>{const on=_hrTab===id;return `<div onclick="_hrTab='${id}';renderEmployees()" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:9px;font-size:13.5px;font-weight:600;color:${on?'var(--txt)':'var(--txt2)'};background:${on?'var(--red-soft)':'transparent'}"><span>${ic}</span><span>${lb}</span></div>`};
+  const canMan=can('employees','create')||can('employees','edit');
+  $('#content').innerHTML=`
+    <div class="toolbar"><div class="toolbar-left" style="display:inline-flex;gap:4px">
+      ${tab('roster','👥 员工花名册','👥')}${tab('org','🏢 组织架构','🏢')}${tab('dict','📋 部门·岗位','📋')}
+    </div>
+    ${_hrTab==='roster'?`<div class="toolbar-right">${canMan?`<button class="btn btn-primary" onclick="openEmpForm()">＋ 新增员工</button>`:''}<button class="btn btn-ghost" onclick="hrRefreshStat()">📊 人事概览</button></div>`:''}
+    ${_hrTab==='dict'&&canMan?`<div class="toolbar-right"><button class="btn btn-primary" onclick="openDeptForm(0)">＋ 部门</button><button class="btn btn-ghost" onclick="openPosForm()">＋ 岗位</button></div>`:''}
+    </div>
+    <div id="hrBody"></div>`;
+  if(_hrTab==='roster'){await hrRenderRoster();}
+  else if(_hrTab==='org'){await hrRenderOrg();}
+  else {await hrRenderDict();}
+}
+async function hrRenderRoster(){
+  const d=await get('/api/hr/employees?page=1&pageSize=100&'+( _hrDept?('dept='+_hrDept+'&'):'')+( _hrPos?('pos='+_hrPos+'&'):'')+( _hrStatus?('status='+_hrStatus+'&'):'')+( _hrKw?('keyword='+encodeURIComponent(_hrKw)):'')).catch(()=>({rows:[]}));
+  const rows=d.rows||[];
+  const canEdit=can('employees','edit')||can('employees','delete');
+  const chip=(val,on,lb)=>`<span class="fchip${on?' on':''}" onclick="_hrStatus=${on?'\'\'':`'${val}'`};renderEmployees()">${lb}</span>`;
+  $('#hrBody').innerHTML=`
+    <div style="display:flex;align-items:center;gap:8px;padding:2px 0 10px;flex-wrap:wrap">
+      ${chip('',!_hrStatus,'全部')}${chip('active',_hrStatus==='active','在职')}${chip('leave',_hrStatus==='leave','停用')}${chip('resigned',_hrStatus==='resigned','离职')}
+      <input id="hrKw" value="${esc(_hrKw)}" placeholder="搜 姓名/工号/手机/邮箱" style="margin-left:auto;width:200px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel)" onchange="_hrKw=this.value;renderEmployees()">
+    </div>
+    <div class="panel"><div class="table-wrap"><table>
+      <thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>手机</th><th>状态</th><th>账号</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${rows.length?rows.map(e=>`<tr>
+        <td>${esc(e.emp_no||'—')}</td>
+        <td><b>${esc(e.name)}</b>${e.gender?` <span style="color:var(--txt3);font-size:12px">${esc(e.gender)}</span>`:''}</td>
+        <td>${esc(e.dept_name||'—')}</td>
+        <td>${esc(e.pos_name||'—')}</td>
+        <td>${esc(e.phone||'—')}</td>
+        <td>${hrStatusTag(e.employee_status)}</td>
+        <td>${e.user_email?`<span class="tag tag-info" title="已绑定登录账号：${esc(e.user_role)}">${esc(e.user_name||e.user_email)}</span>`:'<span style="color:var(--txt3)">未绑定</span>'}</td>
+        <td style="text-align:right">${canEdit?`<button class="btn btn-ghost btn-sm" onclick="openEmpForm(${e.id})">编辑</button>`:''}${can('employees','delete')?`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="delEmp(${e.id})">删</button>`:''}</td>
+      </tr>`).join(''):`<tr><td colspan="8" style="text-align:center;color:var(--txt3);padding:26px">暂无员工，点右上「新增员工」建立花名册</td></tr>`}</tbody>
+    </table></div></div>`;
+}
+async function hrRenderOrg(){
+  const d=await get('/api/hr/departments?tree=1').catch(()=>({rows:[]}));
+  const roots=d.rows||[];
+  const rec=depts=>depts.map(d=>`<div style="padding-left:${(d.depth||0)*18}px;margin:3px 0">
+      <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--panel);border:1px solid var(--line);border-radius:9px">
+        <span>📁</span><b>${esc(d.name)}</b>
+        <span style="font-size:12px;color:var(--txt3)">${d.emp_count||0} 人</span>
+        ${can('employees','edit')?`<span style="margin-left:auto;display:flex;gap:4px"><button class="btn btn-ghost btn-sm" onclick="openDeptForm(${d.id})">编辑</button><button class="btn btn-ghost btn-sm" onclick="openEmpForm(0,${d.id})">+人</button></span>`:''}
+      </div>
+      ${d.children&&d.children.length?rec(addDepth(d.children,d.depth||0)):''}
+    </div>`).join('');
+  const withDepth=(nodes,lvl=0)=>nodes.map(n=>({...n,depth:lvl,children:n.children&&n.children.length?withDepth(n.children,lvl+1):[]}));
+  // API returns plain tree rows; compute depth client-side not needed; flatten simple
+  $('#hrBody').innerHTML=`<div class="panel"><div class="panel-body">
+    <div style="font-size:13px;color:var(--txt3);margin-bottom:10px">组织架构（部门树 · 人数）</div>
+    ${roots.length?roots.map(r=>orgNodeHtml(r,0)).join(''):'<div style="color:var(--txt3);text-align:center;padding:24px">尚未创建部门</div>'}
+  </div></div>`;
+}
+function orgNodeHtml(d,lvl){
+  return `<div style="margin:3px 0;padding-left:${lvl*20}px">
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 11px;background:var(--panel);border:1px solid var(--line);border-radius:9px">
+      <span>${d.children&&d.children.length?'🗀':'📁'}</span><b>${esc(d.name)}</b>
+      <span style="font-size:12px;color:var(--txt3)">${d.emp_count||0} 人</span>
+      ${can('employees','edit')?`<span style="margin-left:auto;display:inline-flex;gap:4px"><button class="btn btn-ghost btn-sm" onclick="openDeptForm(${d.id})">编辑</button>${can('employees','create')?`<button class="btn btn-ghost btn-sm" onclick="openDeptForm(0,${d.id})">子部门</button>`:''}</span>`:''}
+    </div>
+    ${(d.children||[]).map(c=>orgNodeHtml(c,lvl+1)).join('')}
+  </div>`;
+}
+async function hrRenderDict(){
+  const [deps,poss]=await Promise.all([get('/api/hr/departments').catch(()=>({rows:[]})),get('/api/hr/positions').catch(()=>({rows:[]}))]);
+  const dmap={};(deps.rows||[]).forEach(d=>dmap[d.id]=d.name);
+  $('#hrBody').innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div class="panel"><div class="panel-head">部门列表</div><div class="panel-body">${(deps.rows||[]).length?(deps.rows||[]).map(d=>`<div style="display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px dashed var(--line)"><span>${d.parent_id?'└ ':'· '}${esc(d.name)}</span><span style="font-size:12px;color:var(--txt3)">${d.emp_count||0}人</span>${can('employees','delete')?`<button style="margin-left:auto" class="btn btn-ghost btn-sm" onclick="delDept(${d.id})">删</button>`:''}</div>`).join(''):'<div style="color:var(--txt3)">暂无部门</div>'}</div></div>
+    <div class="panel"><div class="panel-head">岗位字典</div><div class="panel-body">${(poss.rows||[]).map(p=>`<div style="display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px dashed var(--line)"><span>${esc(p.name)}</span><span class="tag" style="font-size:11px">${esc(p.category)}</span><span style="font-size:12px;color:var(--txt3)">${p.emp_count||0}人</span>${can('employees','delete')?`<button style="margin-left:auto" class="btn btn-ghost btn-sm" onclick="delPos(${p.id})">删</button>`:''}</div>`).join('')||''}</div></div>
+  </div>`;
+}
+async function openEmpForm(id,presetDept){
+  const [deps,poss,av] = id?[null,null,null]:[await get('/api/hr/departments').catch(()=>({rows:[]})),await get('/api/hr/positions').catch(()=>({rows:[]})),await get('/api/hr/available-users').catch(()=>({rows:[]}))];
+  let e={};
+  if(id){e=(await get('/api/hr/employees/'+id)).row||{}; }
+  const deps2 = id?(await get('/api/hr/departments').catch(()=>({rows:[]}))).rows:(deps.rows||[]);
+  const poss2 = id?(await get('/api/hr/positions').catch(()=>({rows:[]}))).rows:(poss.rows||[]);
+  const av2 = id?(await get('/api/hr/available-users').catch(()=>({rows:[]}))).rows:(av.rows||[]);
+  const dd=Number(e.department_id||presetDept||0), pp=Number(e.position_id||0), uu=Number(e.user_id||0);
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${id?'✏️ 编辑员工':'👤 新增员工'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div><label>姓名 *</label><input id="e_name" value="${esc(e.name||'')}"></div>
+      <div><label>工号</label><input id="e_empno" value="${esc(e.emp_no||'')}"></div>
+      <div><label>性别</label><select id="e_gender"><option value="">—</option><option ${e.gender==='男'?'selected':''}>男</option><option ${e.gender==='女'?'selected':''}>女</option></select></div>
+      <div><label>手机</label><input id="e_phone" value="${esc(e.phone||'')}"></div>
+      <div><label>部门</label><select id="e_dept"><option value="0">未分配</option>${deps2.map(d=>`<option value="${d.id}" ${dd===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>
+      <div><label>岗位</label><select id="e_pos"><option value="0">未分配</option>${poss2.map(p=>`<option value="${p.id}" ${pp===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>状态</label><select id="e_status">${['active','leave','resigned'].map(s=>`<option value="${s}" ${e.employee_status===s?'selected':''}>${hrRoleCn==null?'':''}${HR_STATUS[s]&&HR_STATUS[s][0]}</option>`).join('')}</select></div>
+      <div><label>关联登录账号</label><select id="e_user"><option value="0">仅建档(不发账号)</option>${av2.map(a=>`<option value="${a.user_id}" ${uu===a.user_id?'selected':''}>${esc(a.name||a.email)}（${esc(hrRoleCn(a.role))}）</option>`).join('')}</select></div>
+      <div style="grid-column:1/3"><label>备注</label><input id="e_remark" value="${esc(e.remark||'')}"></div>
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveEmp(${id||0})">保存</button></div>`;
+  openModal();
+}
+async function saveEmp(id){
+  const body={name:$('#e_name').value.trim(),emp_no:$('#e_empno').value.trim(),gender:$('#e_gender').value,
+    phone:$('#e_phone').value.trim(),department_id:+$('#e_dept').value||null,position_id:+$('#e_pos').value||null,
+    employee_status:$('#e_status').value,user_id:+$('#e_user').value||null,remark:$('#e_remark').value.trim()};
+  if(!body.name)return toast('请填写姓名');
+  try{ if(id){await put('/api/hr/employees/'+id,body);toast('已保存');}else{await post('/api/hr/employees',body);toast('已新增员工');} closeModal();renderEmployees(); }
+  catch(e){toastErr(e)}
+}
+async function delEmp(id){if(!confirm('删除该员工档案？'))return;try{await del('/api/hr/employees/'+id);toast('已删除');renderEmployees();}catch(e){toastErr(e)}}
+async function delDept(id){if(!confirm('删除部门？'))return;try{await del('/api/hr/departments/'+id);toast('已删除');renderEmployees();}catch(e){toastErr(e)}}
+async function delPos(id){if(!confirm('删除岗位？'))return;try{await del('/api/hr/positions/'+id);toast('已删除');renderEmployees();}catch(e){toastErr(e)}}
+async function openDeptForm(id,parent){
+  let d={};if(id){d=(await get('/api/hr/departments?tree=0').then(x=>x.rows.find(r=>r.id===id)))||{};}
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${id?'✏️ 部门':'＋ 新建部门'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div><label>部门名称</label><input id="d_name" value="${esc(d.name||'')}" placeholder="如：销售一部"></div>
+  ${id&&can('employees','edit')?`<div style="margin-top:8px"><label>上级部门</label><select id="d_parent"><option value="0">顶级</option></select></div>`:''}
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveDept(${id||0},${parent||0})">保存</button></div>`;openModal();
+}
+async function saveDept(id,parent){
+  const name=$('#d_name').value.trim();if(!name)return toast('请输入部门名');
+  try{ if(id){await put('/api/hr/departments/'+id,{name});}else{await post('/api/hr/departments',{name,parent_id:parent});} toast('已保存');closeModal();renderEmployees();}catch(e){toastErr(e)}
+}
+async function openPosForm(){const poss=await get('/api/hr/positions').catch(()=>({rows:[]}));$('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">＋ 岗位</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div><label>岗位名称</label><input id="po_name" placeholder="如：库管员"></div><div style="margin-top:8px"><label>类别</label><select id="po_cat"><option>管理</option><option>业务</option><option>技术</option><option>操作</option></select></div></div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="savePos()">保存</button></div>`;openModal();}
+async function savePos(){const name=$('#po_name').value.trim();if(!name)return toast('请输入岗位名');try{await post('/api/hr/positions',{name,category:$('#po_cat').value});toast('已新增');closeModal();renderEmployees();}catch(e){toastErr(e)}}
+async function hrRefreshStat(){const s=await get('/api/hr/summary').catch(()=>({}));toast(`在职 ${s.active}/${s.total} · 离职 ${s.resigned} · 部门 ${s.departments} · 岗位 ${s.positions}`);}
+
+/* ================= 角色与权限矩阵（RBAC，017） ================= */
+let _rbacRoleKey=null;
+async function renderRbac(){
+  if(!can('rbac','view')){toast('无权限设置权限');return showPage('dash');}
+  renderNav();
+  if(_rbacRoleKey===null)_rbacRoleKey=(state.role==='owner'||state.role==='admin')?'admin':'operator';
+  const meta=await get('/api/rbac/meta').catch(()=>({actions:['view','create','edit','audit','delete'],modules:[]}));
+  const data=await get('/api/rbac/roles').catch(()=>({roles:[]}));
+  const roles=data.roles||[];
+  const cur=roles.find(r=>r.role_key===_rbacRoleKey)||roles[0];
+  const ACTN={view:'查看',create:'新建',edit:'编辑',audit:'审核',delete:'删除'};
+  const acts=meta.actions||[];
+  const roleOpts=roles.map(r=>'<option value="'+esc(r.role_key)+'" '+((cur&&cur.role_key===r.role_key)?'selected':'')+'>'+esc(r.name)+(r.builtin?'（内置）':'')+'</option>').join('');
+  const headHtml='<div class="toolbar"><div class="toolbar-left"><b style="font-size:15px">角色与权限</b><select id="rbacRoleSel" style="margin-left:10px;padding:7px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel)" onchange="_rbacRoleKey=this.value;renderRbac()">'+roleOpts+'</select></div><div class="toolbar-right">'+((state.role==='owner'||state.role==='admin')?'<button class="btn btn-ghost" onclick="openMemberRole()">👥 成员授权</button>':'')+'<button class="btn btn-primary" onclick="saveRbacPerms()">💾 保存权限</button></div></div>';
+  let bodyHtml;
+  if(cur&&cur.role_key==='owner'){
+    bodyHtml='<div class="panel"><div class="panel-body" style="color:var(--txt3);text-align:center;padding:30px">👑 老板为超级管理员，拥有全部模块所有权限（不可修改）。</div></div>';
+  }else{
+    const th=acts.map(a=>'<th style="text-align:center">'+(ACTN[a]||esc(a))+'</th>').join('');
+    const trs=(meta.modules||[]).map(function(m){
+      const got=(cur&&cur.modules&&cur.modules[m.key])||[];
+      const tds=acts.map(function(a){const on=got.indexOf(a)>=0;return '<td style="text-align:center"><input type="checkbox" data-mod="'+esc(m.key)+'" data-act="'+esc(a)+'" '+(on?'checked':'')+'></td>';}).join('');
+      return '<tr><td>'+esc(m.label)+'</td>'+tds+'</tr>';
+    }).join('');
+    bodyHtml='<div class="panel"><div class="panel-head">'+esc(cur?cur.name:'')+' · 模块动作权限（勾选即授权该动作）</div><div class="table-wrap" style="max-height:62vh;overflow:auto"><table><thead><tr><th>业务模块</th>'+th+'</tr></thead><tbody>'+trs+'</tbody></table></div></div>';
+    if(cur&&cur.role_key!=='viewer') bodyHtml+='<div style="font-size:12px;color:var(--txt3);margin-top:6px">提示：该角色对应到被授权的系统登录成员（在「成员授权」中把人设成此角色即生效）。</div>';
+  }
+  $('#content').innerHTML=headHtml+bodyHtml;
+  window._rbacCur=cur;
+}
+function collectRbacMatrix(){
+  const chks=$$('#content input[data-mod]');const m={};
+  chks.forEach(c=>{const mod=c.dataset.mod,act=c.dataset.act;if(!m[mod])m[mod]=[];if(c.checked)m[mod].push(act);});
+  return m;
+}
+async function saveRbacPerms(){
+  if(!_rbacRoleKey||_rbacRoleKey==='owner')return;
+  const matrix=collectRbacMatrix();
+  try{await post('/api/rbac/perms',{role_key:_rbacRoleKey,matrix});toast('权限已保存并即时生效');await loadPerms();}catch(e){toastErr(e)}
+}
+async function openMemberRole(){
+  const ms=await get('/api/workspaces/'+state.activeWs+'/members').catch(()=>({rows:[]}));
+  const roles=await get('/api/rbac/roles').catch(()=>({roles:[]}));
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">👥 成员授权（设角色即生效）</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">${(ms.rows||[]).map(m=>{const isOwner=m.role==='owner';return `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)">
+    <b>${esc(m.name||m.email)}</b><span style="font-size:12px;color:var(--txt3)">${esc(m.email)}</span>
+    ${isOwner?'<span class="tag tag-done">老板</span>':`<select onchange="assignMemberRole(${m.user_id},this.value)" style="margin-left:auto;padding:5px 8px;border-radius:7px;border:1px solid var(--line2);background:var(--panel)">${roles.roles.filter(r=>r.role_key!=='owner').map(r=>`<option value="${r.role_key}" ${r.role_key===m.role?'selected':''}>${esc(r.name)}</option>`).join('')}</select>`}
+  </div>`}).join('')||'<div style="color:var(--txt3)">无其他成员</div>'}</div>
+  <div class="modal-foot"><button class="btn btn-primary" onclick="closeModal()">关闭</button></div>`;openModal();
+}
+async function assignMemberRole(uid,rk){
+  try{await post('/api/rbac/assign',{user_id:uid,role:rk});toast('已更新该成员角色');closeModal();openMemberRole();loadPerms();}catch(e){toastErr(e)}
 }
 
 /* ================= 弹窗控制 ================= */

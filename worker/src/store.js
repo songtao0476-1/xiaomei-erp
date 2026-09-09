@@ -1797,6 +1797,297 @@ export async function getMemberRole(db, workspaceId, userId) {
   return r ? r.role : null;
 }
 
+/* ============= RBAC 权限引擎（017） =============
+   角色 key 仍存于 workspace_members.role（owner/admin/operator/viewer + 自定义）。
+   role_perms(rbac_perms) 表存「角色 key × 模块 → 授权动作串」。
+   分层：owner=超管恒放行；其余按矩阵(显式存则以矩阵为准)否则按内置默认策略。
+   动作全集 RBAC_ACTIONS: view查看 create新建 edit编辑 audit审核/过账/复核 delete删除
+   模块 RBAC_MODULES 映射到系统业务域；除这些域外的细节点仍由 owner/admin 粗门禁兜底。
+*/
+export const RBAC_ACTIONS = ['view', 'create', 'edit', 'audit', 'delete'];
+export const RBAC_MODULES = [
+  ['sale',       '销售开单'],
+  ['purchase',   '采购进货'],
+  ['inventory',  '库存/调拨/盘点/批次'],
+  ['warehouse',  '网点仓库'],
+  ['products',   '商品档案'],
+  ['finance',    '财务管理'],
+  ['crm',        '客户关系'],
+  ['service',    '售后工单'],
+  ['machines',   '整机档案'],
+  ['models',     '机型/适配'],
+  ['parties',    '往来单位'],
+  ['employees',  '员工/组织人事'],
+  ['rbac',       '角色与权限'],
+  ['reports',    '报表/导出'],
+  ['backup',     '数据备份/恢复'],
+  ['settings',   '账套与基础设置'],
+];
+// 内置角色默认策略（无显式矩阵记录时生效；owner 恒全放行）
+const RBAC_BUILTIN_DEFAULT = {
+  admin:    { all: ['view','create','edit','audit','delete'], deny: ['rbac'] },
+  operator: { all: ['view','create','edit'],                  deny: [] },
+  viewer:   { all: ['view'],                                  deny: [] },
+};
+// 全动作集合（给矩阵/默认策略展开用）
+const RBAC_ALL_ACTIONS = RBAC_ACTIONS.join(',');
+// 默认允许的动作子集（operator 默认不给 delete/audit，viewer 只 view）
+function builtinGrantedActions(roleKey, module) {
+  if (roleKey === 'admin') return RBAC_BUILTIN_DEFAULT.admin.deny.includes(module) ? '' : RBAC_ALL_ACTIONS;
+  if (roleKey === 'operator') {
+    const a = ['view','create','edit'];
+    // 报表/往来/商品 允许 operator 查看与增改即可
+    return a.join(',');
+  }
+  if (roleKey === 'viewer') return 'view';
+  return '';
+}
+// 读单模块矩阵 actions（显式记录 or null）
+async function getPermRow(db, owner, roleKey, module) {
+  const r = await first(db, `SELECT actions FROM rbac_perms WHERE owner=? AND role_key=? AND module=?`, [owner, roleKey, module]);
+  return r ? r.actions : null;
+}
+// 判定 角色在某模块是否拥有动作 action（后端鉴权入口）
+export async function hasPerm(db, owner, roleKey, module, action) {
+  if (!owner || !roleKey) return false;
+  if (roleKey === 'owner') return true;                 // 超管恒放行
+  if (!RBAC_MODULES.some(m => m[0] === module)) return true; // 未纳入 RBAC 域 → 保持宽松(老门禁兜底)
+  const rowActs = await getPermRow(db, owner, roleKey, module);
+  const acts = rowActs !== null ? rowActs : builtinGrantedActions(roleKey, module);
+  if (acts === '*' || acts === RBAC_ALL_ACTIONS) return true;
+  return acts.split(',').map(s => s.trim()).filter(Boolean).includes(action);
+}
+// 某角色在某模块的授权动作数组
+export async function roleModuleActions(db, owner, roleKey, module) {
+  if (roleKey === 'owner') return RBAC_ACTIONS.slice();
+  if (!RBAC_MODULES.some(m => m[0] === module)) return RBAC_ACTIONS.slice();
+  const rowActs = await getPermRow(db, owner, roleKey, module);
+  const acts = rowActs !== null ? rowActs : builtinGrantedActions(roleKey, module);
+  if (acts === '*') return RBAC_ACTIONS.slice();
+  return acts.split(',').map(s => s.trim()).filter(Boolean);
+}
+// 列出账套所有角色（内置+自定义）及其内置标识
+export async function listRbacRoles(db, owner) {
+  const customs = await all(db, `SELECT role_key,name,builtin,active FROM rbac_roles WHERE owner=? ORDER BY builtin DESC,id`, [owner]);
+  const preset = [
+    { role_key: 'owner',   name: '老板',     builtin: 1, active: 1 },
+    { role_key: 'admin',   name: '管理员',   builtin: 1, active: 1 },
+    { role_key: 'operator',name: '员工',     builtin: 1, active: 1 },
+    { role_key: 'viewer',  name: '只读',     builtin: 1, active: 1 },
+  ];
+  // 自定义角色若覆盖了内置 name（改名）则用自定义
+  for (const c of customs) {
+    const idx = preset.findIndex(p => p.role_key === c.role_key);
+    if (idx >= 0) { preset[idx] = { ...preset[idx], ...c, builtin: c.builtin || 1 }; }
+    else preset.push({ role_key: c.role_key, name: c.name, builtin: c.builtin || 0, active: c.active ?? 1 });
+  }
+  return preset;
+}
+// 账套内某角色的模块→动作 map（给前端 summary 一次拉取）
+export async function rolePermMap(db, owner, roleKey) {
+  const map = {};
+  for (const [mod] of RBAC_MODULES) map[mod] = await roleModuleActions(db, owner, roleKey, mod);
+  return map;
+}
+// 写角色权限矩阵（一次提交整行模块集合）owner/admin 可配(admin 不得改 owner)
+export async function setRbacPerms(db, owner, actorRole, roleKey, matrix) {
+  if (actorRole !== 'owner' && actorRole !== 'admin') return { error: 'forbidden' };
+  if (roleKey === 'owner') return { error: 'owner_locked' }; // 老板权限不可配(恒全放行)
+  const ts = Date.now();
+  const stmts = [];
+  for (const [module, actions] of Object.entries(matrix || {})) {
+    if (!RBAC_MODULES.some(m => m[0] === module)) continue;
+    const a = (Array.isArray(actions) ? actions : []).join(',');
+    stmts.push(db.prepare(
+      `INSERT INTO rbac_perms(owner,role_key,module,actions,updated_at) VALUES(?,?,?,?,?)
+       ON CONFLICT(owner,role_key,module) DO UPDATE SET actions=?, updated_at=?`
+    ).bind(owner, roleKey, module, a, ts, a, ts));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 当前用户权限摘要（登录后 /api/rbac/summary 返回：菜单可见性 + 按钮显隐依据）
+export async function currentUserPermSummary(db, owner, userId) {
+  const roleKey = await getMemberRole(db, owner, userId) || 'viewer';
+  const map = await rolePermMap(db, owner, roleKey);
+  return { role: roleKey, modules: map };
+}
+// 给账套成员改角色（owner/admin 可；admin 不得改 owner；不得把人改成 owner）
+export async function assignMemberRole(db, owner, actorUserId, targetUserId, newRole) {
+  const actor = await first(db, `SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=?`, [owner, actorUserId]);
+  if (!actor || (actor.role !== 'owner' && actor.role !== 'admin')) return { error: 'forbidden' };
+  if (newRole === 'owner') return { error: 'owner_assign_disallowed' };
+  const them = await first(db, `SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=?`, [owner, targetUserId]);
+  if (!them) return { error: 'not_member' };
+  if (actor.role !== 'owner' && them.role === 'owner') return { error: 'forbidden' };
+  if (them.role === newRole) return { ok: true };
+  await run(db, `UPDATE workspace_members SET role=? WHERE workspace_id=? AND user_id=?`, [newRole, owner, targetUserId]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+/* ============= HR 人力资源管理（017：员工/部门/岗位） =============
+   与 RBAC 权限联动：employees/departments 模块域 action 控制谁能看/管。
+   员工可与登录账号打通：user_id 指向 users.id（须同时是账套成员才可登入本账套）。
+*/
+// ---- 部门（树）----
+export async function listDepartments(db, owner) {
+  const rows = await all(db, `SELECT d.*,
+      (SELECT COUNT(*) FROM employees e WHERE e.department_id=d.id AND e.owner=d.owner) AS emp_count
+     FROM departments d WHERE d.owner=? ORDER BY d.parent_id,d.sort,d.id`, [owner]);
+  return rows;
+}
+export async function listDepartmentsTree(db, owner) {
+  const rows = await listDepartments(db, owner);
+  const map = new Map(rows.map(r => [r.id, { ...r, children: [] }]));
+  const roots = [];
+  for (const r of rows) {
+    const node = map.get(r.id);
+    const pid = r.parent_id;
+    if (pid && map.has(pid)) map.get(pid).children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
+export async function createDepartment(db, owner, { name, parent_id = 0, sort = 0 }) {
+  const p = Number(parent_id || 0);
+  if (!name || !String(name).trim()) return { error: 'name_required' };
+  if (p) { const parent = await first(db, `SELECT id FROM departments WHERE owner=? AND id=?`, [owner, p]); if (!parent) return { error: 'bad_parent' }; }
+  const r = await run(db, `INSERT INTO departments(owner,name,parent_id,sort,created_at) VALUES(?,?,?,?,?)`,
+    [owner, String(name).trim(), p, Number(sort) || 0, Date.now()]);
+  await bumpRevision(db, owner);
+  return { ok: true, id: lid(r) };
+}
+export async function updateDepartment(db, owner, id, { name, parent_id, sort, leader_id }) {
+  const cur = await first(db, `SELECT id FROM departments WHERE owner=? AND id=?`, [owner, id]); if (!cur) return { error: 'not_found' };
+  const sets = []; const a = [];
+  if (name !== undefined) { sets.push('name=?'); a.push(String(name).trim() || ''); }
+  if (parent_id !== undefined) {
+    const p = Number(parent_id || 0);
+    if (p === id) return { error: 'self_parent' };
+    if (p) { const parent = await first(db, `SELECT id FROM departments WHERE owner=? AND id=?`, [owner, p]); if (!parent) return { error: 'bad_parent' }; }
+    sets.push('parent_id=?'); a.push(p);
+  }
+  if (sort !== undefined) { sets.push('sort=?'); a.push(Number(sort) || 0); }
+  if (leader_id !== undefined) { sets.push('leader_id=?'); a.push(leader_id ? Number(leader_id) : null); }
+  if (sets.length) { a.push(id, owner); await run(db, `UPDATE departments SET ${sets.join(',')} WHERE id=? AND owner=?`, a); }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function deleteDepartment(db, owner, id) {
+  const sub = await first(db, `SELECT id FROM departments WHERE owner=? AND parent_id=?`, [owner, id]);
+  if (sub) return { error: 'has_children' };
+  const emp = await first(db, `SELECT id FROM employees WHERE owner=? AND department_id=?`, [owner, id]);
+  if (emp) return { error: 'has_employees' };
+  await run(db, `DELETE FROM departments WHERE owner=? AND id=?`, [owner, id]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// ---- 岗位字典 ----
+export async function listPositions(db, owner) {
+  return all(db, `SELECT p.*,(SELECT COUNT(*) FROM employees e WHERE e.position_id=p.id AND e.owner=p.owner) AS emp_count
+    FROM positions p WHERE p.owner=? ORDER BY p.category,p.id`, [owner]);
+}
+export async function createPosition(db, owner, { name, category = '业务' }) {
+  if (!name || !String(name).trim()) return { error: 'name_required' };
+  const r = await run(db, `INSERT INTO positions(owner,name,category,created_at) VALUES(?,?,?,?)`,
+    [owner, String(name).trim(), category || '业务', Date.now()]);
+  await bumpRevision(db, owner);
+  return { ok: true, id: lid(r) };
+}
+export async function deletePosition(db, owner, id) {
+  const emp = await first(db, `SELECT id FROM employees WHERE owner=? AND position_id=?`, [owner, id]);
+  if (emp) return { error: 'has_employees' };
+  await run(db, `DELETE FROM positions WHERE owner=? AND id=?`, [owner, id]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// ---- 员工档案 ----
+const EMP_JOIN = `FROM employees e
+    LEFT JOIN departments d ON d.id=e.department_id
+    LEFT JOIN positions p ON p.id=e.position_id
+    LEFT JOIN users u ON u.id=e.user_id
+    LEFT JOIN workspace_members wm ON wm.user_id=e.user_id AND wm.workspace_id=e.owner`;
+export async function listEmployees(db, owner, { dept, pos, status, keyword, page = 1, pageSize = 30 } = {}) {
+  const cond = ['e.owner=?']; const args = [owner];
+  if (dept) { cond.push('e.department_id=?'); args.push(Number(dept)); }
+  if (pos) { cond.push('e.position_id=?'); args.push(Number(pos)); }
+  if (status) { cond.push('e.employee_status=?'); args.push(String(status)); }
+  if (keyword) { cond.push('(e.name LIKE ? OR e.emp_no LIKE ? OR e.phone LIKE ? OR e.email LIKE ?)'); const k = `%${keyword}%`; args.push(k, k, k, k); }
+  const total = (await first(db, `SELECT COUNT(*) AS c FROM employees e WHERE ${cond.join(' AND ')}`, args))?.c || 0;
+  const rows = await all(db, `SELECT e.id,e.emp_no,e.name,e.gender,e.phone,e.email,e.department_id,e.position_id,e.hire_date,e.birthday,e.id_number,e.address,e.user_id,e.employee_status,e.remark,e.created_at,e.updated_at,
+      d.name AS dept_name,p.name AS pos_name,u.email AS user_email,u.name AS user_name,wm.role AS user_role
+    ${EMP_JOIN} WHERE ${cond.join(' AND ')} ORDER BY e.employee_status='active' DESC, e.id DESC LIMIT ? OFFSET ?`,
+    [...args, pageSize, (page - 1) * pageSize]);
+  return { total, page, pageSize, rows };
+}
+export async function getEmployee(db, owner, id) {
+  return first(db, `SELECT e.*,d.name AS dept_name,p.name AS pos_name,u.email AS user_email,u.name AS user_name,wm.role AS user_role
+    ${EMP_JOIN} WHERE e.owner=? AND e.id=?`, [owner, id]);
+}
+export async function createEmployee(db, owner, e) {
+  const name = e.name && String(e.name).trim();
+  if (!name) return { error: 'name_required' };
+  // 校验 user_id 关联存在(若给)
+  let uid = null;
+  if (e.user_id) {
+    const u = await getUserById(db, Number(e.user_id));
+    if (!u) return { error: 'bad_user' };
+    const already = await first(db, `SELECT id FROM employees WHERE owner=? AND user_id=?`, [owner, Number(e.user_id)]);
+    if (already) return { error: 'user_bound' };
+    uid = Number(e.user_id);
+  }
+  const ts = Date.now();
+  const r = await run(db,
+    `INSERT INTO employees(owner,emp_no,name,gender,phone,email,department_id,position_id,hire_date,birthday,id_number,address,user_id,employee_status,remark,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, e.emp_no ? String(e.emp_no).trim() : '', name, e.gender || '', e.phone || '', e.email || '',
+      e.department_id ? Number(e.department_id) : null, e.position_id ? Number(e.position_id) : null,
+      e.hire_date || null, e.birthday || null, e.id_number || '', e.address || '', uid,
+      e.employee_status || 'active', e.remark || '', ts, ts]);
+  await bumpRevision(db, owner);
+  return { ok: true, id: lid(r) };
+}
+export async function updateEmployee(db, owner, id, e) {
+  const cur = await first(db, `SELECT id FROM employees WHERE owner=? AND id=?`, [owner, id]); if (!cur) return { error: 'not_found' };
+  const sets = []; const a = [];
+  const text = ['emp_no','name','gender','phone','email','id_number','address','remark'];
+  const nums = ['department_id','position_id','hire_date','birthday','user_id'];
+  for (const k of text) if (e[k] !== undefined) { sets.push(`${k}=?`); a.push(k === 'name' ? String(e[k]).trim() : (e[k] || '')); }
+  for (const k of nums) if (e[k] !== undefined) { sets.push(`${k}=?`); a.push(e[k] === '' || e[k] === null || e[k] === undefined ? null : Number(e[k])); }
+  if (e.employee_status !== undefined) { sets.push('employee_status=?'); a.push(String(e.employee_status)); }
+  if (sets.length) { sets.push('updated_at=?'); a.push(Date.now()); a.push(id, owner); await run(db, `UPDATE employees SET ${sets.join(',')} WHERE id=? AND owner=?`, a); }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function deleteEmployee(db, owner, id) {
+  await run(db, `DELETE FROM employees WHERE owner=? AND id=?`, [owner, id]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 可选关联的账套成员用户（未被其它员工档案占用），用于「建档并关联登录账号」
+export async function availableMemberUsers(db, owner, { keyword = '' } = {}) {
+  const cond = [`wm.workspace_id=?`]; const args = [owner];
+  if (keyword) { cond.push(`(u.name LIKE ? OR u.email LIKE ?)`); const k = `%${keyword}%`; args.push(k, k); }
+  cond.push(`NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=wm.user_id AND e.owner=wm.workspace_id)`);
+  return all(db, `SELECT wm.user_id,u.name,u.email,wm.role FROM workspace_members wm JOIN users u ON u.id=wm.user_id
+    WHERE ${cond.join(' AND ')} ORDER BY u.id LIMIT 100`, args);
+}
+// 人事概要：部门/岗位/在职/离职/本月入职 等统计（人事页头卡）
+export async function hrSummary(db, owner) {
+  const dept = (await first(db, `SELECT COUNT(*) AS c FROM departments WHERE owner=?`, [owner]))?.c || 0;
+  const pos = (await first(db, `SELECT COUNT(*) AS c FROM positions WHERE owner=?`, [owner]))?.c || 0;
+  const emp = (await first(db, `SELECT COUNT(*) AS c FROM employees WHERE owner=?`, [owner]))?.c || 0;
+  const active = (await first(db, `SELECT COUNT(*) AS c FROM employees WHERE owner=? AND employee_status='active'`, [owner]))?.c || 0;
+  const resigned = (await first(db, `SELECT COUNT(*) AS c FROM employees WHERE owner=? AND employee_status='resigned'`, [owner]))?.c || 0;
+  const bound = (await first(db, `SELECT COUNT(*) AS c FROM employees WHERE owner=? AND user_id IS NOT NULL`, [owner]))?.c || 0;
+  const byDept = await all(db, `SELECT d.name AS name, COUNT(e.id) AS c FROM departments d
+    LEFT JOIN employees e ON e.department_id=d.id AND e.owner=d.owner WHERE d.owner=? GROUP BY d.id,d.name ORDER BY c DESC LIMIT 8`, [owner]);
+  const byStatus = await all(db, `SELECT employee_status AS s, COUNT(*) AS c FROM employees WHERE owner=? GROUP BY employee_status`, [owner]);
+  return { departments: dept, positions: pos, total: emp, active, resigned, bound_account: bound, byDept, byStatus };
+}
+
 // 生成邀请码（owner/admin）
 export async function createInvite(db, workspaceId, userId, { role = 'operator', max_uses = 1, ttl_days = 7 }) {
   const callerRole = await getMemberRole(db, workspaceId, userId);

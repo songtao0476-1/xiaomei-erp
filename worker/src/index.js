@@ -26,6 +26,11 @@ import {
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
+  RBAC_ACTIONS, RBAC_MODULES, hasPerm, roleModuleActions, listRbacRoles, rolePermMap, setRbacPerms, currentUserPermSummary, assignMemberRole,
+  listDepartments, listDepartmentsTree, createDepartment, updateDepartment, deleteDepartment,
+  listPositions, createPosition, deletePosition,
+  listEmployees, getEmployee, createEmployee, updateEmployee, deleteEmployee,
+  availableMemberUsers, hrSummary,
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
   createRegisterCode, redeemRegisterCode, listRegisterCodes, revokeRegisterCode,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
@@ -324,7 +329,9 @@ export default {
     if (p === '/api/me' && method === 'GET') {
       const wsRows = await listMyWorkspaces(db, uid);
       const act = wsRows.find(w => w.id === wsid);
-      return json({ user: auth.user, active_workspace_id: wsid, role: act ? act.role : wsGate && wsGate.role, workspace: act, need_setup: !(act && act.status === 'opened') });
+      const myRole = act ? act.role : (wsGate && wsGate.role);
+      const perm = await currentUserPermSummary(db, wsid, uid);
+      return json({ user: auth.user, active_workspace_id: wsid, role: myRole, perms: perm.modules, workspace: act, need_setup: !(act && act.status === 'opened') });
     }
     // ---- 用户偏好（外观主题等多端同步；用户级，不随账套变化）----
     if (p === '/api/me/prefs' && method === 'GET') {
@@ -334,6 +341,42 @@ export default {
       const b = await body(request);
       const prefs = await putUserPrefs(db, uid, { theme: b.theme });
       return json({ ok: true, prefs });
+    }
+    // ---- RBAC：角色与权限矩阵（017） ----
+    if (p === '/api/rbac/meta' && method === 'GET') {
+      return json({ actions: RBAC_ACTIONS, modules: RBAC_MODULES.map(m => ({ key: m[0], label: m[1] })) });
+    }
+    if (p === '/api/rbac/summary' && method === 'GET') {
+      const perm = await currentUserPermSummary(db, wsid, uid);
+      return json({ role: perm.role, modules: perm.modules });
+    }
+    if (p === '/api/rbac/roles' && method === 'GET') {
+      const authRole = (wsGate && wsGate.role);
+      if (authRole !== 'owner' && authRole !== 'admin') return fail('forbidden', 403);
+      const roles = await listRbacRoles(db, wsid);
+      const out = [];
+      for (const r of roles) {
+        if (r.role_key === 'owner') { out.push({ ...r, modules: 'super' }); continue; }
+        out.push({ ...r, modules: await rolePermMap(db, wsid, r.role_key) });
+      }
+      return json({ roles: out });
+    }
+    if (p === '/api/rbac/perms' && method === 'POST') {
+      const authRole = (wsGate && wsGate.role);
+      if (authRole !== 'owner' && authRole !== 'admin') return fail('forbidden', 403);
+      const b = await body(request);
+      const r = await setRbacPerms(db, wsid, authRole, b.role_key, b.matrix || {});
+      if (r.error) return fail(r.error, r.error === 'owner_locked' ? 403 : 400);
+      return json({ ok: true });
+    }
+    if (p === '/api/rbac/assign' && method === 'POST') {
+      // owner 给成员改角色（admin 不能改 owner/他人成 owner）
+      const authRole = (wsGate && wsGate.role);
+      if (authRole !== 'owner' && authRole !== 'admin') return fail('forbidden', 403);
+      const b = await body(request);
+      const r = await assignMemberRole(db, wsid, uid, Number(b.user_id), String(b.role || ''));
+      if (r.error) return fail(r.error, r.error === 'forbidden' ? 403 : 400);
+      return json({ ok: true });
     }
     if (p === '/api/sync' && method === 'GET') return json({ revision: await getRevision(db, wsid) });
 
@@ -1320,6 +1363,75 @@ export default {
         notify(env, wsid, 'stocktakes');
         return json({ ok: true });
       }
+    }
+
+    // ---- HR 员工/部门/岗位（017） ----
+    if (p === '/api/hr/summary' && method === 'GET') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
+      return json(await hrSummary(db, wsid));
+    }
+    if (p === '/api/hr/departments' && method === 'GET') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
+      const tree = url.searchParams.get('tree') === '1';
+      return json({ rows: tree ? await listDepartmentsTree(db, wsid) : await listDepartments(db, wsid) });
+    }
+    if (p === '/api/hr/departments' && method === 'POST') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'create'))) return fail('forbidden', 403);
+      const b = await body(request);
+      const r = await createDepartment(db, wsid, b); if (r.error) return fail(r.error === 'name_required' ? '部门名必填' : r.error === 'bad_parent' ? '上级部门不存在' : 'error', 400);
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/hr\/departments\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'PUT') { if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'edit'))) return fail('forbidden', 403); const b = await body(request); const r = await updateDepartment(db, wsid, id, b); if (r.error) return fail('error', 400); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'delete'))) return fail('forbidden', 403); const r = await deleteDepartment(db, wsid, id); if (r.error) return fail(r.error === 'has_children' ? '请先删除下级部门' : r.error === 'has_employees' ? '该部门下仍有员工，请先调整' : 'error', 400); return json({ ok: true }); }
+      }
+    }
+    if (p === '/api/hr/positions' && method === 'GET') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
+      return json({ rows: await listPositions(db, wsid) });
+    }
+    if (p === '/api/hr/positions' && method === 'POST') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'create'))) return fail('forbidden', 403);
+      const b = await body(request); const r = await createPosition(db, wsid, b); if (r.error) return fail(r.error === 'name_required' ? '岗位名必填' : 'error', 400); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/hr\/positions\/(\d+)$/);
+      if (m && method === 'DELETE') {
+        if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'delete'))) return fail('forbidden', 403);
+        const r = await deletePosition(db, wsid, +m[1]); if (r.error) return fail(r.error === 'has_employees' ? '该岗位仍有员工引用' : 'error', 400); return json({ ok: true });
+      }
+    }
+    if (p === '/api/hr/employees' && method === 'GET') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
+      const q = url.searchParams;
+      return json(await listEmployees(db, wsid, {
+        dept: q.get('dept') || undefined, pos: q.get('pos') || undefined,
+        status: q.get('status') || undefined, keyword: q.get('keyword') || undefined,
+        page: +q.get('page') || 1, pageSize: +q.get('pageSize') || 30,
+      }));
+    }
+    if (p === '/api/hr/employees' && method === 'POST') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'create'))) return fail('forbidden', 403);
+      const b = await body(request);
+      const r = await createEmployee(db, wsid, b);
+      if (r.error) return fail(r.error === 'name_required' ? '姓名必填' : r.error === 'user_bound' ? '该账号已绑定其它员工档案' : r.error === 'bad_user' ? '关联账号不存在' : 'error', 400);
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/hr\/employees\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403); return json({ row: await getEmployee(db, wsid, id) }); }
+        if (method === 'PUT') { if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'edit'))) return fail('forbidden', 403); const b = await body(request); const r = await updateEmployee(db, wsid, id, b); if (r.error) return fail('error', 400); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'delete'))) return fail('forbidden', 403); const r = await deleteEmployee(db, wsid, id); return json({ ok: true }); }
+      }
+    }
+    if (p === '/api/hr/available-users' && method === 'GET') {
+      if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
+      return json({ rows: await availableMemberUsers(db, wsid, { keyword: url.searchParams.get('keyword') || '' }) });
     }
 
     // ---- AI ----
