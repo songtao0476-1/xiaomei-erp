@@ -673,8 +673,8 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录'};
-function toastErr(e){toast(ERR_MSG[(e&&e.error)]||((e&&e.error)||e)||'操作失败','err')}
+const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
+function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
 /* ================= API 封装 ================= */
@@ -1129,6 +1129,9 @@ function drawInvModuleNav(){
 }
 async function showPage(id){
   state.page=id;closeSidebar();
+  // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
+  const _mod=PAGE_MOD[id]||PAGE_MOD[isInvPage(id)?'inventory':''];
+  if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
   // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
   if(isInvPage(id)){
     state.invSub=id;state.page='inventory';

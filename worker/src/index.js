@@ -325,6 +325,11 @@ export default {
     const wsGate = await getWorkspaceStatus(db, wsid, uid);
     const wsOpened = !!(wsGate && wsGate.status === 'opened');
     const isOwner = !!(wsGate && wsGate.role === 'owner');
+    // v3.18 动作级鉴权助手：may(module,action) 是否放行当前成员。用法：
+    //   if(!(await may('products','create'))) return fail('no_permission',403);
+    // module 未纳入 RBAC 域 → hasPerm 恒 true（宽松兜底）；viewer 在已纳域后端强制只读。
+    const memberRole = (wsGate && wsGate.role) || 'viewer';
+    const may = (module, action) => hasPerm(db, wsid, memberRole, module, action);
 
     if (p === '/api/me' && method === 'GET') {
       const wsRows = await listMyWorkspaces(db, uid);
@@ -502,6 +507,7 @@ export default {
     // ---- 分类 ----
     if (p === '/api/categories' && method === 'GET') return json({ rows: await listCategories(db, wsid) });
     if (p === '/api/categories' && method === 'POST') {
+      if (!(await may('products','create'))) return fail('no_permission', 403);
       const b = await body(request); if (!b.name) return fail('名称必填');
       const id = await createCategory(db, wsid, b.name, b.sort || 0); notify(env, wsid, 'categories'); return json({ id });
     }
@@ -509,14 +515,15 @@ export default {
       const m = p.match(/^\/api\/categories\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { const b = await body(request); await updateCategory(db, wsid, id, b.name, b.sort || 0); notify(env, wsid, 'categories'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteCategory(db, wsid, id); notify(env, wsid, 'categories'); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('products','edit'))) return fail('no_permission', 403); const b = await body(request); await updateCategory(db, wsid, id, b.name, b.sort || 0); notify(env, wsid, 'categories'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('products','delete'))) return fail('no_permission', 403); await deleteCategory(db, wsid, id); notify(env, wsid, 'categories'); return json({ ok: true }); }
       }
     }
 
     // ---- 仓库 ----
     if (p === '/api/warehouses' && method === 'GET') return json({ rows: await listWarehouses(db, wsid) });
     if (p === '/api/warehouses' && method === 'POST') {
+      if (!(await may('warehouse','create'))) return fail('no_permission', 403);
       const b = await body(request); if (!b.name) return fail('名称必填');
       const r = await createWH(db, wsid, b.name, b.location || '', { kind: b.kind, code: b.code, parent_id: b.parent_id });
       if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
@@ -527,12 +534,14 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'PUT') {
+          if (!(await may('warehouse','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateWarehouse(db, wsid, id, b.name, b.location, { kind: b.kind, code: b.code, parent_id: b.parent_id });
           if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
           notify(env, wsid, 'warehouses'); return json({ ok: true });
         }
         if (method === 'DELETE') {
+          if (!(await may('warehouse','delete'))) return fail('no_permission', 403);
           const r = await deleteWarehouse(db, wsid, id);
           if (r && r.error) return json({ ok: false, error: whErrMsg(r) }, 400);
           notify(env, wsid, 'warehouses'); return json({ ok: true });
@@ -544,6 +553,7 @@ export default {
     for (const t of ['suppliers', 'customers']) {
       if (p === `/api/${t}` && method === 'GET') return json({ rows: await listParties(db, t, wsid) });
       if (p === `/api/${t}` && method === 'POST') {
+        if (!(await may('parties','create'))) return fail('no_permission', 403);
         const b = await body(request); if (!b.name) return fail('名称必填');
         const id = await createParty(db, t, wsid, b); notify(env, wsid, t); return json({ id });
       }
@@ -555,8 +565,8 @@ export default {
           if (!row) return fail('not found', 404);
           return json(row);
         }
-        if (method === 'PUT') { await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('parties','edit'))) return fail('no_permission', 403); await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('parties','delete'))) return fail('no_permission', 403); await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
       }
     }
 
@@ -604,6 +614,7 @@ export default {
           return json(d);
         }
         if (method === 'PUT') {
+          if (!(await may('crm','edit'))) return fail('no_permission', 403);
           await crmUpdateCustomer(db, wsid, id, await body(request));
           notify(env, wsid, 'customers');
           return json({ ok: true });
@@ -616,6 +627,7 @@ export default {
         const id = +m[1];
         if (method === 'GET') return json({ rows: await listCustomerActivities(db, wsid, id) });
         if (method === 'POST') {
+          if (!(await may('crm','create'))) return fail('no_permission', 403);
           const b = await body(request);
           if (!b.content) return fail('跟进内容必填', 400);
           const r = await addCustomerActivity(db, wsid, id, b);
@@ -625,6 +637,7 @@ export default {
       }
     }
     if (p === '/api/crm/activities' && method === 'DELETE') {
+      if (!(await may('crm','delete'))) return fail('no_permission', 403);
       const b = await body(request);
       await deleteCustomerActivity(db, wsid, +b.id);
       notify(env, wsid, 'customers');
@@ -632,6 +645,7 @@ export default {
     }
     if (p === '/api/crm/leads' && method === 'GET') return json({ rows: await listLeads(db, wsid) });
     if (p === '/api/crm/leads' && method === 'POST') {
+      if (!(await may('crm','create'))) return fail('no_permission', 403);
       const b = await body(request);
       if (!b.name) return fail('线索名称必填', 400);
       const r = await createLead(db, wsid, { ...b, created_by: uid });
@@ -642,14 +656,15 @@ export default {
       const m = p.match(/^\/api\/crm\/leads\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { await updateLead(db, wsid, id, await body(request)); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteLead(db, wsid, id); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('crm','edit'))) return fail('no_permission', 403); await updateLead(db, wsid, id, await body(request)); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('crm','delete'))) return fail('no_permission', 403); await deleteLead(db, wsid, id); notify(env, wsid, 'customer_leads'); return json({ ok: true }); }
       }
     }
     {
       const m = p.match(/^\/api\/crm\/leads\/(\d+)\/convert$/);
       if (m) {
         if (method === 'POST') {
+          if (!(await may('crm','create'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await convertLeadToCustomer(db, wsid, +m[1], b);
           if (r.error) return fail(r.error === 'duplicate_customer' ? '已存在同名客户' : '线索不存在', 400);
@@ -660,6 +675,7 @@ export default {
     }
     if (p === '/api/crm/opportunities' && method === 'GET') return json({ rows: await listOpportunities(db, wsid) });
     if (p === '/api/crm/opportunities' && method === 'POST') {
+      if (!(await may('crm','create'))) return fail('no_permission', 403);
       const b = await body(request);
       if (!b.name) return fail('商机名称必填', 400);
       const r = await createOpportunity(db, wsid, { ...b, created_by: uid });
@@ -670,8 +686,8 @@ export default {
       const m = p.match(/^\/api\/crm\/opportunities\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { await updateOpportunity(db, wsid, id, await body(request)); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deleteOpportunity(db, wsid, id); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('crm','edit'))) return fail('no_permission', 403); await updateOpportunity(db, wsid, id, await body(request)); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('crm','delete'))) return fail('no_permission', 403); await deleteOpportunity(db, wsid, id); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
       }
     }
 
@@ -700,7 +716,7 @@ export default {
       }));
     }
     if (p === '/api/finance/expenses' && method === 'POST') {
-      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      if (!(await may('finance','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await addExpense(db, wsid, b, uid);
       if (r.error) return fail('金额必须大于 0', 400);
@@ -712,7 +728,7 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'PUT') {
-          if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+          if (!(await may('finance','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateExpense(db, wsid, id, b);
           if (r.error) return fail('金额必须大于 0', 400);
@@ -723,7 +739,7 @@ export default {
     {
       const m = p.match(/^\/api\/finance\/expenses\/(\d+)\/void$/);
       if (m && method === 'POST') {
-        if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+        if (!(await may('finance','delete'))) return fail('no_permission', 403);
         await voidExpense(db, wsid, +m[1]);
         notify(env, wsid, 'expenses'); return json({ ok: true });
       }
@@ -732,6 +748,7 @@ export default {
     // ---- 销售价目表（价格带 v1.6）----
     if (p === '/api/price-tiers' && method === 'GET') return json({ rows: await listPriceTiers(db, wsid) });
     if (p === '/api/price-tiers' && method === 'POST') {
+      if (!(await may('products','edit'))) return fail('no_permission', 403);
       const b = await body(request); if (!b.name) return fail('等级名必填');
       const r = await createPriceTier(db, wsid, b.name, b.sort || 0);
       if (r.error) return fail('同名等级已存在');
@@ -741,14 +758,15 @@ export default {
       const m = p.match(/^\/api\/price-tiers\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { const b = await body(request); await updatePriceTier(db, wsid, id, b); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
-        if (method === 'DELETE') { await deletePriceTier(db, wsid, id); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('products','edit'))) return fail('no_permission', 403); const b = await body(request); await updatePriceTier(db, wsid, id, b); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('products','edit'))) return fail('no_permission', 403); await deletePriceTier(db, wsid, id); notify(env, wsid, 'price-tiers'); return json({ ok: true }); }
       }
     }
     // 整档批量调价：POST {mode:'factor'|'set', factor, delta}
     {
       const m = p.match(/^\/api\/price-tiers\/(\d+)\/batch$/);
       if (m && method === 'POST') {
+        if (!(await may('products','edit'))) return fail('no_permission', 403);
         const b = await body(request);
         const r = await batchPriceTier(db, wsid, +m[1], b);
         notify(env, wsid, 'products'); return json(r);
@@ -758,6 +776,7 @@ export default {
     {
       const m = p.match(/^\/api\/products\/(\d+)\/prices$/);
       if (m && method === 'POST') {
+        if (!(await may('products','edit'))) return fail('no_permission', 403);
         const b = await body(request);
         const r = await setProductTierPrices(db, wsid, +m[1], b.prices || []);
         notify(env, wsid, 'products'); return json(r);
@@ -781,11 +800,13 @@ export default {
       return json(res);
     }
     if (p === '/api/products' && method === 'POST') {
+      if (!(await may('products','create'))) return fail('no_permission', 403);
       const b = await body(request); if (!b.name) return fail('名称必填');
       const id = await createProduct(db, wsid, b); notify(env, wsid, 'products'); return json({ id });
     }
     // 商品批量导入（CSV/Excel 粘贴，可带期初库存）
     if (p === '/api/products/bulk' && method === 'POST') {
+      if (!(await may('products','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const rows = b.rows || [];
       if (!rows.length) return fail('没有可导入的行');
@@ -810,8 +831,8 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const prod = await getProduct(db, wsid, id); if (!prod) return fail('not found', 404); prod.stock = await productStockByWarehouse(db, id); return json(prod); }
-        if (method === 'PUT') { await updateProduct(db, wsid, id, await body(request)); notify(env, wsid, 'products'); return json({ ok: true }); }
-        if (method === 'DELETE') { const dr = await deleteProduct(db, wsid, id); if (dr && dr.error) return fail('in_use' === dr.error ? '该商品已被销售/采购/调拨单据引用，不能删除' : '删除失败', 400); notify(env, wsid, 'products'); return json({ ok: true }); }
+        if (method === 'PUT') { if (!(await may('products','edit'))) return fail('no_permission', 403); await updateProduct(db, wsid, id, await body(request)); notify(env, wsid, 'products'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('products','delete'))) return fail('no_permission', 403); const dr = await deleteProduct(db, wsid, id); if (dr && dr.error) return fail('in_use' === dr.error ? '该商品已被销售/采购/调拨单据引用，不能删除' : '删除失败', 400); notify(env, wsid, 'products'); return json({ ok: true }); }
       }
     }
 
@@ -826,6 +847,7 @@ export default {
       return json(res);
     }
     if (p === '/api/inventory/adjust' && method === 'POST') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
       const b = await body(request);
       if (!b.product_id || !b.warehouse_id || b.delta === undefined) return fail('参数缺失');
       const isOpening = b.initial === true || b.initial === 1; // 期初建账专用通道（未开账也可录期初库存）
@@ -840,12 +862,14 @@ export default {
       return json({ rows });
     }
     if (p === '/api/rack/auto' && method === 'POST') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
       const b = await body(request).catch(() => ({}));
       const r = await autoRack(db, wsid, { warehouseId: b.warehouse_id ? +b.warehouse_id : null });
       notify(env, wsid, 'products');
       return json(r);
     }
     if (p === '/api/rack' && method === 'POST') { // 手动设/改货位 {warehouse_id,product_id,zone,row,col,level}
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
       const b = await body(request);
       if (!b.warehouse_id || !b.product_id) return fail('参数缺失');
       await setRack(db, wsid, +b.warehouse_id, +b.product_id, b);
@@ -853,6 +877,7 @@ export default {
       return json({ ok: true });
     }
     if (p === '/api/rack' && method === 'DELETE') { // 清空某仓货位 ?warehouse_id=
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
       const wh = url.searchParams.get('warehouse_id');
       if (!wh) return fail('参数缺失');
       await clearRacks(db, wsid, +wh);
@@ -873,6 +898,7 @@ export default {
       return json(await listPurchases(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/purchases' && method === 'POST') {
+      if (!(await may('purchase','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
@@ -880,11 +906,11 @@ export default {
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/cancel$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true, reverted: r.reverted }); }
+      if (m && method === 'POST') { if (!(await may('purchase','delete'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true, reverted: r.reverted }); }
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)$/);
@@ -905,6 +931,7 @@ export default {
       return json(await listSales(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/sales' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
@@ -912,11 +939,11 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, reverted: r.reverted }); }
+      if (m && method === 'POST') { if (!(await may('sale','delete'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, reverted: r.reverted }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)$/);
@@ -940,6 +967,7 @@ export default {
       return json(await listSaleReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/returns' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       if (!Array.isArray(b.items) || !b.items.length) return fail('退货明细必填');
@@ -961,6 +989,7 @@ export default {
     {
       const m = p.match(/^\/api\/returns\/(\d+)\/confirm$/);
       if (m && method === 'POST') {
+        if (!(await may('sale','audit'))) return fail('no_permission', 403);
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const r = await confirmSaleReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
@@ -971,6 +1000,7 @@ export default {
     {
       const m = p.match(/^\/api\/returns\/(\d+)\/cancel$/);
       if (m && method === 'POST') {
+        if (!(await may('sale','delete'))) return fail('no_permission', 403);
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const r = await cancelSaleReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
@@ -999,6 +1029,7 @@ export default {
       return json(await listPurchaseReturns(db, wsid, { status: q.get('status') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
     }
     if (p === '/api/purchase-returns' && method === 'POST') {
+      if (!(await may('purchase','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       if (!Array.isArray(b.items) || !b.items.length) return fail('退货明细必填');
@@ -1019,6 +1050,7 @@ export default {
     {
       const m = p.match(/^\/api\/purchase-returns\/(\d+)\/confirm$/);
       if (m && method === 'POST') {
+        if (!(await may('purchase','audit'))) return fail('no_permission', 403);
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const r = await confirmPurchaseReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
@@ -1029,6 +1061,7 @@ export default {
     {
       const m = p.match(/^\/api\/purchase-returns\/(\d+)\/cancel$/);
       if (m && method === 'POST') {
+        if (!(await may('purchase','delete'))) return fail('no_permission', 403);
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const r = await cancelPurchaseReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
@@ -1120,6 +1153,7 @@ export default {
     // ---- 调拨单 ----
     if (p === '/api/transfers' && method === 'GET') return json(await listTransfers(db, wsid, { page: +(url.searchParams.get('page') || 1) }));
     if (p === '/api/transfers' && method === 'POST') {
+      if (!(await may('inventory','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       if (!b.from_wh || !b.to_wh || !Array.isArray(b.items) || !b.items.length) return fail('调出/调入仓与明细必填');
@@ -1127,11 +1161,11 @@ export default {
     }
     {
       const m = p.match(/^\/api\/transfers\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('inventory','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true }); }
     }
     {
       const m = p.match(/^\/api\/transfers\/(\d+)\/cancel$/);
-      if (m && method === 'POST') { if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true, reverted: r.reverted }); }
+      if (m && method === 'POST') { if (!(await may('inventory','delete'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await cancelTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true, reverted: r.reverted }); }
     }
     {
       const m = p.match(/^\/api\/transfers\/(\d+)$/);
@@ -1143,6 +1177,7 @@ export default {
 
     // ---- 手动备份（Free 计划可用，导出本人数据到 R2）----
     if (p === '/api/backup' && method === 'POST') {
+      if (!(await may('backup','create'))) return fail('no_permission', 403);
       // 明细表(purchase_items/sales_items/transfer_items)无 owner 列：由外层单据按 owner 隔离，故对其全量导出；
       // 其余主表带 owner 列，按本人 wsid 过滤。owner 是否存在的探测用 pragma_table_info 一次完成。
       const tables = ['categories', 'warehouses', 'products', 'inventory', 'suppliers', 'customers',
@@ -1236,6 +1271,7 @@ export default {
     }
     // 记收款/付款单
     if (p === '/api/payments' && method === 'POST') {
+      if (!(await may('finance','create'))) return fail('no_permission', 403);
       const b = await body(request);
       if (!b.order_id || b.amount === undefined) return fail('order_id 与 amount 必填');
       const r = await createPayment(db, wsid, {
@@ -1258,6 +1294,7 @@ export default {
     {
       const m = p.match(/^\/api\/payments\/(\d+)\/void$/);
       if (m && method === 'POST') {
+        if (!(await may('finance','delete'))) return fail('no_permission', 403);
         const r = await voidPayment(db, wsid, +m[1]);
         if (r.error) return fail(r.error === 'already_voided' ? '已作废' : 'not found', 400);
         notify(env, wsid, 'payments');
@@ -1290,6 +1327,7 @@ export default {
       }));
     }
     if (p === '/api/stocktakes' && method === 'POST') {
+      if (!(await may('inventory','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const b = await body(request);
       const r = await createStockTake(db, wsid, {
@@ -1316,6 +1354,7 @@ export default {
     {
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/items\/(\d+)$/);
       if (m && method === 'PUT') {
+        if (!(await may('inventory','edit'))) return fail('no_permission', 403);
         const b = await body(request);
         const r = await setStockTakeItemCount(db, wsid, +m[2], { counted: b.counted, loss_reason: b.loss_reason });
         if (r.error) return fail(r.error === 'locked' ? '盘点单已锁定' : (r.error === 'bad_value' ? '实盘数无效' : 'not found'), 400);
@@ -1327,6 +1366,7 @@ export default {
       // 提交复核（counting → reviewing）
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/submit$/);
       if (m && method === 'POST') {
+        if (!(await may('inventory','audit'))) return fail('no_permission', 403);
         const r = await submitStockTakeForReview(db, wsid, +m[1]);
         if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : (r.error === 'not_counting' ? '当前状态不可提交' : 'not found')), 400);
         notify(env, wsid, 'stocktakes');
@@ -1337,6 +1377,7 @@ export default {
       // 复核驳回（reviewing → counting）
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/reject$/);
       if (m && method === 'POST') {
+        if (!(await may('inventory','audit'))) return fail('no_permission', 403);
         const b = await body(request);
         const r = await rejectStockTake(db, wsid, +m[1], b.reason || '');
         if (r.error) return fail(r.error === 'not_reviewing' ? '当前状态不可驳回' : 'not found', 400);
@@ -1347,6 +1388,7 @@ export default {
     {
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/complete$/);
       if (m && method === 'POST') {
+        if (!(await may('inventory','audit'))) return fail('no_permission', 403);
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const b = await body(request);
         const r = await completeStockTake(db, wsid, +m[1], { reviewer: b.reviewer, loss_note: b.loss_note });
@@ -1358,6 +1400,7 @@ export default {
     {
       const m = p.match(/^\/api\/stocktakes\/(\d+)\/cancel$/);
       if (m && method === 'POST') {
+        if (!(await may('inventory','delete'))) return fail('no_permission', 403);
         const r = await cancelStockTake(db, wsid, +m[1]);
         if (r.error) return fail(r.error === 'completed_cannot_cancel' ? '已完成盘点不可撤销' : (r.error === 'already' ? '已撤销' : 'not found'), 400);
         notify(env, wsid, 'stocktakes');
@@ -1521,6 +1564,7 @@ export default {
     // 机型字典
     if (p === '/api/machine-models' && method === 'GET') return json({ rows: await listMachineModels(db, wsid, { q: url.searchParams.get('q') || '' }) });
     if (p === '/api/machine-models' && method === 'POST') {
+      if (!(await may('models','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await createMachineModel(db, wsid, b);
       if (r.error) return fail(r.error === 'dup' ? '机型已存在' : r.error, 400);
@@ -1530,12 +1574,14 @@ export default {
       const m = p.match(/^\/api\/machine-models\/(\d+)$/);
       if (m) {
         if (method === 'PUT') {
+          if (!(await may('models','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateMachineModel(db, wsid, +m[1], b);
           if (r.error) return fail(r.error === 'dup' ? '机型已存在' : r.error, 400);
           notify(env, wsid, 'machine_models'); return json({ ok: true });
         }
         if (method === 'DELETE') {
+          if (!(await may('models','delete'))) return fail('no_permission', 403);
           const r = await deleteMachineModel(db, wsid, +m[1]);
           if (r.error) return fail(r.error === 'has_machine' ? '该机型下已有整机档案，无法删除' : (r.error === 'has_fit' ? '该机型已挂配件适配，请先解除' : r.error), 400);
           notify(env, wsid, 'machine_models'); return json({ ok: true });
@@ -1549,6 +1595,7 @@ export default {
       return json({ rows: await getProductModelFits(db, wsid, pid) });
     }
     if (p === '/api/products/fits' && method === 'POST') {
+      if (!(await may('products','edit'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await setProductModelFits(db, wsid, Number(b.product_id), b.fits || []);
       if (r.error) return fail(r.error, 400);
@@ -1562,6 +1609,7 @@ export default {
     }
     // 按机型批量覆盖适配配件集 POST {model_id, fits:[{product_id,std_qty}]}
     if (p === '/api/models/fits' && method === 'POST') {
+      if (!(await may('models','edit'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await setModelFits(db, wsid, Number(b.model_id), b.fits || []);
       if (r.error) return fail(r.error, 400);
@@ -1578,6 +1626,7 @@ export default {
     }
     // 建立互换 POST {product_id, alt_product_id, note}
     if (p === '/api/products/interchangeables' && method === 'POST') {
+      if (!(await may('products','edit'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await addInterchangeable(db, wsid, Number(b.product_id), Number(b.alt_product_id), b.note || '');
       if (r.error) return fail({ self: '不能与自身建立互换', dup: '二者已是互换件', product_not_found: '商品不存在', bad_id: '参数错误' }[r.error] || r.error, 400);
@@ -1585,6 +1634,7 @@ export default {
     }
     // 解除互换 DELETE /api/products/interchangeables?product_id=X&alt_product_id=Y
     if (p === '/api/products/interchangeables' && method === 'DELETE') {
+      if (!(await may('products','edit'))) return fail('no_permission', 403);
       const a = Number(url.searchParams.get('product_id') || 0);
       const b = Number(url.searchParams.get('alt_product_id') || 0);
       if (!a || !b) return fail('product_id & alt_product_id required');
@@ -1610,6 +1660,7 @@ export default {
       page: Number(url.searchParams.get('page') || 1),
     }));
     if (p === '/api/machines' && method === 'POST') {
+      if (!(await may('machines','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await createMachine(db, wsid, b);
       if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
@@ -1619,12 +1670,14 @@ export default {
       const m = p.match(/^\/api\/machines\/(\d+)$/);
       if (m) {
         if (method === 'PUT') {
+          if (!(await may('machines','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateMachine(db, wsid, +m[1], b);
           if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
           notify(env, wsid, 'machines'); return json({ ok: true });
         }
         if (method === 'DELETE') {
+          if (!(await may('machines','delete'))) return fail('no_permission', 403);
           const r = await deleteMachine(db, wsid, +m[1]);
           if (r.error) return fail(r.error === 'has_service' ? '该整机已有维修工单，无法删除' : r.error, 400);
           notify(env, wsid, 'machines'); return json({ ok: true });
@@ -1642,6 +1695,7 @@ export default {
       status: url.searchParams.get('status') || '', q: url.searchParams.get('q') || '', page: Number(url.searchParams.get('page') || 1),
     }));
     if (p === '/api/service-orders' && method === 'POST') {
+      if (!(await may('service','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await createServiceOrder(db, wsid, b, b.items || []);
       if (r.error) return fail(r.error, 400);
@@ -1657,6 +1711,7 @@ export default {
           return json(so);
         }
         if (method === 'PUT') {
+          if (!(await may('service','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateServiceOrder(db, wsid, oid, b, b.items);
           if (r.error) return fail(r.error === 'locked_items' ? '已领料出库，明细不可再改' : r.error, 400);
@@ -1665,11 +1720,13 @@ export default {
         if (method === 'POST') {
           // /api/service-orders/:id/confirm 领料+状态流转；/api/service-orders/:id/cancel 取消
           if (p === `/api/service-orders/${oid}/confirm`) {
+            if (!(await may('service','audit'))) return fail('no_permission', 403);
             const r = await confirmServiceOrder(db, wsid, oid);
             if (r.error) return fail(r.error === 'no_items' ? '工单没有领料明细' : (r.error === 'insufficient' ? '配件库存不足' : (r.error === 'insufficient_expired' ? '含已过期批次不可出库' : (r.error === 'insufficient_expiring' ? '未过期批次可售量不足' : r.error))), 400);
             notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });
           }
           if (p === `/api/service-orders/${oid}/cancel`) {
+            if (!(await may('service','delete'))) return fail('no_permission', 403);
             const r = await cancelServiceOrder(db, wsid, oid);
             if (r.error) return fail(r.error, 400);
             notify(env, wsid, 'service_orders'); notify(env, wsid, 'inventory'); return json({ ok: true });

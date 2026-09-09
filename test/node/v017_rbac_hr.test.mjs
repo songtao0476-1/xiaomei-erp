@@ -23,17 +23,21 @@ async function main() {
   const vUid = await S.createUser(db, { email: 'v@mbbm.asia', name: '只读', biz_name: '', pass_hash: 'x' });
   db.prepare(`INSERT INTO workspace_members(workspace_id,user_id,role,joined_at) VALUES(?,?,?,?)`).bind(O, vUid, 'viewer', Date.now()).run();
 
-  // ===== [A] RBAC 引擎 =====
+  // ===== [A] RBAC 引擎（v3.18：operator 默认全动作保开箱即用；矩阵可收紧；viewer 真只读）=====
   t('owner 恒全放行', (await S.hasPerm(db,O,'owner','sale','delete'))===true && (await S.hasPerm(db,O,'owner','rbac','delete'))===true);
-  t('viewer 默认只读(有view无delete)', (await S.hasPerm(db,O,'viewer','sale','view'))===true && (await S.hasPerm(db,O,'viewer','sale','delete'))===false);
-  t('operator 可建/edit 不可 delete/audit(默认)', (await S.hasPerm(db,O,'operator','purchase','create'))===true && (await S.hasPerm(db,O,'operator','purchase','delete'))===false && (await S.hasPerm(db,O,'operator','purchase','audit'))===false);
+  t('viewer 默认只读(有view无delete/audit)', (await S.hasPerm(db,O,'viewer','sale','view'))===true && (await S.hasPerm(db,O,'viewer','sale','delete'))===false && (await S.hasPerm(db,O,'viewer','purchase','audit'))===false);
+  t('operator 默认全动作(保现有流程不回归)', (await S.hasPerm(db,O,'operator','purchase','create'))===true && (await S.hasPerm(db,O,'operator','purchase','delete'))===true && (await S.hasPerm(db,O,'operator','purchase','audit'))===true && (await S.hasPerm(db,O,'operator','sale','audit'))===true);
   t('admin 默认全动作(除rbac)', (await S.hasPerm(db,O,'admin','finance','audit'))===true && (await S.hasPerm(db,O,'admin','finance','delete'))===true && (await S.hasPerm(db,O,'admin','rbac','delete'))===false);
-  // operator 矩阵授权 delete 后生效
-  await S.setRbacPerms(db,O,'owner','operator',{ sale:['view','create','edit','delete'] });
-  t('矩阵授权后 operator 可删 sale', (await S.hasPerm(db,O,'operator','sale','delete'))===true && (await S.hasPerm(db,O,'operator','purchase','delete'))===false);
+  // v3.18 矩阵可对 operator 收紧：仅授 view → 写被拒
+  await S.setRbacPerms(db,O,'owner','operator',{ sale:['view'], purchase:['view','create','edit','audit','delete'] });
+  t('矩阵收紧后 operator 不可写 sale', (await S.hasPerm(db,O,'operator','sale','create'))===false && (await S.hasPerm(db,O,'operator','sale','view'))===true);
+  t('未被矩阵覆盖的模块仍按默认全动作', (await S.hasPerm(db,O,'operator','inventory','delete'))===true);
+  // 复原 operator 默认（删除显式矩阵行）→ 回到全动作
+  db.prepare(`DELETE FROM rbac_perms WHERE owner=? AND role_key='operator'`).bind(O).run();
+  t('清矩阵后 operator 恢复全动作', (await S.hasPerm(db,O,'operator','sale','delete'))===true);
   // rolePermMap 反映
   const om = await S.rolePermMap(db,O,'operator');
-  t('rolePermMap operator.sale 含 delete', om.sale.includes('delete') && !om.purchase.includes('delete'));
+  t('rolePermMap operator 全动作', om.sale.includes('delete') && om.purchase.includes('audit'));
   // 自定义角色默认全禁，须矩阵授权
   const custom = await S.listRbacRoles(db,O);
   t('listRbacRoles 含内置 owner/admin/viewer', custom.some(r=>r.role_key==='owner') && custom.some(r=>r.role_key==='viewer'));

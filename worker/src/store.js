@@ -1824,21 +1824,20 @@ export const RBAC_MODULES = [
   ['settings',   '账套与基础设置'],
 ];
 // 内置角色默认策略（无显式矩阵记录时生效；owner 恒全放行）
+// 内置角色默认策略（无显式矩阵记录时生效；owner 恒全放行）
+// v3.18：operator 默认放开全动作（含 audit/delete）——保留开箱即用的完整业务流，
+//        想收紧由 owner 走矩阵下放；viewer 恒只读（后端动作级强制），owner/admin 可再收紧。
 const RBAC_BUILTIN_DEFAULT = {
   admin:    { all: ['view','create','edit','audit','delete'], deny: ['rbac'] },
-  operator: { all: ['view','create','edit'],                  deny: [] },
+  operator: { all: ['view','create','edit','audit','delete'], deny: [] },
   viewer:   { all: ['view'],                                  deny: [] },
 };
 // 全动作集合（给矩阵/默认策略展开用）
 const RBAC_ALL_ACTIONS = RBAC_ACTIONS.join(',');
-// 默认允许的动作子集（operator 默认不给 delete/audit，viewer 只 view）
+// 默认允许的动作子集（owner 恒全放行由 hasPerm 特判；admin/operator 全动作；viewer 只 view）
 function builtinGrantedActions(roleKey, module) {
   if (roleKey === 'admin') return RBAC_BUILTIN_DEFAULT.admin.deny.includes(module) ? '' : RBAC_ALL_ACTIONS;
-  if (roleKey === 'operator') {
-    const a = ['view','create','edit'];
-    // 报表/往来/商品 允许 operator 查看与增改即可
-    return a.join(',');
-  }
+  if (roleKey === 'operator') return RBAC_ALL_ACTIONS;
   if (roleKey === 'viewer') return 'view';
   return '';
 }
