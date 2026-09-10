@@ -86,7 +86,42 @@ public class Api {
             String msg = o.optString("error", "请求失败(" + code + ")");
             throw new ApiException(msg);
         }
+        denull(o);
         return o;
+    }
+
+    /**
+     * 把 JSON 里的 null 归一为空串。
+     *
+     * org.json 的 {@code optString(k,"")} 对「存在但值为 null」的键会返回**字面量 "null"**，
+     * 于是界面上就冒出「UT测试-客户甲 · null」这种脏字符串（machine_no / customer_name
+     * 等可空列都会中招）。逐个调用点补判断既漏又臭，这里在唯一解析入口一次性抹平：
+     * 对 optXX(k, def) 而言 null 与 "" 行为完全一致（都取默认值），
+     * 且全 App 没有任何 isNull() 依赖，因此该转换是安全的。
+     */
+    private static void denull(JSONObject o) throws Exception {
+        if (o == null) return;
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        java.util.Iterator<String> it = o.keys();
+        while (it.hasNext()) keys.add(it.next());
+        for (String k : keys) {
+            Object v = o.opt(k);
+            if (v == null) continue;
+            if (v == JSONObject.NULL) { o.put(k, ""); continue; }
+            if (v instanceof JSONObject) denull((JSONObject) v);
+            else if (v instanceof JSONArray) denull((JSONArray) v);
+        }
+    }
+
+    private static void denull(JSONArray a) throws Exception {
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) {
+            Object v = a.opt(i);
+            if (v == null) continue;
+            if (v == JSONObject.NULL) { a.put(i, ""); continue; }
+            if (v instanceof JSONObject) denull((JSONObject) v);
+            else if (v instanceof JSONArray) denull((JSONArray) v);
+        }
     }
 
     public static JSONObject get(Context ctx, String path) throws Exception { return call(ctx, "GET", path, null); }

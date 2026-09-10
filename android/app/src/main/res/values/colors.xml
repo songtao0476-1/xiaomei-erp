@@ -1,20 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">小莓ERP系统</string>
-    <!-- MBBM 红黑主题 -->
-    <color name="bg_black">#0A0B0E</color>
-    <color name="bg_panel">#171A21</color>
-    <color name="bg_panel2">#1E222B</color>
-    <color name="line_dark">#262B36</color>
+    <!--
+      小莓ERP系统 · 窗口级兜底调色板
+      应用内 9 套主题（暗夜红黑 / 商务蓝白 / 暖橙暖白 / …）由 XTheme.java 运行时装配；
+      这里只保留启动首帧与系统控件的默认色，与「暗夜红黑 Pro」对齐。
+    -->
+    <color name="bg_black">#07080B</color>
+    <color name="bg_panel">#12151C</color>
+    <color name="bg_panel2">#191D26</color>
+    <color name="line_dark">#232935</color>
     <color name="accent_red">#E53935</color>
-    <color name="accent_red_hi">#FF5A52</color>
-    <color name="accent_red_deep">#A3001D</color>
-    <color name="text_main">#EDEFF4</color>
-    <color name="text_sub">#A2A9B8</color>
-    <color name="text_dim">#6B7280</color>
+    <color name="accent_red_hi">#FF5C55</color>
+    <color name="accent_red_deep">#8E0016</color>
+    <color name="text_main">#EEF1F7</color>
+    <color name="text_sub">#9BA3B4</color>
+    <color name="text_dim">#6A7284</color>
     <color name="white">#FFFFFF</color>
-    <color name="ok_green">#34D399</color>
-    <color name="warn_amber">#FBBF24</color>
+    <color name="ok_green">#22C55E</color>
+    <color name="warn_amber">#F59E0B</color>
     <color name="danger_red">#EF4444</color>
     <color name="transparent">#00000000</color>
 </resources>

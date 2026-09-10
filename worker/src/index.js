@@ -46,7 +46,7 @@ import {
   submitStockTakeForReview, rejectStockTake, stockTakeDiffReport,
   getStockTakeReport, listStockTakeReports,
   exportModuleCsv,
-  listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth,
+  listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth, reportCockpit,
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
   setProductModelFits, getProductModelFits, partsFitModel, setModelFits,
   listInterchangeables, addInterchangeable, removeInterchangeable, interchangeCandidates, listInterchangeableGroup,
