@@ -1694,6 +1694,44 @@ export async function reportInventoryHealth(db, owner, { slowDays = 90, windowDa
   };
 }
 
+// ---- 经营驾驶舱聚合（v3.23）：一次请求返回驾驶舱全部决策数据，减少前端并发 ----
+// 复用既有报表函数（overview/salesByDay/profit/cashFlow/inventoryHealth/agingReport/lowStock/topProducts），
+// 并补两笔驾驶舱专属口径：①本月经营费用（expenses 表，用于算净利）②在修服务工单数。
+export async function reportCockpit(db, owner) {
+  const now = Date.now();
+  const month0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const svcOpen = (await first(db,
+    `SELECT COUNT(*) c FROM service_orders WHERE owner=? AND status IN ('progress','settle','done')`, [owner])).c;
+  const monthExpense = Number((await first(db,
+    `SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE owner=? AND voided=0 AND created_at>=?`,
+    [owner, month0])).s || 0);
+  const [overview, sales14, profit, cash, inventory, ar, ap, lowStock, topProducts] = await Promise.all([
+    reportOverview(db, owner),
+    reportSalesByDay(db, owner, 14),
+    reportProfit(db, owner, month0, now),
+    reportCashFlow(db, owner, 30),
+    reportInventoryHealth(db, owner, { slowDays: 90, windowDays: 90, top: 8 }),
+    agingReport(db, owner, 'receive'),
+    agingReport(db, owner, 'pay'),
+    reportLowStock(db, owner, 10),
+    reportTopProducts(db, owner, 5),
+  ]);
+  // 本月净利 = 毛利 - 本月费用（毛利已扣退货；费用仅取 confirmed 且本月）
+  const netProfit = Number((Number(profit.gross) - monthExpense).toFixed(2));
+  return {
+    now, month0,
+    overview,
+    sales14,
+    profit: { ...profit, month_expense: monthExpense, net_profit: netProfit },
+    cash,
+    inventory,
+    ar, ap,
+    low_stock: lowStock,
+    top_products: topProducts,
+    service_open: Number(svcOpen || 0),
+  };
+}
+
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
 // 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
 // 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化

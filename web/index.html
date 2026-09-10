@@ -1199,49 +1199,166 @@ async function refreshCache(){state.cache.categories=[];state.cache.warehouses=[
    ============================================================ */
 
 /* ---------- 工作台 ---------- */
+/* ---------- 经营驾驶舱（v3.23）：纯 SVG 图表辅助，无外部依赖 ---------- */
+function svgLine(data, w, h){
+  w=w||340; h=h||94;
+  if(!data||!data.length) return `<div class="empty" style="height:${h}px">暂无数据</div>`;
+  const max=Math.max(...data.map(v=>Number(v)||0),1);
+  const n=data.length, step=n>1?(w-8)/(n-1):0, x0=4, y0=h-16;
+  const pts=data.map((v,i)=>[x0+i*step, y0-(Number(v)||0)/max*(h-28)]);
+  const line=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  const area=line+` L ${pts[n-1][0].toFixed(1)} ${y0} L ${pts[0][0].toFixed(1)} ${y0} Z`;
+  const dots=pts.map(p=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.4" fill="var(--red,#e23)"/>`).join('');
+  const xlab=data.map((v,i)=>i%Math.ceil(n/7)===0?`<text x="${pts[i][0].toFixed(1)}" y="${h-3}" font-size="9" fill="var(--txt3)" text-anchor="middle">${(String(v.day||'').slice(5))}</text>`:'').join('');
+  return `<svg width="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="display:block">
+    <path d="${area}" fill="rgba(226,40,51,.10)"/>
+    <path d="${line}" fill="none" stroke="var(--red,#e23)" stroke-width="2"/>
+    ${dots}${xlab}</svg>`;
+}
+function svgCashBars(days, w, h){
+  w=w||340; h=h||112;
+  const rows=(days||[]).slice(-12);
+  if(!rows.length) return `<div class="empty" style="height:${h}px">暂无数据</div>`;
+  const max=Math.max(...rows.map(r=>Math.max(Number(r.income)||0,Number(r.expense)||0)),1);
+  const n=rows.length, g=4, bw=(w-g*(n*2-1))/(n*2), y0=h-16;
+  let svg='';
+  rows.forEach((r,i)=>{
+    const xb=4+i*(bw*2+g);
+    const hi=(Number(r.income)||0)/max*(h-24), he=(Number(r.expense)||0)/max*(h-24);
+    svg+=`<rect x="${xb.toFixed(1)}" y="${(y0-hi).toFixed(1)}" width="${bw.toFixed(1)}" height="${hi.toFixed(1)}" rx="2" fill="var(--red,#e23)"/>`;
+    svg+=`<rect x="${(xb+bw).toFixed(1)}" y="${(y0-he).toFixed(1)}" width="${bw.toFixed(1)}" height="${he.toFixed(1)}" rx="2" fill="var(--green,#2a9)"/>`;
+  });
+  return `<svg width="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="display:block">${svg}
+    <text x="4" y="${h-3}" font-size="9" fill="var(--txt3)">近${n}日 · 红=收 绿=支</text></svg>`;
+}
+function svgDonut(segs, size){
+  size=size||140;
+  const total=segs.reduce((s,x)=>s+Number(x.value||0),0)||1;
+  const r=size/2-13, c=2*Math.PI*r; let off=0;
+  const rings=segs.filter(s=>s.value>0).map(s=>{
+    const len=Number(s.value)/total*c;
+    const el=`<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${s.color}" stroke-width="13" stroke-dasharray="${len.toFixed(1)} ${(c-len).toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 ${size/2} ${size/2})"/>`;
+    off+=len; return el;
+  }).join('');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--line)" stroke-width="13"/>${rings}</svg>`;
+}
+function kvRow(label,val,vc){
+  return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px"><span style="color:var(--txt2)">${label}</span><b class="${vc||''}">${val}</b></div>`;
+}
+function bucketSum(rows){
+  let b30=0,b60=0,b90=0,bp=0;
+  for(const r of (rows||[])){b30+=Number(r.b30||0);b60+=Number(r.b60||0);b90+=Number(r.b90||0);bp+=Number(r.b90p||0);}
+  return {b30,b60,b90,bp,total:b30+b60+b90+bp};
+}
+function agingBlock(bk){
+  const t=bk.total||1;
+  const cell=(v,l,c)=>`<div style="flex:1;text-align:center"><div style="font-size:11px;color:var(--txt3)">${l}</div><div style="font-weight:700;color:${c}">${money(v)}</div></div>`;
+  return `<div style="display:flex;gap:4px;margin-bottom:8px;padding:6px;background:var(--panel2);border-radius:8px">
+    ${cell(bk.b30,'30天内','var(--txt)')}${cell(bk.b60,'30-60','#eab308')}${cell(bk.b90,'60-90','#f97316')}${cell(bk.bp,'90天+','#ef4444')}</div>`;
+}
 async function renderDash(){
-  const [ov,recentSales,inv,exp,health]=await Promise.all([
-    get('/api/reports/overview'), get('/api/reports/sales?days=7').catch(()=>[]),
-    get('/api/inventory').catch(()=>({rows:[]})),
-    get('/api/batches/expiring?days=30').catch(()=>({alert_count:0,buckets:{}})),
-    get('/api/reports/inventory-health').catch(()=>({total_value:0,slow:{value:0,ratio_value:0},turnover:{days:null}}))]);
-  const invTot=(inv.rows||[]).reduce((s,r)=>s+Number(r.total_qty||0),0);
-  state.lowCount=ov.low_stock;
-  state.expireAlertCount=exp.alert_count||0;renderNav();
-  const expB=exp.buckets||{};
-  const cards=[
-    {l:'今日销售额',v:money(ov.today_sales),f:'本月 '+money(ov.month_sales),c:'red',i:'💹'},
-    {l:'商品 SKU',v:num(ov.products),f:'分类 '+num(ov.categories),c:'',i:'📦'},
-    {l:'在库总量',v:num(invTot),f:'低库存预警 '+num(ov.low_stock),c:ov.low_stock>0?'amber':'',i:'🗃️'},
-    {l:'应收(客户)',v:money(ov.receivable),f:'供应商应付 '+money(ov.payable),c:'',i:'💰'},
-    {l:'临期/过期批次',v:num(exp.alert_count||0),f:`已过期 ${num((expB.expired||{}).count||0)} 批 · 货值 ${money(exp.alert_value||0)}`,c:(exp.alert_count?'amber':''),i:'⏳'},
-    {l:'库存货值',v:money(health.total_value||0),f:`呆滞占比 ${health.slow?health.slow.ratio_value:0}% · 周转 ${health.turnover&&health.turnover.days!=null?health.turnover.days+'天':'—'}`,c:'',i:'🧮'},
+  const d=await get('/api/reports/cockpit').catch(()=>({}));
+  const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
+  state.lowCount=ov.low_stock||0; renderNav();
+  const net=Number(profit.net_profit!=null?profit.net_profit:0);
+  const kpis=[
+    {l:'今日销售额',v:money(ov.today_sales||0),f:'本月 '+money(ov.month_sales||0),c:'red',i:'💹'},
+    {l:'本月经营净利',v:money(net),f:`毛利 ${money(profit.gross||0)} · 费 ${money(profit.month_expense||0)}`,c:net>=0?'red':'down',i:'📈'},
+    {l:'应收(客户)',v:money(ar.total_due||0),f:(ar.rows||[]).length+' 户挂账',c:Number(ar.total_due||0)>0?'amber':'',i:'💰'},
+    {l:'应付(供应商)',v:money(ap.total_due||0),f:(ap.rows||[]).length+' 户待付',c:'',i:'🧾'},
+    {l:'库存货值',v:money(inv.total_value||0),f:`SKU ${inv.sku_count||0}`,c:'',i:'🗃️'},
+    {l:'呆滞货值',v:money((inv.slow&&inv.slow.value)||0),f:`占比 ${((inv.slow&&inv.slow.ratio_value)||0)}% · 周转 ${(inv.turnover&&inv.turnover.days!=null)?inv.turnover.days+'天':'—'}`,c:Number((inv.slow&&inv.slow.ratio_value)||0)>20?'amber':'',i:'⏳'},
+    {l:'低库存预警',v:num(ov.low_stock||0),f:'急需补货商品',c:Number(ov.low_stock||0)>0?'amber':'',i:'⚠️'},
+    {l:'在修工单',v:num(d.service_open||0),f:'进行/待结/完工',c:Number(d.service_open||0)>0?'amber':'',i:'🔧'},
   ];
-  const bars=(recentSales||[]);
-  const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
+  const agingSegs=[
+    {label:'30天内',value:(inv.aging&&inv.aging[0]&&inv.aging[0].value)||0,color:'#22c55e'},
+    {label:'30-90天',value:(inv.aging&&inv.aging[1]&&inv.aging[1].value)||0,color:'#eab308'},
+    {label:'90-180天',value:(inv.aging&&inv.aging[2]&&inv.aging[2].value)||0,color:'#f97316'},
+    {label:'180天+',value:(inv.aging&&inv.aging[3]&&inv.aging[3].value)||0,color:'#ef4444'},
+  ];
+  const arB=bucketSum(ar.rows), apB=bucketSum(ap.rows);
+  const lowRows=(d.low_stock||[]).slice(0,10), topRows=(d.top_products||[]).slice(0,5);
   $('#content').innerHTML=`
   <div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
-    <div style="font-size:13.5px;color:var(--txt2)">点击进入，可用一句话查询经营状况、低库存预警、销售排行，并获得智能补货建议。</div>
+    <div style="font-size:13.5px;color:var(--txt2)">点击进入，一句话查询经营状况、低库存预警、销售排行，并获得智能补货建议。</div>
   </div>
-  <div class="stat-grid">${cards.map(c=>`
-    <div class="stat-card"><span class="stat-ico" style="font-size:26px">${c.i}</span>
+  <div class="stat-grid" style="grid-template-columns:repeat(4,1fr)">
+    ${kpis.map(c=>`<div class="stat-card"><span class="stat-ico" style="font-size:24px">${c.i}</span>
       <div class="stat-label">${c.l}</div><div class="stat-value ${c.c}">${c.v}</div>
       <div class="stat-foot">${c.f}</div></div>`).join('')}
   </div>
-  <div class="panel"><div class="panel-head"><div class="panel-title">近 7 日销售</div>
-    <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多报表 →</button></div></div>
-    <div class="panel-body"><div class="chart-bars">${bars.length?bars.map(b=>`
-      <div class="chart-bar"><span class="chart-val">${Number(b.total)?money(b.total).replace('¥',''):''}</span>
-        <div class="chart-col${Number(b.total)?'':' empty'}" style="height:${Math.max(Number(b.total)/maxV*100,Number(b.total)?4:1)}%"></div>
-        <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">暂无销售数据</div>'}
-    </div></div></div>
-  <div class="panel"><div class="panel-head"><div class="panel-title">快速开单</div>
-    <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" onclick="showPage('batches')">🏷️ 批次效期</button></div></div>
+
+  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:14px">
+    <div class="panel"><div class="panel-head"><div class="panel-title">📈 近 14 日销售趋势</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多 →</button></div>
+      <div class="panel-body">${svgLine((d.sales14||[]).map(x=>x.total), 340, 94)}</div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">💵 近 30 日资金流（收/支）</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('finance')">财务 →</button></div>
+      <div class="panel-body">${svgCashBars(cash.byDay, 340, 112)}
+      <div style="display:flex;gap:16px;margin-top:6px;font-size:12px;color:var(--txt2)">
+        <span>收入 <b class="red">${money(cash.income||0)}</b></span><span>支出 <b class="down">${money(cash.expense||0)}</b></span>
+        <span>净额 <b class="${(cash.net||0)>=0?'red':'down'}">${money(cash.net||0)}</b></span></div></div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">🧮 本月经营损益</div></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${kvRow('销售收入', money(profit.revenue||0), 'red')}
+        ${kvRow('销售毛利', money(profit.gross||0), 'red')}
+        ${kvRow('毛利率', (profit.margin||0).toFixed(1)+'%', '')}
+        ${kvRow('经营费用', money(profit.month_expense||0), 'down')}
+        <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;margin-top:4px;border-top:2px solid var(--line);font-size:14px">
+          <span style="font-weight:700">本月净利</span><b class="${net>=0?'red':'down'}" style="font-size:18px">${money(net)}</b></div>
+      </div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">🕰️ 库存库龄分布</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">健康 →</button></div>
+      <div class="panel-body" style="display:flex;gap:14px;align-items:center">
+        <div style="position:relative;width:140px;height:140px;flex:none">
+          ${svgDonut(agingSegs,140)}
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
+            <div style="font-size:11px;color:var(--txt3)">库存货值</div><div style="font-size:15px;font-weight:800">${money(inv.total_value||0)}</div></div>
+        </div>
+        <div style="flex:1;font-size:12.5px">
+          ${agingSegs.map(s=>`<div style="display:flex;align-items:center;gap:6px;margin:4px 0"><span style="width:10px;height:10px;border-radius:2px;background:${s.color};display:inline-block"></span>${s.label}<b style="margin-left:auto">${money(s.value)}</b></div>`).join('')}
+        </div>
+      </div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">📥 应收账龄（客户）</div>
+      <span class="tag tag-warn">欠款 ${money(ar.total_due||0)}</span></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${agingBlock(arB)}
+        ${(ar.rows||[]).slice(0,3).map(r=>kvRow(esc(r.party_name||'—'), money(r.due_total), 'red')).join('')||'<div class="empty">无应收挂账</div>'}
+      </div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">📤 应付账龄（供应商）</div>
+      <span class="tag">待付 ${money(ap.total_due||0)}</span></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${agingBlock(apB)}
+        ${(ap.rows||[]).slice(0,3).map(r=>kvRow(esc(r.party_name||'—'), money(r.due_total), 'down')).join('')||'<div class="empty">无应付挂账</div>'}
+      </div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">⚠️ 低库存预警（前 10）</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('ai')">去补货 →</button></div>
+      <div class="panel-body"><div class="table-wrap" style="margin:0"><table>
+        <thead><tr><th>商品</th><th style="text-align:right">现库存</th><th style="text-align:right">安全库存</th></tr></thead>
+        <tbody>${lowRows.length?lowRows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-align:right" class="down">${num(r.total_qty)}</td><td style="text-align:right">${num(r.safety_stock)}</td></tr>`).join(''):'<tr><td colspan="3" class="empty">库存充足 🎉</td></tr>'}</tbody>
+      </table></div></div></div>
+
+    <div class="panel"><div class="panel-head"><div class="panel-title">🏆 销售 TOP 商品（本月）</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多 →</button></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${(topRows.length?topRows.map((r,i)=>kvRow(`<b style="color:var(--red,#e23);margin-right:6px">${i+1}</b>${esc(r.name)}`, money(r.revenue), 'red')).join(''):'<div class="empty">本月暂无销售</div>')}
+      </div></div>
+  </div>
+
+  <div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
     <div class="panel-body"><div class="toolbar-left">
       <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
       <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
       <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
+      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
     </div></div></div>`;
 }
 

@@ -1605,6 +1605,8 @@ export default {
         top: url.searchParams.get('top') || 10,
       }));
     }
+    // 经营驾驶舱聚合（v3.23）：一次返回全部决策数据
+    if (p === '/api/reports/cockpit' && method === 'GET') return json(await reportCockpit(db, wsid));
     // 网点聚合报表（v3.5）：全部网点汇总卡片
     if (p === '/api/reports/warehouses' && method === 'GET') {
       return json(await warehouseReportList(db, wsid));
