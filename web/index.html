@@ -1038,11 +1038,13 @@ const PAGE_MOD={
   transfer:'inventory',stocktake:'inventory',batches:'inventory',finance:'finance',
   crm:'crm',service:'service',machines:'machines',models:'models',parties:'parties',
   wreport:'reports',reports:'reports',export:'reports',
+  vouchers:'finance',accounts:'finance',ledger:'finance',balances:'finance',bsheet:'finance',
 };
 const NAV_GROUPS=[
   // AI 助手：置顶独立位
   {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
   {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance]]},
+  {id:'acct',label:'会计总账',icon:'🧾',pages:[['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
   {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory]]},
   {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
   {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
@@ -1083,6 +1085,11 @@ const PAGE_META={
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   finance:['财务管理','资金流水 · 经营损益 · 应收应付 · 费用'],
+  vouchers:['记账凭证','借贷分录 · 过账 · 作废 · 单据自动生凭证'],
+  accounts:['会计科目','科目表 · 类别 · 余额方向'],
+  ledger:['明细账','按科目展开 · 逐行余额'],
+  balances:['试算平衡','Σ借方 = Σ贷方 · 会计恒等式校验'],
+  bsheet:['资产负债表','资产 = 负债 + 所有者权益'],
   transfer:['库存调拨','跨仓调拨'],
   stocktake:['库存盘点','账实核对 · 盘盈盘亏 · 差异报告'],
   batches:['批次效期','批次台账 · 临期过期预警 · FEFO 出库'],
@@ -1131,7 +1138,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓ERP系统 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet'};
 
 /* ================= 库存管理模块（归集库存类业务） =================
    把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
@@ -6680,6 +6687,348 @@ function finSubNav(){
   </div>`;
 }
 function finSwitchTab(t){finTab=t;renderFinance()}
+
+/* ================= 会计总账（v3.25）：凭证 / 科目 / 明细账 / 试算平衡 / 资产负债表 ================= */
+const ACC_CAT_LABEL={asset:'资产',liability:'负债',equity:'所有者权益',cost:'成本',profit:'损益'};
+const ACC_CAT_COLOR={asset:'#2f7cf6',liability:'#e8a33d',equity:'#7a5cf0',cost:'#2f9e44',profit:'#e5002b'};
+const VCH_SOURCE_LABEL={manual:'手工',sale:'销售',purchase:'采购',receive:'收款',pay:'付款',expense:'费用',payment:'收付款',payroll:'工资',auto:'系统'};
+const VCH_STATUS={draft:['草稿','tag'],posted:['已过账','tag-ok'],void:['已作废','tag-warn']};
+function accPeriodNow(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function accSubNav(){
+  const tabs=[['vouchers','🧾 记账凭证'],['accounts','📑 会计科目'],['ledger','📒 明细账'],['balances','⚖️ 试算平衡'],['bsheet','📊 资产负债表']];
+  return `<div class="seg" style="margin-bottom:12px;flex-wrap:wrap">${tabs.map(([k,l])=>`<div class="seg-item${state.page===k?' on':''}" onclick="showPage('${k}')">${l}</div>`).join('')}</div>`;
+}
+/* ——— 记账凭证列表 ——— */
+let vchFilter={period:'',status:'',q:''};
+async function renderVouchers(){
+  const $c=$('#content');
+  $c.innerHTML=accSubNav()+'<div class="loading-wrap"><span class="spinner"></span>加载凭证…</div>';
+  try{
+    const qs=new URLSearchParams();
+    if(vchFilter.period)qs.set('period',vchFilter.period);
+    if(vchFilter.status)qs.set('status',vchFilter.status);
+    if(vchFilter.q)qs.set('q',vchFilter.q);
+    const d=await get('/api/vouchers?'+qs.toString());
+    const rows=d.rows||[];
+    const sumAmt=rows.filter(r=>r.status==='posted').reduce((s,r)=>s+Number(r.amount||0),0);
+    $c.innerHTML=accSubNav()+`
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-label">凭证总数</div><div class="stat-value">${num(d.total||0)}</div><div class="stat-foot">当前筛选</div></div>
+      <div class="stat-card"><div class="stat-label">已过账</div><div class="stat-value up">${num(rows.filter(r=>r.status==='posted').length)}</div><div class="stat-foot">计入总账</div></div>
+      <div class="stat-card"><div class="stat-label">草稿</div><div class="stat-value amber">${num(rows.filter(r=>r.status==='draft').length)}</div><div class="stat-foot">待过账</div></div>
+      <div class="stat-card"><div class="stat-label">已过账金额</div><div class="stat-value">${money(sumAmt)}</div><div class="stat-foot">借方合计</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">🧾 记账凭证</div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input id="vchQ" placeholder="搜凭证号/摘要" value="${esc(vchFilter.q)}" style="padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt);width:150px" onkeydown="if(event.key==='Enter'){vchFilter.q=this.value;renderVouchers()}">
+        <input id="vchPeriod" type="month" value="${esc(vchFilter.period)}" style="padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="vchFilter.period=this.value;renderVouchers()">
+        <select style="padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="vchFilter.status=this.value;renderVouchers()">
+          <option value="">全部状态</option>
+          <option value="draft" ${vchFilter.status==='draft'?'selected':''}>草稿</option>
+          <option value="posted" ${vchFilter.status==='posted'?'selected':''}>已过账</option>
+          <option value="void" ${vchFilter.status==='void'?'selected':''}>已作废</option>
+        </select>
+        <button class="btn btn-ghost" onclick="vchFilter={period:'',status:'',q:''};renderVouchers()">重置</button>
+        <button class="btn btn-primary" onclick="openVoucherModal()">＋ 录凭证</button>
+      </div></div>
+      ${rows.length?`<div class="table-wrap"><table><thead><tr>
+        <th>凭证号</th><th>日期</th><th>摘要</th><th>来源</th><th style="text-align:right">金额</th><th>状态</th><th>制单</th><th style="text-align:right">操作</th>
+      </tr></thead><tbody>${rows.map(v=>{
+        const st=VCH_STATUS[v.status]||['—','tag'];
+        return `<tr>
+          <td><b style="cursor:pointer;color:var(--blue)" onclick="openVoucherDetail(${v.id})">${esc(v.code)}</b></td>
+          <td>${fmtDay(v.vdate)}</td>
+          <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(v.summary||'—')}</td>
+          <td><span class="tag">${VCH_SOURCE_LABEL[v.source]||esc(v.source||'—')}</span></td>
+          <td class="money" style="text-align:right">${money(v.amount)}</td>
+          <td><span class="${st[1]}">${st[0]}</span></td>
+          <td>${esc(v.maker_name||'—')}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn btn-ghost btn-sm" onclick="openVoucherDetail(${v.id})">查看</button>
+            ${v.status==='draft'?`<button class="btn btn-ghost btn-sm" onclick="openVoucherModal(${v.id})">编辑</button>
+            <button class="btn btn-primary btn-sm" onclick="doPostVoucher(${v.id})">过账</button>`:''}
+            ${v.status!=='void'?`<button class="btn btn-ghost btn-sm" onclick="doVoidVoucher(${v.id})">作废</button>`:''}
+          </td></tr>`;}).join('')}</tbody></table></div>`
+        :'<div class="empty"><div class="e-ico">🧾</div><div class="e-t">暂无凭证</div><div class="e-s">点「录凭证」手工录入，或在单据详情点「生成凭证」自动生成</div></div>'}
+    </div>`;
+  }catch(e){toastErr(e);$c.innerHTML=accSubNav()+'<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">凭证加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+}
+async function openVoucherDetail(id){
+  try{
+    const v=await get('/api/vouchers/'+id);
+    const st=VCH_STATUS[v.status]||['—','tag'];
+    const td=v.entries.reduce((s,e)=>s+Number(e.debit||0),0);
+    const tc=v.entries.reduce((s,e)=>s+Number(e.credit||0),0);
+    $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">🧾 凭证 ${esc(v.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="min-width:600px">
+      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:10px">
+        <span>日期：<b>${fmtDay(v.vdate)}</b></span><span>期间：${esc(v.period||'')}</span>
+        <span>状态：<span class="${st[1]}">${st[0]}</span></span>
+        <span>来源：${VCH_SOURCE_LABEL[v.source]||esc(v.source||'')}</span>
+        <span>制单：${esc(v.maker_name||'—')}</span>
+        ${v.poster_name?`<span>过账：${esc(v.poster_name)}</span>`:''}
+      </div>
+      ${v.summary?`<div style="font-size:13px;color:var(--txt2);margin-bottom:10px">摘要：${esc(v.summary)}</div>`:''}
+      <div class="table-wrap"><table><thead><tr><th>科目</th><th>摘要</th><th style="text-align:right">借方</th><th style="text-align:right">贷方</th></tr></thead>
+      <tbody>${v.entries.map(e=>`<tr>
+        <td><b>${esc(e.account_code||'')}</b> ${esc(e.account_name||'')}</td>
+        <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.summary||v.summary||'')}</td>
+        <td class="money up" style="text-align:right">${Number(e.debit)?money(e.debit):''}</td>
+        <td class="money down" style="text-align:right">${Number(e.credit)?money(e.credit):''}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td colspan="2">合计</td>
+        <td style="text-align:right">${money(td)}</td><td style="text-align:right">${money(tc)}</td></tr></tbody></table></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      ${v.status==='draft'?`<button class="btn btn-primary" onclick="closeModal();doPostVoucher(${v.id})">过账</button>`:''}
+      ${v.status!=='void'?`<button class="btn btn-ghost" onclick="closeModal();doVoidVoucher(${v.id})">作废</button>`:''}
+    </div>`;
+    openModal();
+  }catch(e){toastErr(e)}
+}
+/* ——— 录入/编辑凭证 ——— */
+let vchDraft=null;
+async function openVoucherModal(id){
+  let v=null;
+  if(id){ try{v=await get('/api/vouchers/'+id)}catch(e){return toastErr(e)} if(v.status!=='draft')return toast('仅草稿可编辑','err'); }
+  const accs=(await get('/api/accounts')).rows||[];
+  vchDraft=v?{vdate:v.vdate,summary:v.summary,entries:v.entries.map(e=>({account_id:e.account_id,summary:e.summary,debit:e.debit,credit:e.credit}))}
+            :{vdate:Date.now(),summary:'',entries:[{account_id:'',summary:'',debit:'',credit:''},{account_id:'',summary:'',debit:'',credit:''}]};
+  renderVoucherModal(accs,id);
+}
+function renderVoucherModal(accs,id){
+  const opts=(sel)=>`<option value="">— 选科目 —</option>`+accs.map(a=>`<option value="${a.id}" ${Number(sel)===Number(a.id)?'selected':''}>${esc(a.code)} ${esc(a.name)}</option>`).join('');
+  const td=vchDraft.entries.reduce((s,e)=>s+(Number(e.debit)||0),0);
+  const tc=vchDraft.entries.reduce((s,e)=>s+(Number(e.credit)||0),0);
+  const diff=+(td-tc).toFixed(2);
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${id?'✏️ 编辑凭证':'🧾 录入凭证'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:680px">
+    <div class="form-grid" style="grid-template-columns:1fr 2fr">
+      <div><label>凭证日期</label><input id="v_date" type="date" value="${new Date(vchDraft.vdate).toISOString().slice(0,10)}"></div>
+      <div><label>摘要</label><input id="v_summary" value="${esc(vchDraft.summary||'')}" placeholder="如：赊销液压滤芯 10 个"></div>
+    </div>
+    <div style="margin-top:12px"><label>分录（借贷必平：Σ借方 = Σ贷方）</label>
+      <div class="table-wrap" style="margin-top:6px"><table><thead><tr>
+        <th style="width:32%">会计科目</th><th>摘要</th><th style="width:120px">借方</th><th style="width:120px">贷方</th><th style="width:44px"></th>
+      </tr></thead><tbody>${vchDraft.entries.map((e,i)=>`<tr>
+        <td><select onchange="vchDraft.entries[${i}].account_id=this.value" style="width:100%;padding:5px 6px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt)">${opts(e.account_id)}</select></td>
+        <td><input value="${esc(e.summary||'')}" oninput="vchDraft.entries[${i}].summary=this.value" placeholder="选填" style="width:100%;padding:5px 6px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt)"></td>
+        <td><input type="number" step="0.01" min="0" value="${e.debit===''?'':e.debit}" oninput="vchDraft.entries[${i}].debit=this.value;vchRecalc()" style="width:100%;padding:5px 6px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt);text-align:right"></td>
+        <td><input type="number" step="0.01" min="0" value="${e.credit===''?'':e.credit}" oninput="vchDraft.entries[${i}].credit=this.value;vchRecalc()" style="width:100%;padding:5px 6px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt);text-align:right"></td>
+        <td><button class="btn btn-ghost btn-sm" onclick="vchDelRow(${i})">✕</button></td></tr>`).join('')}
+      <tr style="font-weight:700"><td colspan="2">合计</td>
+        <td style="text-align:right;padding:6px"><span id="v_td">${money(td)}</span></td>
+        <td style="text-align:right;padding:6px"><span id="v_tc">${money(tc)}</span></td>
+        <td></td></tr></tbody></table></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+        <button class="btn btn-ghost btn-sm" onclick="vchAddRow()">＋ 加一行</button>
+        <span id="v_bal" style="font-size:12.5px;font-weight:600;color:${Math.abs(diff)<0.005?'var(--up)':'var(--danger)'}">${Math.abs(diff)<0.005?'✅ 借贷平衡':('⚠ 差额 '+money(diff))}</span>
+      </div>
+    </div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" id="v_save" onclick="saveVoucher(${id||0})" ${Math.abs(diff)<0.005?'':'disabled'}>${id?'保存修改':'保存草稿'}</button>
+  </div>`;
+  openModal();
+}
+function vchAddRow(){vchDraft.entries.push({account_id:'',summary:'',debit:'',credit:''});renderVoucherModal(($('#modalBox')&&state._vAccs)||[],state._vId);}
+function vchDelRow(i){if(vchDraft.entries.length<=2)return toast('至少保留两行','err');vchDraft.entries.splice(i,1);renderVoucherModal(state._vAccs||[],state._vId);}
+function vchRecalc(){
+  const td=vchDraft.entries.reduce((s,e)=>s+(Number(e.debit)||0),0);
+  const tc=vchDraft.entries.reduce((s,e)=>s+(Number(e.credit)||0),0);
+  const diff=+(td-tc).toFixed(2);
+  const ok=Math.abs(diff)<0.005;
+  const e1=$('#v_td'),e2=$('#v_tc'),e3=$('#v_bal'),e4=$('#v_save');
+  if(e1)e1.textContent=money(td); if(e2)e2.textContent=money(tc);
+  if(e3){e3.textContent=ok?'✅ 借贷平衡':('⚠ 差额 '+money(diff));e3.style.color=ok?'var(--up)':'var(--danger)';}
+  if(e4)e4.disabled=!ok;
+}
+async function saveVoucher(id){
+  const vdate=new Date($('#v_date').value||Date.now()).getTime();
+  const summary=$('#v_summary').value.trim();
+  const entries=vchDraft.entries.filter(e=>e.account_id&&(Number(e.debit)||Number(e.credit)))
+    .map(e=>({account_id:Number(e.account_id),summary:e.summary||'',debit:Number(e.debit)||0,credit:Number(e.credit)||0}));
+  if(entries.length<2)return toast('至少需要两条有效分录','err');
+  try{
+    const body={vdate,summary,entries};
+    const r=id?await put('/api/vouchers/'+id,body):await post('/api/vouchers',body);
+    toast(id?'凭证已保存':'凭证草稿已创建');closeModal();dirty();renderVouchers();
+  }catch(e){toastErr(e)}
+}
+async function doPostVoucher(id){
+  if(!confirm('过账后凭证将锁定不可修改，确认过账？'))return;
+  try{await post('/api/vouchers/'+id+'/post',{});toast('✅ 已过账');dirty();renderVouchers();}catch(e){toastErr(e)}
+}
+async function doVoidVoucher(id){
+  const reason=prompt('请输入作废原因（将写入凭证摘要留痕）：','');
+  if(reason===null)return;
+  try{await post('/api/vouchers/'+id+'/void',{reason});toast('凭证已作废');dirty();renderVouchers();}catch(e){toastErr(e)}
+}
+/* ——— 会计科目 ——— */
+async function renderAccounts(){
+  const $c=$('#content');
+  $c.innerHTML=accSubNav()+'<div class="loading-wrap"><span class="spinner"></span>加载科目…</div>';
+  try{
+    const rows=(await get('/api/accounts?all=1')).rows||[];
+    const groups={};
+    for(const a of rows){(groups[a.category]=groups[a.category]||[]).push(a);}
+    $c.innerHTML=accSubNav()+`
+    <div class="panel"><div class="panel-head"><div class="panel-title">📑 会计科目表</div>
+      <div style="display:flex;gap:6px"><span style="font-size:12px;color:var(--txt3);align-self:center">共 ${rows.length} 个科目</span>
+      <button class="btn btn-primary" onclick="openAccountModal()">＋ 新增科目</button></div></div>
+      <div style="padding:0 2px 6px;font-size:12px;color:var(--txt3)">首次进入已自动初始化 ${rows.length} 个标准科目（工程机械/通用商贸口径）；可按需增改。</div>
+      ${Object.keys(groups).map(cat=>`
+        <div style="margin-top:14px"><div style="font-size:13px;font-weight:700;color:${ACC_CAT_COLOR[cat]||'var(--txt)'};margin-bottom:6px">${ACC_CAT_LABEL[cat]||cat}</div>
+        <div class="table-wrap"><table><thead><tr><th style="width:110px">编码</th><th>名称</th><th style="width:90px">方向</th><th style="width:110px;text-align:right">期初余额</th><th style="width:70px">状态</th><th style="width:80px;text-align:right">操作</th></tr></thead>
+        <tbody>${groups[cat].map(a=>`<tr>
+          <td><b>${esc(a.code)}</b></td><td>${esc(a.name)}</td>
+          <td><span class="tag">${a.dir==='debit'?'借':'贷'}</span></td>
+          <td class="money" style="text-align:right">${Number(a.init_balance)?money(a.init_balance):'—'}</td>
+          <td>${a.disabled?'<span class="tag-warn">停用</span>':'<span class="tag-ok">启用</span>'}</td>
+          <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick='openAccountModal(${JSON.stringify(a).replace(/'/g,"&#39;")})'>编辑</button></td></tr>`).join('')}</tbody></table></div></div>`).join('')}
+    </div>`;
+  }catch(e){toastErr(e);$c.innerHTML=accSubNav()+'<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">科目加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+}
+function openAccountModal(a){
+  a=a||{};
+  $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${a.id?'✏️ 编辑科目':'📑 新增科目'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:420px"><div class="form-grid">
+    <div><label>科目编码 *</label><input id="ac_code" value="${esc(a.code||'')}" placeholder="如 6602"></div>
+    <div><label>科目名称 *</label><input id="ac_name" value="${esc(a.name||'')}" placeholder="如 业务招待费"></div>
+    <div><label>类别</label><select id="ac_cat">${Object.keys(ACC_CAT_LABEL).map(k=>`<option value="${k}" ${a.category===k?'selected':''}>${ACC_CAT_LABEL[k]}</option>`).join('')}</select></div>
+    <div><label>余额方向</label><select id="ac_dir"><option value="debit" ${a.dir!=='credit'?'selected':''}>借（资产/成本/费用）</option><option value="credit" ${a.dir==='credit'?'selected':''}>贷（负债/权益/收入）</option></select></div>
+    <div><label>期初余额</label><input id="ac_init" type="number" step="0.01" value="${a.init_balance??0}"></div>
+    <div><label>备注</label><input id="ac_remark" value="${esc(a.remark||'')}"></div>
+  </div></div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="saveAccount(${a.id||0})">保存</button></div>`;
+  openModal();
+}
+async function saveAccount(id){
+  const body={code:$('#ac_code').value.trim(),name:$('#ac_name').value.trim(),category:$('#ac_cat').value,
+    dir:$('#ac_dir').value,init_balance:Number($('#ac_init').value||0),remark:$('#ac_remark').value.trim()};
+  if(!body.code||!body.name)return toast('编码与名称必填','err');
+  try{
+    if(id)await put('/api/accounts/'+id,body);else await post('/api/accounts',body);
+    toast('科目已保存');closeModal();dirty();renderAccounts();
+  }catch(e){toastErr(e)}
+}
+/* ——— 明细账 ——— */
+async function renderLedger(){
+  const $c=$('#content');
+  $c.innerHTML=accSubNav()+'<div class="loading-wrap"><span class="spinner"></span>加载明细账…</div>';
+  try{
+    const accs=(await get('/api/accounts')).rows||[];
+    if(!state._ledAcc||!accs.some(a=>Number(a.id)===Number(state._ledAcc)))state._ledAcc=accs.find(a=>a.code==='1122')?accs.find(a=>a.code==='1122').id:(accs[0]&&accs[0].id);
+    const d=await get('/api/reports/ledger?account_id='+state._ledAcc);
+    const rows=d.rows||[];
+    $c.innerHTML=accSubNav()+`
+    <div class="panel"><div class="panel-head"><div class="panel-title">📒 明细账</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select onchange="state._ledAcc=this.value;renderLedger()" style="padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt);min-width:220px">
+          ${accs.map(a=>`<option value="${a.id}" ${Number(state._ledAcc)===Number(a.id)?'selected':''}>${esc(a.code)} ${esc(a.name)}</option>`).join('')}
+        </select>
+        <button class="btn btn-ghost" onclick="exportLedgerCsv()">📤 导出CSV</button>
+      </div></div>
+      <div class="panel-body"><div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">科目</div><div class="stat-value" style="font-size:15px">${esc((d.account||{}).name||'—')}</div><div class="stat-foot">${esc((d.account||{}).code||'')} · ${(d.account||{}).dir==='debit'?'借方科目':'贷方科目'}</div></div>
+        <div class="stat-card"><div class="stat-label">本期借方合计</div><div class="stat-value up">${money(d.total_debit||0)}</div><div class="stat-foot">${rows.length} 笔</div></div>
+        <div class="stat-card"><div class="stat-label">本期贷方合计</div><div class="stat-value down">${money(d.total_credit||0)}</div><div class="stat-foot">—</div></div>
+        <div class="stat-card"><div class="stat-label">期末余额</div><div class="stat-value">${money(d.end_balance||0)}</div><div class="stat-foot">${(d.account||{}).dir==='debit'?'借方':'贷方'}余额</div></div>
+      </div></div>
+      ${rows.length?`<div class="table-wrap"><table><thead><tr>
+        <th>日期</th><th>凭证号</th><th>摘要</th><th style="text-align:right">借方</th><th style="text-align:right">贷方</th><th style="text-align:right">余额</th>
+      </tr></thead><tbody>${rows.map(r=>`<tr>
+        <td>${fmtDay(r.vdate)}</td>
+        <td><b style="cursor:pointer;color:var(--blue)" onclick="openVoucherDetail(${r.voucher_id})">${esc(r.voucher_code)}</b></td>
+        <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.summary||'—')}</td>
+        <td class="money up" style="text-align:right">${Number(r.debit)?money(r.debit):''}</td>
+        <td class="money down" style="text-align:right">${Number(r.credit)?money(r.credit):''}</td>
+        <td style="text-align:right;font-weight:600">${money(r.balance)}</td></tr>`).join('')}</tbody></table></div>`
+      :'<div class="empty"><div class="e-ico">📒</div><div class="e-t">该科目暂无发生额</div><div class="e-s">过账后的凭证会自动进入明细账</div></div>'}
+    </div>`;
+  }catch(e){toastErr(e);$c.innerHTML=accSubNav()+'<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">明细账加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+}
+function exportLedgerCsv(){
+  const t=$('#content table');if(!t)return toast('无可导出数据','err');
+  const rows=[...t.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('th,td')].map(td=>'"'+td.textContent.trim().replace(/"/g,'""')+'"').join(','));
+  const blob=new Blob(['\ufeff'+rows.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='明细账.csv';a.click();URL.revokeObjectURL(a.href);
+  toast('已导出');
+}
+/* ——— 试算平衡 ——— */
+async function renderBalances(){
+  const $c=$('#content');
+  $c.innerHTML=accSubNav()+'<div class="loading-wrap"><span class="spinner"></span>加载试算平衡…</div>';
+  try{
+    const qs=state._tbPeriod?('?period='+state._tbPeriod):'';
+    const d=await get('/api/reports/trial-balance'+qs);
+    const rows=d.rows||[];
+    $c.innerHTML=accSubNav()+`
+    <div class="panel"><div class="panel-head"><div class="panel-title">⚖️ 试算平衡表</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="month" value="${esc(state._tbPeriod||'')}" style="padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="state._tbPeriod=this.value;renderBalances()">
+        <button class="btn btn-ghost" onclick="state._tbPeriod='';renderBalances()">全期</button>
+      </div></div>
+      <div class="panel-body"><div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">Σ 借方余额</div><div class="stat-value up">${money(d.total_debit||0)}</div><div class="stat-foot">${rows.length} 个科目有发生额</div></div>
+        <div class="stat-card"><div class="stat-label">Σ 贷方余额</div><div class="stat-value down">${money(d.total_credit||0)}</div><div class="stat-foot">—</div></div>
+        <div class="stat-card"><div class="stat-label">平衡校验</div><div class="stat-value" style="font-size:17px;color:${d.balanced?'var(--up)':'var(--danger)'}">${d.balanced?'✅ 平衡':'❌ 不平衡'}</div><div class="stat-foot">${d.balanced?'会计恒等式成立':'差额 '+money(d.diff)}</div></div>
+        <div class="stat-card"><div class="stat-label">期间</div><div class="stat-value" style="font-size:15px">${esc(d.period||'全部')}</div><div class="stat-foot">—</div></div>
+      </div></div>
+      ${rows.length?`<div class="table-wrap"><table><thead><tr>
+        <th>编码</th><th>科目名称</th><th>类别</th><th style="text-align:right">期初</th><th style="text-align:right">本期借方</th><th style="text-align:right">本期贷方</th><th style="text-align:right">期末借方</th><th style="text-align:right">期末贷方</th>
+      </tr></thead><tbody>${rows.map(r=>`<tr>
+        <td><b>${esc(r.code)}</b></td><td>${esc(r.name)}</td>
+        <td><span style="font-size:11.5px;color:${ACC_CAT_COLOR[r.category]||'var(--txt3)'}">${ACC_CAT_LABEL[r.category]||r.category}</span></td>
+        <td style="text-align:right">${Number(r.init_balance)?money(r.init_balance):'—'}</td>
+        <td style="text-align:right">${Number(r.period_debit)?money(r.period_debit):'—'}</td>
+        <td style="text-align:right">${Number(r.period_credit)?money(r.period_credit):'—'}</td>
+        <td style="text-align:right;font-weight:600;color:var(--up)">${Number(r.debit_balance)?money(r.debit_balance):''}</td>
+        <td style="text-align:right;font-weight:600;color:var(--down)">${Number(r.credit_balance)?money(r.credit_balance):''}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td colspan="6">合计</td>
+        <td style="text-align:right">${money(d.total_debit)}</td><td style="text-align:right">${money(d.total_credit)}</td></tr></tbody></table></div>`
+      :'<div class="empty"><div class="e-ico">⚖️</div><div class="e-t">暂无过账数据</div><div class="e-s">录入凭证并过账后即可试算平衡</div></div>'}
+    </div>`;
+  }catch(e){toastErr(e);$c.innerHTML=accSubNav()+'<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">试算平衡加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+}
+/* ——— 资产负债表 ——— */
+async function renderBsheet(){
+  const $c=$('#content');
+  $c.innerHTML=accSubNav()+'<div class="loading-wrap"><span class="spinner"></span>加载资产负债表…</div>';
+  try{
+    const qs=state._bsPeriod?('?period='+state._bsPeriod):'';
+    const d=await get('/api/reports/balance-sheet'+qs);
+    const li=d.liabilities||[],eq=d.equity||[],as=d.assets||[];
+    const block=(title,list,total,extra)=>`<div class="panel" style="flex:1;min-width:300px">
+      <div class="panel-head"><div class="panel-title">${title}</div></div>
+      ${list.length?`<div class="table-wrap"><table><thead><tr><th>编码</th><th>项目</th><th style="text-align:right">金额</th></tr></thead>
+      <tbody>${list.map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td class="money" style="text-align:right">${money(r.amount)}</td></tr>`).join('')}
+      ${extra||''}
+      <tr style="font-weight:700"><td colspan="2">合计</td><td style="text-align:right">${money(total)}</td></tr></tbody></table></div>`
+      :'<div class="empty" style="padding:20px">暂无数据</div>'}</div>`;
+    $c.innerHTML=accSubNav()+`
+    <div class="panel"><div class="panel-head"><div class="panel-title">📊 资产负债表</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="month" value="${esc(state._bsPeriod||'')}" style="padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="state._bsPeriod=this.value;renderBsheet()">
+        <button class="btn btn-ghost" onclick="state._bsPeriod='';renderBsheet()">全期</button>
+      </div></div>
+      <div class="panel-body"><div class="stat-grid">
+        <div class="stat-card"><div class="stat-label">资产总计</div><div class="stat-value">${money(d.total_assets)}</div><div class="stat-foot">—</div></div>
+        <div class="stat-card"><div class="stat-label">负债总计</div><div class="stat-value">${money(d.total_liabilities)}</div><div class="stat-foot">—</div></div>
+        <div class="stat-card"><div class="stat-label">所有者权益</div><div class="stat-value">${money(d.total_equity)}</div><div class="stat-foot">含本年利润 ${money(d.current_profit)}</div></div>
+        <div class="stat-card"><div class="stat-label">会计恒等式</div><div class="stat-value" style="font-size:17px;color:${d.balanced?'var(--up)':'var(--danger)'}">${d.balanced?'✅ 平衡':'❌ 不平衡'}</div><div class="stat-foot">资产 = 负债 + 权益${d.balanced?'':'（差 '+money(d.diff)+'）'}</div></div>
+      </div></div>
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">
+      ${block('🏦 资产',as,d.total_assets,'')}
+      ${block('📤 负债',li,d.total_liabilities,'')}
+      ${block('💼 所有者权益',eq,d.total_equity,`<tr><td>—</td><td>本年利润</td><td class="money" style="text-align:right">${money(d.current_profit)}</td></tr>`)}
+    </div>`;
+  }catch(e){toastErr(e);$c.innerHTML=accSubNav()+'<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">资产负债表加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+}
+
 async function renderFinance(){
   const $c=$('#content');
   $c.innerHTML=`${finSubNav()}<div class="loading-wrap"><span class="spinner"></span>加载财务数据…</div>`;

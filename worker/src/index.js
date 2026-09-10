@@ -56,6 +56,12 @@ import {
   addExpense, updateExpense, voidExpense, listExpenses, expensesByCategory,
   financeTransactions, financeOverview, financePnl,
 } from './store.js';
+import {
+  seedAccounts, listAccounts, createAccount, updateAccount,
+  createVoucher, updateVoucher, postVoucher, voidVoucher, getVoucher, listVouchers, deleteVoucher,
+  reportTrialBalance, reportAccountBalance, reportLedger, reportBalanceSheet, autoVoucherFromOrder,
+  DEFAULT_ACCOUNTS, ACC,
+} from './accounting.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
@@ -1618,6 +1624,133 @@ export default {
       const d = await warehouseReportDetail(db, wsid, wh);
       if (!d) return fail('warehouse_not_found', 404);
       return json(d);
+    }
+
+    // ================= 会计凭证与总账（v3.25）=================
+    // 科目表
+    if (p === '/api/accounts' && method === 'GET') {
+      await seedAccounts(db, wsid); // 幂等：确保默认科目已初始化
+      const rows = await listAccounts(db, wsid, {
+        category: url.searchParams.get('category') || null,
+        includeDisabled: url.searchParams.get('all') === '1',
+      });
+      return json({ rows });
+    }
+    if (p === '/api/accounts' && method === 'POST') {
+      if (!(await may('products', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const r = await createAccount(db, wsid, await body(request));
+      if (r.error) return fail(r.error, r.error === 'code_exists' ? 409 : 400);
+      notify(env, wsid, 'accounts');
+      return json(r);
+    }
+    if (p.startsWith('/api/accounts/') && method === 'PUT') {
+      if (!(await may('products', 'edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const id = Number(p.slice('/api/accounts/'.length));
+      const r = await updateAccount(db, wsid, id, await body(request));
+      if (r.error) return fail(r.error, r.error === 'not_found' ? 404 : 400);
+      notify(env, wsid, 'accounts');
+      return json(r);
+    }
+    // 凭证列表 / 新建
+    if (p === '/api/vouchers' && method === 'GET') {
+      const r = await listVouchers(db, wsid, {
+        period: url.searchParams.get('period') || null,
+        status: url.searchParams.get('status') || null,
+        from: url.searchParams.get('from') || null,
+        to: url.searchParams.get('to') || null,
+        q: url.searchParams.get('q') || null,
+        limit: url.searchParams.get('limit') || 100,
+      });
+      return json(r);
+    }
+    if (p === '/api/vouchers' && method === 'POST') {
+      if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const me = auth.user;
+      const r = await createVoucher(db, wsid, await body(request), me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    // 单据自动生凭证（必须在 /api/vouchers/:id 通配之前，否则 'auto' 会被当成 id）
+    if (p === '/api/vouchers/auto' && method === 'POST') {
+      if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const b = await body(request);
+      const me = auth.user;
+      const r = await autoVoucherFromOrder(db, wsid, b.type, b.ref_id, me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    // 凭证详情 / 修改 / 删除
+    if (p.startsWith('/api/vouchers/') && p.endsWith('/post') && method === 'POST') {
+      if (!(await may('purchase', 'audit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const id = Number(p.slice('/api/vouchers/'.length, -'/post'.length));
+      const me = auth.user;
+      const r = await postVoucher(db, wsid, id, me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    if (p.startsWith('/api/vouchers/') && p.endsWith('/void') && method === 'POST') {
+      if (!(await may('purchase', 'audit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const id = Number(p.slice('/api/vouchers/'.length, -'/void'.length));
+      const b = await body(request);
+      const me = auth.user;
+      const r = await voidVoucher(db, wsid, id, b.reason || '', me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    if (p.startsWith('/api/vouchers/') && method === 'GET') {
+      const id = Number(p.slice('/api/vouchers/'.length));
+      const v = await getVoucher(db, wsid, id);
+      if (!v) return fail('not_found', 404);
+      return json(v);
+    }
+    if (p.startsWith('/api/vouchers/') && method === 'PUT') {
+      if (!(await may('purchase', 'edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const id = Number(p.slice('/api/vouchers/'.length));
+      const me = auth.user;
+      const r = await updateVoucher(db, wsid, id, await body(request), me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    if (p.startsWith('/api/vouchers/') && method === 'DELETE') {
+      if (!(await may('purchase', 'delete'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const id = Number(p.slice('/api/vouchers/'.length));
+      const r = await deleteVoucher(db, wsid, id);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
+    // 会计报表
+    if (p === '/api/reports/trial-balance' && method === 'GET') {
+      return json(await reportTrialBalance(db, wsid, { period: url.searchParams.get('period') || null }));
+    }
+    if (p === '/api/reports/account-balance' && method === 'GET') {
+      return json(await reportAccountBalance(db, wsid, { period: url.searchParams.get('period') || null }));
+    }
+    if (p === '/api/reports/ledger' && method === 'GET') {
+      const accId = Number(url.searchParams.get('account_id') || 0);
+      if (!accId) return fail('account_id required');
+      const r = await reportLedger(db, wsid, accId, {
+        from: url.searchParams.get('from') || null,
+        to: url.searchParams.get('to') || null,
+      });
+      if (r.error) return fail(r.error, 404);
+      return json(r);
+    }
+    if (p === '/api/reports/balance-sheet' && method === 'GET') {
+      return json(await reportBalanceSheet(db, wsid, { period: url.searchParams.get('period') || null }));
     }
 
     // ---- 工程机械行业（v3.0）：机型 / 配件适配 / 整机 / 售后工单 ----
