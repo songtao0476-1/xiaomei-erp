@@ -859,7 +859,7 @@ export async function purchasePrintData(db, owner, id) {
      WHERE po.id=? AND po.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
-    `SELECT pi.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, pi.qty, pi.price, pi.unit, (pi.qty*pi.price) AS subtotal
+    `SELECT pi.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, p.spec, p.material_code, pi.qty, pi.price, pi.unit, (pi.qty*pi.price) AS subtotal
      FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id
      WHERE pi.order_id=? ORDER BY pi.id`, [id]);
   let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
@@ -1047,7 +1047,7 @@ export async function salePrintData(db, owner, id) {
      WHERE so.id=? AND so.owner=?`, [id, owner]);
   if (!o) return null;
   const items = await all(db,
-    `SELECT si.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, si.qty, si.price, si.cost, si.unit, (si.qty*si.price) AS subtotal
+    `SELECT si.product_id, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio, p.sku, p.barcode, p.spec, p.material_code, si.qty, si.price, si.cost, si.unit, (si.qty*si.price) AS subtotal
      FROM sales_items si LEFT JOIN products p ON p.id=si.product_id
      WHERE si.order_id=? ORDER BY si.id`, [id]);
   let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
@@ -1496,6 +1496,65 @@ export async function reportReorderSuggestions(db, owner, whId, leadDays = 14, w
     return b.suggest_qty - a.suggest_qty;
   });
   return out;
+}
+
+// 商品最近采购供应商映射（v3.22 智能补货增强）：用于自动带出供应商，免去手动逐个填
+// 取每个商品在「已确认采购单」中最近一次(created_at 最大)的非空 supplier_id
+export async function productLastSuppliers(db, owner, productIds) {
+  if (!productIds || !productIds.length) return {};
+  const ids = [...new Set(productIds.map(Number).filter(Boolean))];
+  const ph = ids.map(() => '?').join(',');
+  const rows = await all(db,
+    `SELECT pi.product_id AS product_id, po.supplier_id AS supplier_id, po.created_at AS created_at
+     FROM purchase_items pi JOIN purchase_orders po ON po.id=pi.order_id
+     WHERE po.owner=? AND po.supplier_id IS NOT NULL AND pi.product_id IN (${ph})
+     ORDER BY po.created_at DESC`,
+    [owner, ...ids]);
+  const map = {};
+  for (const r of rows) { if (!(r.product_id in map)) map[r.product_id] = r.supplier_id; }
+  return map;
+}
+
+// 全部仓库补货建议（v3.22 增强）：按仓库分别算建议量，返回 [{warehouse_id, warehouse_name, rows}]
+export async function reportReorderSuggestionsAll(db, owner, leadDays = 14, windowDays = 30, limitPerWh = 50) {
+  const whs = await all(db, `SELECT id, name FROM warehouses WHERE owner=? ORDER BY id`, [owner]);
+  const out = [];
+  for (const w of whs) {
+    const rows = await reportReorderSuggestions(db, owner, w.id, leadDays, windowDays, limitPerWh);
+    out.push({ warehouse_id: w.id, warehouse_name: w.name, rows });
+  }
+  return out;
+}
+
+// 智能补货 → 采购单草稿（v3.22 增强）：按 (仓库, 供应商) 分组，每组生成一张草稿采购单
+// items: [{product_id, qty, price, warehouse_id, supplier_id?}]；仅落 draft，确认前不触库存
+export async function createReorderPurchaseOrders(db, owner, items) {
+  if (!Array.isArray(items) || !items.length) return { error: 'empty' };
+  const whIds = [...new Set(items.map(i => Number(i.warehouse_id)).filter(Boolean))];
+  const whSet = new Set((await all(db, `SELECT id FROM warehouses WHERE owner=?`, [owner])).map(w => w.id));
+  for (const wid of whIds) if (!whSet.has(wid)) return { error: 'bad_warehouse', warehouse_id: wid };
+  const pids = [...new Set(items.map(i => Number(i.product_id)).filter(Boolean))];
+  const pSet = new Set((await all(db, `SELECT id FROM products WHERE owner=?`, [owner])).map(p => p.id));
+  for (const pid of pids) if (!pSet.has(pid)) return { error: 'bad_product', product_id: pid };
+  // 分组：(warehouse_id, supplier_id||0)
+  const groups = new Map();
+  for (const it of items) {
+    const wid = Number(it.warehouse_id), sid = Number(it.supplier_id || 0);
+    const qty = Number(it.qty || 0), price = Number(it.price || 0);
+    if (!wid || !it.product_id || !(qty > 0)) continue;
+    const key = wid + '|' + sid;
+    if (!groups.has(key)) groups.set(key, { warehouse_id: wid, supplier_id: sid || null, items: [] });
+    groups.get(key).items.push({ product_id: Number(it.product_id), qty, price });
+  }
+  if (!groups.size) return { error: 'empty' };
+  const created = [];
+  for (const g of groups.values()) {
+    const id = await createPurchase(db, owner,
+      { warehouse_id: g.warehouse_id, supplier_id: g.supplier_id, note: '来自智能补货建议' }, g.items);
+    const code = (await first(db, `SELECT code FROM purchase_orders WHERE id=?`, [id]))?.code;
+    created.push({ id, code, warehouse_id: g.warehouse_id, supplier_id: g.supplier_id });
+  }
+  return { created };
 }
 
 // ---- 出入库流水台账（审计全量 stock_logs，JOIN 单据号溯源）----

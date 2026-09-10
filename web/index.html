@@ -3379,10 +3379,10 @@ async function renderAI(){
     <div class="panel-body" id="fcBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">点击「生成预测」——小莓基于近14天真实销售趋势外推未来7天销量，并给出备货/促销建议。</div></div></div>
   <div class="panel"><div class="panel-head"><div class="panel-title">🛒 智能补货建议</div>
     <div style="display:flex;gap:6px;align-items:center">
-      <select id="reoWh" style="min-width:130px"><option value="">选择仓库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+      <select id="reoWh" style="min-width:130px"><option value="">选择仓库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}<option value="all">全部仓库（汇总）</option></select>
       <button class="btn btn-primary btn-sm" onclick="runReorder()">🔄 生成建议</button></div></div>
     <div class="panel-body" id="reoBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">选择仓库后点击「生成建议」——按「安全库存 与 近30天日均销量×14天」取目标库存，缺多少补多少，可勾选后一键生成采购单。</div></div></div>`;
-  state.reoRows=[];state.reoWh=0;state.reoDone=false;
+  state.reoRows=[];state.reoWh=0;state.reoMode='single';state.reoGroups=null;state.reoDone=false;
 }
 async function askAI(){
   const q=$('#aiQ').value.trim();if(!q)return;
@@ -3416,54 +3416,75 @@ async function runForecast(){
     ${r.advice?`<div class="ai-ans" style="margin-top:12px;display:block">💡 ${esc(r.advice)}</div>`:''}`;
   }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">预测失败：'+esc(e.error||e)+'</div>';}
 }
-/* ---------- AI：智能补货面板 ---------- */
+/* ---------- AI：智能补货面板（v3.22 增强：全仓汇总 + 供应商自动带出） ---------- */
 async function runReorder(){
   const wh=$('#reoWh').value;
   if(!wh)return toast('请先选择仓库','err');
-  state.reoWh=Number(wh);
+  state.reoMode = wh==='all' ? 'all' : 'single';
+  state.reoWh = wh==='all' ? 'all' : Number(wh);
   const box=$('#reoBody');if(!box)return;
   box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>计算补货建议…</div>';
   try{
-    const r=await get('/api/ai/reorder?warehouse_id='+state.reoWh);
-    const rows=r.rows||[];
+    let rows=[];
+    if(wh==='all'){
+      const r=await get('/api/ai/reorder/all');
+      rows=[];
+      (r.rows||[]).forEach(g=>{(g.rows||[]).forEach(x=>rows.push({...x,warehouse_id:g.warehouse_id,warehouse_name:g.warehouse_name}));});
+      state.reoGroups=(r.rows||[]).filter(g=>g.rows&&g.rows.length);
+    }else{
+      const r=await get('/api/ai/reorder?warehouse_id='+state.reoWh);
+      rows=r.rows||[]; state.reoGroups=null;
+    }
+    rows.forEach((x,i)=>x._i=i);
     state.reoRows=rows;
-    if(!rows.length){box.innerHTML='<div class="empty" style="padding:18px"><div class="e-t">🎉 该仓库库存健康</div><div class="e-s">暂无商品低于安全库存，或不足以覆盖未来14天预估销量</div></div>';return;}
+    if(!rows.length){box.innerHTML='<div class="empty" style="padding:18px"><div class="e-t">🎉 库存健康</div><div class="e-s">'+(wh==='all'?'所有仓库暂无商品低于安全库存，或不足以覆盖未来14天预估销量':'该仓库暂无商品低于安全库存，或不足以覆盖未来14天预估销量')+'</div></div>';return;}
+    const groups = state.reoMode==='all' ? state.reoGroups : [{warehouse_id:state.reoWh,warehouse_name:'',rows}];
     box.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <div style="font-size:12px;color:var(--txt3)">建议量 = 目标库存 − 当前库存；目标 = max(安全库存, 近30天日均销量×14天)。取消勾选可排除、数量可改，改后自动重算。</div>
+      <div style="font-size:12px;color:var(--txt3)">建议量 = 目标库存 − 当前库存；目标 = max(安全库存, 近30天日均销量×14天)。取消勾选可排除、数量可改，改后自动重算。${state.reoMode==='all'?'<b style="color:var(--red)"> 全仓汇总</b>将按仓库+供应商自动拆分多张草稿。':''}</div>
       <div style="font-size:13px;color:var(--txt2)">已选金额：<b id="reoTotal">${money(0)}</b></div></div>
-    <div class="table-wrap"><table><thead><tr>
-      <th style="width:32px"></th><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">安全库存</th>
-      <th style="text-align:right">近30天销量</th><th style="text-align:right">建议采购量</th><th style="text-align:right">参考进价</th><th style="text-align:right">预计金额</th></tr></thead>
-    <tbody>${rows.map((x,i)=>`
-      <tr><td><input type="checkbox" checked data-i="${i}" onchange="reoCalc()"></td>
-      <td><b>${esc(x.name)}</b>${x.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(x.sku)}</span>`:''}</td>
-      <td class="num" style="text-align:right">${num(x.stock)}${esc(x.unit||'')}</td>
-      <td class="num" style="text-align:right">${num(x.safety_stock)}</td>
-      <td class="num" style="text-align:right">${num(x.sold_days)}<span style="color:var(--txt3);font-size:11px;margin-left:4px">日均 ${num(x.daily_avg)}</span></td>
-      <td style="text-align:right"><input type="number" min="0" step="0.01" value="${x.suggest_qty}" data-i="${i}" onchange="reoCalc()" style="width:86px;text-align:right;padding:4px 6px"></td>
-      <td class="num" style="text-align:right">${money(x.price)}</td>
-      <td class="num money" style="text-align:right" id="reoEst${i}">${money(Number(x.price)*Number(x.suggest_qty))}</td></tr>`).join('')}
-    </tbody></table></div>
+    ${groups.map(g=>`
+      <div style="font-weight:700;font-size:13px;color:var(--txt2);margin:10px 0 4px">📦 ${esc(g.warehouse_name||'当前仓库')}（${g.rows.length} 项）</div>
+      <div class="table-wrap"><table><thead><tr>
+        <th style="width:32px"></th><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">安全库存</th>
+        <th style="text-align:right">近30天销量</th><th style="text-align:right">建议采购量</th><th style="text-align:right">参考进价</th><th style="text-align:right">预计金额</th></tr></thead>
+      <tbody>${g.rows.map((x)=>`
+        <tr><td><input type="checkbox" checked data-i="${x._i}" onchange="reoCalc()"></td>
+        <td><b>${esc(x.name)}</b>${x.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(x.sku)}</span>`:''}</td>
+        <td class="num" style="text-align:right">${num(x.stock)}${esc(x.unit||'')}</td>
+        <td class="num" style="text-align:right">${num(x.safety_stock)}</td>
+        <td class="num" style="text-align:right">${num(x.sold_days)}<span style="color:var(--txt3);font-size:11px;margin-left:4px">日均 ${num(x.daily_avg)}</span></td>
+        <td style="text-align:right"><input type="number" min="0" step="0.01" value="${x.suggest_qty}" data-i="${x._i}" onchange="reoCalc()" style="width:86px;text-align:right;padding:4px 6px"></td>
+        <td class="num" style="text-align:right">${money(x.price)}</td>
+        <td class="num money" style="text-align:right" id="reoEst${x._i}">${money(Number(x.price)*Number(x.suggest_qty))}</td></tr>`).join('')}
+      </tbody></table></div>`).join('')}
     <div style="margin-top:10px;text-align:right"><button class="btn btn-primary" id="reoCreateBtn" onclick="createReorderPO()">📄 生成采购单草稿</button></div>`;
     reoCalc();
   }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(e.error||e)+'</div>';}
 }
 function reoQty(i){const el=document.querySelector('#reoBody input[type=number][data-i="'+i+'"]');const v=el?parseFloat(el.value):0;return isFinite(v)&&v>0?v:0;}
-function reoSelected(){return state.reoRows.map((r,i)=>{const cb=document.querySelector('#reoBody input[type=checkbox][data-i="'+i+'"]');return {r,i,on:!!(cb&&cb.checked)};}).filter(x=>x.on&&reoQty(x.i)>0);}
-function reoTotal(){return reoSelected().reduce((s,x)=>s+reoQty(x.i)*Number(x.r.price||0),0);}
+function reoSelected(){return state.reoRows.map(x=>({r:x,on:!!(document.querySelector('#reoBody input[type=checkbox][data-i="'+x._i+'"]')||{}).checked,qty:reoQty(x._i)})).filter(x=>x.on&&x.qty>0);}
 function reoCalc(){
   const sel=reoSelected();
-  const t=$('#reoTotal');if(t)t.textContent=money(reoTotal());
-  state.reoRows.forEach((x,i)=>{const e=$('#reoEst'+i);if(e)e.textContent=money(reoQty(i)*Number(x.price||0));});
+  const t=$('#reoTotal');if(t)t.textContent=money(sel.reduce((s,x)=>s+x.qty*Number(x.r.price||0),0));
+  state.reoRows.forEach(x=>{const e=$('#reoEst'+x._i);if(e)e.textContent=money(reoQty(x._i)*Number(x.price||0));});
   const b=$('#reoCreateBtn');if(b)b.textContent='📄 生成采购单草稿（已选 '+sel.length+' 项）';
 }
 async function createReorderPO(){
   const sel=reoSelected();
   if(!sel.length)return toast('请至少勾选一项且采购量>0','err');
-  if(!confirm('将为所选 '+sel.length+' 项商品创建采购单草稿（参考进价，确认后可在「采购进货」页核对入库）。是否继续？'))return;
+  // 自动带出供应商（按商品最近采购记录），全仓模式按仓库+供应商自动拆分多张草稿
+  let supMap={};
+  try{ const r=await get('/api/products/last-suppliers?ids='+sel.map(x=>x.r.product_id).join(',')); supMap=r.map||{}; }catch(e){}
+  const items=sel.map(x=>({
+    product_id:x.r.product_id, qty:x.qty, price:x.r.price,
+    warehouse_id: state.reoMode==='all'? x.r.warehouse_id : state.reoWh,
+    supplier_id: supMap[x.r.product_id]? Number(supMap[x.r.product_id]) : null
+  }));
+  if(!confirm('将为所选 '+sel.length+' 项商品生成采购单草稿（参考进价，自动按仓库/供应商拆分；确认后可在「采购进货」页核对入库）。是否继续？'))return;
   try{
-    const res=await post('/api/purchases',{warehouse_id:state.reoWh,items:sel.map(x=>({product_id:x.r.product_id,qty:reoQty(x.i),price:x.r.price}))});
-    toast('✅ 已生成采购单草稿 #'+res.id);dirty();
+    const r=await post('/api/purchases/from-reorder',{items});
+    const n=(r.created||[]).length;
+    toast('✅ 已生成 '+n+' 张采购单草稿'+(n>1?'（按仓库/供应商拆分）':''));dirty();
     showPage('purchase');
   }catch(e){toastErr(e)}
 }
@@ -4286,17 +4307,17 @@ async function openPrintOrder(type,id){
   const partyTel  =isSale?(d.customer_phone||d.customer_contact||''):(d.supplier_phone||d.supplier_contact||'');
   const whName=d.warehouse_name||'', whLoc=d.warehouse_location||'';
   const total=Number(d.total||0),due=Number(d.due||0),settle=Number(d.settle||0);
+  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
+  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
+  const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
   const rows=(d.items||[]).map((it,i)=>`<tr>
-    ${cfg.showPrice&&cfg.size!=='58'?'':''}
     <td class="c">${i+1}</td>
-    ${cfg.showPrice?`<td class="c">${esc(it.barcode||'')}</td>`:''}
-    <td class="l">${esc(it.product_name||'')}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(it.unit||it.base_unit||'')}</td>
+    <td class="c">${cellCode(it)}</td>
+    <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
+    <td class="c">${esc(it.spec||'')}</td>
+    <td class="r">${Number(it.price).toFixed(2)}</td>
     <td class="r">${printQtyCell(it)}</td>
-    ${cfg.showPrice?`<td class="r">${Number(it.price).toFixed(2)}</td>`:''}
     <td class="r">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
-  // 商品名称栏在 58mm 窄纸下也可能超宽，允许换行
-  const showBarcode=cfg.showPrice;
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
@@ -4309,6 +4330,11 @@ async function openPrintOrder(type,id){
     .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}
     .kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
     .kv b{font-weight:600}
+    .kv.mach{background:#f5f8ff;border:1px solid #d6e2fb;border-radius:4px;padding:5px 10px;margin:6px 0}
+    .kv.mach b{color:#1d5fd0}
+    .party{font-size:14px;color:#111}
+    .note{margin-top:8px;font-size:13px;color:#333;background:#fafafa;border-left:3px solid #999;padding:6px 10px;border-radius:0 4px 4px 0}
+    .note b{color:#111}
     table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
     th,td{border:1px solid #444;padding:5px 6px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
     tr{page-break-inside:avoid}
@@ -4322,7 +4348,6 @@ async function openPrintOrder(type,id){
     .foot{margin-top:26px;display:flex;justify-content:space-between;font-size:13px}
     .foot .bl{width:45%}
     .foot .underline{display:inline-block;min-width:120px;border-bottom:1px solid #444;height:18px}
-    .note{margin-top:8px;font-size:13px;color:#333}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
     /* 58mm 热敏 */
     body._58{width:48mm}
@@ -4336,21 +4361,19 @@ async function openPrintOrder(type,id){
     <h1 class="co">${esc(cfg.co||'')}</h1>
     ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
     <h2 class="title">${isSale?'销 售 出 库 单':'采 购 入 库 单'}</h2>
-    <div class="row"><span>单据编号：${esc(d.code||'')}</span><span>日期：${printFmtDate(d.created_at)}</span></div>
+    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span></div>
     <div class="kv">
-      ${isSale?`<span>客户：<b>${esc(partyName)}</b></span>`:`<span>供应商：<b>${esc(partyName)}</b></span>`}
+      ${isSale?`<span>客户名称：<b class="party">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
       ${partyTel?`<span>电话：${esc(partyTel)}</span>`:''}
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
-      ${whLoc?`<span>地址：${esc(whLoc)}</span>`:''}
+      ${whLoc?`<span>仓库地址：${esc(whLoc)}</span>`:''}
     </div>
-    ${(d.machine_model_name||d.machine_no||d.receiver_name||d.maker_name)?`<div class="kv" style="background:#fafbfc;padding:4px 8px;border-radius:4px;margin:6px 0">
-      ${d.machine_model_name?`<span>机型：<b style="color:#1d5fd0">${esc(d.machine_model_name)}</b></span>`:''}
-      ${d.machine_no?`<span>机号：<b style="color:#1d5fd0">${esc(d.machine_no)}</b></span>`:''}
-      ${d.receiver_name?`<span>领料人：<b>${esc(d.receiver_name)}</b></span>`:''}
-      ${d.maker_name?`<span>制单人：<b>${esc(d.maker_name)}</b></span>`:''}
+    ${(d.machine_model_name||d.machine_no)?`<div class="kv mach">
+      ${d.machine_model_name?`<span>机型：<b>${esc(d.machine_model_name)}</b></span>`:''}
+      ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th style="width:26px">#</th>${cfg.showPrice?`<th style="width:14%">条码</th>`:''}<th>商品名称</th><th style="width:36px">单位</th><th class="r" style="width:52px">数量</th>${cfg.showPrice?`<th class="r" style="width:70px">单价</th>`:''}<th class="r" style="width:78px">金额</th></tr></thead>
+      <thead><tr><th style="width:26px">序号</th><th style="width:15%">编码</th><th>物料名称</th><th style="width:13%">规格</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -4359,26 +4382,27 @@ async function openPrintOrder(type,id){
       ${isSale?`<div class="line"><span>已收款：￥${settle.toFixed(2)}</span><span>未收款（应收）：￥${due.toFixed(2)}</span></div>`:''}
       ${!isSale?`<div class="line"><span>已付款：￥${settle.toFixed(2)}</span><span>未付款（应付）：￥${due.toFixed(2)}</span></div>`:''}
     </div>
-    ${d.note?`<div class="note">备注：${esc(d.note)}</div>`:''}
+    ${d.note?`<div class="note"><b>备注：</b>${esc(d.note)}</div>`:''}
     <div class="cap">本单所列商品经清点无误后签收；如有异议请在 ${new Date().toISOString().slice(0,10)} 前提出。</div>
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
     <div class="foot">${(()=>{
-      // v3.19 三栏签字：销售=制单人/领料人/客户签收；采购=制单人/收货人/仓库验收
+      // v3.19 三栏签字：销售=制单人/领料人/客户签字；采购=制单人/收货人/仓库验收
       const makerName = esc(d.maker_name||'');
       const receiverName = esc(d.receiver_name||'');
-      const makerShown = makerName ? `<b style="color:var(--txt)">${makerName}</b>` : '<span class="underline"></span>';
-      const recvShown  = receiverName ? `<b style="color:var(--txt)">${receiverName}</b>` : '<span class="underline"></span>';
+      const makerShown = makerName ? `<b>${makerName}</b>` : '<span class="underline"></span>';
+      const recvShown  = receiverName ? `<b>${receiverName}</b>` : '<span class="underline"></span>';
       return `
         <div class="bl" style="width:32%">${isSale?'制单人':'制单/采购员'}：${makerShown}</div>
         <div class="bl" style="width:32%">${isSale?'领料人':'收货人'}：${recvShown}</div>
-        <div class="bl" style="width:32%">${isSale?'客户签收':'仓库验收'}：<span class="underline"></span></div>`;
+        <div class="bl" style="width:32%">${isSale?'客户签字':'仓库验收'}：<span class="underline"></span></div>`;
     })()}</div>
     ${(()=>{
-      // v3.19 自动把联系电话/地址拼进默认页脚（若用户没自定义过 cfg.foot）
-      let base = cfg.foot || (isSale?'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿':'采购员：＿＿＿＿　仓库验收：＿＿＿＿　日期：＿＿＿＿');
-      const tail = [cfg.tel?`联系电话：${esc(cfg.tel)}`:'', cfg.addr?`地址：${esc(cfg.addr)}`:''].filter(Boolean).join('　');
-      const final = tail ? `${base}${base?'　·　':''}${tail}` : base;
-      return `<div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${final}</div>`;
+      // 页脚：地址 + 服务电话（来自打印模板设置）。未设置时仅展示自定义落款。
+      const parts=[];
+      if(cfg.addr) parts.push(`地址：${esc(cfg.addr)}`);
+      if(cfg.tel)  parts.push(`服务电话：${esc(cfg.tel)}`);
+      const line = parts.length?parts.join('　|　'):(cfg.foot?esc(cfg.foot):'');
+      return line?`<div style="text-align:center;font-size:12px;color:#444;margin-top:16px;border-top:1px solid #ccc;padding-top:6px">${line}</div>`:'';
     })()}
   </div></body></html>`;
   // v3.16b：销售/采购单打印前先弹「打印预览」确认，再调用系统打印；避免误触直接弹 OS 打印框

@@ -22,7 +22,7 @@ import {
   getShareRoles, setShareRoles,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, listStockLogs, reportCashFlow, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   seedWorkspaceByIndustry, normIndustry, listIndustries,
@@ -941,6 +941,22 @@ export default {
       if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
       const id = await createPurchase(db, wsid, b, b.items); notify(env, wsid, 'purchases'); return json({ id });
     }
+    // 智能补货 → 采购单草稿（v3.22 增强）：按仓库/供应商自动拆分多张草稿，确认前不触库存
+    if (p === '/api/purchases/from-reorder' && method === 'POST') {
+      if (!(await may('purchase','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!Array.isArray(b.items) || !b.items.length) return fail('明细必填');
+      const r = await createReorderPurchaseOrders(db, wsid, b.items);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'purchases'); return json({ created: r.created });
+    }
+    // 商品最近采购供应商映射（智能补货自动带出供应商）
+    if (p === '/api/products/last-suppliers' && method === 'GET') {
+      const ids = (url.searchParams.get('ids') || '').split(',').map(s => Number(s)).filter(Boolean);
+      const map = await productLastSuppliers(db, wsid, ids);
+      return json({ map });
+    }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
       if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
@@ -1529,6 +1545,11 @@ export default {
       const whId = +(url.searchParams.get('warehouse_id') || 0);
       if (!whId) return fail('请选择仓库');
       const rows = await reportReorderSuggestions(db, wsid, whId);
+      return json({ rows, ts: Date.now() });
+    }
+    // 智能补货建议（全部仓库汇总）：按仓库分组返回，供前端跨仓一键生成多张草稿
+    if (p === '/api/ai/reorder/all' && method === 'GET') {
+      const rows = await reportReorderSuggestionsAll(db, wsid);
       return json({ rows, ts: Date.now() });
     }
     if (p === '/api/logs/stock' && method === 'GET') {
