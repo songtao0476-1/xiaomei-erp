@@ -880,7 +880,64 @@ export async function purchasePrintData(db, owner, id) {
   };
 }
 
+/* ============ v3.28 账套引用归属校验 ============
+ * 多账套下最隐蔽的越权不是「读到别人的行」，而是「引用别人的 id」：
+ * 采购单传入 B 账套的仓库 id，就会落下 owner=A、warehouse_id=B-仓 的库存行；
+ * D1 默认不启用外键校验，这类脏数据不会报错，却会让库存、盘点、报表全面串号。
+ * 因此在写入入口统一做「白名单表 + owner 归属」校验，先拦后写。
+ */
+const REF_TABLES = new Set([
+  'warehouses', 'products', 'customers', 'suppliers', 'machine_models', 'machines',
+  'employees', 'sales_orders', 'purchase_orders', 'service_orders', 'accounts',
+  'price_tiers', 'departments', 'positions',
+]);
+const normRefId = v => {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/**
+ * 批量校验单值引用归属。refs = [[表名, id, 字段中文名], ...]
+ * @returns {null|{error:'cross_workspace_ref', field:string, table:string, id:number}}
+ */
+export async function assertOwnedRefs(db, owner, refs) {
+  for (const [table, rawId, label] of refs) {
+    const id = normRefId(rawId);
+    if (id === null || !REF_TABLES.has(table)) continue;
+    const hit = await first(db, `SELECT id FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
+    if (!hit) return { error: 'cross_workspace_ref', field: label || table, table, id };
+  }
+  return null;
+}
+
+/**
+ * 批量校验明细行引用（按表聚合为一次 IN 查询，避免逐行往返）。
+ * specs = [[表名, 明细字段名, 字段中文名], ...]
+ */
+export async function assertItemRefs(db, owner, items, specs) {
+  for (const [table, key, label] of specs) {
+    if (!REF_TABLES.has(table)) continue;
+    const ids = [...new Set((items || []).map(it => normRefId(it && it[key])).filter(n => n !== null))];
+    if (!ids.length) continue;
+    const rows = await all(db, `SELECT id FROM ${table} WHERE owner=? AND id IN (${ids.map(() => '?').join(',')})`, [owner, ...ids]);
+    const got = new Set(rows.map(r => Number(r.id)));
+    const bad = ids.find(i => !got.has(i));
+    if (bad !== undefined) return { error: 'cross_workspace_ref', field: label || key, table, id: bad };
+  }
+  return null;
+}
+
 export async function createPurchase(db, owner, data, items) {
+  // v3.28 账套引用校验：仓库/供应商/机型/员工/商品任一来自其它账套 → 拒收
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['suppliers', data.supplier_id, '供应商'],
+    ['machine_models', data.machine_model_id, '机型'],
+    ['employees', data.receiver_emp_id, '领料人'],
+    ['employees', data.maker_emp_id, '制单人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
   // 批次字段归一（v3.0）：batch_no 列 NOT NULL，未填必须落 '' 而非 NULL；日期截取 YYYY-MM-DD
   for (const it of items || []) {
     it.batch_no = String(it.batch_no ?? '').trim();
@@ -1069,6 +1126,15 @@ export async function salePrintData(db, owner, id) {
 }
 
 export async function createSale(db, owner, data, items) {
+  // v3.28 账套引用校验
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['customers', data.customer_id, '客户'],
+    ['machine_models', data.machine_model_id, '机型'],
+    ['employees', data.receiver_emp_id, '领料人'],
+    ['employees', data.maker_emp_id, '制单人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
   const code = await nextCode(db, owner, 'sales_orders', 'SA');
   // v3.19: 写入机型/机号/领料人/制单人。冗余 name 字段保留历史快照, 即使员工后续改名/离职也不丢。
   const machine_model_id = data.machine_model_id ? Number(data.machine_model_id) : null;
@@ -1231,6 +1297,12 @@ export async function listTransfers(db, owner, { page = 1, pageSize = 30 } = {})
 export const getTransfer = (db, id, owner) => first(db, `SELECT * FROM transfers WHERE id=? AND owner=?`, [id, owner]);
 export const getTransferItems = (db, id) => all(db, `SELECT ti.*, p.name AS product_name, p.unit FROM transfer_items ti LEFT JOIN products p ON p.id=ti.product_id WHERE ti.transfer_id=?`, [id]);
 export async function createTransfer(db, owner, data, items) {
+  // v3.28 账套引用校验：调拨两个仓库 + 明细商品都必须属于本账套
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.from_wh, '调出仓库'],
+    ['warehouses', data.to_wh, '调入仓库'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
   const code = await nextCode(db, owner, 'transfers', 'TR');
   const r = await run(db,
     `INSERT INTO transfers(owner,code,from_wh,to_wh,status,note,created_at) VALUES(?,?,?,?,?,?,?)`,
@@ -1948,75 +2020,196 @@ export async function createWorkspace(db, userId, { name, type = 'company', cont
  * 用户可随时在「系统工具 → 功能模块」里手动改（workspaces.features 存启用清单）。
  */
 export const MODULES = [
-  { id: 'dash', label: '工作台', group: 'oper' },
-  { id: 'reports', label: '报表分析', group: 'oper' },
-  { id: 'wreport', label: '网点报表', group: 'oper' },
-  { id: 'finance', label: '财务管理', group: 'oper' },
-  { id: 'vouchers', label: '记账凭证', group: 'acct' },
-  { id: 'accounts', label: '会计科目', group: 'acct' },
-  { id: 'ledger', label: '明细账', group: 'acct' },
-  { id: 'balances', label: '试算平衡', group: 'acct' },
-  { id: 'bsheet', label: '资产负债表', group: 'acct' },
-  { id: 'products', label: '商品管理', group: 'biz' },
-  { id: 'purchase', label: '采购进货', group: 'biz' },
-  { id: 'sale', label: '销售开单', group: 'biz' },
-  { id: 'inventory', label: '库存管理', group: 'biz' },
-  { id: 'racks', label: '货位管理', group: 'biz' },
-  { id: 'crm', label: '客户关系', group: 'cust' },
-  { id: 'service', label: '售后工单', group: 'cust' },
-  { id: 'machines', label: '整机档案', group: 'cust' },
-  { id: 'models', label: '机型/适配', group: 'cust' },
-  { id: 'parties', label: '往来单位', group: 'cust' },
-  { id: 'employees', label: '员工管理', group: 'hr' },
-  { id: 'rbac', label: '角色与权限', group: 'hr' },
-  { id: 'backup', label: '数据备份', group: 'sys' },
-  { id: 'export', label: '数据导出', group: 'sys' },
+  // gate: 'hard' = 服务端硬门禁（禁用后 API 一律 403，不可绕过）
+  //       'soft' = 仅前端隐藏入口（工作台/AI/备份/权限属落地页与运维刚需，后端放行防自锁）
+  { id: 'dash', label: '工作台', group: 'oper', gate: 'soft' },
+  { id: 'reports', label: '报表分析', group: 'oper', gate: 'hard' },
+  { id: 'wreport', label: '网点报表', group: 'oper', gate: 'hard' },
+  { id: 'finance', label: '财务管理', group: 'oper', gate: 'hard' },
+  { id: 'vouchers', label: '记账凭证', group: 'acct', gate: 'hard' },
+  { id: 'accounts', label: '会计科目', group: 'acct', gate: 'hard' },
+  { id: 'ledger', label: '明细账', group: 'acct', gate: 'hard' },
+  { id: 'balances', label: '试算平衡', group: 'acct', gate: 'hard' },
+  { id: 'bsheet', label: '资产负债表', group: 'acct', gate: 'hard' },
+  { id: 'products', label: '商品管理', group: 'biz', gate: 'hard' },
+  { id: 'purchase', label: '采购进货', group: 'biz', gate: 'hard' },
+  { id: 'sale', label: '销售开单', group: 'biz', gate: 'hard' },
+  { id: 'inventory', label: '库存管理', group: 'biz', gate: 'hard' },
+  { id: 'racks', label: '货位管理', group: 'biz', gate: 'hard' },
+  { id: 'crm', label: '客户关系', group: 'cust', gate: 'hard' },
+  { id: 'service', label: '售后工单', group: 'cust', gate: 'hard' },
+  { id: 'machines', label: '整机档案', group: 'cust', gate: 'hard' },
+  { id: 'models', label: '机型/适配', group: 'cust', gate: 'hard' },
+  { id: 'parties', label: '往来单位', group: 'cust', gate: 'hard' },
+  { id: 'employees', label: '员工管理', group: 'hr', gate: 'hard' },
+  { id: 'rbac', label: '角色与权限', group: 'hr', gate: 'soft' },
+  { id: 'backup', label: '数据备份', group: 'sys', gate: 'soft' },
+  { id: 'export', label: '数据导出', group: 'sys', gate: 'soft' },
 ];
 export const MODULE_IDS = MODULES.map(m => m.id);
+/** 硬门禁模块清单（服务端强制拦截的模块 id） */
+export const HARD_GATE_IDS = MODULES.filter(m => m.gate === 'hard').map(m => m.id);
+
+// 模块组合助手：把「整组关闭」写成可读常量，避免每行业重复列举、漏项。
+const ACCT_GROUP = ['vouchers', 'accounts', 'ledger', 'balances', 'bsheet']; // 会计总账五件套（依赖链：无凭证则其余无意义）
+const SVC_GROUP = ['service', 'machines', 'models'];                          // 机械售后三件套（整机档案+机型适配+工单）
+const SVC_BASE = ['machines', 'models'];                                      // 非机械行业至少关掉整机与机型适配
+const uniq = a => [...new Set(a)];
+
+/* 行业模板（v3.28 扩充至 20 个）
+ * 字段：
+ *   categories  开账预置商品分类
+ *   warehouses  开账预置仓库/网点（kind: hub 中心库 / station 服务站 / plain 普通）
+ *   disabled    本行业「默认不启用」的模块（黑名单语义：其余全开，新增模块默认对所有行业可见）
+ *   terms       行业术语：页面与导航按行业显示不同叫法，降低跨行业学习成本
+ *   note        产品侧一句话说明（前端行业选择卡展示）
+ */
+const INDUSTRY_T = (o) => Object.assign(
+  { product: '商品', warehouse: '仓库', customer: '客户', supplier: '供应商', order: '订单' }, o);
 
 const INDUSTRY_SEEDS = {
   '工程机械': {
     categories: ['整机', '整机配件', '油品耗材', '工装工具', '维修工时服务', '二手整机'],
-    warehouses: [ // {name,kind,code,parent:'__HUB__'表示挂第一个hub下}
+    warehouses: [
       { name: '中心库', kind: 'hub', code: 'HUB' },
       { name: '服务站库房', kind: 'station', code: 'STA', parent: 'HUB' },
     ],
-    disabled: [], // 工程机械＝主打行业，全模块启用
+    disabled: [],                                        // 主打行业：全模块启用
+    terms: INDUSTRY_T({ product: '配件', warehouse: '库房', order: '工单', service: '工单' }),
+    note: '整机+配件+售后工单+服务提成，中心库/服务站两级网点',
   },
   '汽配维修': {
     categories: ['发动机件', '底盘件', '车身件', '电气件', '油液滤芯', '轮胎电瓶', '维修工时服务'],
     warehouses: [{ name: '配件总仓', kind: 'plain' }],
-    disabled: ['wreport'], // 单店经营，无需网点报表
+    disabled: ['wreport'],                               // 单店经营，无需网点报表
+    terms: INDUSTRY_T({ product: '配件', warehouse: '配件仓', customer: '车主', order: '维修单' }),
+    note: '车型适配 + 维修领料 + 工时费',
   },
-  '批发零售': {
-    categories: ['食品饮料', '日用百货', '家清个护', '酒水', '生鲜冻品', '其他'],
-    warehouses: [{ name: '总仓', kind: 'plain' }],
-    disabled: ['wreport', 'service', 'machines', 'models'],
+  '整车销售': {
+    categories: ['整车', '试驾车', '展车', '精品附件', '金融服务', '保险代办'],
+    warehouses: [{ name: '整车库', kind: 'plain' }, { name: '精品库', kind: 'plain' }],
+    disabled: uniq(['wreport', 'racks']),
+    terms: INDUSTRY_T({ product: '车型', warehouse: '车库', customer: '购车人', order: '购车合同' }),
+    note: '整车档案（车架号/去向）+ 交车开票',
+  },
+  '五金建材': {
+    categories: ['紧固件', '五金工具', '水暖管件', '电工电气', '涂料辅料', '劳保用品'],
+    warehouses: [{ name: '建材总仓', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '五金件', warehouse: '建材仓', customer: '装修队', order: '出货单' }),
+    note: '规格型号多、按件/按米/按米² 多单位换算',
+  },
+  '家居家装': {
+    categories: ['沙发软床', '板式家具', '实木家具', '床垫软饰', '灯具灯饰', '定制橱柜'],
+    warehouses: [{ name: '成品仓', kind: 'plain' }, { name: '工程仓', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', ...ACCT_GROUP, 'racks']),
+    terms: INDUSTRY_T({ product: '家具', warehouse: '成品仓', customer: '业主', order: '定单' }),
+    note: '大件商品、定制周期、上门安装跟踪',
+  },
+  '家电数码': {
+    categories: ['手机', '电脑办公', '影音家电', '厨卫电器', '智能穿戴', '配件耗材'],
+    warehouses: [{ name: '总仓', kind: 'plain' }, { name: '样机区', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', 'racks', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '机型', warehouse: '总仓', customer: '顾客', order: '零售单' }),
+    note: '序列号管理、以旧换新、延保服务',
+  },
+  '医药药械': {
+    categories: ['处方药', '非处方药', '中成药', '医疗器械', '耗材敷料', '保健食品'],
+    warehouses: [{ name: '药库', kind: 'plain' }, { name: '冷藏库', kind: 'plain' }],
+    disabled: uniq(['wreport', 'machines', 'models']),
+    terms: INDUSTRY_T({ product: '药品', warehouse: '药库', customer: '购药单位', order: '销售单' }),
+    note: '批号/效期强管控 + GSP 追溯（批次效期模块必开）',
+  },
+  '食品生鲜': {
+    categories: ['蔬菜水果', '肉禽蛋品', '水产海鲜', '米面粮油', '调味干货', '预制半成品'],
+    warehouses: [{ name: '常温库', kind: 'plain' }, { name: '冷冻库', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', 'racks', 'models']),
+    terms: INDUSTRY_T({ product: '食材', warehouse: '冷库', order: '配送单' }),
+    note: '效期/损耗管理、FEFO 先到期先出',
   },
   '餐饮': {
     categories: ['食材原料', '酒水饮料', '一次性用品', '调料干货', '其他'],
     warehouses: [{ name: '门店后厨仓', kind: 'plain' }],
-    disabled: ['wreport', 'service', 'machines', 'models', 'racks'], // 后厨仓不做精细货位
+    disabled: uniq([...SVC_GROUP, 'wreport', 'racks', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '原料', warehouse: '后厨仓', order: '领料单' }),
+    note: '后厨领料、日盘点、酒水单独计量',
   },
   '超市便利': {
     categories: ['粮油副食', '零食饮料', '日用百货', '生鲜', '冷冻冷藏', '其他'],
     warehouses: [{ name: '门店仓', kind: 'plain' }],
-    disabled: ['wreport', 'service', 'machines', 'models'],
+    disabled: uniq([...SVC_GROUP, 'wreport', 'racks', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '商品', warehouse: '门店仓', order: '小票单' }),
+    note: '条码收银、临期促销、多门店调拨',
   },
   '服装鞋帽': {
     categories: ['上衣', '裤装', '裙装', '鞋靴', '内衣配件', '其他'],
     warehouses: [{ name: '总仓', kind: 'plain' }],
-    disabled: ['wreport', 'service', 'machines', 'models'],
+    disabled: uniq([...SVC_GROUP, 'wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '款式', warehouse: '总仓', order: '配货单' }),
+    note: '颜色/尺码多规格，按款号+色码管理',
+  },
+  '珠宝饰品': {
+    categories: ['黄金首饰', '铂金首饰', '钻石珠宝', '银饰', '玉石翡翠', '配件包装'],
+    warehouses: [{ name: '总仓', kind: 'plain' }, { name: '门店柜台', kind: 'plain' }],
+    disabled: uniq([...SVC_GROUP, 'wreport', 'racks']),
+    terms: INDUSTRY_T({ product: '饰品', warehouse: '柜台', customer: '顾客', order: '销售单' }),
+    note: '一物一码、克重计价、以旧换新',
+  },
+  '图书文具': {
+    categories: ['教辅教材', '社科文学', '少儿读物', '办公文具', '纸品耗材', '体育用品'],
+    warehouses: [{ name: '库房', kind: 'plain' }],
+    disabled: uniq([...SVC_GROUP, 'wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '图书', warehouse: '库房', order: '批发单' }),
+    note: 'ISBN 检索、出版社/版次、按册/按套',
+  },
+  '化工塑料': {
+    categories: ['基础原料', '塑料粒子', '助剂辅料', '包装容器', '危化品', '实验试剂'],
+    warehouses: [{ name: '原料库', kind: 'plain' }, { name: '危化品库', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', 'racks']),
+    terms: INDUSTRY_T({ product: '化工品', warehouse: '原料库', order: '送货单' }),
+    note: '吨/桶/袋多计量、危化品分区存放',
+  },
+  '印刷包装': {
+    categories: ['印刷成品', '包装材料', '纸张', '油墨版材', '辅料耗材', '外协加工'],
+    warehouses: [{ name: '成品仓', kind: 'plain' }, { name: '原辅料仓', kind: 'plain' }],
+    disabled: uniq([...SVC_BASE, 'wreport', 'racks', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '印刷品', warehouse: '成品仓', order: '生产单' }),
+    note: '按印张计价、订单批号追溯',
+  },
+  '农产品农资': {
+    categories: ['种子种苗', '化肥尿素', '农药植保', '农机器具', '饲料兽药', '地膜农膜'],
+    warehouses: [{ name: '农资仓', kind: 'plain' }, { name: '田间临时点', kind: 'plain' }],
+    disabled: uniq(['wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '农资', warehouse: '农资仓', customer: '农户', order: '销售单' }),
+    note: '季节性囤货、赊销台账、按亩/袋计量',
+  },
+  '物流仓储': {
+    categories: ['仓储服务', '运输服务', '装卸服务', '包装材料', '代垫费用', '其他服务'],
+    warehouses: [{ name: '库区A', kind: 'plain' }, { name: '库区B', kind: 'plain' }],
+    disabled: uniq(['service', 'machines', 'models', 'crm', 'purchase']),
+    terms: INDUSTRY_T({ product: '服务项', warehouse: '库区', customer: '发货客户', order: '委托单' }),
+    note: '服务化商品、按重/按方计费、多库区货位',
   },
   '电商': {
     categories: ['爆款主营', '长尾商品', '包装耗材', '赠品配件', '其他'],
-    warehouses: [{ name: '发货仓', kind: 'plain' }],
-    disabled: ['wreport', 'service', 'machines', 'models'],
+    warehouses: [{ name: '发货仓', kind: 'plain' }, { name: '退货仓', kind: 'plain' }],
+    disabled: uniq([...SVC_GROUP, 'wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: 'SKU', warehouse: '发货仓', customer: '买家', order: '订单' }),
+    note: 'SKU 多平台铺货、退货频繁、发货时效',
+  },
+  '批发零售': {
+    categories: ['食品饮料', '日用百货', '家清个护', '酒水', '生鲜冻品', '其他'],
+    warehouses: [{ name: '总仓', kind: 'plain' }],
+    disabled: uniq([...SVC_GROUP, 'wreport', ...ACCT_GROUP]),
+    terms: INDUSTRY_T({ product: '商品', warehouse: '总仓', customer: '客户', order: '销售单' }),
+    note: '通用进销存，分级批发价',
   },
   '其他': {
     categories: [],
     warehouses: [],
-    disabled: ['wreport', 'service', 'machines', 'models'], // 通用商贸兜底
+    disabled: uniq([...SVC_GROUP, 'wreport', ...ACCT_GROUP]),   // 通用商贸兜底
+    terms: INDUSTRY_T({}),
+    note: '通用商贸兜底模板，可自由启停模块',
   },
 };
 
@@ -2025,14 +2218,35 @@ export function listIndustries() {
   return Object.keys(INDUSTRY_SEEDS);
 }
 // v3.26：行业清单带「默认关闭模块」，供注册页提示与前端预判
+// v3.28：补充行业术语、一句话说明与禁用模块中文名，供前端做行业选择卡与术语替换
 export function listIndustriesDetail() {
-  return Object.keys(INDUSTRY_SEEDS).map(name => ({
-    name,
-    disabled: [...((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].disabled) || [])],
-    enabled_count: MODULE_IDS.length - ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].disabled) || []).length,
-    categories: ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].categories) || []).length,
-    warehouses: ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].warehouses) || []).length,
-  }));
+  const labelOf = id => (MODULES.find(m => m.id === id) || {}).label || id;
+  return Object.keys(INDUSTRY_SEEDS).map(name => {
+    const t = INDUSTRY_SEEDS[name] || {};
+    const off = uniq(t.disabled || []).filter(id => MODULE_IDS.includes(id));
+    return {
+      name,
+      disabled: off,
+      disabled_labels: off.map(labelOf),
+      enabled_count: MODULE_IDS.length - off.length,
+      total_count: MODULE_IDS.length,
+      categories: (t.categories || []).length,
+      warehouses: (t.warehouses || []).length,
+      terms: t.terms || INDUSTRY_T({}),
+      note: t.note || '',
+    };
+  });
+}
+
+/** 行业术语表（v3.28）：未知行业回落到通用叫法，保证前端永远有值可用 */
+export function industryTerms(industry) {
+  const t = INDUSTRY_SEEDS[normIndustry(industry)];
+  return (t && t.terms) || INDUSTRY_T({});
+}
+/** 行业一句话说明 */
+export function industryNote(industry) {
+  const t = INDUSTRY_SEEDS[normIndustry(industry)];
+  return (t && t.note) || '';
 }
 
 // 归一化行业（未知/空 → 其他），保证永远有模板兜底
@@ -2093,8 +2307,8 @@ export function disabledForIndustry(industry) {
   const tpl = INDUSTRY_SEEDS[normIndustry(industry)];
   return [...((tpl && tpl.disabled) || [])];
 }
-/** 解析 features 字符串；返回 null 表示「全开」 */
-function parseFeatures(raw) {
+/** 解析 features 字符串；返回 null 表示「全开」。v3.28 起导出，供请求级门禁复用（免二次查库） */
+export function parseFeatures(raw) {
   if (raw === null || raw === undefined) return null;
   const s = String(raw).trim();
   if (!s) return null;
@@ -2168,7 +2382,7 @@ export function formatRackCode(rule, zone, row, col, level) {
 // 查账套状态（null=无此账套/非成员）
 export async function getWorkspaceStatus(db, workspaceId, userId) {
   const r = await first(db,
-    `SELECT w.status, w.owner_user_id, m.role FROM workspaces w
+    `SELECT w.status, w.owner_user_id, w.industry, w.features, w.rack_rule, m.role FROM workspaces w
      JOIN workspace_members m ON m.workspace_id=w.id
      WHERE w.id=? AND m.user_id=?`, [workspaceId, userId]);
   return r ? r : null;
@@ -3424,6 +3638,8 @@ export async function returnableOfSale(db, owner, saleId) {
 // 创建退货单（草稿）：saleId 可为空（无源直退）；warehouse_id 退回仓库
 export async function createSaleReturn(db, owner, { source_sale_id = null, warehouse_id, customer_id = null, reason = '', note = '', created_by = null }, items) {
   if (!warehouse_id) return { error: 'warehouse_required' };
+  const badRef = await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
   const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
   if (!wh) return { error: 'bad_warehouse' };
   // 无源直退也必须指定客户（否则应收无法归集）
@@ -3608,6 +3824,8 @@ export async function returnableOfPurchase(db, owner, purchaseId) {
 // 创建进货退货单(草稿)：source_purchase_id 可为空(无源直退需供应商)；warehouse_id 退货出库仓
 export async function createPurchaseReturn(db, owner, { source_purchase_id = null, warehouse_id, supplier_id = null, reason = '', note = '', created_by = null }, items) {
   if (!warehouse_id) return { error: 'warehouse_required' };
+  const badRef = await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
   const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
   if (!wh) return { error: 'bad_warehouse' };
   if (!source_purchase_id && !supplier_id) return { error: 'supplier_required_for_direct' };
@@ -4633,6 +4851,13 @@ export async function listMachines(db, owner, { q = '', status = '', modelId = '
   return { rows, page, pageSize, total: cntRow ? cntRow.c : 0 };
 }
 export async function createMachine(db, owner, data) {
+  // v3.28 账套引用校验：机型/客户/仓库须属本账套
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['machine_models', data.model_id, '机型'],
+    ['customers', data.customer_id, '客户'],
+    ['warehouses', data.warehouse_id, '仓库'],
+  ]);
+  if (badRef) return badRef;
   const dup = await first(db, `SELECT id FROM machines WHERE owner=? AND machine_no=?`, [owner, data.machine_no]);
   if (dup) return { error: 'dup' };
   const r = await run(db,
@@ -4709,6 +4934,15 @@ export async function getServiceOrder(db, id, owner) {
   return o;
 }
 export async function createServiceOrder(db, owner, data, items) {
+  // v3.28 账套引用校验
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['customers', data.customer_id, '客户'],
+    ['machines', data.machine_id, '整机'],
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['employees', data.tech_emp_id, '技师'],
+    ['employees', data.receiver_emp_id, '接车人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '配件']]);
+  if (badRef) return badRef;
   const code = await nextCode(db, owner, 'service_orders', 'WO');
   const r = await run(db,
     `INSERT INTO service_orders(owner,code,customer_id,machine_id,stype,fault_desc,warehouse_id,parts_total,labor_fee,discount,total,status,tech,note,created_at,

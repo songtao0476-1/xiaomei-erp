@@ -168,11 +168,12 @@ async function main() {
   t('工程机械无禁用项', disabledForIndustry('工程机械').length === 0);
   const foodFeat = featuresForIndustry('餐饮');
   t('餐饮禁用 machines/models/service/wreport/racks', ['machines', 'models', 'service', 'wreport', 'racks'].every(x => !foodFeat.includes(x)), JSON.stringify(foodFeat));
-  t('餐饮保留 商品/采购/销售/库存/会计', ['products', 'purchase', 'sale', 'inventory', 'vouchers'].every(x => foodFeat.includes(x)));
+  // v3.28：餐饮现默认再关会计总账五件套（无凭证则其余无意义），故改验「进销存仍在、总账已关」
+  t('餐饮保留 商品/采购/销售/库存，关闭会计总账', ['products', 'purchase', 'sale', 'inventory'].every(x => foodFeat.includes(x)) && ['vouchers', 'accounts', 'ledger', 'balances', 'bsheet'].every(x => !foodFeat.includes(x)), JSON.stringify(foodFeat));
   const ecomFeat = featuresForIndustry('电商');
   t('电商禁用 machines/models/service', ['machines', 'models', 'service'].every(x => !ecomFeat.includes(x)), JSON.stringify(ecomFeat));
   t('未知行业 → 其他（保守模板）', JSON.stringify(featuresForIndustry('不存在的行业')) === JSON.stringify(featuresForIndustry('其他')));
-  t('每行业模板最多 23 项且无重复', ['工程机械', '汽配维修', '批发零售', '餐饮', '超市便利', '服装鞋帽', '电商', '其他'].every(k => { const a = featuresForIndustry(k); return a.length <= MODULE_IDS.length && new Set(a).size === a.length; }));
+  t('每行业模板模块数 ≤ 总数且无重复', ['工程机械', '汽配维修', '整车销售', '五金建材', '家居家装', '家电数码', '医药药械', '食品生鲜', '餐饮', '超市便利', '服装鞋帽', '珠宝饰品', '图书文具', '化工塑料', '印刷包装', '农产品农资', '物流仓储', '电商', '批发零售', '其他'].every(k => { const a = featuresForIndustry(k); return a.length <= MODULE_IDS.length && new Set(a).size === a.length; }));
 
   /* ============ [10] 账套模块开关读写 ============ */
   console.log('\n[10] getWorkspaceFeatures / setWorkspaceFeatures');
@@ -183,10 +184,11 @@ async function main() {
   t('未配置 → features=null', f0.features === null);
 
   const f1 = await setWorkspaceFeatures(db, owner, featuresForIndustry('餐饮'));
-  t('按餐饮写入成功', f1.all === false && f1.enabled.length === 18, String(f1.enabled.length));
+  // v3.28：餐饮启用模块数 = 23 - (machines/models/service + wreport + racks + 会计5件) = 23 - 9 = 14
+  t('按餐饮写入成功', f1.all === false && f1.enabled.length === MODULE_IDS.length - disabledForIndustry('餐饮').length, String(f1.enabled.length));
   t('写入后读回一致', JSON.stringify((await getWorkspaceFeatures(db, owner)).enabled) === JSON.stringify(f1.enabled));
   const f2 = await setWorkspaceFeatures(db, owner, ['products', 'sale', 'inventory']);
-  t('仅启用 3 模块', f2.enabled.length === 3 && f2.disabled.length === 20, JSON.stringify({ e: f2.enabled.length, d: f2.disabled.length }));
+  t('仅启用 3 模块', f2.enabled.length === 3 && f2.disabled.length === MODULE_IDS.length - 3, JSON.stringify({ e: f2.enabled.length, d: f2.disabled.length }));
   const f3 = await setWorkspaceFeatures(db, owner, ['*']);
   t('传 ["*"] 恢复全开（features=null）', f3.all === true && f3.features === null);
   const f4 = await setWorkspaceFeatures(db, owner, MODULE_IDS);

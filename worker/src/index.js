@@ -13,7 +13,7 @@ import {
   listRacks, autoRack, setRack, clearRacks,
   rackView, updateRack, batchUpdateRacks, deleteRack, batchDeleteRacks, importRacks, rackStats,
   parseRackCode, formatRackCode, getRackRule, setRackRule,
-  MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures,
+  MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures, parseFeatures,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
@@ -28,7 +28,7 @@ import {
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
-  seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail,
+  seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail, industryTerms, industryNote,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
   RBAC_ACTIONS, RBAC_MODULES, hasPerm, roleModuleActions, listRbacRoles, rolePermMap, setRbacPerms, currentUserPermSummary, assignMemberRole,
   listDepartments, listDepartmentsTree, createDepartment, updateDepartment, deleteDepartment,
@@ -68,6 +68,7 @@ import {
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
+import { moduleOfPath, gateModule } from './moduleGate.js';
 export { Realtime } from './realtime.js';
 
 async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -380,12 +381,35 @@ export default {
     const memberRole = (wsGate && wsGate.role) || 'viewer';
     const may = (module, action) => hasPerm(db, wsid, memberRole, module, action);
 
+    // ---- v3.28 行业模块硬门禁 ----
+    // v3.26 的模块开关只隐藏前端导航入口，接口仍可被直接调用 —— 行业隔离是「假隔离」。
+    // 此处把开关下沉到 API 层：请求路径命中硬门禁模块且该账套未启用 → 403，
+    // 让「前端看不到」与「后端拿不到」严格一致。复用 wsGate 已取回的 features，
+    // 本检查不产生额外 D1 查询（系统路径 moduleOfPath 返回 null，直接跳过）。
+    {
+      const hit = moduleOfPath(p);
+      if (hit.module) {
+        const list = parseFeatures(wsGate && wsGate.features);
+        const feats = { all: list === null, enabled: list === null ? [...MODULE_IDS] : list };
+        const g = gateModule(feats, p);
+        if (g) return json({ error: g.error, module: g.module, message: g.hint }, g.status);
+      }
+    }
+
     if (p === '/api/me' && method === 'GET') {
       const wsRows = await listMyWorkspaces(db, uid);
       const act = wsRows.find(w => w.id === wsid);
       const myRole = act ? act.role : (wsGate && wsGate.role);
       const perm = await currentUserPermSummary(db, wsid, uid);
-      return json({ user: auth.user, active_workspace_id: wsid, role: myRole, perms: perm.modules, workspace: act, need_setup: !(act && act.status === 'opened') });
+      const ind = (act && act.industry) || (wsGate && wsGate.industry) || null;
+      return json({
+        user: auth.user, active_workspace_id: wsid, role: myRole, perms: perm.modules,
+        workspace: act, need_setup: !(act && act.status === 'opened'),
+        // v3.28：首屏一次性带回行业与模块清单，省掉前端「先进去再拉一次」的闪烁
+        industry: ind,
+        terms: industryTerms(ind),
+        features_enabled: act && act.features_enabled !== undefined ? act.features_enabled : null,
+      });
     }
     // ---- 用户偏好（外观主题等多端同步；用户级，不随账套变化）----
     if (p === '/api/me/prefs' && method === 'GET') {
@@ -1019,11 +1043,15 @@ export default {
     if (p === '/api/settings/modules' && method === 'GET') {
       const f = await getWorkspaceFeatures(db, wsid);
       const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first().catch(() => null);
+      const ind = (row && row.industry) || null;
       return json({
-        modules: MODULES,
+        modules: MODULES,                                    // 每项带 gate: hard(服务端硬门禁) / soft(仅前端隐藏)
+        hard_gate: true,                                     // v3.28：标注门禁已下沉到 API 层
         ...f,
-        industry: (row && row.industry) || null,
-        industry_default_disabled: disabledForIndustry(row && row.industry),
+        industry: ind,
+        industry_terms: industryTerms(ind),                  // 行业术语：商品/仓库/客户的行业叫法
+        industry_note: industryNote(ind),
+        industry_default_disabled: disabledForIndustry(ind),
       });
     }
     if (p === '/api/settings/features' && method === 'PUT') {
