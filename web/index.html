@@ -4315,9 +4315,9 @@ async function openPrintOrder(type,id){
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
     <td class="c">${esc(it.spec||'')}</td>
-    <td class="r">${Number(it.price).toFixed(2)}</td>
-    <td class="r">${printQtyCell(it)}</td>
-    <td class="r">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
+    <td class="c">${Number(it.price).toFixed(2)}</td>
+    <td class="c">${printQtyCell(it)}</td>
+    <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
@@ -4363,17 +4363,16 @@ async function openPrintOrder(type,id){
     <h2 class="title">${isSale?'销 售 出 库 单':'采 购 入 库 单'}</h2>
     <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span></div>
     <div class="kv">
-      ${isSale?`<span>客户名称：<b class="party">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
-      ${partyTel?`<span>电话：${esc(partyTel)}</span>`:''}
+      ${isSale?`<span>客户名称：<b class="party" style="display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
       ${whLoc?`<span>仓库地址：${esc(whLoc)}</span>`:''}
     </div>
     ${(d.machine_model_name||d.machine_no)?`<div class="kv mach">
-      ${d.machine_model_name?`<span>机型：<b>${esc(d.machine_model_name)}</b></span>`:''}
+      ${d.machine_model_name?`<span>规格：<b>${esc(d.machine_model_name)}</b></span>`:''}
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th style="width:26px">序号</th><th style="width:15%">编码</th><th>物料名称</th><th style="width:13%">规格</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
+      <thead><tr><th style="width:36px">序号</th><th style="width:14%">编码</th><th>物料名称</th><th style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -4387,7 +4386,7 @@ async function openPrintOrder(type,id){
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
     <div class="foot">${(()=>{
       // v3.19 三栏签字：销售=制单人/领料人/客户签字；采购=制单人/收货人/仓库验收
-      const makerName = esc(d.maker_name||'');
+      const makerName = esc(d.maker_name||'') || esc((state&&state.user&&state.user.name)||'');
       const receiverName = esc(d.receiver_name||'');
       const makerShown = makerName ? `<b>${makerName}</b>` : '<span class="underline"></span>';
       const recvShown  = receiverName ? `<b>${receiverName}</b>` : '<span class="underline"></span>';
@@ -5266,10 +5265,9 @@ async function openMaterialCard(id){
       <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px">
-      <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">机型/型号</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
+      <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">规格</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
       <div style="min-width:110px"><div style="font-size:11px;color:var(--txt3)">分类</div><div style="font-size:15px;font-weight:700">${catName(p.category_id)}</div></div>
-      <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">规格</div><div style="font-size:15px;font-weight:700">${esc(p.spec||'—')}</div></div>
-      <div style="min-width:110px"><div style="font-size:11px;color:var(--txt3)">全仓库存合计</div><div style="font-size:15px;font-weight:800;color:#2f7cf6">${num(total)} ${esc(p.unit||'')}</div></div>
+      <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">规格参数</div><div style="font-size:15px;font-weight:700">${esc(p.spec||'—')}</div></div>
     </div>
     <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
       <div><label>计量单位</label><div style="padding:4px 0;font-weight:600">${esc(p.unit||'—')}${unitTag(p)}</div></div>
@@ -5278,11 +5276,6 @@ async function openMaterialCard(id){
       <div><label>安全库存</label><div style="padding:4px 0;font-weight:600">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
       <div><label>创建时间</label><div style="padding:4px 0;font-weight:600">${fmtDay(p.created_at)}</div></div>
     </div>
-    <div style="margin-top:14px"><label>各仓库库存</label>
-      <div class="table-wrap" style="margin-top:6px"><table>
-        <thead><tr><th>仓库</th><th style="text-align:right">库存</th></tr></thead>
-        <tbody>${stock.length?stock.map(r=>`<tr><td>${esc(r.warehouse_name||'—')}</td><td style="text-align:right">${num(r.qty)} ${esc(p.unit||'')}</td></tr>`).join(''):'<tr><td colspan="2" class="empty">暂无入库记录</td></tr>'}</tbody>
-      </table></div></div>
     <div id="ieZone"></div>
   </div>`;
   openModal();
@@ -5361,7 +5354,7 @@ async function printMaterialCard(id){
     </div>
     <div class="kv">
       <div><div class="k">物料编码</div><div class="v">${esc(p.material_code||'—')}</div></div>
-      <div><div class="k">机型 / 型号</div><div class="v">${esc(p.model||'—')}</div></div>
+      <div><div class="k">规格</div><div class="v">${esc(p.model||'—')}</div></div>
       <div><div class="k">商品名称</div><div class="v">${esc(p.name)}</div></div>
       <div><div class="k">SKU</div><div class="v">${esc(p.sku||'—')}</div></div>
       <div><div class="k">商品条码</div><div class="v">${esc(p.barcode||'—')}</div></div>
@@ -5373,11 +5366,6 @@ async function printMaterialCard(id){
       <div><div class="k">安全库存</div><div class="v">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
       <div><div class="k">创建时间</div><div class="v">${fmtDay(p.created_at)}</div></div>
     </div>
-    <div class="sec">各仓库库存（合计 ${num(total)} ${esc(p.unit||'')}）</div>
-    <table>
-      <thead><tr><th>仓库</th><th class="r">库存</th></tr></thead>
-      <tbody>${stock.length?stock.map(r=>`<tr><td>${esc(r.warehouse_name)}</td><td class="r">${num(r.qty)} ${esc(p.unit||'')}</td></tr>`).join(''):'<tr><td colspan="2" class="center">暂无入库记录</td></tr>'}</tbody>
-    </table>
     <div class="foot"><span>打印时间：${new Date().toLocaleString('zh-CN')}</span><span>制单：${esc(cfg.co||'')}</span></div>
   </div></body></html>`;
   buildPrintFrame(doc);
