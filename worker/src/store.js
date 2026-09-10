@@ -1872,6 +1872,40 @@ export async function createWorkspace(db, userId, { name, type = 'company', cont
 // ================= 行业预置账套模板（v3.20：注册/开账按行业自动预置初始化数据）=================
 // 每个行业给出开箱即用的「商品分类 + 仓库(网点)」清单。分类/仓库为空才预置（幂等），
 // 已被用户手动维护过的不覆盖。owner=workspace id（D1 用账套 id 当 owner 隔离）
+/* ================= 功能模块字典（v3.26） =================
+ * 页面级模块粒度：与前端 NAV_GROUPS 的 pages[0] 一一对应。
+ * 行业模板通过 `disabled` 声明「本行业默认不启用」的模块，其余全开——
+ * 用「黑名单」而非「白名单」是为了保守：将来新增模块默认对所有行业可见，
+ * 不会因为模板没更新而让老用户突然少功能。
+ * 用户可随时在「系统工具 → 功能模块」里手动改（workspaces.features 存启用清单）。
+ */
+export const MODULES = [
+  { id: 'dash', label: '工作台', group: 'oper' },
+  { id: 'reports', label: '报表分析', group: 'oper' },
+  { id: 'wreport', label: '网点报表', group: 'oper' },
+  { id: 'finance', label: '财务管理', group: 'oper' },
+  { id: 'vouchers', label: '记账凭证', group: 'acct' },
+  { id: 'accounts', label: '会计科目', group: 'acct' },
+  { id: 'ledger', label: '明细账', group: 'acct' },
+  { id: 'balances', label: '试算平衡', group: 'acct' },
+  { id: 'bsheet', label: '资产负债表', group: 'acct' },
+  { id: 'products', label: '商品管理', group: 'biz' },
+  { id: 'purchase', label: '采购进货', group: 'biz' },
+  { id: 'sale', label: '销售开单', group: 'biz' },
+  { id: 'inventory', label: '库存管理', group: 'biz' },
+  { id: 'racks', label: '货位管理', group: 'biz' },
+  { id: 'crm', label: '客户关系', group: 'cust' },
+  { id: 'service', label: '售后工单', group: 'cust' },
+  { id: 'machines', label: '整机档案', group: 'cust' },
+  { id: 'models', label: '机型/适配', group: 'cust' },
+  { id: 'parties', label: '往来单位', group: 'cust' },
+  { id: 'employees', label: '员工管理', group: 'hr' },
+  { id: 'rbac', label: '角色与权限', group: 'hr' },
+  { id: 'backup', label: '数据备份', group: 'sys' },
+  { id: 'export', label: '数据导出', group: 'sys' },
+];
+export const MODULE_IDS = MODULES.map(m => m.id);
+
 const INDUSTRY_SEEDS = {
   '工程机械': {
     categories: ['整机', '整机配件', '油品耗材', '工装工具', '维修工时服务', '二手整机'],
@@ -1879,40 +1913,58 @@ const INDUSTRY_SEEDS = {
       { name: '中心库', kind: 'hub', code: 'HUB' },
       { name: '服务站库房', kind: 'station', code: 'STA', parent: 'HUB' },
     ],
+    disabled: [], // 工程机械＝主打行业，全模块启用
   },
   '汽配维修': {
     categories: ['发动机件', '底盘件', '车身件', '电气件', '油液滤芯', '轮胎电瓶', '维修工时服务'],
     warehouses: [{ name: '配件总仓', kind: 'plain' }],
+    disabled: ['wreport'], // 单店经营，无需网点报表
   },
   '批发零售': {
     categories: ['食品饮料', '日用百货', '家清个护', '酒水', '生鲜冻品', '其他'],
     warehouses: [{ name: '总仓', kind: 'plain' }],
+    disabled: ['wreport', 'service', 'machines', 'models'],
   },
   '餐饮': {
     categories: ['食材原料', '酒水饮料', '一次性用品', '调料干货', '其他'],
     warehouses: [{ name: '门店后厨仓', kind: 'plain' }],
+    disabled: ['wreport', 'service', 'machines', 'models', 'racks'], // 后厨仓不做精细货位
   },
   '超市便利': {
     categories: ['粮油副食', '零食饮料', '日用百货', '生鲜', '冷冻冷藏', '其他'],
     warehouses: [{ name: '门店仓', kind: 'plain' }],
+    disabled: ['wreport', 'service', 'machines', 'models'],
   },
   '服装鞋帽': {
     categories: ['上衣', '裤装', '裙装', '鞋靴', '内衣配件', '其他'],
     warehouses: [{ name: '总仓', kind: 'plain' }],
+    disabled: ['wreport', 'service', 'machines', 'models'],
   },
   '电商': {
     categories: ['爆款主营', '长尾商品', '包装耗材', '赠品配件', '其他'],
     warehouses: [{ name: '发货仓', kind: 'plain' }],
+    disabled: ['wreport', 'service', 'machines', 'models'],
   },
   '其他': {
     categories: [],
     warehouses: [],
+    disabled: ['wreport', 'service', 'machines', 'models'], // 通用商贸兜底
   },
 };
 
 // 返回行业清单（供前端下拉与后端校验）
 export function listIndustries() {
   return Object.keys(INDUSTRY_SEEDS);
+}
+// v3.26：行业清单带「默认关闭模块」，供注册页提示与前端预判
+export function listIndustriesDetail() {
+  return Object.keys(INDUSTRY_SEEDS).map(name => ({
+    name,
+    disabled: [...((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].disabled) || [])],
+    enabled_count: MODULE_IDS.length - ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].disabled) || []).length,
+    categories: ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].categories) || []).length,
+    warehouses: ((INDUSTRY_SEEDS[name] && INDUSTRY_SEEDS[name].warehouses) || []).length,
+  }));
 }
 
 // 归一化行业（未知/空 → 其他），保证永远有模板兜底
@@ -1955,6 +2007,94 @@ export async function seedWorkspaceByIndustry(db, workspaceId, industry) {
   }
 
   return { ok: true, seeded: (created.categories.length || created.warehouses.length) > 0, ...created };
+}
+
+/* ================= 账套功能模块开关（v3.26） =================
+ * 存储：workspaces.features = JSON 数组（启用的模块 id）。
+ * 语义：NULL / 空串 / 空数组 → 「全开」（向后兼容所有老账套，绝不让老用户丢功能）。
+ *       非空数组 → 仅列表内模块可见。
+ */
+/** 行业模板 → 默认启用模块清单 */
+export function featuresForIndustry(industry) {
+  const tpl = INDUSTRY_SEEDS[normIndustry(industry)];
+  const disabled = new Set((tpl && tpl.disabled) || []);
+  return MODULE_IDS.filter(id => !disabled.has(id));
+}
+/** 行业模板 → 默认禁用模块清单（供前端提示用） */
+export function disabledForIndustry(industry) {
+  const tpl = INDUSTRY_SEEDS[normIndustry(industry)];
+  return [...((tpl && tpl.disabled) || [])];
+}
+/** 解析 features 字符串；返回 null 表示「全开」 */
+function parseFeatures(raw) {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  let arr;
+  try { arr = JSON.parse(s); } catch (e) { return null; }
+  if (!Array.isArray(arr)) return null;
+  const set = new Set(arr.map(x => String(x)));
+  const list = MODULE_IDS.filter(id => set.has(id));
+  return list.length ? list : null; // 空数组 = 全开（避免用户误清空后一个模块都看不到）
+}
+/** 读账套启用模块：{ features: string[]|null, all: boolean, disabled: string[] } */
+export async function getWorkspaceFeatures(db, owner) {
+  const row = await first(db, `SELECT features FROM workspaces WHERE id=?`, [owner])
+    || await first(db, `SELECT features FROM workspaces WHERE owner_user_id=? LIMIT 1`, [owner]);
+  const features = parseFeatures(row && row.features);
+  const all = features === null;
+  const enabled = all ? [...MODULE_IDS] : features;
+  const disabled = MODULE_IDS.filter(id => !enabled.includes(id));
+  return { features: all ? null : features, all, enabled, disabled };
+}
+/** 写账套启用模块。传 null/['*'] 表示恢复全开。返回 { features, all, enabled, disabled } */
+export async function setWorkspaceFeatures(db, owner, list) {
+  let toStore = null;
+  if (Array.isArray(list) && list.length && !(list.length === 1 && (list[0] === '*' || list[0] === 'all'))) {
+    const set = new Set(list.map(x => String(x)));
+    const picked = MODULE_IDS.filter(id => set.has(id));
+    // 全选时也存 null（全开语义），保持存储简洁
+    toStore = picked.length >= MODULE_IDS.length ? null : (picked.length ? picked : null);
+  }
+  await run(db, `UPDATE workspaces SET features=? WHERE id=?`, [toStore ? JSON.stringify(toStore) : null, owner]);
+  await bumpRevision(db, owner);
+  const enabled = toStore || [...MODULE_IDS];
+  return {
+    features: toStore, all: !toStore, enabled,
+    disabled: MODULE_IDS.filter(id => !enabled.includes(id)),
+  };
+}
+
+/* ================= 货位编码规则（v3.26） =================
+ * 存储：workspaces.rack_rule = JSON { prefix:'', sep:'-', pad:0 }
+ * 默认（无配置）= 历史行为 `A-1-2-3`（不补零），保证老账套货位码不变。
+ */
+const DEFAULT_RACK_RULE = { prefix: '', sep: '-', pad: 0 };
+function normRackRule(raw) {
+  if (!raw) return { ...DEFAULT_RACK_RULE };
+  let o;
+  try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return { ...DEFAULT_RACK_RULE }; }
+  if (!o || typeof o !== 'object') return { ...DEFAULT_RACK_RULE };
+  const pad = Math.max(0, Math.min(4, Number(o.pad) || 0));
+  const sep = o.sep === undefined ? '-' : String(o.sep).slice(0, 3);
+  return { prefix: String(o.prefix || '').slice(0, 8), sep, pad };
+}
+export async function getRackRule(db, owner) {
+  const row = await first(db, `SELECT rack_rule FROM workspaces WHERE id=?`, [owner]);
+  return normRackRule(row && row.rack_rule);
+}
+export async function setRackRule(db, owner, rule) {
+  const r = normRackRule(rule);
+  await run(db, `UPDATE workspaces SET rack_rule=? WHERE id=?`, [JSON.stringify(r), owner]);
+  return r;
+}
+/** 按规则格式化货位码（唯一出口，所有展示/导出/标签都走它） */
+export function formatRackCode(rule, zone, row, col, level) {
+  const r = normRackRule(rule);
+  const p = n => { const v = String(Number(n) || 0); return r.pad > 0 ? v.padStart(r.pad, '0') : v; };
+  const parts = [String(zone || 'A').toUpperCase(), p(row), p(col), p(level)];
+  const head = r.prefix ? r.prefix + r.sep : '';   // 前缀与其后段位保持同一分隔符
+  return head + parts.join(r.sep);
 }
 
 // 查账套状态（null=无此账套/非成员）
@@ -2023,11 +2163,20 @@ export async function bootstrapLegacyWorkspace(db, userId, userName) {
 
 // 列出我的所有账套
 export async function listMyWorkspaces(db, userId) {
-  return all(db,
-    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at, w.industry, m.role
+  const rows = await all(db,
+    `SELECT w.id, w.name, w.type, w.owner_user_id, w.status, w.opened_at, w.created_at, w.industry, w.features, w.rack_rule, m.role
      FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
      WHERE m.user_id=? ORDER BY w.id`,
     [userId]);
+  // v3.26：把 features 解析成 enabled 数组回带前端（null = 全开），避免首屏多一次请求
+  for (const w of rows) {
+    const parsed = parseFeatures(w.features);
+    w.features_enabled = parsed === null ? null : parsed;
+    w.features_raw = w.features || null;
+    delete w.features;
+    delete w.rack_rule;
+  }
+  return rows;
 }
 
 // 查询成员角色（鉴权用）
@@ -3712,16 +3861,24 @@ export async function listRacks(db, owner, { warehouseId = null } = {}) {
   if (warehouseId) { where.push('i.warehouse_id = ?'); params.push(+warehouseId); }
   const rows = await all(db, `
     SELECT i.warehouse_id, w.name AS warehouse_name,
-           p.id AS product_id, p.name, p.sku, p.unit, p.cost_price,
+           p.id AS product_id, p.name, p.sku, p.material_code, p.unit, p.cost_price,
            COALESCE(i.qty,0) AS qty,
-           r.zone, r.row, r.col, r.level,
-           CASE WHEN r.id IS NULL THEN NULL ELSE (r.zone||'-'||r.row||'-'||r.col||'-'||r.level) END AS rack_code
+           r.id AS rack_id, r.zone, r.row, r.col, r.level,
+           r.label, r.capacity, r.status, r.note,
+           CASE WHEN r.id IS NULL THEN NULL ELSE (r.zone||'-'||r.row||'-'||r.col||'-'||r.level) END AS _code_raw
     FROM inventory i
     JOIN products p ON p.id = i.product_id AND p.owner = ?
     JOIN warehouses w ON w.id = i.warehouse_id AND w.owner = ?
     LEFT JOIN racks r ON r.owner=? AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id
     WHERE ${where.join(' AND ')} AND COALESCE(i.qty,0) <> 0
     ORDER BY w.id, r.zone, r.row, r.col, r.level, p.name`, [owner, owner, owner, ...params]);
+  // 按账套规则统一格式化（唯一出口，保证 3D 货架 / 标签 / 导出 / 盘点 口径一致）
+  const rule = await getRackRule(db, owner);
+  for (const r of rows) {
+    r.rack_code = r.rack_id ? formatRackCode(rule, r.zone, r.row, r.col, r.level) : null;
+    r.status = r.status || 'normal';
+    r.capacity = Number(r.capacity || 0);
+  }
   return rows;
 }
 
@@ -3775,6 +3932,220 @@ export async function clearRacks(db, owner, warehouseId) {
   await run(db, `DELETE FROM racks WHERE owner=? AND warehouse_id=?`, [owner, +warehouseId]);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+/* ================= 货位管理（v3.26）：列表 / 编辑 / 批量 / 导入 =================
+ * 设计：racks 仍是「商品 × 仓库 → 格位」记录（一个商品在一个仓只有一个格位），
+ * 本次补齐「可管理」能力——别名/容量/停用态/备注 + 批量编辑 + CSV 导入 + 编码规则。
+ * 不引入独立货位实体，避免破坏 3D 货架 / 盘点 / 库存款导出等既有引用。
+ */
+/** 解析货位码 → {zone,row,col,level}；失败返回 null */
+export function parseRackCode(rule, code) {
+  const r = normRackRule(rule);
+  let s = String(code || '').trim().toUpperCase();
+  if (!s) return null;
+  if (r.prefix && s.startsWith(r.prefix.toUpperCase())) {
+    s = s.slice(r.prefix.length);
+    if (r.sep && s.startsWith(r.sep)) s = s.slice(r.sep.length); // 前缀后的分隔符一并剥离
+  }
+  const sep = r.sep || '-';
+  const parts = sep ? s.split(sep) : s.match(/^([A-Z])(\d+)/) ? [s.match(/^([A-Z])/)[1], ...s.slice(1).split('')] : [];
+  if (parts.length !== 4) return null;
+  const [z, a, b, c] = parts;
+  if (!/^[A-Z]$/.test(z)) return null;
+  const nums = [a, b, c].map(x => Number(x));
+  if (nums.some(n => !Number.isFinite(n) || n < 1)) return null;
+  return { zone: z, row: nums[0], col: nums[1], level: nums[2] };
+}
+/** 货位管理列表：含未排布货品（rack_id=null），供「批量排位」用 */
+export async function rackView(db, owner, { warehouseId = null, q = '', status = '', only = '' } = {}) {
+  const rule = await getRackRule(db, owner);
+  const where = ['p.owner=?'];
+  const ps = [owner];
+  if (warehouseId) { where.push('i.warehouse_id=?'); ps.push(+warehouseId); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ?)'); const l = `%${q}%`; ps.push(l, l, l, l); }
+  const rows = await all(db, `
+    SELECT i.warehouse_id, w.name AS warehouse_name,
+           p.id AS product_id, p.name, p.sku, p.material_code, p.barcode, p.unit, p.model,
+           COALESCE(i.qty,0) AS qty,
+           r.id AS rack_id, r.zone, r.row, r.col, r.level,
+           COALESCE(r.label,'') AS label, COALESCE(r.capacity,0) AS capacity,
+           COALESCE(r.status,'normal') AS status, COALESCE(r.note,'') AS note
+    FROM inventory i
+    JOIN products p ON p.id=i.product_id AND p.owner=?
+    JOIN warehouses w ON w.id=i.warehouse_id AND w.owner=?
+    LEFT JOIN racks r ON r.owner=? AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id
+    WHERE ${where.join(' AND ')}
+    ORDER BY i.warehouse_id, CASE WHEN r.id IS NULL THEN 1 ELSE 0 END, r.zone, r.row, r.col, r.level, p.name`,
+    [owner, owner, owner, ...ps]);
+  const out = [];
+  for (const r of rows) {
+    r.rack_code = r.rack_id ? formatRackCode(rule, r.zone, r.row, r.col, r.level) : null;
+    r.status = r.status || 'normal';
+    r.capacity = Number(r.capacity || 0);
+    r.over_capacity = r.capacity > 0 && Number(r.qty) > r.capacity;
+    if (status && r.status !== status) continue;
+    if (only === 'placed' && !r.rack_id) continue;
+    if (only === 'unplaced' && r.rack_id) continue;
+    out.push(r);
+  }
+  return { rows: out, rule, rack_rule: rule };
+}
+/** 校验目标格位在该仓是否已被「其它商品」占用；返回占用者或 null */
+async function rackSlotOwner(db, owner, warehouseId, zone, row, col, level, exceptId) {
+  const r = await first(db, `
+    SELECT r.id, p.name FROM racks r JOIN products p ON p.id=r.product_id
+    WHERE r.owner=? AND r.warehouse_id=? AND r.zone=? AND r.row=? AND r.col=? AND r.level=? AND r.id<>?`,
+    [owner, +warehouseId, String(zone).toUpperCase(), +row, +col, +level, +exceptId || 0]);
+  return r || null;
+}
+/** 编辑单条货位（含冲突检测）。patch: {zone,row,col,level,label,capacity,status,note} */
+export async function updateRack(db, owner, rackId, patch = {}) {
+  const cur = await first(db, `SELECT r.*, p.name AS product_name FROM racks r JOIN products p ON p.id=r.product_id WHERE r.id=? AND r.owner=?`, [+rackId, owner]);
+  if (!cur) return { error: 'not_found' };
+  const zone = patch.zone !== undefined ? String(patch.zone).toUpperCase().slice(0, 2) : cur.zone;
+  const row = patch.row !== undefined ? (+patch.row || 1) : cur.row;
+  const col = patch.col !== undefined ? (+patch.col || 1) : cur.col;
+  const level = patch.level !== undefined ? (+patch.level || 1) : cur.level;
+  const moved = zone !== cur.zone || row !== cur.row || col !== cur.col || level !== cur.level;
+  if (moved) {
+    const owner2 = await rackSlotOwner(db, owner, cur.warehouse_id, zone, row, col, level, cur.id);
+    if (owner2) return { error: 'slot_taken', taken_by: owner2.name, rack_id: owner2.id };
+  }
+  const label = patch.label !== undefined ? String(patch.label).slice(0, 40) : cur.label;
+  const capacity = patch.capacity !== undefined ? Math.max(0, Number(patch.capacity) || 0) : cur.capacity;
+  const status = patch.status !== undefined ? (patch.status === 'disabled' ? 'disabled' : 'normal') : cur.status;
+  const note = patch.note !== undefined ? String(patch.note).slice(0, 200) : cur.note;
+  await run(db,
+    `UPDATE racks SET zone=?,row=?,col=?,level=?,label=?,capacity=?,status=?,note=? WHERE id=? AND owner=?`,
+    [zone, row, col, level, label || null, capacity, status, note || null, +rackId, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true, id: +rackId, rack_code: formatRackCode(await getRackRule(db, owner), zone, row, col, level) };
+}
+/** 批量编辑货位：ids 为空时作用于该仓/全部符合筛选的记录（由调用方决定） */
+export async function batchUpdateRacks(db, owner, ids, patch = {}) {
+  const list = (Array.isArray(ids) ? ids : []).map(Number).filter(Boolean);
+  if (!list.length) return { error: 'empty' };
+  const ph = list.map(() => '?').join(',');
+  const rows = await all(db, `SELECT * FROM racks WHERE owner=? AND id IN (${ph})`, [owner, ...list]);
+  if (!rows.length) return { error: 'not_found' };
+  let n = 0; const skipped = [];
+  // 若涉及移动格位，逐个校验冲突（避免批量把多品塞进同一格）
+  const targetMoved = patch.zone !== undefined || patch.row !== undefined || patch.col !== undefined || patch.level !== undefined;
+  const usedSlots = new Set();
+  for (const cur of rows) {
+    const zone = patch.zone !== undefined ? String(patch.zone).toUpperCase().slice(0, 2) : cur.zone;
+    const row = patch.row !== undefined ? (+patch.row || 1) : cur.row;
+    const col = patch.col !== undefined ? (+patch.col || 1) : cur.col;
+    const level = patch.level !== undefined ? (+patch.level || 1) : cur.level;
+    if (targetMoved) {
+      const key = `${cur.warehouse_id}|${zone}|${row}|${col}|${level}`;
+      if (usedSlots.has(key)) { skipped.push({ id: cur.id, reason: 'batch_conflict' }); continue; }
+      const taken = await rackSlotOwner(db, owner, cur.warehouse_id, zone, row, col, level, cur.id);
+      if (taken) { skipped.push({ id: cur.id, reason: 'slot_taken', taken_by: taken.name }); continue; }
+      usedSlots.add(key);
+    }
+    const label = patch.label !== undefined ? String(patch.label).slice(0, 40) : cur.label;
+    const capacity = patch.capacity !== undefined ? Math.max(0, Number(patch.capacity) || 0) : cur.capacity;
+    const status = patch.status !== undefined ? (patch.status === 'disabled' ? 'disabled' : 'normal') : cur.status;
+    const note = patch.note !== undefined ? String(patch.note).slice(0, 200) : cur.note;
+    await run(db,
+      `UPDATE racks SET zone=?,row=?,col=?,level=?,label=?,capacity=?,status=?,note=? WHERE id=? AND owner=?`,
+      [zone, row, col, level, label || null, capacity, status, note || null, cur.id, owner]);
+    n++;
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, updated: n, skipped };
+}
+/** 删除单条货位（仅解除排布，不动库存） */
+export async function deleteRack(db, owner, rackId) {
+  const r = await first(db, `SELECT id FROM racks WHERE id=? AND owner=?`, [+rackId, owner]);
+  if (!r) return { error: 'not_found' };
+  await run(db, `DELETE FROM racks WHERE id=? AND owner=?`, [+rackId, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function batchDeleteRacks(db, owner, ids) {
+  const list = (Array.isArray(ids) ? ids : []).map(Number).filter(Boolean);
+  if (!list.length) return { error: 'empty' };
+  const ph = list.map(() => '?').join(',');
+  await run(db, `DELETE FROM racks WHERE owner=? AND id IN (${ph})`, [owner, ...list]);
+  await bumpRevision(db, owner);
+  return { ok: true, deleted: list.length };
+}
+/** 货位概览统计 */
+export async function rackStats(db, owner, { warehouseId = null } = {}) {
+  const whCond = warehouseId ? ' AND warehouse_id=?' : '';
+  const ps = warehouseId ? [owner, +warehouseId] : [owner];
+  const tot = await first(db, `SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN status='disabled' THEN 1 ELSE 0 END),0) dis FROM racks WHERE owner=?${whCond}`, ps);
+  const cap = await first(db, `SELECT COALESCE(SUM(capacity),0) s FROM racks WHERE owner=?${whCond}`, ps);
+  const unl = await first(db, `
+    SELECT COUNT(*) c FROM inventory i JOIN products p ON p.id=i.product_id AND p.owner=?
+    WHERE COALESCE(i.qty,0)<>0${warehouseId ? ' AND i.warehouse_id=?' : ''}
+      AND NOT EXISTS (SELECT 1 FROM racks r WHERE r.owner=? AND r.warehouse_id=i.warehouse_id AND r.product_id=i.product_id)`,
+    warehouseId ? [owner, +warehouseId, owner] : [owner, owner]);
+  const grid = RACK_ZONE * RACK_ROW * RACK_COL * RACK_LEVEL;
+  const placed = Number(tot && tot.c || 0);
+  return {
+    total: grid, placed, free: Math.max(0, grid - placed),
+    disabled: Number(tot && tot.dis, 0) || 0,
+    capacity_total: Number(cap && cap.s || 0),
+    unplaced_products: Number(unl && unl.c || 0),
+    usage: grid ? Math.round(placed / grid * 1000) / 10 : 0,
+  };
+}
+/** 批量导入货位。rows: [{key, zone, row, col, level, label, capacity, note, warehouse_id?}]
+ *  key 为商品匹配串（物料编码 / SKU / 条码 / 名称，按优先级匹配）。
+ *  只更新已存在的 racks 记录（不新建商品、不改库存）；未排布的商品会新建排布记录。
+ */
+export async function importRacks(db, owner, rows, { warehouseId = null } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return { error: 'empty' };
+  const rule = await getRackRule(db, owner);
+  const prods = await all(db, `SELECT id, name, sku, material_code, barcode FROM products WHERE owner=?`, [owner]);
+  const idx = new Map();
+  for (const p of prods) {
+    for (const k of [p.material_code, p.sku, p.barcode, p.name]) {
+      const kk = String(k || '').trim().toUpperCase();
+      if (kk && !idx.has(kk)) idx.set(kk, p);
+    }
+  }
+  const results = { updated: 0, created: 0, errors: [] };
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const line = i + 1;
+    let slot = null;
+    if (r.rack_code) slot = parseRackCode(rule, r.rack_code);
+    else if (r.zone && r.row && r.col && r.level) slot = { zone: String(r.zone).toUpperCase(), row: +r.row, col: +r.col, level: +r.level };
+    if (!slot) { results.errors.push({ line, reason: 'bad_slot', raw: r.rack_code || '' }); continue; }
+    const key = String(r.key || '').trim().toUpperCase();
+    const p = idx.get(key);
+    if (!p) { results.errors.push({ line, reason: 'product_not_found', key: r.key }); continue; }
+    // 定位仓库：显式指定 > 该商品唯一有库存的仓 > 传入仓
+    let wid = Number(r.warehouse_id || 0) || (warehouseId ? +warehouseId : 0);
+    if (!wid) {
+      const inv = await all(db, `SELECT warehouse_id FROM inventory WHERE owner=? AND product_id=? ORDER BY ABS(COALESCE(qty,0)) DESC`, [owner, p.id]);
+      if (inv.length === 1) wid = inv[0].warehouse_id;
+      else if (inv.length > 1) { results.errors.push({ line, reason: 'ambiguous_warehouse', key: r.key }); continue; }
+      else { results.errors.push({ line, reason: 'no_inventory', key: r.key }); continue; }
+    }
+    const exist = await first(db, `SELECT id FROM racks WHERE owner=? AND warehouse_id=? AND product_id=?`, [owner, wid, p.id]);
+    const taken = await rackSlotOwner(db, owner, wid, slot.zone, slot.row, slot.col, slot.level, exist ? exist.id : 0);
+    if (taken) { results.errors.push({ line, reason: 'slot_taken', taken_by: taken.name }); continue; }
+    const label = r.label ? String(r.label).slice(0, 40) : null;
+    const capacity = Math.max(0, Number(r.capacity) || 0);
+    const note = r.note ? String(r.note).slice(0, 200) : null;
+    if (exist) {
+      await run(db, `UPDATE racks SET zone=?,row=?,col=?,level=?,label=?,capacity=?,note=? WHERE id=? AND owner=?`,
+        [slot.zone, slot.row, slot.col, slot.level, label, capacity, note, exist.id, owner]);
+      results.updated++;
+    } else {
+      await run(db, `INSERT INTO racks(owner,warehouse_id,product_id,zone,row,col,level,label,capacity,status,note) VALUES(?,?,?,?,?,?,?,?,?, 'normal', ?)`,
+        [owner, wid, p.id, slot.zone, slot.row, slot.col, slot.level, label, capacity, note]);
+      results.created++;
+    }
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, ...results };
 }
 
 // ========== v2.5 全模块数据导出中心（UTF-8 BOM CSV / Excel 兼容）==========

@@ -485,7 +485,8 @@ tbody tr:last-child td{border-bottom:none}
     <form id="regForm" autocomplete="off" style="display:none" data-page-node-id="VUGM2mwPAniOL1EuZSJaoS">
       <div class="form-row" data-page-node-id="OUYhu4MSdqcujkI2BdBHK1"><label data-page-node-id="I0Kb9mUhF7TMmO3L60HsgF">姓名 / 企业负责人</label><input type="text" id="rgName" placeholder="老板 / 负责人姓名" autocomplete="name" required data-page-node-id="VQjprOcyD90rQtF5AhPxEg"></div>
       <div class="form-row" data-page-node-id="n6rW2nmPjQvUNSwnJKIcgM"><label data-page-node-id="KZhHuAKmHl09wbhHN6M1tg">企业 / 公司名称（可后改）</label><input type="text" id="rgBiz" placeholder="如：中联重科服务中心" autocomplete="organization" data-page-node-id="4oN8J0YibWfkA9IKEd8KcI"></div>
-      <div class="form-row" id="rgIndRow" data-page-node-id="rgIndRow_x"><label data-page-node-id="rgIndRow_l">所属行业 <span style="color:var(--txt3);font-weight:400;font-size:11px">决定新账套自动预置的分类/仓库</span></label><select id="rgInd"></select></div>
+      <div class="form-row" id="rgIndRow" data-page-node-id="rgIndRow_x"><label data-page-node-id="rgIndRow_l">所属行业 <span style="color:var(--txt3);font-weight:400;font-size:11px">自动预置分类/仓库，并匹配对应功能模块</span></label><select id="rgInd" onchange="rgIndHint()"></select>
+        <div id="rgIndHint" style="font-size:11.5px;color:var(--txt3);margin-top:5px;line-height:1.7"></div></div>
       <div class="form-row" data-page-node-id="DvhvQqwBYHW2i5CAD4dLEw"><label data-page-node-id="K7lXBq7nFTmh2UYpD6qk4s">登录邮箱</label><input type="email" id="rgEmail" placeholder="your@email.com" autocomplete="email" required data-page-node-id="7AXKCemZBLLsYkzZZwleII"></div>
       <div class="form-row" data-page-node-id="cGWEH1AZDkUzXLj7oUBFqd"><label data-page-node-id="zhse8DBltBOwAoYAHgWBCc">设置登录密码</label>
         <div class="pw-wrap" data-page-node-id="PRgo8QQ1ns7RNy7eIRC0nB"><input type="password" id="rgPw" placeholder="至少 6 位" autocomplete="new-password" required data-page-node-id="kNqodi3UWFkerAcAyTvNpS"><span class="pw-toggle" onclick="togglePw(this)" data-page-node-id="9WmosxJQdq55e2GmIefjzF">👁</span></div>
@@ -572,7 +573,9 @@ const ICONS = {
 const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   activeWs:null,role:'',wsName:'',invSub:null,perms:{},openGroups:{},
   cache:{categories:[],warehouses:[],products:[]},editing:null,skuEdited:false,
-  industries:null, regIndustry:''};
+  industries:null, regIndustry:'',
+  // v3.26 功能模块开关：先取本地缓存避免刷新闪烁，登录/切账套后由服务端覆盖
+  features:(()=>{try{return JSON.parse(localStorage.getItem('erpFeatures')||'null')}catch(e){return null}})()};
 
 // RBAC 权限判定（017）：module 域 × action(view/create/edit/audit/delete)
 // state.perms = { sale:['view','create'], ... }，来自 /api/me.perms 或 /api/rbac/summary
@@ -698,12 +701,13 @@ const del=p=>api(p,{method:'DELETE'});
 /* ================= 行业字典（v3.20：注册/向导共用，服务端 /api/industries 为准） ================= */
 // 兜底顺序（服务端拉取失败时用）；工程机械主打置首
 const INDUSTRY_FALLBACK=['工程机械','汽配维修','批发零售','餐饮','超市便利','服装鞋帽','电商','其他'];
-// 拉取并缓存行业清单（幂等）
+// 拉取并缓存行业清单（幂等）；v3.26 同时缓存各行业默认关闭的模块清单
 async function ensureIndustries(){
   if(state.industries&&state.industries.length)return state.industries;
   try{
     const d=await get('/api/industries');
     state.industries=(d&&d.industries&&d.industries.length)?d.industries:INDUSTRY_FALLBACK;
+    state.industriesDetail=(d&&d.detail)||null;
   }catch(e){ state.industries=INDUSTRY_FALLBACK; }
   return state.industries;
 }
@@ -714,6 +718,20 @@ function fillIndustrySelect(sel, selected){
     const isSel = selected ? (''+selected===v) : (i===0);
     return '<option value="'+esc(v)+'"'+(isSel?' selected':'')+'>'+esc(v)+'</option>';
   }).join('');
+  rgIndHint();
+}
+/* v3.26：注册时提示该行业会自动启用/关闭哪些功能模块 */
+const MOD_LABEL_CN={dash:'工作台',reports:'报表分析',wreport:'网点报表',finance:'财务管理',vouchers:'记账凭证',accounts:'会计科目',ledger:'明细账',balances:'试算平衡',bsheet:'资产负债表',products:'商品管理',purchase:'采购进货',sale:'销售开单',inventory:'库存管理',racks:'货位管理',crm:'客户关系',service:'售后工单',machines:'整机档案',models:'机型适配',parties:'往来单位',employees:'员工管理',rbac:'角色与权限',backup:'数据备份',export:'数据导出'};
+function rgIndHint(){
+  const box=$('#rgIndHint');if(!box)return;
+  const sel=$('#rgInd');if(!sel)return;
+  const ind=sel.value||'';
+  const det=(state.industriesDetail||[]).find(x=>x.name===ind);
+  const off=(det&&det.disabled)||[];
+  if(!off.length){ box.innerHTML='✅ 将启用<b>全部功能模块</b>（'+Object.keys(MOD_LABEL_CN).length+' 个），注册后可在「系统工具 → 功能模块」调整。'; return; }
+  box.innerHTML='将启用 <b>'+(Object.keys(MOD_LABEL_CN).length-off.length)+'</b> 个模块，默认关闭：'
+    +off.map(x=>'<span class="tag" style="margin:0 3px">'+esc(MOD_LABEL_CN[x]||x)+'</span>').join('')
+    +'<br>注册后可在「系统工具 → 功能模块」随时开启。';
 }
 
 /* ================= 登录 / 认证 ================= */
@@ -780,6 +798,8 @@ async function enterApp(d){
   loadThemeCloud();   // 登录后拉取云端外观偏好（多端一致）
   // boot also calls this; safe to call twice
   await loadPerms();       // RBAC：拉取当前用户模块权限
+  if(d.features)await applyFeatures(d.features);  // v3.26：注册响应已带行业匹配的模块清单，先用上
+  await loadFeatures();    // v3.26：再与服务端核对（切账套/多端一致）
   await refreshWs();
   await ensureBase();
   if(d.need_setup){ openSetup(); return; }   // 未开账 → 期初建账向导
@@ -838,9 +858,16 @@ function setupOpen(){ // 开账
 function setupGo(n){ if(n<0||n>SETUP_MAX)return; setupStep=n; setupRender(); }
 function setupNext(){ setupStep++; setupRender(); }
 async function setupNext0(){
-  try{ await put('/api/workspaces/'+state.activeWs,{name:$('#sName').value.trim(),contact:$('#sContact').value.trim(),phone:$('#sPhone').value.trim(),address:$('#sAddr').value.trim(),industry:$('#sInd').value}); }
+  const newInd=$('#sInd').value;
+  const indChanged=(newInd||'')!==(state.regIndustry||'');
+  try{ const r=await put('/api/workspaces/'+state.activeWs,{name:$('#sName').value.trim(),contact:$('#sContact').value.trim(),phone:$('#sPhone').value.trim(),address:$('#sAddr').value.trim(),industry:newInd});
+    // v3.26：改行业 → 后端按新行业重置功能模块，前端即时应用
+    if(r&&r.features!==undefined)await applyFeatures(r.features);
+    if(indChanged&&r&&r.features_disabled&&r.features_disabled.length)
+      toast(`已按「${newInd}」匹配功能模块，关闭 ${r.features_disabled.length} 项（可在系统工具调整）`);
+  }
   catch(e){toastErr(e);return;}
-  state.wsName=$('#sName').value.trim();setupStep++;setupRender();
+  state.regIndustry=newInd;state.wsName=$('#sName').value.trim();setupStep++;setupRender();
 }
 async function setupAddWh(){
   const n=$('#sWhName').value.trim();if(!n)return toast('请输入仓库名');
@@ -984,6 +1011,7 @@ async function switchWs(id){
     const me=await get('/api/me');
     applyPerms(me);state.wsName=(me.workspace&&me.workspace.name)||'';
     if(me.workspace&&me.workspace.industry)state.regIndustry=me.workspace.industry;
+    await loadFeatures();   // v3.26：切账套后重新拉取该账套的功能模块开关
     renderWsSwitch();renderUser();
     if(me.need_setup){openSetup();return;}
     showPage('dash');
@@ -1039,16 +1067,17 @@ const PAGE_MOD={
   crm:'crm',service:'service',machines:'machines',models:'models',parties:'parties',
   wreport:'reports',reports:'reports',export:'reports',
   vouchers:'finance',accounts:'finance',ledger:'finance',balances:'finance',bsheet:'finance',
+  racks:'inventory',modules:'rbac',
 };
 const NAV_GROUPS=[
   // AI 助手：置顶独立位
   {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
   {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance]]},
   {id:'acct',label:'会计总账',icon:'🧾',pages:[['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
-  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory]]},
+  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory],['racks','货位管理','🧊']]},
   {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
   {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
-  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
+  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['modules','功能模块','🧩'],['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
 ];
 // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
 const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon}))).concat([{id:'ai',label:'AI 助手',icon:ICONS.ai}]);
@@ -1058,13 +1087,39 @@ function groupOfPage(id){
   for(const g of NAV_GROUPS){if(g.pages.some(p=>p[0]===id))return g.id;}
   return null;
 }
+/* v3.26 功能模块开关：state.features = 启用模块 id 数组；null/空 = 全开（向后兼容老账套） */
+const INV_SUBPAGES=['warehouse','transfer','stocktake','batches']; // 库存模块子页（跟随 inventory 开关）
+function pageEnabled(id){
+  const f=state.features;
+  if(!f||!f.length)return true;      // 未配置 = 全开
+  if(id==='ai'||id==='dash')return true; // AI 与工作台恒可用（否则关多了没落地页）
+  if(INV_SUBPAGES.indexOf(id)>=0)return f.indexOf('inventory')>=0;
+  if(id==='warehouses')return f.indexOf('warehouse')>=0;
+  return f.indexOf(id)>=0;
+}
 function groupVisible(g){
-  // top 组(AI)恒显示；其它组按成员页 view 权限过滤（全部隐藏则整组隐藏）
+  // top 组(AI)恒显示；其它组按 模块开关 + 成员页 view 权限 过滤（全部隐藏则整组隐藏）
   if(g.top)return true;
-  return g.pages.some(([id])=>!PAGE_MOD[id]||can(PAGE_MOD[id],'view'));
+  return g.pages.some(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
 }
 function groupItemsVisible(g){
-  return g.pages.filter(([id])=>!PAGE_MOD[id]||can(PAGE_MOD[id],'view'));
+  return g.pages.filter(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+}
+/** 应用模块清单（服务端下发 / 本地缓存），并重绘导航 */
+async function applyFeatures(list){
+  state.features=(Array.isArray(list)&&list.length)?list:null;
+  try{localStorage.setItem('erpFeatures',JSON.stringify(state.features))}catch(e){}
+  try{renderNav()}catch(e){}
+}
+/** 拉取当前账套模块清单（登录/切账套/进入应用时调用） */
+async function loadFeatures(){
+  try{
+    const d=await get('/api/settings/modules');
+    await applyFeatures(d.all?null:(d.enabled||[]));
+    return d;
+  }catch(e){
+    try{const c=JSON.parse(localStorage.getItem('erpFeatures')||'null');state.features=c}catch(e2){}
+  }
 }
 function navBadge(id){
   if(id==='inventory'&&state.lowCount)return state.lowCount;
@@ -1085,6 +1140,8 @@ const PAGE_META={
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   finance:['财务管理','资金流水 · 经营损益 · 应收应付 · 费用'],
+  racks:['货位管理','货位排布 · 批量编辑 · 编码规则 · 标签打印'],
+  modules:['功能模块','按行业特性启用 · 可随时手动调整'],
   vouchers:['记账凭证','借贷分录 · 过账 · 作废 · 单据自动生凭证'],
   accounts:['会计科目','科目表 · 类别 · 余额方向'],
   ledger:['明细账','按科目展开 · 逐行余额'],
@@ -1138,7 +1195,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓ERP系统 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet'};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet',racks:'renderRacks',modules:'renderModules',};
 
 /* ================= 库存管理模块（归集库存类业务） =================
    把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
@@ -1173,6 +1230,8 @@ async function showPage(id){
   // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
   const _mod=PAGE_MOD[id]||PAGE_MOD[isInvPage(id)?'inventory':''];
   if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
+  // v3.26 模块开关守卫：该模块被行业模板关闭（且用户未手动开启）时，深链也退回工作台
+  if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统工具 → 功能模块」中开启','err');return showPage('dash');}
   // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
   if(isInvPage(id)){
     state.invSub=id;state.page='inventory';
@@ -5533,35 +5592,170 @@ async function printMaterialCard(id){
   buildPrintFrame(doc);
 }
 
-/* ---------- 商品标签批量打印（40×30mm 热敏标签 · Code128） ---------- */
+/* ---------- v3.26 标签尺寸体系（适配市面蓝牙热敏打印机） ----------
+ * 覆盖两类设备：
+ *   · 便携蓝牙标签机（精臣/汉印/得力/芝柯等）：20×10 ~ 80×60mm
+ *   · 桌面/仓储条码机（兼容蓝牙款）：100×70 ~ 100×150mm 面单与货位牌
+ * 每类标签的尺寸/方向/字段开关独立记忆在 localStorage。
+ */
+const LABEL_SIZES=[
+  // —— 便携蓝牙标签机常用档 ——
+  {id:'20x10',w:20,h:10},{id:'30x20',w:30,h:20},{id:'40x20',w:40,h:20},
+  {id:'40x30',w:40,h:30},{id:'50x30',w:50,h:30},{id:'50x40',w:50,h:40},
+  {id:'60x30',w:60,h:30},{id:'60x40',w:60,h:40},{id:'70x50',w:70,h:50},
+  {id:'80x50',w:80,h:50},{id:'80x60',w:80,h:60},
+  // —— 大型面单 / 仓储货位牌档 ——
+  {id:'100x70',w:100,h:70},{id:'100x80',w:100,h:80},{id:'100x100',w:100,h:100},{id:'100x150',w:100,h:150},
+];
+const LABEL_FIELDS={
+  product:[
+    ['code','物料编码'],['name','品名'],['model','机型/规格'],['sku','SKU'],
+    ['barcode','条形码'],['qr','二维码'],['price','价格'],['unit','单位'],['qty','库存'],
+  ],
+  rack:[
+    ['code','货位码'],['alias','货位别名'],['name','品名'],['sku','编码/SKU'],
+    ['barcode','条形码'],['qr','二维码'],['qty','数量'],['wh','仓库'],
+  ],
+};
+/* v3.26b 自适应阈值：短边小于该值(mm)自动隐藏次字段，避免小标签拥挤重叠。
+   code/name 永不自隐（0 = 总是显示）。用户可在面板关掉「自动精简」强制全显。 */
+const LABEL_MIN_MM={
+  product:{code:0,name:0,model:15,qr:20,price:15,sku:19,unit:0,barcode:27,qty:23},
+  rack:{code:0,name:0,alias:22,qr:20,sku:17,barcode:27,qty:17,wh:23},
+};
+/* 按可用宽度拟合字号(mm)：中文≈1.0em/字，西文数字≈0.58em/字 */
+function fitMM(text,availMM,preferMM,minMM,perChar){
+  const n=Math.max(1,String(text==null?'':text).length);
+  const fit=Math.max(0.5,availMM)/Math.max(0.1,(n*(perChar||0.58)));
+  return Math.max(minMM||1.0,Math.min(preferMM,fit));
+}
+/* 合并「用户勾选」与「自动精简」：返回实际生效的字段开关表 */
+function labelFields(kind,o,S){
+  const f=Object.assign({},(o&&o.fields)||{});
+  if(!(o&&o.auto===0)){
+    const t=LABEL_MIN_MM[kind]||{};
+    for(const k in f){ if(f[k]&&S<(t[k]||0)) f[k]=0; }
+  }
+  return f;
+}
+/* 被自动精简掉的字段（供 UI 提示） */
+function labelHiddenFields(kind,o){
+  const S=Math.min(labelDims(o).w,labelDims(o).h);
+  const raw=(o&&o.fields)||{},t=LABEL_MIN_MM[kind]||{};
+  const out=[];
+  if(o&&o.auto===0)return out;
+  for(const [k,l] of LABEL_FIELDS[kind]) if(raw[k]&&S<(t[k]||0)) out.push(l);
+  return out;
+}
+function _labelDefOpt(kind){
+  return kind==='rack'
+    ? {size:'60x40',cw:0,ch:0,orient:'p',auto:1,fields:{code:1,alias:1,name:1,sku:1,qty:1,barcode:1,qr:0,wh:0}}
+    : {size:'40x30',cw:0,ch:0,orient:'p',auto:1,fields:{code:1,name:1,model:1,sku:0,barcode:0,qr:1,price:1,unit:1,qty:0}};
+}
+function labelOpt(kind){
+  const d=_labelDefOpt(kind);
+  try{
+    const o=JSON.parse(localStorage.getItem('erpLabelOpt_'+kind)||'{}');
+    return {size:o.size||d.size,cw:+o.cw||0,ch:+o.ch||0,orient:o.orient||d.orient,
+      auto:(o.auto===0?0:1),fields:Object.assign({},d.fields,o.fields||{})};
+  }catch(e){return d}
+}
+function labelSaveOpt(kind,o){try{localStorage.setItem('erpLabelOpt_'+kind,JSON.stringify(o))}catch(e){}}
+// 解析实际出纸尺寸（自定义优先；横向=宽高互换）
+function labelDims(o){
+  let w=+o.cw||0,h=+o.ch||0;
+  if(!(w>0&&h>0)){const s=LABEL_SIZES.find(x=>x.id===o.size)||LABEL_SIZES[3];w=s.w;h=s.h;}
+  if(o.orient==='l'){const t=w;w=h;h=t;}
+  return {w,h};
+}
+// 字号缩放：以短边 30mm 为基准 1.0，clamp 到 [0.5, 2.8]
+function labelScale(w,h){return Math.max(0.5,Math.min(2.8,Math.min(w,h)/30));}
+// 通用：标签尺寸/方向/字段设置面板（内联在弹窗顶部）
+function labelSizePanel(kind,onchange){
+  const o=labelOpt(kind),d=labelDims(o),fs=LABEL_FIELDS[kind];
+  return `<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <label style="font-size:12.5px;color:var(--txt2)">出纸尺寸
+        <select id="lb_size_${kind}" style="margin-left:6px;min-width:130px" onchange="labelSetSize('${kind}',this.value)">
+          ${LABEL_SIZES.map(s=>`<option value="${s.id}" ${o.size===s.id&&!(o.cw>0)?'selected':''}>${s.w}×${s.h} mm</option>`).join('')}
+          <option value="_custom" ${o.cw>0?'selected':''}>自定义…</option>
+        </select></label>
+      <label style="font-size:12.5px;color:var(--txt2)">宽<input id="lb_cw_${kind}" type="number" min="10" max="200" value="${o.cw||''}" placeholder="mm" style="width:62px;margin-left:4px" oninput="labelSetCustom('${kind}')"> mm</label>
+      <label style="font-size:12.5px;color:var(--txt2)">高<input id="lb_ch_${kind}" type="number" min="10" max="200" value="${o.ch||''}" placeholder="mm" style="width:62px;margin-left:4px" oninput="labelSetCustom('${kind}')"> mm</label>
+      <label style="font-size:12.5px;color:var(--txt2)">方向
+        <select id="lb_or_${kind}" style="margin-left:6px" onchange="labelSetOrient('${kind}',this.value)">
+          <option value="p" ${o.orient==='p'?'selected':''}>纵向</option>
+          <option value="l" ${o.orient==='l'?'selected':''}>横向</option>
+        </select></label>
+      <span style="font-size:12px;color:var(--txt3)">实际 ${d.w}×${d.h} mm · 字号 ×${labelScale(d.w,d.h).toFixed(2)}</span>
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:7px;align-items:center">
+      <span style="font-size:12px;color:var(--txt3)">显示字段：</span>
+      ${fs.map(([k,l])=>`<label style="font-size:12.5px;color:var(--txt2);display:flex;align-items:center;gap:3px">
+        <input type="checkbox" ${o.fields[k]?'checked':''} onchange="labelSetField('${kind}','${k}',this.checked)">${l}</label>`).join('')}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:7px;align-items:center;border-top:1px dashed var(--line);padding-top:7px">
+      <label style="font-size:12.5px;color:var(--txt2);display:flex;align-items:center;gap:4px">
+        <input type="checkbox" ${o.auto===0?'':'checked'} onchange="labelSetAuto('${kind}',this.checked)">按尺寸自动精简字段（避免小标签拥挤重叠）</label>
+      ${(()=>{const hid=labelHiddenFields(kind,o);return hid.length?`<span style="font-size:11.5px;color:#c98a00">当前 ${d.w}×${d.h}mm 已自动隐藏：${esc(hid.join('、'))}</span>`:'<span style="font-size:11.5px;color:var(--txt3)">当前尺寸下全部所选字段均可容纳</span>'})()}
+    </div>
+  </div>`;
+}
+function labelSetAuto(kind,on){const o=labelOpt(kind);o.auto=on?1:0;labelSaveOpt(kind,o);_labelRerender(kind)}
+function labelSetSize(kind,v){
+  const o=labelOpt(kind);
+  if(v==='_custom'){ o.cw=o.cw>0?o.cw:40; o.ch=o.ch>0?o.ch:30; }
+  else { o.size=v; o.cw=0; o.ch=0; }
+  labelSaveOpt(kind,o); _labelRerender(kind);
+}
+function labelSetCustom(kind){
+  const w=+($('#lb_cw_'+kind)||{}).value||0,h=+($('#lb_ch_'+kind)||{}).value||0;
+  const o=labelOpt(kind);
+  if(w>0&&h>0){o.cw=w;o.ch=h;}else{o.cw=0;o.ch=0;}
+  labelSaveOpt(kind,o); _labelRerender(kind);
+}
+function labelSetOrient(kind,v){const o=labelOpt(kind);o.orient=v==='l'?'l':'p';labelSaveOpt(kind,o);_labelRerender(kind)}
+function labelSetField(kind,k,on){const o=labelOpt(kind);o.fields[k]=on?1:0;labelSaveOpt(kind,o);_labelRerender(kind)}
+function _labelRerender(kind){
+  try{
+    if(kind==='rack'){ const sel=_rackSel;_rackSel=sel; openRackLabel(true); }
+    else { const sel=_labelSel;_labelSel=sel; openLabelPrint(true); }
+  }catch(e){}
+}
+
+/* ---------- 商品标签批量打印（物料标签 · 尺寸可变） ---------- */
 let _labelCache=[],_labelSel=new Set();
-async function openLabelPrint(){
+async function openLabelPrint(keepSel){
   await ensureBase();
   const list=(await get('/api/products?pageSize=500')).rows||[];
-  _labelCache=list;_labelSel=new Set(list.map(p=>Number(p.id)));
+  _labelCache=list;
+  if(!keepSel||!(_labelSel instanceof Set)||!_labelSel.size)_labelSel=new Set(list.map(p=>Number(p.id)));
   const rowsHtml=list.map(p=>`
     <label class="lp-row">
-      <input type="checkbox" class="lpck" data-id="${p.id}" checked onchange="labelSelOne(this)">
+      <input type="checkbox" class="lpck" data-id="${p.id}" ${_labelSel.has(Number(p.id))?'checked':''} onchange="labelSelOne(this)">
       <span class="lp-nm">${esc(p.name)}</span>
       <span class="lp-sku">${esc(p.material_code||p.sku||'')}${p.model?(' · '+esc(p.model)):''}</span>
       <span class="lp-pr">¥${Number(p.sale_price||0).toFixed(2)}</span>
     </label>`).join('');
+  const d=labelDims(labelOpt('product'));
   $('#modalBox').innerHTML=`
-  <div class="modal-head"><div class="modal-title">🖨 商品标签打印</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-head"><div class="modal-title">🖨 物料标签打印</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
-    <div style="font-size:12px;color:var(--txt3);margin-bottom:8px">热敏标签 40×30mm · 每张含<b> 物料编码 / 物料名称 / 机型 / 二维码</b>（二维码内容=物料编码）· 自动分页连续打印</div>
+    <div style="font-size:12px;color:var(--txt3);margin-bottom:8px">尺寸适配市面蓝牙热敏打印机 · 当前出纸 <b>${d.w}×${d.h}mm</b> · 可自选字段与方向 · 自动分页连续打印</div>
+    ${labelSizePanel('product')}
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
       <button class="btn btn-ghost btn-sm" onclick="labelSelAll(true)">全选</button>
       <button class="btn btn-ghost btn-sm" onclick="labelSelAll(false)">清空</button>
       <span id="labelCnt" style="font-size:12px;color:var(--txt3)"></span>
     </div>
-    <div style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px">${rowsHtml||'<div class="empty"><div class="e-t">暂无商品</div></div>'}</div>
+    <div style="max-height:38vh;overflow:auto;border:1px solid var(--line);border-radius:8px">${rowsHtml||'<div class="empty"><div class="e-t">暂无商品</div></div>'}</div>
   </div>
   <div class="modal-foot" style="justify-content:space-between">
     <button class="btn btn-ghost" onclick="printLabelAll()">打印全部 ${list.length} 张</button>
-    <button class="btn btn-primary" onclick="printLabelSelected()">打印选中（<span id="labelSelN">${list.length}</span>）</button>
+    <button class="btn btn-primary" onclick="printLabelSelected()">打印选中（<span id="labelSelN">${_labelSel.size}</span>）</button>
   </div>`;
   openModal();
+  labelRefreshCnt();
 }
 function labelSelN(){return [..._labelSel].length}
 function labelSelAll(on){$$('.lpck').forEach(c=>c.checked=on);_labelSel=on?new Set(_labelCache.map(p=>Number(p.id))):new Set();labelRefreshCnt()}
@@ -5570,76 +5764,112 @@ function labelRefreshCnt(){
   const n=_labelSel.size,nl=$('#labelSelN'),c=$('#labelCnt');
   if(nl)nl.textContent=n;if(c)c.textContent='已选 '+n+' 件';
 }
-function buildProductLabelDoc(items){
-  // 二维码内容 = 物料编码（无物料编码时退化为 sku / 条码 / 名称，保证可扫可读）
+function buildProductLabelDoc(items,opt){
+  /* v3.26b：字号先按宽度拟合、再按可用高度收敛（既不截断也不重叠）；短边过小时自动精简次字段。
+     适配 20×10 ~ 100×150mm 蓝牙热敏机。 */
+  const o=opt||labelOpt('product');
+  const {w,h}=labelDims(o);const S=Math.min(w,h);const F=labelFields('product',o,S);
+  const _mm=v=>(+v).toFixed(2)+'mm';
+  const pad=+(S*0.05).toFixed(2), gap=+(S*0.05).toFixed(2), vgap=+(S*0.014).toFixed(2);
+  const innerW=+Math.max(8,w-pad*2).toFixed(2);
+  const showQr=!!F.qr;
+  const qrMax=+Math.min(S*0.46,innerW*0.42).toFixed(2);
+  const bcMM=+Math.min(S*0.17,9).toFixed(2);
+  const fCode=S*0.100, fModel=S*0.088, fName=S*0.118, fPrice=S*0.130, fInfo=S*0.075, fCap=S*0.062, fUnit=S*0.078;
   const one=p=>{
-    const mc=p.material_code||p.sku||'';
-    const md=p.model||'';
-    const qrTxt=mc||p.barcode||p.name||'';
-    const qr=qrDataURL(qrTxt,{cellSize:3,margin:3}); // 若库缺失则留空由占位兜底
+    const mc=String(p.material_code||p.sku||'').trim();
+    const md=String(p.model||'').trim();
+    const nm=String(p.name||'').trim();
+    const price='¥'+Number(p.sale_price||0).toFixed(2);
+    const qrTxt=mc||p.barcode||nm||'';
+    const bcTxt=String(p.barcode||mc||'').trim();
+    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
+    const showMc=!!(F.code&&mc), showMd=!!(F.model&&md), showNm=!!(F.name&&nm);
+    const hasTop=showMc||showMd, bothTop=showMc&&showMd;
+    /* ① 按可用宽度拟合字号 */
+    const fMc=fitMM(mc,innerW*(bothTop?0.60:1),fCode,1.2,0.62);
+    const fMd=fitMM(md,innerW*(bothTop?0.38:1),fModel,1.1,0.62);
+    const fNm=fitMM(nm,innerW,fName,1.4,0.92);
+    /* ② 竖向预算 → body 可用高度 */
+    const hTop=hasTop?Math.max(fMc,fMd)*1.30:0;
+    const hName=showNm?fNm*1.22:0;
+    const hBc=bcData?(bcMM+vgap):0;
+    const availH=Math.max(4,h-pad*2-hTop-hName-hBc-vgap*2);
+    /* ③ 二维码受高度约束；信息列按行数做统一竖向收敛 */
+    const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
+    const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
+    const info=[];
+    if(F.sku&&p.sku) info.push({t:'SKU '+p.sku,per:0.60,base:fInfo,pri:3});
+    if(p && F.price!==undefined && F.price) info.push({t:price,per:0.56,base:fPrice,cls:'price',pri:1});
+    if(F.unit&&p.unit) info.push({t:String(p.unit)+(p.big_unit?(' / '+p.big_unit):''),per:0.90,base:fUnit,pri:2});
+    if(F.qty) info.push({t:'库存 '+num(p.qty||0),per:0.90,base:fInfo,pri:3});
+    const rowCap=info.length?availH/info.length:99;
+    const showInfo=info.length>0;
     return `<div class="label">
-      <div class="top"><span class="mc">${esc(mc||'无物料编码')}</span>${md?`<span class="md">${esc(md)}</span>`:''}</div>
-      <div class="nm">${esc(p.name)}</div>
-      <div class="body">
-        <div class="lcol">${qr?`<img class="qr" src="${qr}">`:'<div class="qrph">无码</div>'}
-          <div class="qrcap">${esc(mc||qrTxt)}</div></div>
-        <div class="rcol">
-          <div class="spec">${esc(p.spec||'')}</div>
-          <div class="price">¥${Number(p.sale_price||0).toFixed(2)}</div>
-          <div class="unit">${esc(p.unit||'')}${p.big_unit?(' / '+esc(p.big_unit)):''}</div>
-        </div>
+      ${hasTop?`<div class="top">
+        ${showMc?`<span class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</span>`:''}
+        ${showMd?`<span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span>`:''}
+      </div>`:''}
+      ${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(vgap)}">${esc(nm)}</div>`:''}
+      <div class="body" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
+        ${qrMM>0?`<div class="lcol" style="width:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(qrTxt,{cellSize:4,margin:2})}">${showMc?`<div class="qrcap" style="font-size:${_mm(fitMM(mc||qrTxt,qrMM,fCap,0.9,0.62))}">${esc(mc||qrTxt)}</div>`:''}</div>`:(showInfo?'':'<div class="fill"></div>')}
+        ${showInfo?`<div class="rcol">${info.map(x=>`<div class="${x.cls||'i'}" style="font-size:${_mm(Math.min(fitMM(x.t,colW,x.base,x.cls==='price'?1.3:0.95,x.per),rowCap*0.78))}">${esc(x.t)}</div>`).join('')}</div>`:''}
       </div>
+      ${bcData?`<div class="bc" style="margin-top:${_mm(vgap)}"><img src="${bcData}" style="height:${_mm(bcMM)}"></div>`:''}
     </div>`;
   };
   return `<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    @page{size:40mm 30mm;margin:0}
+    @page{size:${w}mm ${h}mm;margin:0}
     html,body{margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .label{width:40mm;height:30mm;padding:1.4mm 1.6mm 1.1mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;border-bottom:1px dashed #ccc}
+    .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;border-bottom:1px dashed #ccc}
     .label:last-child{page-break-after:auto;border-bottom:0}
-    .top{display:flex;justify-content:space-between;align-items:center;gap:1mm}
-    .top .mc{font-size:3mm;font-weight:800;color:#1d5fd0;letter-spacing:.2px}
-    .top .md{font-size:2.6mm;color:#2f7cf6;font-weight:600}
-    .nm{font-size:3.4mm;font-weight:700;margin-top:.5mm;line-height:1.12;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .body{flex:1;display:flex;align-items:stretch;gap:1.4mm;min-height:0;margin-top:.4mm}
-    .lcol{width:15.5mm;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none}
-    .lcol .qr{width:14mm;height:14mm;display:block}
-    .lcol .qrcap{font-size:1.9mm;color:#333;margin-top:.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:15mm}
-    .lcol .qrph{width:14mm;height:14mm;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border:1px dashed #bbb;color:#999;font-size:2.4mm}
-    .rcol{flex:1;display:flex;flex-direction:column;justify-content:center;gap:.5mm;min-width:0}
-    .rcol .spec{font-size:2.4mm;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .rcol .price{font-size:3.6mm;font-weight:800;color:#c1121f}
-    .rcol .unit{font-size:2.2mm;color:#555}
+    .top{display:flex;justify-content:space-between;align-items:baseline;gap:1mm;flex:none;overflow:hidden}
+    .top .mc{font-weight:800;color:#1d5fd0;letter-spacing:.2px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .top .md{color:#2f7cf6;font-weight:600;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .nm{font-weight:700;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .body{flex:1;display:flex;align-items:center;min-height:0;overflow:hidden}
+    .lcol{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;max-height:100%;overflow:hidden}
+    .lcol .qr{width:100%;height:auto;max-height:100%;object-fit:contain;display:block}
+    .lcol .qrcap{color:#333;margin-top:.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .rcol{flex:1;display:flex;flex-direction:column;justify-content:center;min-width:0;max-height:100%;overflow:hidden;gap:${_mm(vgap)}}
+    .rcol .i{color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .rcol .price{font-weight:800;color:#c1121f;white-space:nowrap;overflow:hidden}
+    .fill{flex:1}
+    .bc{flex:none;display:flex;align-items:center;justify-content:center}
+    .bc img{max-width:100%;object-fit:contain}
   </style></head><body>${items.map(one).join('')}</body></html>`;
 }
 function printLabelSelected(){
   const sel=[..._labelSel].map(Number);const items=_labelCache.filter(p=>sel.includes(Number(p.id)));
   if(!items.length){toast('请先勾选商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items));closeModal();
+  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
 }
 function printLabelAll(){
   const items=_labelCache;
   if(!items.length){toast('暂无商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items));closeModal();
+  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
 }
 
-/* ---------- 库位标签打印（60×40mm 热敏贴纸） ---------- */
+/* ---------- 货位标签打印（库位贴纸 · 尺寸可变，适配蓝牙热敏机） ---------- */
 let _rackCache=[],_rackSel=new Set(),_rackWh='';
-async function openRackLabel(){
+async function openRackLabel(keepSel){
   await ensureBase();
   const whs=state.cache.warehouses;
+  const d=labelDims(labelOpt('rack'));
   $('#modalBox').innerHTML=`
-  <div class="modal-head"><div class="modal-title">🖨 库位标签打印</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-head"><div class="modal-title">🖨 货位标签打印</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
-    <div style="font-size:12px;color:var(--txt3);margin-bottom:8px">热敏贴纸 60×40mm · 每张贴纸含大号库位码 / 商品名 / SKU / 条码 / 数量 · 未排布的货品不参与打印</div>
+    <div style="font-size:12px;color:var(--txt3);margin-bottom:8px">尺寸适配市面蓝牙热敏打印机 · 当前出纸 <b>${d.w}×${d.h}mm</b> · 未排布的货品不参与打印 · 停用货位默认排除</div>
+    ${labelSizePanel('rack')}
     <div class="form-row" style="margin-bottom:8px">
-      <select id="rackWh" onchange="rackLabelLoad()" style="width:100%"><option value="">全部仓库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+      <select id="rackWh" onchange="rackLabelLoad()" style="width:100%"><option value="">全部仓库</option>${whs.map(w=>`<option value="${w.id}" ${String(_rackWh)===String(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select>
     </div>
-    <div id="rackList" style="max-height:46vh;overflow:auto"></div>
+    <div id="rackList" style="max-height:34vh;overflow:auto"></div>
   </div>
   <div class="modal-foot" style="justify-content:space-between">
     <span id="rackCnt" style="font-size:12px;color:var(--txt3)"></span>
@@ -5649,62 +5879,113 @@ async function openRackLabel(){
     </span>
   </div>`;
   openModal();
-  await rackLabelLoad();
+  await rackLabelLoad(keepSel);
 }
-async function rackLabelLoad(){
-  const wh=$('#rackWh').value;
+async function rackLabelLoad(keepSel){
+  const wh=$('#rackWh')?$('#rackWh').value:'';
   const box=$('#rackList');if(!box)return;
   box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载货位…</div>';
   try{
-    const rows=(await get('/api/rack'+(wh?`?warehouseId=${wh}`:'') )).rows||[];
-    const placed=rows.filter(r=>!!r.rack_code);
-    _rackCache=placed;_rackWh=wh;_rackSel=new Set(placed.map(r=>String(r.warehouse_id)+'_'+String(r.product_id)));
-    $('#rackCnt').textContent='已排布货位 '+placed.length+' 个';
+    const rows=(await get('/api/rack'+(wh?`?warehouseId=${wh}`:''))).rows||[];
+    // 只保留已排布且未停用的货位（停用货位不打印标签）
+    const placed=rows.filter(r=>!!r.rack_code&&r.status!=='disabled');
+    _rackCache=placed;_rackWh=wh;
+    if(!keepSel||!(_rackSel instanceof Set)||!_rackSel.size)
+      _rackSel=new Set(placed.map(r=>String(r.warehouse_id)+'_'+String(r.product_id)));
+    $('#rackCnt').textContent='已排布货位 '+placed.length+' 个（排除停用）';
     box.innerHTML=placed.length?`<div class="table-wrap"><table>
       <thead><tr><th style="width:26px"><input id="rackAllCk" type="checkbox" checked onchange="rackSelAll(this.checked)"></th>
-      <th>库位</th><th>商品</th><th>SKU</th><th style="text-align:right">数量</th></tr></thead>
+      <th>库位</th><th>别名</th><th>商品</th><th>SKU</th><th style="text-align:right">数量</th></tr></thead>
       <tbody>${placed.map(r=>`<tr>
-        <td><input type="checkbox" class="rck" data-k="${r.warehouse_id}_${r.product_id}" checked onchange="rackSelOne(this)"></td>
+        <td><input type="checkbox" class="rck" data-k="${r.warehouse_id}_${r.product_id}" ${_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id))?'checked':''} onchange="rackSelOne(this)"></td>
         <td><b style="font-size:14px">${esc(r.rack_code)}</b><div style="font-size:11px;color:var(--txt3)">${esc(r.warehouse_name)}</div></td>
-        <td>${esc(r.name)}</td><td>${esc(r.sku||'—')}</td><td style="text-align:right">${num(r.qty)}</td></tr>`).join('')}
-      </tbody></table></div>`:'<div class="empty"><div class="e-ico">🧊</div><div class="e-t">所选仓库暂无已排布的货位</div><div class="e-s">请先在「3D 货架定位」中执行自动排布或手动设置货位，再回来打印</div></div>';
+        <td>${esc(r.label||'—')}</td>
+        <td>${esc(r.name)}</td><td>${esc(r.material_code||r.sku||'—')}</td><td style="text-align:right">${num(r.qty)}</td></tr>`).join('')}
+      </tbody></table></div>`:'<div class="empty"><div class="e-ico">🧊</div><div class="e-t">所选仓库暂无已排布的货位</div><div class="e-s">请先在「货位管理」或「3D 货架定位」中排布货位，再回来打印</div></div>';
   }catch(e){box.innerHTML='<div class="empty"><div class="e-t">加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>'}
 }
 function rackSelAll(on){$$('.rck').forEach(c=>c.checked=on);_rackSel=on?new Set(_rackCache.map(r=>String(r.warehouse_id)+'_'+String(r.product_id))):new Set();}
 function rackSelOne(el){const k=el.dataset.k;if(el.checked)_rackSel.add(k);else _rackSel.delete(k);
   const ck=$('#rackAllCk');if(ck)ck.checked=$$('.rck').every(c=>c.checked);}
-function buildRackLabelDoc(rows){
+function buildRackLabelDoc(rows,opt){
+  /* v3.26b：货位码大号主视觉，按宽度拟合保证绝不截断；右侧信息按可用高度收敛；短边过小时自动精简次字段。 */
+  const o=opt||labelOpt('rack');
+  const {w,h}=labelDims(o);const S=Math.min(w,h);const F=labelFields('rack',o,S);
+  const _mm=v=>(+v).toFixed(2)+'mm';
+  const pad=+(S*0.05).toFixed(2), gap=+(S*0.045).toFixed(2), vgap=+(S*0.014).toFixed(2);
+  const innerW=+Math.max(8,w-pad*2).toFixed(2);
+  const showQr=!!F.qr;
+  const qrMax=+Math.min(S*0.42,innerW*0.40).toFixed(2);
+  const bcMM=+Math.min(S*0.16,8).toFixed(2);
+  const fRC=S*0.30, fAlias=S*0.090, fName=S*0.100, fInfo=S*0.072;
   const one=r=>{
-    const bc=r.sku||'';
+    const code=String(r.rack_code||'').trim();
+    const alias=String(r.label||'').trim();
+    const nm=String(r.name||'').trim();
+    const sku=String(r.material_code||r.sku||'').trim();
+    const bcTxt=sku||code;
+    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
+    const showCode=!!(F.code&&code), showAlias=!!(F.alias&&alias), showNm=!!(F.name&&nm);
+    /* ① 主视觉货位码按宽度拟合（绝不截断） */
+    const fRc=fitMM(code,innerW,fRC,1.8,0.60);
+    const fAl=fitMM(alias,innerW,fAlias,1.0,0.90);
+    /* ② 竖向预算 → body 可用高度 */
+    const hRC=showCode?fRc*1.10:0;
+    const hAl=showAlias?(fAl*1.25+vgap):0;
+    const hBc=bcData?(bcMM+vgap):0;
+    const availH=Math.max(4,h-pad*2-hRC-hAl-hBc-vgap*2);
+    const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
+    const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
+    const meta=[];
+    if(F.sku&&sku) meta.push('SKU '+sku);
+    if(F.wh&&r.warehouse_name) meta.push(String(r.warehouse_name));
+    if(F.qty) meta.push('库存 '+num(r.qty||0));
+    const rowsN=(showNm?1:0)+meta.length;
+    const rowCap=rowsN?availH/rowsN:99;
+    const fNm=Math.min(fitMM(nm,colW,fName,1.1,0.92),rowCap*0.80);
+    const metaLine=meta.join(' · ');
+    const hasSide=qrMM>0&&(showNm||meta.length);
     return `<div class="label">
-      <div class="rc">${esc(r.rack_code)}</div>
-      <div class="nm">${esc(r.name)}</div>
-      <div class="mid"><span>SKU ${esc(r.sku||'—')}</span><span class="qty">库存 ${num(r.qty)}</span></div>
-      <div class="bc">${bc?barcodeImgHTML(bc,{height:49,modulePx:3}):'<span class="nob">无条码</span>'}</div>
+      ${showCode?`<div class="rc" style="font-size:${_mm(fRc)}">${esc(code)}</div>`:''}
+      ${showAlias?`<div class="al" style="font-size:${_mm(fAl)};margin-top:${_mm(vgap)}">${esc(alias)}</div>`:''}
+      ${hasSide?`<div class="body" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
+        <div class="lcol" style="width:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(code||nm||'',{cellSize:4,margin:2})}"></div>
+        <div class="rcol">
+          ${showNm?`<div class="nm" style="font-size:${_mm(fNm)}">${esc(nm)}</div>`:''}
+          ${meta.map(m=>`<div class="i" style="font-size:${_mm(Math.min(fitMM(m,colW,fInfo,0.9,0.62),rowCap*0.78))}">${esc(m)}</div>`).join('')}
+        </div></div>`
+      :`${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(vgap)}">${esc(nm)}</div>`:''}
+        ${metaLine?`<div class="meta" style="font-size:${_mm(Math.min(fitMM(metaLine,innerW,fInfo,0.9,0.62),rowCap*0.78))};margin-top:${_mm(vgap)}">${esc(metaLine)}</div>`:''}`}
+      ${bcData?`<div class="bc" style="margin-top:${_mm(vgap)}"><img src="${bcData}" style="height:${_mm(bcMM)}"></div>`:''}
     </div>`;
   };
   return `<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    @page{size:60mm 40mm;margin:0}
+    @page{size:${w}mm ${h}mm;margin:0}
     html,body{margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .label{width:60mm;height:40mm;padding:2.2mm 2.6mm 1.6mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;text-align:center}
+    .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;text-align:center}
     .label:last-child{page-break-after:auto}
-    .rc{font-size:8mm;font-weight:800;letter-spacing:1px;line-height:1.1}
-    .nm{font-size:4.2mm;font-weight:700;margin-top:1.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .mid{display:flex;justify-content:space-between;font-size:3mm;color:#333;margin-top:0.8mm}
-    .mid .qty{font-weight:700}
-    .bc{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin-top:0.5mm}
-    .bc img{height:13mm;max-width:100%}
-    .nob{color:#999;font-size:3mm}
+    .rc{font-weight:800;letter-spacing:.5px;line-height:1.05;flex:none;white-space:nowrap;overflow:hidden}
+    .al{font-weight:700;color:#1d5fd0;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .body{flex:1;display:flex;align-items:center;min-height:0;text-align:left;overflow:hidden}
+    .lcol{flex:none;display:flex;align-items:center;justify-content:center;max-height:100%;overflow:hidden}
+    .lcol .qr{width:100%;height:auto;max-height:100%;object-fit:contain;display:block}
+    .rcol{flex:1;display:flex;flex-direction:column;justify-content:center;min-width:0;max-height:100%;overflow:hidden;gap:${_mm(vgap)}}
+    .rcol .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .rcol .i{color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .nm{font-weight:700;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .meta{color:#555;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .bc{flex:none;display:flex;align-items:center;justify-content:center}
+    .bc img{max-width:100%;object-fit:contain}
   </style></head><body>${rows.map(one).join('')}</body></html>`;
 }
 function printRackLabels(mode){
   let rows=mode==='all'?_rackCache:_rackCache.filter(r=>_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id)));
-  if(!rows.length){toast(mode==='all'?'没有可打印的货位（请先在 3D 货架排布）':'请先勾选货位','err');return}
-  if(rows.length>100&&!confirm(`将打印 ${rows.length} 张库位标签，继续？`))return;
-  buildPrintFrame(buildRackLabelDoc(rows));closeModal();
+  if(!rows.length){toast(mode==='all'?'没有可打印的货位（请先在货位管理排布）':'请先勾选货位','err');return}
+  if(rows.length>100&&!confirm(`将打印 ${rows.length} 张货位标签，继续？`))return;
+  buildPrintFrame(buildRackLabelDoc(rows,labelOpt('rack')));closeModal();
 }
 </script>
 
@@ -6687,6 +6968,382 @@ function finSubNav(){
   </div>`;
 }
 function finSwitchTab(t){finTab=t;renderFinance()}
+
+/* ================= 货位管理（v3.26）：批量编辑 / 导入 / 编码规则 / 标签 ================= */
+const RACK_ST={normal:['正常','tag-ok'],disabled:['停用','tag-warn']};
+function rkEnsure(){
+  if(state.rkWh===undefined)state.rkWh='';
+  if(state.rkQ===undefined)state.rkQ='';
+  if(state.rkStatus===undefined)state.rkStatus='';
+  if(state.rkOnly===undefined)state.rkOnly='';
+  if(!(state.rkSel instanceof Set))state.rkSel=new Set();
+  if(!Array.isArray(state.rkRows))state.rkRows=[];
+  if(!state.rkRule)state.rkRule={prefix:'',sep:'-',pad:0};
+}
+function rkPreview(z,r,c,l){
+  const u=state.rkRule||{prefix:'',sep:'-',pad:0};
+  const p=n=>{const v=String(Number(n)||0);return u.pad>0?v.padStart(u.pad,'0'):v};
+  const head=u.prefix?u.prefix+(u.sep||''):'';
+  return head+[String(z||'A').toUpperCase(),p(r),p(c),p(l)].join(u.sep||'');
+}
+async function renderRacks(){
+  await ensureBase();renderNav();rkEnsure();
+  const $c=$('#content');
+  $c.innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载货位…</div>';
+  try{
+    const qs=new URLSearchParams();
+    if(state.rkWh)qs.set('warehouse_id',state.rkWh);
+    if(state.rkQ)qs.set('q',state.rkQ);
+    if(state.rkStatus)qs.set('status',state.rkStatus);
+    if(state.rkOnly)qs.set('only',state.rkOnly);
+    const [d,st]=await Promise.all([
+      get('/api/racks?'+qs.toString()),
+      get('/api/racks/stats'+(state.rkWh?('?warehouse_id='+state.rkWh):'')).catch(()=>({})),
+    ]);
+    state.rkRows=d.rows||[];state.rkRule=d.rule||d.rack_rule||{prefix:'',sep:'-',pad:0};
+    const rows=state.rkRows;
+    const selN=[...state.rkSel].length;
+    const whs=state.cache.warehouses||[];
+    const cards=[
+      {l:'货架格位总数',v:num(st.total||0),f:`已排布 ${num(st.placed||0)} · 使用率 ${st.usage||0}%`,i:'🧊'},
+      {l:'空闲格位',v:num(st.free||0),f:'可继续排布',i:'🟢'},
+      {l:'停用货位',v:num(st.disabled||0),f:'不参与排布与标签',c:st.disabled?'amber':'',i:'⛔'},
+      {l:'未排布商品',v:num(st.unplaced_products||0),f:st.unplaced_products?'建议一键自动排布':'全部已排布',c:st.unplaced_products?'amber':'',i:'📦'},
+    ];
+    $c.innerHTML=`
+    <div class="stat-grid">${cards.map(c=>`<div class="stat-card"><span class="stat-ico">${c.i}</span>
+      <div class="stat-label">${c.l}</div><div class="stat-value ${c.c||''}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div>
+
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <select id="rkW" style="min-width:150px" onchange="state.rkW=this.value;state.rkWh=this.value;state.rkSel=new Set();renderRacks()">
+          <option value="">全部仓库</option>
+          ${whs.map(w=>`<option value="${w.id}" ${String(state.rkWh)===String(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}
+        </select>
+        <input value="${esc(state.rkQ)}" placeholder="搜商品名/编码/条码/货位" style="width:180px" oninput="debounce(v=>{state.rkQ=v;renderRacks()},350)(this.value)">
+        <select onchange="state.rkStatus=this.value;renderRacks()">
+          <option value="">全部状态</option>
+          <option value="normal" ${state.rkStatus==='normal'?'selected':''}>仅正常</option>
+          <option value="disabled" ${state.rkStatus==='disabled'?'selected':''}>仅停用</option>
+        </select>
+        <select onchange="state.rkOnly=this.value;renderRacks()">
+          <option value="">全部货品</option>
+          <option value="placed" ${state.rkOnly==='placed'?'selected':''}>仅已排布</option>
+          <option value="unplaced" ${state.rkOnly==='unplaced'?'selected':''}>仅未排布</option>
+        </select>
+        <span style="font-size:12px;color:var(--txt3)">${rows.length} 条${selN?` · 已选 ${selN}`:''}</span>
+      </div>
+      <div class="toolbar-right">
+        <button class="btn btn-ghost btn-sm" onclick="openRackRule()">⚙ 编码规则</button>
+        <button class="btn btn-ghost btn-sm" onclick="openRackImport()">📥 批量导入</button>
+        <button class="btn btn-ghost btn-sm" onclick="Rack3D.open()">🧊 3D 货架</button>
+        <button class="btn btn-ghost btn-sm" onclick="rackAuto()">↻ 自动排布</button>
+        <button class="btn btn-ghost btn-sm" onclick="openRackLabel()">🏷 货位标签</button>
+      </div>
+    </div>
+
+    ${selN?`<div class="panel" style="border-color:var(--blue)"><div class="panel-body" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <b style="font-size:13px">已选 ${selN} 条：</b>
+      <button class="btn btn-ghost btn-sm" onclick="openRackBatch('zone')">批量改区</button>
+      <button class="btn btn-ghost btn-sm" onclick="openRackBatch('capacity')">批量设容量</button>
+      <button class="btn btn-ghost btn-sm" onclick="openRackBatch('label')">批量设别名</button>
+      <button class="btn btn-ghost btn-sm" onclick="rackBatchStatus('normal')">批量启用</button>
+      <button class="btn btn-ghost btn-sm" onclick="rackBatchStatus('disabled')">批量停用</button>
+      <button class="btn btn-ghost btn-sm" onclick="rackBatchDelete()" style="color:var(--danger)">批量解除排布</button>
+      <button class="btn btn-ghost btn-sm" onclick="rackSelClear()">取消选择</button>
+    </div></div>`:''}
+
+    ${rows.length?`<div class="panel"><div class="table-wrap"><table>
+      <thead><tr>
+        <th style="width:30px"><input type="checkbox" onchange="rackSelAllPage(this.checked)" ${rows.length&&rows.every(r=>state.rkSel.has(r.rack_id))?'checked':''}></th>
+        <th>货位</th><th>别名</th><th>商品</th><th>编码/SKU</th>
+        <th style="text-align:right">数量</th><th style="text-align:center">状态</th><th>备注</th><th style="text-align:right">操作</th>
+      </tr></thead><tbody>${rows.map(r=>{
+        const stt=RACK_ST[r.status||'normal']||['—','tag'];
+        const over=r.over_capacity;
+        return `<tr>
+          <td>${r.rack_id?`<input type="checkbox" ${state.rkSel.has(r.rack_id)?'checked':''} onchange="rackSelOne(${r.rack_id},this.checked)">`:''}</td>
+          <td>${r.rack_id?`<b style="font-size:14px;color:var(--blue)">${esc(r.rack_code)}</b>`:'<span class="tag tag-warn">未排布</span>'}
+            <div style="font-size:11px;color:var(--txt3)">${esc(r.warehouse_name)}</div></td>
+          <td>${esc(r.label||'—')}</td>
+          <td>${esc(r.name)}${r.model?`<div style="font-size:11px;color:var(--txt3)">${esc(r.model)}</div>`:''}</td>
+          <td>${esc(r.material_code||r.sku||'—')}</td>
+          <td style="text-align:right" class="${over?'':''}">${num(r.qty)} ${esc(r.unit||'')}
+            ${r.capacity>0?`<div style="font-size:11px;color:${over?'var(--danger)':'var(--txt3)'}">/${num(r.capacity)}${over?' 超容':''}</div>`:''}</td>
+          <td style="text-align:center"><span class="${stt[1]}">${stt[0]}</span></td>
+          <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.note||'—')}</td>
+          <td style="text-align:right;white-space:nowrap">
+            ${r.rack_id?`<button class="btn btn-ghost btn-sm" onclick="openRackEdit(${r.rack_id})">编辑</button>
+              <button class="btn btn-ghost btn-sm" onclick="rackDel(${r.rack_id})">解除</button>`
+            :`<button class="btn btn-primary btn-sm" onclick="openRackEdit(0,${r.warehouse_id},${r.product_id})">排位</button>`}
+          </td></tr>`;}).join('')}
+    </tbody></table></div></div>`
+    :'<div class="empty"><div class="e-ico">🧊</div><div class="e-t">没有匹配的货品</div><div class="e-s">换个筛选条件，或点右上「批量导入」按物料编码批量排位</div></div>'}`;
+  }catch(e){
+    $c.innerHTML='<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">货位加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';
+  }
+}
+function rackSelOne(id,on){rkEnsure();if(on)state.rkSel.add(id);else state.rkSel.delete(id);renderRacks()}
+function rackSelAllPage(on){rkEnsure();state.rkSel=on?new Set(state.rkRows.filter(r=>r.rack_id).map(r=>r.rack_id)):new Set();renderRacks()}
+function rackSelClear(){state.rkSel=new Set();renderRacks()}
+async function rackAuto(){
+  if(!state.rkWh&&!confirm('未选仓库将按全部仓库排布，继续？'))return;
+  try{const r=await post('/api/rack/auto',{warehouse_id:state.rkWh?+state.rkWh:0});
+    toast(`自动排布完成：新上架 ${r.assigned} 品`);renderRacks();
+  }catch(e){toastErr(e)}
+}
+async function rackDel(id){
+  if(!confirm('解除该商品的货位排布？（不影响库存）'))return;
+  try{await del('/api/racks/'+id);toast('已解除');state.rkSel.delete(id);renderRacks()}catch(e){toastErr(e)}
+}
+async function rackBatchDelete(){
+  const ids=[...state.rkSel];if(!ids.length)return;
+  if(!confirm(`将解除 ${ids.length} 条货位排布（不影响库存），继续？`))return;
+  try{const r=await post('/api/racks/delete',{ids});toast(`已解除 ${r.deleted} 条`);state.rkSel=new Set();renderRacks()}catch(e){toastErr(e)}
+}
+async function rackBatchStatus(status){
+  const ids=[...state.rkSel];if(!ids.length)return;
+  try{const r=await post('/api/racks/batch',{ids,patch:{status}});
+    toast(`已${status==='disabled'?'停用':'启用'} ${r.updated} 条${r.skipped&&r.skipped.length?`（跳过 ${r.skipped.length}）`:''}`);
+    renderRacks();
+  }catch(e){toastErr(e)}
+}
+/* ——— 批量改区 / 设容量 / 设别名 ——— */
+function openRackBatch(kind){
+  const ids=[...state.rkSel];if(!ids.length)return toast('请先勾选','err');
+  const body=kind==='zone'?`
+    <div class="form-row"><label>目标区（如 A / B / C）</label><input id="rb_zone" value="A" maxlength="2" style="text-transform:uppercase"></div>
+    <div style="font-size:12px;color:var(--txt3)">整仓顺序重排：该区第 1 排第 1 列第 1 层起，逐条分配空位（跳过已占用与停用格）。</div>`
+  :kind==='capacity'?`<div class="form-row"><label>容量上限（数量，0=不限）</label><input id="rb_cap" type="number" min="0" value="0"></div>`
+  :`<div class="form-row"><label>货位别名</label><input id="rb_label" placeholder="如「整机重件区」「常用快消位」" maxlength="40"></div>`;
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${kind==='zone'?'批量改区':kind==='capacity'?'批量设容量':'批量设别名'}（${ids.length} 条）</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">${body}</div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="doRackBatch('${kind}')">确定</button></div>`;
+  openModal();
+}
+async function doRackBatch(kind){
+  const ids=[...state.rkSel];if(!ids.length)return;
+  let patch={};
+  if(kind==='capacity')patch={capacity:+$('#rb_cap').value||0};
+  else if(kind==='label')patch={label:$('#rb_label').value.trim()};
+  try{
+    if(kind==='zone'){
+      // 整批顺序重排：前端按当前排序逐条分配 区/排/列/层，后端仍做冲突校验
+      const zone=($('#rb_zone').value||'A').toUpperCase().slice(0,2);
+      const ROW=4,COL=6,LEVEL=4;let n=0;
+      for(const r of state.rkRows.filter(x=>state.rkSel.has(x.rack_id))){
+        const l=Math.floor(n/(ROW*COL))+1,c=Math.floor(n/COL)%COL+1,rw=n%ROW+1;
+        if(l>LEVEL)break;
+        await put('/api/racks/'+r.rack_id,{zone,row:rw,col:c,level:l});
+        n++;
+      }
+      toast(`已重排 ${n} 条到 ${zone} 区`);
+    } else {
+      const r=await post('/api/racks/batch',{ids,patch});
+      toast(`已更新 ${r.updated} 条${r.skipped&&r.skipped.length?`（跳过 ${r.skipped.length}）`:''}`);
+    }
+    closeModal();renderRacks();
+  }catch(e){toastErr(e)}
+}
+/* ——— 单条编辑 / 排位 ——— */
+function openRackEdit(rackId,whId,pid){
+  const r=state.rkRows.find(x=>x.rack_id===rackId)||null;
+  const wh=whId||(r&&r.warehouse_id)||'';
+  const z=r?r.zone:'A',rw=r?r.row:1,c=r?r.col:1,l=r?r.level:1;
+  const prod=r?r.name:(state.cache.products||[]).find(p=>p.id===pid)?.name||'';
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${r?'编辑货位':'设置货位'}${prod?` · ${esc(prod)}`:''}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;text-align:center">
+      <div style="font-size:11px;color:var(--txt3)">货位码预览</div>
+      <div id="rk_prev" style="font-size:26px;font-weight:800;color:var(--blue);letter-spacing:1px">${esc(rkPreview(z,rw,c,l))}</div>
+    </div>
+    <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr 1fr">
+      <div><label>区</label><input id="rke_z" value="${esc(z)}" maxlength="2" oninput="rkUpdPrev()"></div>
+      <div><label>排</label><input id="rke_r" type="number" min="1" value="${rw}" oninput="rkUpdPrev()"></div>
+      <div><label>列</label><input id="rke_c" type="number" min="1" value="${c}" oninput="rkUpdPrev()"></div>
+      <div><label>层</label><input id="rke_l" type="number" min="1" value="${l}" oninput="rkUpdPrev()"></div>
+    </div>
+    <div class="form-grid" style="grid-template-columns:1fr 1fr">
+      <div><label>货位别名</label><input id="rke_label" value="${esc(r?r.label:'' )}" placeholder="如「整机重件区」" maxlength="40"></div>
+      <div><label>容量上限（0=不限）</label><input id="rke_cap" type="number" min="0" value="${r?r.capacity:0}"></div>
+      <div><label>状态</label><select id="rke_st"><option value="normal" ${!r||r.status==='normal'?'selected':''}>正常</option><option value="disabled" ${r&&r.status==='disabled'?'selected':''}>停用</option></select></div>
+      <div><label>备注</label><input id="rke_note" value="${esc(r?r.note:'')}" maxlength="200" placeholder="如靠窗避光"></div>
+    </div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="saveRackEdit(${rackId},${wh},${pid||0})">保存</button></div>`;
+  openModal();
+}
+function rkUpdPrev(){
+  const z=$('#rke_z').value,rw=$('#rke_r').value,c=$('#rke_c').value,l=$('#rke_l').value;
+  const el=$('#rk_prev');if(el)el.textContent=rkPreview(z,rw,c,l);
+}
+async function saveRackEdit(rackId,whId,pid){
+  const patch={zone:$('#rke_z').value.trim().toUpperCase()||'A',row:+$('#rke_r').value||1,col:+$('#rke_c').value||1,level:+$('#rke_l').value||1,
+    label:$('#rke_label').value.trim(),capacity:+$('#rke_cap').value||0,status:$('#rke_st').value,note:$('#rke_note').value.trim()};
+  try{
+    if(rackId){ await put('/api/racks/'+rackId,patch); }
+    else {
+      // 未排布商品 → 走既有 setRack 建记录，再补 label/capacity/note
+      await post('/api/rack',{warehouse_id:whId,product_id:pid,zone:patch.zone,row:patch.row,col:patch.col,level:patch.level});
+      const d=await get('/api/racks?warehouse_id='+whId);
+      const nr=(d.rows||[]).find(x=>Number(x.product_id)===Number(pid));
+      if(nr&&nr.rack_id) await put('/api/racks/'+nr.rack_id,{label:patch.label,capacity:patch.capacity,status:patch.status,note:patch.note});
+    }
+    toast('货位已保存');closeModal();renderRacks();
+  }catch(e){toastErr(e)}
+}
+/* ——— 批量导入 ——— */
+function openRackImport(){
+  const whs=state.cache.warehouses||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📥 批量导入货位</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:560px">
+    <div style="font-size:12px;color:var(--txt3);line-height:1.8;margin-bottom:8px">
+      每行一条，支持两种写法（逗号/制表符分隔，可从 Excel 直接粘贴）：<br>
+      <b>①</b> 商品编码, 货位码 &nbsp;&nbsp;<span class="mut">（如：MC-HY001, A-1-2-3）</span><br>
+      <b>②</b> 商品编码, 区, 排, 列, 层 &nbsp;&nbsp;<span class="mut">（如：MC-HY001, A, 1, 2, 3）</span><br>
+      商品编码按 <b>物料编码 → SKU → 条码 → 名称</b> 顺序匹配；可选第 6/7/8 列填 <b>别名/容量/备注</b>。
+      <button class="btn btn-link btn-sm" style="padding:0" onclick="rackImportDemo()">载入示例</button>
+    </div>
+    <textarea id="rk_imp" rows="9" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="MC-HY001, A-1-2-3, 整机重件区, 50&#10;HY001, A, 1, 2, 4"></textarea>
+    <div style="display:flex;gap:12px;margin-top:10px;align-items:center;flex-wrap:wrap">
+      <label style="font-size:13px;color:var(--txt2)">目标仓库（可选）：
+        <select id="rk_impwh" style="min-width:150px"><option value="">按行自动判断</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
+      <span style="font-size:12px;color:var(--txt3)">留空时按商品有库存的仓库自动归属</span>
+    </div>
+    <div id="rk_impres" style="margin-top:10px"></div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">关闭</button>
+  <button type="button" class="btn btn-primary" onclick="doRackImport()">开始导入</button></div>`;
+  openModal();
+}
+function rackImportDemo(){
+  const t=$('#rk_imp');if(!t)return;
+  t.value='MC-HY001, A-1-2-3, 整机重件区, 50\nHY001, A, 1, 2, 4\n机油桶, C-1-1-1, 油品区, 20';
+  toast('已填入示例，请把商品编码换成你库里的');
+}
+async function doRackImport(){
+  const txt=$('#rk_imp').value||'';
+  const lines=txt.split('\n').map(x=>x.trim()).filter(Boolean);
+  if(!lines.length)return toast('请输入数据','err');
+  const rows=[];
+  for(const ln of lines){
+    const c=ln.split(/[,\t]/).map(x=>(x||'').trim());
+    if(!c[0])continue;
+    if(/^[A-Za-z]/.test(c[1]||'')&&(c[1]||'').includes('-')) rows.push({key:c[0],rack_code:c[1],label:c[2]||'',capacity:+c[3]||0});
+    else if(c.length>=5&&c[1]&&c[2]&&c[3]&&c[4]) rows.push({key:c[0],zone:c[1],row:+c[2],col:+c[3],level:+c[4],label:c[5]||'',capacity:+c[6]||0,note:c[7]||''});
+    else rows.push({key:c[0],rack_code:c[1]||'',label:c[2]||'',capacity:+c[3]||0});
+  }
+  if(!rows.length)return toast('没有可解析的行','err');
+  try{
+    const wh=$('#rk_impwh').value;
+    const r=await post('/api/racks/import',{rows,warehouse_id:wh?+wh:0});
+    const errs=r.errors||[];
+    $('#rk_impres').innerHTML=`<div class="panel" style="border-color:${errs.length?'var(--amber)':'var(--up)'}"><div class="panel-body">
+      <div>✅ 新建 <b>${r.created||0}</b> 条 · 更新 <b>${r.updated||0}</b> 条${errs.length?` · ⚠ 失败 <b>${errs.length}</b> 条`:''}</div>
+      ${errs.length?`<div style="margin-top:8px;font-size:12px;color:var(--txt2);max-height:150px;overflow:auto">${errs.slice(0,30).map(e=>`第 ${e.line} 行：${{bad_slot:'货位码格式不对',product_not_found:'找不到该商品（编码/SKU/条码/名称均未匹配）',no_inventory:'该商品无库存记录，无法归属仓库',ambiguous_warehouse:'该商品在多个仓库有库存，请指定目标仓库',slot_taken:`该格位已被「${e.taken_by}」占用`}[e.reason]||e.reason}</div>`).join('')}</div>`:''}
+    </div></div>`;
+    if(r.created||r.updated)renderRacks();
+  }catch(e){toastErr(e)}
+}
+/* ——— 编码规则 ——— */
+async function openRackRule(){
+  try{
+    const d=await get('/api/settings/rack-rule');
+    const u=d.rule||{prefix:'',sep:'-',pad:0};
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">⚙ 货位编码规则</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--txt3);margin-bottom:10px">改规则只影响<b>展示与打印</b>的货位码格式，不改动底层坐标；示例格位（A 区 1 排 2 列 3 层）预览如下。</div>
+      <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;text-align:center;margin-bottom:12px">
+        <div style="font-size:11px;color:var(--txt3)">效果预览</div>
+        <div id="rr_prev" style="font-size:28px;font-weight:800;color:var(--blue);letter-spacing:1px">${esc(d.sample||'A-1-2-3')}</div>
+      </div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
+        <div><label>前缀（可空）</label><input id="rr_prefix" value="${esc(u.prefix||'')}" maxlength="8" placeholder="如 WH" oninput="rrUpdPrev()"></div>
+        <div><label>分隔符</label><input id="rr_sep" value="${esc(u.sep||'')}" maxlength="3" placeholder="如 -" oninput="rrUpdPrev()"></div>
+        <div><label>数字补零位数</label><select id="rr_pad" onchange="rrUpdPrev()">
+          ${[0,1,2,3,4].map(n=>`<option value="${n}" ${Number(u.pad)===n?'selected':''}>${n===0?'不补零':n+' 位'}</option>`).join('')}</select></div>
+      </div>
+      <div style="font-size:12px;color:var(--txt3);margin-top:10px">例：前缀 WH + 分隔符 - + 补零 2 → <code>WH-A-01-02-03</code>；分隔符留空 + 补零 2 → <code>A010203</code>。3D 货架、货位标签、盘点单、导出统一走此规则。</div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button type="button" class="btn btn-primary" onclick="saveRackRule()">保存</button></div>`;
+    openModal();
+  }catch(e){toastErr(e)}
+}
+function rrUpdPrev(){
+  const p=$('#rr_prefix').value,s=$('#rr_sep').value,pad=+$('#rr_pad').value||0;
+  const f=n=>{const v=String(n);return pad>0?v.padStart(pad,'0'):v};
+  const head=p?p+s:'';
+  $('#rr_prev').textContent=head+['A',f(1),f(2),f(3)].join(s);
+}
+async function saveRackRule(){
+  try{
+    const r=await put('/api/settings/rack-rule',{prefix:$('#rr_prefix').value.trim(),sep:$('#rr_sep').value,pad:+$('#rr_pad').value||0});
+    toast('编码规则已保存：'+r.sample);closeModal();renderRacks();
+  }catch(e){toastErr(e)}
+}
+
+/* ================= 功能模块开关（v3.26）：按行业自动匹配 + 手动调整 ================= */
+const MOD_GROUP_LABEL={oper:'经营决策',acct:'会计总账',biz:'进销存',cust:'客户与服务',hr:'人事·权限',sys:'系统工具'};
+async function renderModules(){
+  await ensureBase();renderNav();
+  const $c=$('#content');
+  $c.innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载模块配置…</div>';
+  try{
+    const d=await get('/api/settings/modules');
+    const mods=d.modules||[],enabled=new Set(d.enabled||[]);
+    const groups={};
+    for(const m of mods){(groups[m.group]=groups[m.group]||[]).push(m)}
+    const canEdit=can('rbac','edit');
+    $c.innerHTML=`
+    <div class="stat-grid">
+      <div class="stat-card"><span class="stat-ico">🧩</span><div class="stat-label">已启用模块</div><div class="stat-value">${enabled.size}</div><div class="stat-foot">共 ${mods.length} 个可用</div></div>
+      <div class="stat-card"><span class="stat-ico">🏭</span><div class="stat-label">当前行业</div><div class="stat-value" style="font-size:20px">${esc(d.industry||'未设置')}</div><div class="stat-foot">注册/向导所选</div></div>
+      <div class="stat-card"><span class="stat-ico">🚫</span><div class="stat-label">已关闭模块</div><div class="stat-value ${d.disabled&&d.disabled.length?'amber':''}">${(d.disabled||[]).length}</div><div class="stat-foot">${d.all?'当前为「全部启用」':'点击下方可再开启'}</div></div>
+      <div class="stat-card"><span class="stat-ico">⚙️</span><div class="stat-label">配置模式</div><div class="stat-value" style="font-size:20px">${d.all?'全开':'自定义'}</div><div class="stat-foot">${d.all?'（未做限制）':'仅启用勾选项'}</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">🧩 功能模块</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost btn-sm" onclick="modAll(true)">全选</button>
+        <button class="btn btn-ghost btn-sm" onclick="modAll(false)">全不选</button>
+        <button class="btn btn-ghost btn-sm" onclick="modResetIndustry()">↻ 按行业重置</button>
+        <button class="btn btn-primary btn-sm" ${canEdit?'':'disabled'} onclick="saveModules()">保存</button>
+      </div></div>
+      <div class="panel-body">
+        <div style="font-size:12.5px;color:var(--txt2);margin-bottom:12px">注册时已按<b>行业特性</b>自动匹配一套模块（如工程机械默认开启整机档案/机型适配/售后工单；餐饮默认关闭整机与货位）。此处可随时手动调整，关闭的模块会从左侧导航隐藏（数据不受影响，重新开启即可恢复）。</div>
+        ${Object.keys(groups).map(g=>`<div style="margin-bottom:14px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:6px;color:var(--txt2)">${MOD_GROUP_LABEL[g]||g}${d.industry_default_disabled&&d.industry_default_disabled.some(x=>groups[g].some(m=>m.id===x))?` <span class="tag tag-warn">本行业默认部分关闭</span>`:''}</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap">
+            ${groups[g].map(m=>`<label style="display:flex;align-items:center;gap:5px;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)">
+              <input type="checkbox" class="modck" data-id="${m.id}" ${enabled.has(m.id)?'checked':''} ${canEdit?'':'disabled'}>${esc(m.label)}</label>`).join('')}
+          </div></div>`).join('')}
+      </div></div>`;
+  }catch(e){
+    $c.innerHTML='<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">模块配置加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';
+  }
+}
+function modAll(on){$$('.modck').forEach(c=>c.checked=on)}
+async function modResetIndustry(){
+  if(!confirm('按当前行业重置模块清单？自定义的开关将被覆盖。'))return;
+  try{const r=await post('/api/settings/features/reset',{});
+    toast(`已按「${r.industry||'其他'}」重置，启用 ${(r.enabled||[]).length} 个模块`);
+    await applyFeatures(r.enabled);renderModules();
+  }catch(e){toastErr(e)}
+}
+async function saveModules(){
+  const list=$$('.modck').filter(c=>c.checked).map(c=>c.dataset.id);
+  try{
+    const r=await put('/api/settings/features',{features:list});
+    toast(`已保存，启用 ${(r.enabled||[]).length} 个模块`);
+    await applyFeatures(r.enabled);renderModules();
+  }catch(e){toastErr(e)}
+}
 
 /* ================= 会计总账（v3.25）：凭证 / 科目 / 明细账 / 试算平衡 / 资产负债表 ================= */
 const ACC_CAT_LABEL={asset:'资产',liability:'负债',equity:'所有者权益',cost:'成本',profit:'损益'};

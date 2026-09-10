@@ -11,6 +11,9 @@ import {
   listWarehouses, createWarehouse as createWH, updateWarehouse, deleteWarehouse,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct, createBulkProducts, productStockByWarehouse, findProductByCode,
   listRacks, autoRack, setRack, clearRacks,
+  rackView, updateRack, batchUpdateRacks, deleteRack, batchDeleteRacks, importRacks, rackStats,
+  parseRackCode, formatRackCode, getRackRule, setRackRule,
+  MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
@@ -25,7 +28,7 @@ import {
   reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
-  seedWorkspaceByIndustry, normIndustry, listIndustries,
+  seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail,
   bootstrapLegacyWorkspace, listMyWorkspaces, createWorkspace, getMemberRole,
   RBAC_ACTIONS, RBAC_MODULES, hasPerm, roleModuleActions, listRbacRoles, rolePermMap, setRbacPerms, currentUserPermSummary, assignMemberRole,
   listDepartments, listDepartmentsTree, createDepartment, updateDepartment, deleteDepartment,
@@ -265,7 +268,7 @@ export default {
     }
     // 行业清单（v3.20：注册/向导下拉数据源；公开免鉴权）
     if (p === '/api/industries' && method === 'GET') {
-      return json({ ok: true, industries: listIndustries() });
+      return json({ ok: true, industries: listIndustries(), detail: listIndustriesDetail(), modules: MODULES });
     }
     // 开户注册（v3.11）：自助注册凭「小莓大脑发放的一次性注册码」开通。
     //   - 系统为空(首个 owner/演示库初始化) → 免码直通
@@ -308,6 +311,11 @@ export default {
       let seeded = null;
       try { seeded = await seedWorkspaceByIndustry(env.DB, wsid, b.industry); }
       catch (e) { seeded = null; }
+      // v3.26：按行业特性自动匹配「功能模块」——行业黑名单之外的模块默认启用，
+      // 用户后续可在「系统工具 → 功能模块」里手动调整（不锁死）。
+      let feats = null;
+      try { feats = await setWorkspaceFeatures(env.DB, wsid, featuresForIndustry(b.industry)); }
+      catch (e) { feats = null; }
       const token = await createSession(env.DB, id, wsid);
       const u = await getUserById(env.DB, id);
       const wsRows = await listMyWorkspaces(env.DB, id);
@@ -315,6 +323,8 @@ export default {
       return json({
         token, user: u, active_workspace_id: wsid, role,
         seeded: seeded ? { industry: normIndustry(b.industry), seeded: seeded.seeded, categories: seeded.categories.length, warehouses: seeded.warehouses.length } : null,
+        features: feats ? feats.enabled : null,
+        features_disabled: feats ? feats.disabled : [],
         workspace: active || { id: wsid, name: '', status: 'initial', role },
         workspaces: wsRows,
         need_setup: !(active && active.status === 'opened'),
@@ -516,11 +526,19 @@ export default {
             name: b.name, contact: b.contact, phone: b.phone, address: b.address, industry: b.industry,
           });
           // v3.20：向导改行业时，若账套尚无业务数据 → 按行业补预置初始化数据（幂等）
+          let newFeats = null;
           if (b.industry != null && b.industry !== '') {
             try { await seedWorkspaceByIndustry(db, wid, b.industry); } catch (e) {}
+            // v3.26：改行业即按新行业特性重置功能模块清单（用户随后可手动微调）
+            try { newFeats = await setWorkspaceFeatures(db, wid, featuresForIndustry(b.industry)); } catch (e) {}
           }
           notify(env, wsid, 'workspaces');
-          return json({ ok: true });
+          return json({
+            ok: true,
+            features: newFeats ? newFeats.enabled : null,
+            features_disabled: newFeats ? newFeats.disabled : [],
+            industry: b.industry != null ? normIndustry(b.industry) : null,
+          });
         }
       }
     }
@@ -926,6 +944,111 @@ export default {
       await clearRacks(db, wsid, +wh);
       notify(env, wsid, 'products');
       return json({ ok: true });
+    }
+
+    // ---- 货位管理（v3.26）：列表 / 概览 / 编辑 / 批量 / 导入 / 编码规则 ----
+    if (p === '/api/racks/stats' && method === 'GET') {
+      const wh = url.searchParams.get('warehouse_id');
+      return json(await rackStats(db, wsid, { warehouseId: wh ? +wh : null }));
+    }
+    if (p === '/api/racks' && method === 'GET') {
+      const wh = url.searchParams.get('warehouse_id');
+      const r = await rackView(db, wsid, {
+        warehouseId: wh ? +wh : null,
+        q: url.searchParams.get('q') || '',
+        status: url.searchParams.get('status') || '',
+        only: url.searchParams.get('only') || '',
+      });
+      return json(r);
+    }
+    if (p === '/api/racks/import' && method === 'POST') { // 批量导入货位
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const b = await body(request);
+      const r = await importRacks(db, wsid, b.rows, { warehouseId: b.warehouse_id ? +b.warehouse_id : null });
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'products');
+      return json(r);
+    }
+    if (p === '/api/racks/batch' && method === 'POST') { // 批量编辑 {ids, patch}
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const b = await body(request);
+      const r = await batchUpdateRacks(db, wsid, b.ids, b.patch || {});
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'products');
+      return json(r);
+    }
+    if (p === '/api/racks/delete' && method === 'POST') { // 批量删除 {ids}
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const b = await body(request);
+      const r = await batchDeleteRacks(db, wsid, b.ids);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'products');
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/racks\/(\d+)$/);
+      if (m) {
+        if (method === 'PUT') {
+          if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+          if (!wsOpened) return fail('workspace_not_opened', 403);
+          const r = await updateRack(db, wsid, +m[1], await body(request));
+          if (r.error) return fail(r.error, r.error === 'not_found' ? 404 : 400, r);
+          notify(env, wsid, 'products');
+          return json(r);
+        }
+        if (method === 'DELETE') {
+          if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+          if (!wsOpened) return fail('workspace_not_opened', 403);
+          const r = await deleteRack(db, wsid, +m[1]);
+          if (r.error) return fail(r.error, r.error === 'not_found' ? 404 : 400, r);
+          notify(env, wsid, 'products');
+          return json(r);
+        }
+      }
+    }
+    if (p === '/api/racks/parse' && method === 'POST') { // 货位码解析预览（导入前校验）
+      const b = await body(request);
+      const rule = b.rule || await getRackRule(db, wsid);
+      return json({ slot: parseRackCode(rule, b.code), rule });
+    }
+
+    // ---- 账套设置：功能模块开关 / 货位编码规则（v3.26） ----
+    if (p === '/api/settings/modules' && method === 'GET') {
+      const f = await getWorkspaceFeatures(db, wsid);
+      const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first().catch(() => null);
+      return json({
+        modules: MODULES,
+        ...f,
+        industry: (row && row.industry) || null,
+        industry_default_disabled: disabledForIndustry(row && row.industry),
+      });
+    }
+    if (p === '/api/settings/features' && method === 'PUT') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await setWorkspaceFeatures(db, wsid, b.features);
+      notify(env, wsid, 'rbac');
+      return json(r);
+    }
+    if (p === '/api/settings/features/reset' && method === 'POST') { // 按当前行业重置
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first();
+      const r = await setWorkspaceFeatures(db, wsid, featuresForIndustry(row && row.industry));
+      notify(env, wsid, 'rbac');
+      return json({ ...r, industry: (row && row.industry) || null });
+    }
+    if (p === '/api/settings/rack-rule' && method === 'GET') {
+      const rule = await getRackRule(db, wsid);
+      return json({ rule, sample: formatRackCode(rule, 'A', 1, 2, 3) });
+    }
+    if (p === '/api/settings/rack-rule' && method === 'PUT') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      const rule = await setRackRule(db, wsid, await body(request));
+      notify(env, wsid, 'products');
+      return json({ rule, sample: formatRackCode(rule, 'A', 1, 2, 3) });
     }
     // 全量移动加权平均成本重算（修复历史毛利漂移）。仅 owner/admin。
     if (p === '/api/costs/recompute' && method === 'POST') {

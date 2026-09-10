@@ -260,6 +260,8 @@ CREATE TABLE IF NOT EXISTS workspaces (
   phone TEXT,
   address TEXT,
   industry TEXT,
+  features TEXT,                            -- 启用的功能模块 id(JSON数组)；NULL/空=全开
+  rack_rule TEXT,                           -- 货位编码规则(JSON)：{prefix,sep,pad}
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner_user_id) REFERENCES users(id)
 );
@@ -551,10 +553,16 @@ CREATE TABLE IF NOT EXISTS racks (
   row INTEGER DEFAULT 1,
   col INTEGER DEFAULT 1,
   level INTEGER DEFAULT 1,
+  label TEXT,                               -- 货位别名(如「整机重件区」)
+  capacity REAL NOT NULL DEFAULT 0,         -- 容量上限(0=不限)
+  status TEXT NOT NULL DEFAULT 'normal',    -- normal 正常 / disabled 停用
+  note TEXT,                                -- 现场备注
   UNIQUE(owner, warehouse_id, product_id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
+CREATE INDEX IF NOT EXISTS idx_racks_wh ON racks(owner, warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_racks_status ON racks(owner, status);
 CREATE INDEX IF NOT EXISTS idx_racks_owner_wh ON racks(owner, warehouse_id);
 CREATE INDEX IF NOT EXISTS idx_racks_prod ON racks(product_id);
 
