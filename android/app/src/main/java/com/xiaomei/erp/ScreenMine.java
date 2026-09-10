@@ -102,6 +102,31 @@ public class ScreenMine {
             });
         });
 
+        // ==================== 业务中心（v3.27：六大业务屏入口，受模块开关控制） ====================
+        List<LinearLayout> bizRows = new ArrayList<>();
+        if (h.moduleOn("inventory")) bizRows.add(k.listRow(Ico.WAREHOUSE, th.ACC, "库存管理",
+            "实时库存 · 调拨 · 盘点 · 批次效期", null, () -> h.push("inventory", null)));
+        if (h.moduleOn("purchase")) bizRows.add(k.listRow(Ico.TRUCK, th.BLUE, "采购进货",
+            "采购单 · 确认入库 · 应付未付", null, () -> h.push("purchase", null)));
+        if (h.moduleOn("crm")) bizRows.add(k.listRow(Ico.USERS, th.GREEN, "客户关系",
+            "客户 360 · 跟进 · 线索池 · 商机", null, () -> h.push("crm", null)));
+        if (h.moduleOn("machines")) bizRows.add(k.listRow(Ico.TAG, th.WARN, "整机档案",
+            "机号状态 · 去向追踪 · 服务历史", null, () -> h.push("machines", null)));
+        if (h.moduleOn("reports")) bizRows.add(k.listRow(Ico.CHART, th.ACC_HI, "报表分析",
+            "趋势 · 排行 · 毛利 · 网点 · 库存健康", null, () -> h.push("reports", null)));
+        if (h.moduleOn("finance")) bizRows.add(k.listRow(Ico.WALLET, th.OK, "财务管理",
+            "资金流水 · 损益 · 费用 · 账龄", null, () -> h.push("finance", null)));
+        if (!bizRows.isEmpty()) {
+            col.addView(k.sectionHeader("业务中心", "与网页端同源", null));
+            LinearLayout bizCard = k.card();
+            bizCard.setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6));
+            for (int i = 0; i < bizRows.size(); i++) {
+                if (i > 0) bizCard.addView(k.divider());
+                bizCard.addView(bizRows.get(i));
+            }
+            col.addView(bizCard, k.full(14));
+        }
+
         // ==================== 设置 ====================
         col.addView(k.sectionHeader("设置", null, null));
         LinearLayout setCard = k.card();
@@ -112,7 +137,7 @@ public class ScreenMine {
             h.featuresAll ? "已启用全部模块" : ("已按行业启用 " + h.features.size() + " 个模块"), null,
             () -> moduleSheet(h)));
         setCard.addView(k.divider());
-        setCard.addView(k.listRow(Ico.BELL, th.WARN, "预警与待办", "低库存 · 呆滞 · 工单 · 应收", null,
+        setCard.addView(k.listRow(Ico.BELL, th.WARN, "今日待办", "库存 · 单据 · 批次 · 客户跟进", null,
             h::showAlertSheet));
         setCard.addView(k.divider());
         setCard.addView(k.listRow(Ico.SCAN, th.GREEN, "扫码查货", "条码 / SKU 精确匹配", null,

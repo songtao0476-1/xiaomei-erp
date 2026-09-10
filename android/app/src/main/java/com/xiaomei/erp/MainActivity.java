@@ -362,6 +362,12 @@ public class MainActivity extends AppCompatActivity {
             case "reg":  return ScreenAuth.reg(this);
             case "setup": return ScreenSetup.build(this);
             case "products": return ScreenProducts.build(this, arg);
+            case "inventory": return ScreenInventory.build(this, arg);
+            case "purchase": return ScreenPurchase.build(this, arg);
+            case "crm": return ScreenCrm.build(this, arg);
+            case "machines": return ScreenMachines.build(this, arg);
+            case "reports": return ScreenReports.build(this, arg);
+            case "finance": return ScreenFinance.build(this, arg);
             case "order": return ScreenOrder.build(this);
             case "service": return ScreenService.build(this, arg);
             case "mine": return ScreenMine.build(this);
@@ -419,6 +425,28 @@ public class MainActivity extends AppCompatActivity {
         root.addView(overlayHost, new ViewGroup.LayoutParams(-1, -1));
 
         if (!fullScreen(r)) refreshTopBar();
+        refreshTodoBadge();
+    }
+
+    /**
+     * 顶栏铃铛角标 = 待办总件数（/api/reports/todos，与网页端同源）。
+     * 只在根页面拉取，避免二级页来回切换时重复请求。
+     */
+    private void refreshTodoBadge() {
+        if (stack.size() != 1) return;
+        bg(() -> {
+            int n;
+            try {
+                n = Api.get(this, "/api/reports/todos").optInt("total", 0);
+            } catch (Exception ignore) { return; }
+            final int nn = n;
+            ui(() -> {
+                if (alertCount != nn) {
+                    alertCount = nn;
+                    if (topBar != null && stack.size() == 1) refreshTopBar();
+                }
+            });
+        });
     }
 
     /** 顶栏：根页面 = 账套选择器 + 预警 + 换肤；二级页 = 返回 + 标题 */
@@ -528,6 +556,12 @@ public class MainActivity extends AppCompatActivity {
 
     private String titleOf(String route) {
         switch (route) {
+            case "inventory": return "库存管理";
+            case "purchase": return "采购进货";
+            case "crm": return "客户关系";
+            case "machines": return "整机档案";
+            case "reports": return "报表分析";
+            case "finance": return "财务管理";
             case "products": return "货品";
             case "order": return "开单";
             case "service": return "工单";
@@ -940,67 +974,118 @@ public class MainActivity extends AppCompatActivity {
         showSheet("外观主题", th.subtitle(), c);
     }
 
-    // ==================== 预警中心 ====================
+    // ==================== 待办中心（v3.27：与网页端同源 /api/reports/todos） ====================
+
+    /** 待办项 page 字段（网页端口径）→ 手机端路由（二级页 push，自带返回） */
+    private void openTodo(String page) {
+        if (page == null) { push("dash", null); return; }
+        switch (page) {
+            case "batches": push("inventory", "batches"); break;
+            case "stocktakes": push("inventory", "stocktake"); break;
+            case "transfer": push("inventory", "transfer"); break;
+            case "inventory": push("inventory", "inventory"); break;
+            case "sale": push("order", null); break;
+            case "purchase": push("purchase", null); break;
+            case "crm": push("crm", null); break;
+            case "machines": push("machines", null); break;
+            case "reports": push("reports", null); break;
+            case "finance": push("finance", "aging"); break;
+            case "service": push("service", null); break;
+            default: push("dash", null); break;
+        }
+    }
+
+    /** 模块关闭时拦截跳转，避免进入空页面（与网页端 pageEnabled 同语义） */
+    private boolean todoAllowed(String page) {
+        if (page == null) return true;
+        switch (page) {
+            case "batches": case "stocktakes": case "transfer": case "inventory":
+                return moduleOn("inventory");
+            case "purchase": return moduleOn("purchase");
+            case "sale": return moduleOn("sale");
+            case "crm": return moduleOn("crm");
+            case "machines": return moduleOn("machines");
+            case "reports": return moduleOn("reports");
+            case "finance": return moduleOn("finance");
+            case "service": return moduleOn("service");
+            default: return true;
+        }
+    }
 
     public void showAlertSheet() {
         LinearLayout c = k.col();
-        c.addView(k.txt("正在汇总库存、批次与工单…", Kit.T_SM, th.DIM));
-        showSheet("预警与待办", activeWsName, c);
+        c.addView(k.txt("正在汇总待办…", Kit.T_SM, th.DIM));
+        showSheet("今日待办", activeWsName, c);
         bg(() -> {
-            final List<LinearLayout> blocks = new ArrayList<>();
-            int count = 0;
-            try {
-                JSONObject cp = Api.get(this, "/api/reports/cockpit");
-                JSONObject ov = cp.optJSONObject("overview");
-                JSONArray low = cp.optJSONArray("low_stock");
-                int svcOpen = cp.optInt("service_open", 0);
-                if (low != null && low.length() > 0) {
-                    LinearLayout b = k.col();
-                    b.addView(k.sectionHeader("低库存商品", "全部 " + low.length() + " 项", () -> { hideSheet(); nav("products", "low"); }));
-                    int lim = Math.min(6, low.length());
-                    for (int i = 0; i < lim; i++) {
-                        JSONObject p = low.optJSONObject(i);
-                        int q = p.optInt("total_qty", 0), sf = p.optInt("safety_stock", 0);
-                        b.addView(k.listRow(Ico.ALERT, q <= 0 ? th.DANGER : th.WARN,
-                            p.optString("name", "—"),
-                            "安全库存 " + sf + (q <= 0 ? " · 已断货" : ""),
-                            q + " / " + sf, null));
-                    }
-                    blocks.add(b);
-                    count += low.length();
-                }
-                if (svcOpen > 0) {
-                    LinearLayout b = k.col();
-                    b.addView(k.sectionHeader("在修工单", null, null));
-                    b.addView(k.listRow(Ico.JOB, th.AMBER, "进行中的工单", "含维修中 / 待结算 / 已完工", String.valueOf(svcOpen),
-                        () -> { hideSheet(); nav("service"); }));
-                    blocks.add(b);
-                    count += svcOpen;
-                }
-                double recv = ov != null ? ov.optDouble("receivable", 0) : 0;
-                double pay = ov != null ? ov.optDouble("payable", 0) : 0;
-                if (recv > 0 || pay > 0) {
-                    LinearLayout b = k.col();
-                    b.addView(k.sectionHeader("往来款项", null, null));
-                    b.addView(k.listRow(Ico.TREND_UP, th.OK, "应收合计", "客户欠款（按已确认销售单）", k.shortMoney(recv), null));
-                    b.addView(k.listRow(Ico.TREND_DOWN, th.WARN, "应付合计", "供应商欠款（按已确认采购单）", k.shortMoney(pay), null));
-                    blocks.add(b);
-                }
-            } catch (Exception ignore) { }
-
-            final int finalCount = count;
+            JSONObject o = null;
+            try { o = Api.get(this, "/api/reports/todos"); } catch (Exception ignore) { }
+            final JSONObject oo = o;
             ui(() -> {
-                alertCount = finalCount;
-                if (topBar != null && stack.size() == 1) refreshTopBar();
                 LinearLayout c2 = k.col();
-                if (blocks.isEmpty()) {
-                    c2.addView(k.emptyState(Ico.CHECK_C, "暂无预警", "库存、批次与工单都处于正常状态。", null, null));
-                } else {
-                    for (LinearLayout b : blocks) c2.addView(b, k.full(4));
+                if (oo == null) {
+                    alertCount = 0;
+                    if (topBar != null && stack.size() == 1) refreshTopBar();
+                    c2.addView(k.txt("待办加载失败", Kit.T_SM, th.DANGER));
+                    c2.addView(k.ghostBtn("重试", this::showAlertSheet), k.fullTop(12));
+                    if (sheetOpen) showSheet("今日待办", null, c2);
+                    return;
                 }
-                if (sheetOpen) showSheet("预警与待办", "共 " + finalCount + " 项需关注", c2);
+                JSONArray items = oo.optJSONArray("items");
+                int total = oo.optInt("total", 0);
+                int kinds = oo.optInt("kinds", 0);
+                double amount = oo.optDouble("amount", 0);
+                alertCount = total;
+                if (topBar != null && stack.size() == 1) refreshTopBar();
+
+                if (items == null || items.length() == 0) {
+                    c2.addView(k.emptyState(Ico.CHECK_C, "今日无待办",
+                        "库存、单据、批次、客户跟进都处于正常状态。", null, null));
+                } else {
+                    c2.addView(k.txt(Mob.dash(oo.optString("day", "")) + " · " + kinds + " 类 " + total + " 件"
+                        + (amount > 0 ? " · 涉款 " + k.money(amount) : ""), Kit.T_MICRO, th.DIM), k.full(12));
+                    LinearLayout card = k.card();
+                    for (int i = 0; i < items.length(); i++) {
+                        final JSONObject it = items.optJSONObject(i);
+                        if (it == null) continue;
+                        if (i > 0) card.addView(k.divider());
+                        String lv = it.optString("level", "info");
+                        int color = "danger".equals(lv) ? th.DANGER : ("warn".equals(lv) ? th.WARN : th.BLUE);
+                        String icon = "danger".equals(lv) ? Ico.ALERT : ("warn".equals(lv) ? Ico.CLOCK : Ico.INFO);
+                        double amt = it.optDouble("amount", 0);
+                        final String pg = it.optString("page", "dash");
+                        boolean allowed = todoAllowed(pg);
+                        String sub = Mob.dash(it.optString("hint", ""))
+                            + (amt > 0 ? " · 涉款 " + k.money(amt) : "")
+                            + (allowed ? "" : "（该模块已关闭）");
+                        LinearLayout row = k.listRow(icon, allowed ? color : th.DIM,
+                            it.optString("label", "待办"), sub,
+                            "×" + it.optInt("count", 0), null);
+                        k.tap(row, Kit.R_CTRL, () -> {
+                            hideSheet();
+                            if (allowed) openTodo(pg); else { toast("「" + labelOfModule(pg) + "」模块已在功能模块中关闭"); }
+                        });
+                        card.addView(row);
+                    }
+                    c2.addView(card, k.full(12));
+                    c2.addView(k.txt("点击任一项直达对应页面处理，口径与网页端完全一致。", Kit.T_MICRO, th.DIM));
+                }
+                if (sheetOpen) showSheet("今日待办", total > 0 ? ("共 " + total + " 件待处理") : "全部已处理", c2);
             });
         });
+    }
+
+    private static String labelOfModule(String page) {
+        if (page == null) return "该";
+        switch (page) {
+            case "batches": case "stocktakes": case "transfer": case "inventory": return "库存管理";
+            case "purchase": return "采购进货";
+            case "crm": return "客户关系";
+            case "machines": return "整机档案";
+            case "reports": return "报表分析";
+            case "finance": return "财务管理";
+            case "service": return "售后工单";
+            default: return "该";
+        }
     }
 
     // ==================== 品牌标记 ====================

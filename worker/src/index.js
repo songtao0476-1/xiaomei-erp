@@ -46,7 +46,7 @@ import {
   submitStockTakeForReview, rejectStockTake, stockTakeDiffReport,
   getStockTakeReport, listStockTakeReports,
   exportModuleCsv,
-  listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth, reportCockpit,
+  listBatches, batchExpiring, initBatchesFromStock, traceBatches, reportInventoryHealth, reportCockpit, reportTodos,
   listMachineModels, createMachineModel, updateMachineModel, deleteMachineModel,
   setProductModelFits, getProductModelFits, partsFitModel, setModelFits,
   listInterchangeables, addInterchangeable, removeInterchangeable, interchangeCandidates, listInterchangeableGroup,
@@ -1736,6 +1736,8 @@ export default {
     }
     // 经营驾驶舱聚合（v3.23）：一次返回全部决策数据
     if (p === '/api/reports/cockpit' && method === 'GET') return json(await reportCockpit(db, wsid));
+    // 待办中心（v3.27）：网页端工作台 + 安卓端「待办」页共用同一口径
+    if (p === '/api/reports/todos' && method === 'GET') return json(await reportTodos(db, wsid));
     // 网点聚合报表（v3.5）：全部网点汇总卡片
     if (p === '/api/reports/warehouses' && method === 'GET') {
       return json(await warehouseReportList(db, wsid));

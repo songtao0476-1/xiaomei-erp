@@ -222,7 +222,7 @@ public class ScreenDash {
 
         if (hasRisk) {
             LinearLayout risk = k.card();
-            risk.addView(k.sectionHeader("风险与待办", "预警中心", h::showAlertSheet));
+            risk.addView(k.sectionHeader("风险与待办", "待办中心", h::showAlertSheet));
 
             if (lowN > 0) {
                 risk.addView(riskLine(h, Ico.ALERT, th.WARN, "低库存商品",
@@ -270,6 +270,36 @@ public class ScreenDash {
             col.addView(topCard, k.full(14));
         }
 
+        // ==================== 业务中心（v3.27：六大业务屏入口，受模块开关控制） ====================
+        List<String[]> biz = new ArrayList<>();
+        if (h.moduleOn("inventory")) biz.add(new String[]{Ico.WAREHOUSE, "库存管理", "inventory"});
+        if (h.moduleOn("purchase")) biz.add(new String[]{Ico.TRUCK, "采购进货", "purchase"});
+        if (h.moduleOn("crm")) biz.add(new String[]{Ico.USERS, "客户关系", "crm"});
+        if (h.moduleOn("machines")) biz.add(new String[]{Ico.TAG, "整机档案", "machines"});
+        if (h.moduleOn("reports")) biz.add(new String[]{Ico.CHART, "报表分析", "reports"});
+        if (h.moduleOn("finance")) biz.add(new String[]{Ico.WALLET, "财务管理", "finance"});
+        if (!biz.isEmpty()) {
+            col.addView(k.sectionHeader("业务中心", "手机端与网页端同源", null));
+            LinearLayout bizGrid = k.col();
+            bizGrid.setBackground(k.cardBg());
+            bizGrid.setPadding(k.dp(6), k.dp(12), k.dp(6), k.dp(12));
+            for (int bi = 0; bi < biz.size(); bi += 3) {
+                LinearLayout line = k.row();
+                for (int bj = bi; bj < Math.min(bi + 3, biz.size()); bj++) {
+                    final String[] b = biz.get(bj);
+                    line.addView(quickCell(h, b[0], b[1], () -> h.push(b[2], null)),
+                        new LinearLayout.LayoutParams(0, -2, 1f));
+                }
+                for (int pad = 0; pad < 3 - Math.min(3, biz.size() - bi); pad++) {
+                    line.addView(new View(h), new LinearLayout.LayoutParams(0, -2, 1f));
+                }
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+                if (bi > 0) blp.topMargin = k.dp(6);
+                bizGrid.addView(line, blp);
+            }
+            col.addView(bizGrid, k.full(14));
+        }
+
         // ==================== 快捷操作 ====================
         col.addView(k.sectionHeader("快捷操作", null, null));
         LinearLayout grid = k.col();
@@ -282,7 +312,7 @@ public class ScreenDash {
         icons.add(new String[]{Ico.JOB, "新建报修"});
         icons.add(new String[]{Ico.SCAN, "扫码查货"});
         icons.add(new String[]{Ico.ALERT, "库存预警"});
-        icons.add(new String[]{Ico.BELL, "预警中心"});
+        icons.add(new String[]{Ico.BELL, "待办中心"});
         icons.add(new String[]{Ico.PALETTE, "外观主题"});
         icons.add(new String[]{Ico.SWAP, "切换账套"});
 

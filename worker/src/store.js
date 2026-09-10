@@ -1732,6 +1732,74 @@ export async function reportCockpit(db, owner) {
   };
 }
 
+/* ================= v3.27 待办中心（全端共用聚合） =================
+   把「今天该处理什么」一次算清，供网页端工作台与安卓端「待办」页共用同一口径，
+   避免两端各写一套 SQL 导致数字对不上（同类问题在 v3.23 驾驶舱上已踩过一次）。
+   返回 items 数组，每项：{key,label,count,amount,level,page,hint}
+     level: danger=需立即处理 / warn=尽快 / info=知悉即可
+     page : 建议跳转的前端页 id（两端各自映射到自家路由）
+   金额类 amount 仅在收款/付款/待确认单据上有意义，其余为 0。 */
+export async function reportTodos(db, owner) {
+  const now = Date.now();
+  const p8 = 8 * 3600 * 1000;                                   // 北京时间偏移
+  const day = new Date(now + p8).toISOString().slice(0, 10);     // 今天
+  const day30 = new Date(now + p8 + 30 * 86400000).toISOString().slice(0, 10);
+  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, cFollow, svcOpen] = await Promise.all([
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders WHERE owner=? AND status='draft'`, [owner]),
+    // 应收：必须挂到具体客户才算「客户欠款」，口径与 reportCockpit.receivable / 账龄分析保持一致。
+    // 匿名零售单（customer_id IS NULL）不是会计意义上的应收，单列一项，避免与驾驶舱数字对不上。
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM sales_orders
+               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NOT NULL`, [owner]),
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM sales_orders
+               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NULL`, [owner]),
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM purchase_orders WHERE owner=? AND status='draft'`, [owner]),
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM purchase_orders
+               WHERE owner=? AND status='confirmed' AND total>settle`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM transfers WHERE owner=? AND status='draft'`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM stock_takes WHERE owner=? AND status='counting'`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM stock_takes WHERE owner=? AND status='reviewing'`, [owner]),
+    first(db, `SELECT
+                 SUM(CASE WHEN expire_at < ? THEN 1 ELSE 0 END) AS expired,
+                 SUM(CASE WHEN expire_at >= ? AND expire_at <= ? THEN 1 ELSE 0 END) AS expiring
+               FROM product_batches
+               WHERE owner=? AND qty>0 AND status=1 AND IFNULL(expire_at,'')<>''`,
+      [day, day, day30, owner]),
+    // 低库存口径与 reportLowStock 保持完全一致（含 safety_stock=0 且零库存者）
+    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=?
+               AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, now]),
+    first(db, `SELECT COUNT(*) AS n FROM service_orders WHERE owner=? AND status IN ('open','progress','settle')`, [owner]),
+  ]);
+
+  const items = [];
+  const add = (key, label, count, level, page, hint, amount = 0) => {
+    const n = Number(count || 0);
+    if (!n) return;
+    items.push({ key, label, count: n, amount: Number(Number(amount || 0).toFixed(2)), level, page, hint });
+  };
+  const expired = Number(expB?.expired || 0), expiring = Number(expB?.expiring || 0);
+  const m = n => '¥' + Number(n || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+
+  add('batch_expired', '批次已过期', expired, 'danger', 'batches', '立即隔离，禁止出库');
+  add('stk_review', '盘点待复核', stkReview?.n, 'danger', 'stocktakes', '复核后过账生成盈亏');
+  add('sale_draft', '待确认销售单', sDraft?.n, 'warn', 'sale', '确认后才会扣库存', sDraft?.amt);
+  add('pur_draft', '待确认采购单', pDraft?.n, 'warn', 'purchase', '确认后才会入库', pDraft?.amt);
+  add('tr_draft', '待确认调拨单', tDraft?.n, 'warn', 'transfer', '确认后才会移库');
+  add('stk_counting', '盘点进行中', stkCounting?.n, 'warn', 'stocktakes', '录入实盘数后提交复核');
+  add('sale_due_cus', '客户欠款（应收）', sDueCus?.n, 'warn', 'finance', '口径与驾驶舱/账龄分析一致', sDueCus?.amt);
+  add('sale_due_retail', '零售单未收款', sDueRetail?.n, 'warn', 'sale', '无客户单据，收款后请记收款', sDueRetail?.amt);
+  add('pur_unpaid', '未付款采购单', pUnpaid?.n, 'warn', 'finance', '付款后记付款', pUnpaid?.amt);
+  add('crm_follow', '客户待跟进', cFollow?.n, 'warn', 'crm', '已到计划跟进时间');
+  add('batch_expiring', '批次临期（30 天内）', expiring, 'warn', 'batches', '优先出库或做效期处理');
+  add('svc_open', '在修工单', svcOpen?.n, 'info', 'service', '待维修 / 维修中 / 待结算');
+  add('low_stock', '低库存商品', lowS?.n, 'info', 'inventory', '低于安全库存，建议补货');
+
+  const total = items.reduce((s, x) => s + x.count, 0);
+  const amount = items.reduce((s, x) => s + Number(x.amount || 0), 0);
+  const urgent = items.filter(x => x.level === 'danger').reduce((s, x) => s + x.count, 0);
+  return { now, day, items, kinds: items.length, total, amount: Number(amount.toFixed(2)), urgent, amount_text: m(amount) };
+}
+
 // ---- 单据撤单（基于 stock_logs 精确回滚，不依赖业务规则反推）----
 // 单据被 cancel 后，对应 stock_logs 不可删（审计追溯），但需要"反向操作"把库存改回去：
 // 1) 读 stock_logs WHERE ref_id=? AND owner=? 得到该单据引发的全部库存变化

@@ -460,6 +460,25 @@ tbody tr:last-child td{border-bottom:none}
 .wiz-mini-list{max-height:220px;overflow:auto;margin-bottom:6px}
 .wiz-row{display:flex;justify-content:space-between;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);font-size:13px}
 .wiz-row .g{color:var(--txt2)}
+
+/* ===== v3.27 今日待办（网页端与安卓端同源于 /api/reports/todos）===== */
+.todo-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin-bottom:14px}
+.todo-h{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:10px}
+.todo-t{font-weight:600;font-size:14.5px;color:var(--txt)}
+.todo-sum{font-size:12.5px;color:var(--txt2)}
+.todo-n{margin-left:auto;font-size:12.5px;color:var(--txt2);cursor:pointer;white-space:nowrap}
+.todo-n:hover{color:var(--red)}
+.todo-grid{display:flex;gap:8px;flex-wrap:wrap}
+.todo-chip{display:flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--inset,rgba(255,255,255,.04));cursor:pointer;font-size:12.5px;color:var(--txt2);transition:border-color .15s,color .15s}
+.todo-chip:hover{border-color:var(--red);color:var(--txt)}
+.todo-chip b{font-size:14px;font-weight:700;color:var(--txt)}
+.todo-chip.danger{border-color:var(--danger);background:rgba(239,68,68,.10)}
+.todo-chip.danger b{color:var(--danger)}
+.todo-chip.warn{border-color:var(--warn);background:rgba(245,158,11,.10)}
+.todo-chip.warn b{color:var(--warn)}
+.todo-empty{font-size:13px;color:var(--green);display:flex;align-items:center;gap:6px}
+.todo-row{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.todo-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
 </style>
 </head>
 <body data-page-node-id="0gF1FltcnY8XRGfviGJAsX">
@@ -1124,6 +1143,7 @@ async function loadFeatures(){
 function navBadge(id){
   if(id==='inventory'&&state.lowCount)return state.lowCount;
   if(id==='service'&&state.svcOpenCount)return state.svcOpenCount;
+  if(id==='dash'&&state.todoBadge)return state.todoBadge;   // v3.27 待办角标
   return null;
 }
 function toggleGroup(gid){
@@ -1322,10 +1342,46 @@ function agingBlock(bk){
   return `<div style="display:flex;gap:4px;margin-bottom:8px;padding:6px;background:var(--panel2);border-radius:8px">
     ${cell(bk.b30,'30天内','var(--txt)')}${cell(bk.b60,'30-60','#eab308')}${cell(bk.b90,'60-90','#f97316')}${cell(bk.bp,'90天+','#ef4444')}</div>`;
 }
+// ===== v3.27 今日待办：与安卓端同源 /api/reports/todos，卡片 + 抽屉明细 =====
+function todoLevelColor(l){return l==='danger'?'var(--danger)':l==='warn'?'var(--warn)':'var(--blue)'}
+function todoCardHTML(td){
+  const items=(td&&td.items)||[];
+  if(!items.length)return `<div class="todo-card"><div class="todo-h"><span class="todo-t">🔔 今日待办</span></div>
+    <div class="todo-empty">✅ 全部事项已处理完毕</div></div>`;
+  return `<div class="todo-card">
+    <div class="todo-h">
+      <span class="todo-t">🔔 今日待办</span>
+      <span class="todo-sum">${td.kinds||items.length} 类 · ${td.total||0} 件${Number(td.urgent||0)?` · <span style="color:var(--danger)">${td.urgent} 件紧急</span>`:''}${Number(td.amount||0)?` · 涉款 ${money(td.amount)}`:''}</span>
+      <span class="todo-n" onclick="showTodos()">查看全部 ›</span>
+    </div>
+    <div class="todo-grid">${items.slice(0,8).map(x=>`
+      <div class="todo-chip ${x.level}" onclick="showPage('${x.page}')" title="${esc(x.hint||'')}">
+        <b>${x.count}</b>${esc(x.label)}${Number(x.amount||0)?` · ${money(x.amount)}`:''}
+      </div>`).join('')}</div>
+  </div>`;
+}
+function showTodos(){
+  const td=state.todoData||{items:[]};
+  const rows=(td.items||[]).map(x=>`<div class="todo-row">
+      <span class="todo-dot" style="background:${todoLevelColor(x.level)}"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13.5px;color:var(--txt)">${esc(x.label)} <b>×${x.count}</b>${Number(x.amount||0)?` <span style="color:var(--red)">${money(x.amount)}</span>`:''}</div>
+        <div style="font-size:12px;color:var(--txt2);margin-top:2px">${esc(x.hint||'')}</div>
+      </div>
+      <button class="btn btn-sm" onclick="closeDrawer();showPage('${x.page}')"${pageEnabled(x.page)?'':' disabled title="该模块已关闭"'}>去处理</button>
+    </div>`).join('')||'<div class="todo-empty" style="padding:18px 0">✅ 暂无待办事项</div>';
+  $('#drawerBox').innerHTML=`
+    <div class="drawer-head"><div class="page-title" style="font-size:17px">🔔 今日待办</div>
+      <div style="margin-top:4px;font-size:12px;color:var(--txt3)">${td.day||''} · 共 ${td.kinds||0} 类 ${td.total||0} 件${Number(td.amount||0)?` · 涉款 ${money(td.amount)}`:''}（网页端与手机端同源口径）</div></div>
+    <div class="drawer-body" style="padding-top:6px">${rows}</div>`;
+  openDrawer();
+}
 async function renderDash(){
   const d=await get('/api/reports/cockpit').catch(()=>({}));
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
-  state.lowCount=ov.low_stock||0; renderNav();
+  state.lowCount=ov.low_stock||0;
+  const td=await get('/api/reports/todos').catch(()=>({}));
+  state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
   const kpis=[
     {l:'今日销售额',v:money(ov.today_sales||0),f:'本月 '+money(ov.month_sales||0),c:'red',i:'💹'},
@@ -1346,6 +1402,7 @@ async function renderDash(){
   const arB=bucketSum(ar.rows), apB=bucketSum(ap.rows);
   const lowRows=(d.low_stock||[]).slice(0,10), topRows=(d.top_products||[]).slice(0,5);
   $('#content').innerHTML=`
+  ${todoCardHTML(td)}
   <div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
     <div style="font-size:13.5px;color:var(--txt2)">点击进入，一句话查询经营状况、低库存预警、销售排行，并获得智能补货建议。</div>
