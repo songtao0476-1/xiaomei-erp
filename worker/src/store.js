@@ -3675,10 +3675,12 @@ export async function createBulkProducts(db, owner, rows, catName2Id) {
     }
     const now = Date.now();
     const pid = lid(await run(db,
-      `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,created_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [owner, sku, name, catId, String(r.spec || '').trim(), String(r.unit || '').trim() || '个',
+      `INSERT INTO products(owner,sku,name,category_id,spec,model,unit,cost_price,sale_price,image_key,barcode,material_code,safety_stock,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, sku, name, catId, String(r.spec || '').trim(), String(r.model || '').trim(),
+       String(r.unit || '').trim() || '个',
        +r.cost_price || 0, +r.sale_price || 0, null, String(r.barcode || '').trim(),
+       String(r.material_code || '').trim(),
        +r.safety_stock || 0, now]));
     // 期初库存（可选）
     const iq = +r.initQty || 0;

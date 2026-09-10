@@ -1458,7 +1458,20 @@ async function openProductModal(p){
     <div class="full"><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div><label>售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required></div>
     <div><label>成本价（元）</label><input id="p_cost_price" type="number" step="0.01" min="0" value="${p.cost_price??''}"></div>
-    <div><label>计量单位</label><input id="p_unit" value="${esc(p.unit||'个')}"></div>
+    <div><label>计量单位</label><select id="p_unit">
+      <option value="个" ${esc(p.unit||'个')==='个'?'selected':''}>个</option>
+      <option value="升" ${esc(p.unit||'')==='升'?'selected':''}>升</option>
+      <option value="桶" ${esc(p.unit||'')==='桶'?'selected':''}>桶</option>
+      <option value="件" ${esc(p.unit||'')==='件'?'selected':''}>件</option>
+      <option value="箱" ${esc(p.unit||'')==='箱'?'selected':''}>箱</option>
+      <option value="包" ${esc(p.unit||'')==='包'?'selected':''}>包</option>
+      <option value="瓶" ${esc(p.unit||'')==='瓶'?'selected':''}>瓶</option>
+      <option value="kg" ${esc(p.unit||'')==='kg'?'selected':''}>kg</option>
+      <option value="套" ${esc(p.unit||'')==='套'?'selected':''}>套</option>
+      <option value="台" ${esc(p.unit||'')==='台'?'selected':''}>台</option>
+      <option value="米" ${esc(p.unit||'')==='米'?'selected':''}>米</option>
+      <option value="组" ${esc(p.unit||'')==='组'?'selected':''}>组</option>
+    </select></div>
     <div><label>大单位（可选）</label><input id="p_big_unit" value="${esc(p.big_unit||'')}" placeholder="如：箱、包"></div>
     <div><label>换算比（1 大单位 = ? 个基准单位）</label><input id="p_big_ratio" type="number" step="0.01" min="0" value="${p.big_ratio??1}"></div>
     <div><label>低库存预警值</label><input id="p_safety" type="number" min="0" value="${p.safety_stock??0}"></div>
@@ -1533,17 +1546,18 @@ async function editProduct(id){
   try{const p=await get('/api/products/'+id);state.editing=id;openProductModal(p)}catch(e){toastErr(e)}
 }
 
-/* ---------- 商品批量导入（CSV/Excel 粘贴） ---------- */
+/* ---------- 商品批量导入（CSV/Excel 粘贴 / 表格模板） ---------- */
 function openBulkImport(){
   const whs=state.cache.warehouses||[];
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">📥 批量导入商品</div><div class="modal-x" onclick="closeModal()">×</div></div>
-  <div class="modal-body" style="min-width:520px">
+  <div class="modal-body" style="min-width:560px">
     <div style="font-size:12px;color:var(--txt3);line-height:1.7;margin-bottom:8px">
-      每行一个商品，<b>列顺序</b>：名称*, SKU, 分类, 单位, 进价, 售价, 预警值, 期初数量<br>
+      每行一个商品，<b>列顺序</b>：名称*, 物料编码, SKU, 机型/型号, 条形码, 分类, 单位, 进价, 售价, 预警值, 期初数量<br>
       支持逗号/制表符分隔（从 Excel 复制粘贴可直接用）。<button class="btn btn-link" style="padding:0" onclick="loadImportTemplate()">载入示例</button>
+      <button class="btn btn-link" style="padding:0" onclick="downloadImportTemplate()">📥 下载CSV模板</button>
     </div>
-    <textarea id="impText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="可乐,COLA330,饮料,瓶,2.5,3.5,24,120&#10;薯片,POTATO,零食,包,4,6,10,60"></textarea>
+    <textarea id="impText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="百事可乐500ml,PEP500,,500ml瓶装,6901234567890,饮料,瓶,2.5,3.5,24,120&#10;统一冰红茶500ml,TEA500,,500ml瓶装,,饮料,瓶,2.2,3.0,24,96"></textarea>
     <div style="display:flex;gap:12px;margin-top:10px;align-items:center;flex-wrap:wrap">
       <label style="font-size:13px;color:var(--txt2)">期初库存入库到仓库：
         <select id="impWh" style="min-width:140px"><option value="">不入库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
@@ -1556,8 +1570,21 @@ function openBulkImport(){
 }
 function loadImportTemplate(){
   const t=$('#impText'); if(!t)return;
-  t.value='百事可乐500ml,PEP500,饮料,瓶,2.5,3.5,24,120\n统一冰红茶500ml,TEA500,饮料,瓶,2.2,3.0,24,96\n乐事原味薯片,LYS,零食,包,4.5,6.0,10,40';
+  t.value='百事可乐500ml,PEP500,,500ml瓶装,6901234567890,饮料,瓶,2.5,3.5,24,120\n统一冰红茶500ml,TEA500,,500ml瓶装,,饮料,瓶,2.2,3.0,24,96\n乐事原味薯片,LYS,,135g包装,,零食,包,4.5,6.0,10,40';
   toast('已填入示例，可自行修改');
+}
+function downloadImportTemplate(){
+  const hdr='名称,物料编码,SKU,机型/型号,条形码,分类,单位,进价,售价,预警值,期初数量';
+  const rows=[
+    '百事可乐500ml,PEP500,,500ml瓶装,6901234567890,饮料,瓶,2.50,3.50,24,120',
+    '统一冰红茶500ml,TEA500,,500ml瓶装,,饮料,瓶,2.20,3.00,24,96',
+    '乐事原味薯片,LYS,,135g包装,,零食,包,4.50,6.00,10,40',
+  ];
+  const csv=[hdr,...rows].join('\n');
+  const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='商品导入模板.csv';a.click();URL.revokeObjectURL(a.href);
+  toast('CSV模板已下载');
 }
 async function doBulkImport(){
   const raw=($('#impText').value||'').trim();
@@ -1584,8 +1611,22 @@ function parseImportRows(raw){
     const cells=splitCsvLine(ln);
     if(!cells.length||!cells[0])continue;
     const c=cells.map(x=>(x||'').trim());
-    out.push({ name:c[0], sku:c[1]||'', category:c[2]||'', unit:c[3]||'个',
-      cost_price:+c[4]||0, sale_price:+c[5]||0, safety_stock:+c[6]||0, initQty:+c[7]||0 });
+    // 新11列：名称,物料编码,SKU,机型/型号,条形码,分类,单位,进价,售价,预警值,期初数量
+    // 兼容旧8列：名称,SKU,分类,单位,进价,售价,预警值,期初数量
+    const isNew=c.length>=11;
+    out.push({
+      name:c[0],
+      material_code:isNew?(c[1]||''):'',
+      sku:isNew?(c[2]||''):(c[1]||''),
+      model:isNew?(c[3]||''):'',
+      barcode:isNew?(c[4]||''):'',
+      category:isNew?(c[5]||''):(c[2]||''),
+      unit:(isNew?c[6]:c[3])||'个',
+      cost_price:+(isNew?c[7]:c[4])||0,
+      sale_price:+(isNew?c[8]:c[5])||0,
+      safety_stock:+(isNew?c[9]:c[6])||0,
+      initQty:+(isNew?c[10]:c[7])||0
+    });
   }
   return out;
 }
@@ -4352,7 +4393,7 @@ async function printStockTakeSheet(id){
 
 /* ================= 单据打印引擎（iframe 独立打印，不干扰主 UI） ================= */
 // 自定义模板设置：localStorage erpPrintCfg = { co, tel, addr, foot, size:'A4'|'58', showPrice:1 }
-function printCfg(){try{return Object.assign({co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1},JSON.parse(localStorage.getItem('erpPrintCfg')||'{}'))}catch(e){return {co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1}}}
+function printCfg(){try{return Object.assign({co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1},JSON.parse(localStorage.getItem('erpPrintCfg')||'{}'))}catch(e){return {co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1}}}
 function printCfgSave(c){localStorage.setItem('erpPrintCfg',JSON.stringify(c))}
 function num2chn(n){
   n=Math.round((Number(n)||0)*100)/100;
@@ -4431,7 +4472,7 @@ async function openPrintOrder(type,id){
     <td class="c">${i+1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(it.spec||'')}</td>
+    <td class="c">${esc(it.model||'')}</td>
     <td class="c">${Number(it.price).toFixed(2)}</td>
     <td class="c">${printQtyCell(it)}</td>
     <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
@@ -4489,7 +4530,7 @@ async function openPrintOrder(type,id){
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th style="width:36px">序号</th><th style="width:14%">编码</th><th>物料名称</th><th style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -4501,7 +4542,7 @@ async function openPrintOrder(type,id){
     ${d.note?`<div class="note"><b>备注：</b>${esc(d.note)}</div>`:''}
     <div class="cap">本单所列商品经清点无误后签收；如有异议请在 ${new Date().toISOString().slice(0,10)} 前提出。</div>
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
-    <div class="foot">${(()=>{
+    ${cfg.showFoot!==false?`<div class="foot">${(()=>{
       // v3.19 三栏签字：销售=制单人/领料人/客户签字；采购=制单人/收货人/仓库验收
       const makerName = esc(d.maker_name||'') || esc((state&&state.user&&state.user.name)||'');
       const receiverName = esc(d.receiver_name||'');
@@ -4519,7 +4560,7 @@ async function openPrintOrder(type,id){
       if(cfg.tel)  parts.push(`服务电话：${esc(cfg.tel)}`);
       const line = parts.length?parts.join('　|　'):(cfg.foot?esc(cfg.foot):'');
       return line?`<div style="text-align:center;font-size:12px;color:#444;margin-top:16px;border-top:1px solid #ccc;padding-top:6px">${line}</div>`:'';
-    })()}
+    })()}`:''}
   </div></body></html>`;
   // v3.16b：销售/采购单打印前先弹「打印预览」确认，再调用系统打印；避免误触直接弹 OS 打印框
   openDocPrintPreview(doc, isSale?'销售出库单':'采购入库单', type, id);
@@ -4567,6 +4608,8 @@ function openPrintSettings(){// 打印模板自定义面板
       <select id="pc_size"><option value="A4" ${c.size!=='58'?'selected':''}>A4</option><option value="58" ${c.size==='58'?'selected':''}>58mm 热敏小票</option></select></div>
     <div class="form-row"><label>打印单价与条码列</label>
       <select id="pc_price"><option value="1" ${c.showPrice?'selected':''}>显示</option><option value="0" ${!c.showPrice?'selected':''}>隐藏</option></select></div>
+    <div class="form-row"><label>显示页脚（签字栏）</label>
+      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>
     <div style="font-size:12px;color:var(--txt3)">改动后对后续打印生效，模板信息保存在本机浏览器。</div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
@@ -4574,7 +4617,7 @@ function openPrintSettings(){// 打印模板自定义面板
   openModal();
 }
 function printSaveCfg(){
-  const c={co:$('#pc_co').value.trim(),tel:$('#pc_tel').value.trim(),addr:$('#pc_addr').value.trim(),foot:$('#pc_foot').value.trim(),size:$('#pc_size').value,showPrice:$('#pc_price').value==='1'};
+  const c={co:$('#pc_co').value.trim(),tel:$('#pc_tel').value.trim(),addr:$('#pc_addr').value.trim(),foot:$('#pc_foot').value.trim(),size:$('#pc_size').value,showPrice:$('#pc_price').value==='1',showFoot:$('#pc_foot_show').value==='1'};
   if(!c.co)c.co=state.wsName||'';
   printCfgSave(c);toast('打印模板已保存');closeModal();
 }
@@ -5382,16 +5425,14 @@ async function openMaterialCard(id){
       <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px">
-      <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">规格</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
+      <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">规格（机型/型号）</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
       <div style="min-width:110px"><div style="font-size:11px;color:var(--txt3)">分类</div><div style="font-size:15px;font-weight:700">${catName(p.category_id)}</div></div>
-      <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">规格参数</div><div style="font-size:15px;font-weight:700">${esc(p.spec||'—')}</div></div>
+      <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">计量单位</div><div style="font-size:15px;font-weight:700">${esc(p.unit||'—')}${unitTag(p)?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${unitTag(p)}</div>`:''}</div></div>
     </div>
     <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
-      <div><label>计量单位</label><div style="padding:4px 0;font-weight:600">${esc(p.unit||'—')}${unitTag(p)}</div></div>
       <div><label>进价（成本）</label><div style="padding:4px 0;font-weight:600">${money(p.cost_price)}</div></div>
       <div><label>售价</label><div style="padding:4px 0;font-weight:600">${money(p.sale_price)}</div></div>
       <div><label>安全库存</label><div style="padding:4px 0;font-weight:600">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
-      <div><label>创建时间</label><div style="padding:4px 0;font-weight:600">${fmtDay(p.created_at)}</div></div>
     </div>
     <div id="ieZone"></div>
   </div>`;
@@ -5471,17 +5512,14 @@ async function printMaterialCard(id){
     </div>
     <div class="kv">
       <div><div class="k">物料编码</div><div class="v">${esc(p.material_code||'—')}</div></div>
-      <div><div class="k">规格</div><div class="v">${esc(p.model||'—')}</div></div>
+      <div><div class="k">规格（机型/型号）</div><div class="v">${esc(p.model||'—')}</div></div>
       <div><div class="k">商品名称</div><div class="v">${esc(p.name)}</div></div>
-      <div><div class="k">SKU</div><div class="v">${esc(p.sku||'—')}</div></div>
-      <div><div class="k">商品条码</div><div class="v">${esc(p.barcode||'—')}</div></div>
+      <div><div class="k">SKU / 条码</div><div class="v">${esc(p.sku||p.barcode||'—')}</div></div>
       <div><div class="k">分类</div><div class="v">${catName(p.category_id)}</div></div>
-      <div><div class="k">规格</div><div class="v">${esc(p.spec||'—')}</div></div>
       <div><div class="k">单位</div><div class="v">${esc(p.unit||'—')}</div></div>
       <div><div class="k">进价（成本）</div><div class="v">${money(p.cost_price)}</div></div>
       <div><div class="k">售价</div><div class="v">${money(p.sale_price)}</div></div>
       <div><div class="k">安全库存</div><div class="v">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
-      <div><div class="k">创建时间</div><div class="v">${fmtDay(p.created_at)}</div></div>
     </div>
     <div class="foot"><span>打印时间：${new Date().toLocaleString('zh-CN')}</span><span>制单：${esc(cfg.co||'')}</span></div>
   </div></body></html>`;
