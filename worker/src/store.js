@@ -1127,22 +1127,36 @@ export async function salePrintData(db, owner, id) {
   };
 }
 
-// 单据打印次数自增（销售出库单）：每次发起打印 +1，返回最新次数供版式回显「第 N 次打印」。
-export async function bumpSalePrintCount(db, owner, id) {
+// 单据打印次数自增（销售出库单）：每次发起打印 +1，返回最新次数供版式回显「第 N 次打印」；
+// 同时落一条打印审计流水 print_logs，供详情抽屉「打印记录」追溯（v3.32）。
+export async function bumpSalePrintCount(db, owner, id, operatorId = '', operatorName = '') {
   const o = await first(db, `SELECT id FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
   if (!o) return null;
   await run(db, `UPDATE sales_orders SET print_count = print_count + 1 WHERE id=? AND owner=?`, [id, owner]);
+  await run(db, `INSERT INTO print_logs(owner, ref_type, ref_id, operator_id, operator) VALUES(?,?,?,?,?)`,
+    [owner, 'sale', id, operatorId, operatorName]);
   const r = await first(db, `SELECT print_count FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
   return Number(r ? r.print_count : 1);
 }
 
-// 单据打印次数自增（采购入库单），与销售对称。
-export async function bumpPurchasePrintCount(db, owner, id) {
+// 单据打印次数自增（采购入库单），与销售对称，同落审计流水。
+export async function bumpPurchasePrintCount(db, owner, id, operatorId = '', operatorName = '') {
   const o = await first(db, `SELECT id FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
   if (!o) return null;
   await run(db, `UPDATE purchase_orders SET print_count = print_count + 1 WHERE id=? AND owner=?`, [id, owner]);
+  await run(db, `INSERT INTO print_logs(owner, ref_type, ref_id, operator_id, operator) VALUES(?,?,?,?,?)`,
+    [owner, 'purchase', id, operatorId, operatorName]);
   const r = await first(db, `SELECT print_count FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
   return Number(r ? r.print_count : 1);
+}
+
+// 单据打印审计流水（v3.32）：按时间倒序返回某单的全部打印记录，供详情抽屉「打印记录」区块展示。
+export async function listPrintLogs(db, owner, type, id) {
+  const rows = await all(db,
+    `SELECT id, ref_type, ref_id, printed_at, operator_id, operator, note
+     FROM print_logs WHERE owner=? AND ref_type=? AND ref_id=?
+     ORDER BY id DESC`, [owner, type, id]);
+  return rows || [];
 }
 
 export async function createSale(db, owner, data, items) {

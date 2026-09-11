@@ -1015,3 +1015,18 @@ CREATE TABLE IF NOT EXISTS voucher_entries (
 CREATE INDEX IF NOT EXISTS idx_ve_voucher ON voucher_entries(voucher_id);
 CREATE INDEX IF NOT EXISTS idx_ve_account ON voucher_entries(account_id);
 CREATE INDEX IF NOT EXISTS idx_ve_party ON voucher_entries(party_id);
+
+-- ---------- 单据打印审计流水（v3.32） ----------
+-- 目标：单据每次打印除了自增 print_count，同时落一条 print_logs，记录「谁在何时打印过」，
+-- 供对账留痕与追溯 —— 单据详情抽屉新增「打印记录」区块。
+CREATE TABLE IF NOT EXISTS print_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner TEXT NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  printed_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
+  operator_id TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_print_logs_ref ON print_logs(owner, ref_type, ref_id);

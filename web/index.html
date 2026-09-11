@@ -2817,6 +2817,7 @@ async function openOrderDetail(type,id){
         <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
       </div></div>
       <div id="batchTraceBox"></div>
+      <div id="printLogBox"></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
@@ -2829,6 +2830,7 @@ async function openOrderDetail(type,id){
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
     loadBatchTrace(type,id);
+    loadPrintLogs(type,id);
   }catch(e){toastErr(e)}
 }
 // v3.29: 复制本单再开——把当前销售/采购单的客户(供应商)/仓库/机型/机号/领料人/明细一键带入开单弹窗。
@@ -2884,6 +2886,20 @@ async function loadBatchTrace(type,id){
         <td>${esc(m.produced_at||'—')}</td><td>${esc(m.expire_at||'—')}</td>
         <td class="num" style="text-align:right;color:${Number(m.qty_change)<0?'var(--red)':'#2fbf71'}">${Number(m.qty_change)>0?'+':''}${num(m.qty_change)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }catch(e){box.innerHTML=''}
+}
+
+/* v3.32 打印审计流水：详情抽屉「打印记录」——谁在何时打印过这张单，供对账留痕谨慎追溯 */
+async function loadPrintLogs(type,id){
+  const box=$('#printLogBox');if(!box)return;
+  let logs=[];
+  try{ const r=await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}/print-logs`); logs=(r&&r.logs)||[]; }
+  catch(e){ box.innerHTML=''; return; }
+  if(!logs.length){ box.innerHTML=''; return; }
+  box.innerHTML=`<div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">🖨 打印记录（共 ${logs.length} 次）</div>
+    <span style="font-size:12px;color:var(--txt3)">每次打印留痕，时间+操作人可追溯；打印版式右上角显示「第 N 次打印」</span></div>
+    <div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th style="text-align:right">次数</th></tr></thead>
+    <tbody>${logs.map((l,i)=>`<tr><td style="font-size:12px">${esc(l.printed_at||'—')}</td><td>${esc(l.operator||'—')}</td>
+      <td class="num" style="text-align:right">第 ${logs.length-i} 次</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 /* ---------- 调拨 ---------- */
