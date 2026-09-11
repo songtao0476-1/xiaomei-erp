@@ -1,0 +1,19 @@
+# v3.34 前端静态资源缓存策略（Cloudflare Workers Static Assets 的 _headers）
+# 背景：此前所有静态资源均为 cache-control: public, max-age=0, must-revalidate，
+#      导致每次进入系统（含刷新/二次打开）都要为 613KB 入口与依赖各发一次条件请求 RTT。
+# 策略：不变资源长缓存 immutable（版本化文件名/查询串）；入口 HTML 短缓存，改动后最多 60s 全量生效。
+
+/qrcode.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/shots/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/favicon.svg
+  Cache-Control: public, max-age=604800
+
+/
+  Cache-Control: public, max-age=60, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=60, must-revalidate

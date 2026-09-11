@@ -121,13 +121,11 @@ export function renderShareHtml(r, pageUrl) {
         <div class="sig-name">${escHtml(s.signer_name)} · ${fmtTs(s.signed_at)}</div>
       </div>`;
     }
+    // v3.35：不再二次输入姓名 —— 单击「确认」弹出全屏水印签名框，手写即签
     return `<div class="sig-cell" data-role="${role}">
       <div class="sig-label">${label}</div>
-      <div class="sig-pad">
-        <canvas width="360" height="120"></canvas>
-        <input class="sig-name-input" placeholder="姓名">
-        <button class="sig-btn" data-role="${role}">签字确认</button>
-      </div>
+      <div class="sig-hint">点击下方「确认」按钮，在弹出的全屏签名框内手写签名</div>
+      <button class="sig-confirm-btn" data-role="${role}" data-label="${escHtml(label)}" type="button">确认</button>
     </div>`;
   };
   const statusMap = { sent: ['待签字', '#5B7CFA'], partial: ['部分签字', '#F59E0B'], signed: ['签署完成', '#10B981'] };
@@ -170,9 +168,12 @@ export function renderShareHtml(r, pageUrl) {
     .head-qr span{font-size:11px;color:#888;white-space:nowrap;writing-mode:vertical-lr;letter-spacing:2px}
     .kv{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;margin-bottom:14px}
     .kv b{font-weight:600}
-    table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
-    th,td{border:1px solid #888;padding:5px 8px}
-    th{background:#f0f0f0;font-weight:600;text-align:left}
+    /* v3.35 响应式：表格外层横向滚动容器，字号/列宽随浏览设备自适应，避免手机上错位与横向溢出 */
+    .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:12px 0}
+    table{width:100%;min-width:560px;border-collapse:collapse;font-size:clamp(11px,3.2vw,13px)}
+    th,td{border:1px solid #888;padding:4px 6px;overflow-wrap:anywhere;word-break:break-word}
+    th{background:#f0f0f0;font-weight:600;text-align:left;white-space:nowrap}
+    th.w-seq{width:34px}th.w-code{width:84px}th.w-unit{width:48px}th.w-num{width:76px}th.w-note{width:72px}
     .c{text-align:center}.r{text-align:right}
     .sum{margin-top:10px;text-align:right;font-size:14px}
     .sum .amt{font-weight:700;font-size:16px;color:#A3001D}
@@ -184,11 +185,26 @@ export function renderShareHtml(r, pageUrl) {
     .sig-label{font-size:13px;color:#666;margin-bottom:8px;font-weight:600}
     .sig-img{max-width:100%;height:90px;object-fit:contain;background:#fafafa;border-radius:4px}
     .sig-name{font-size:12px;color:#888;margin-top:6px;text-align:center}
-    .sig-pad{display:flex;flex-direction:column;gap:8px;flex:1}
-    .sig-pad canvas{width:100%;height:90px;background:#fafafa;border:1px dashed #ccc;border-radius:4px;cursor:crosshair;touch-action:none}
-    .sig-pad input{padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px}
-    .sig-btn{background:#E53935;color:#fff;border:none;padding:8px 0;border-radius:6px;font-size:13px;cursor:pointer;font-weight:600}
-    .sig-btn:disabled{background:#aaa;cursor:not-allowed}
+    .sig-hint{font-size:12px;color:#888;line-height:1.7;margin-bottom:10px;flex:1}
+    .sig-confirm-btn{background:#E53935;color:#fff;border:none;padding:11px 0;border-radius:8px;font-size:14px;cursor:pointer;font-weight:700;width:100%}
+    .sig-confirm-btn:hover{background:#C62828}
+    /* 全屏签名弹窗（v3.35）：随机水印背景 + 手写 canvas，取消二次输入姓名 */
+    .sm-modal{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(17,24,39,.62);padding:16px}
+    .sm-modal.on{display:flex}
+    .sm-panel{background:#fff;border-radius:12px;width:100%;max-width:680px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.28)}
+    .sm-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #eee}
+    .sm-title{font-size:15px;font-weight:700}
+    .sm-close{border:none;background:transparent;font-size:24px;line-height:1;color:#888;cursor:pointer;padding:0 4px}
+    .sm-body{padding:12px 16px;overflow:auto}
+    .sm-tip{font-size:12px;color:#666;margin-bottom:8px;word-break:break-all}
+    .sm-pad{position:relative;border:1px dashed #bbb;border-radius:8px;overflow:hidden;background:#fff}
+    .sm-wm{position:absolute;inset:0;z-index:0;pointer-events:none;background-repeat:repeat;background-size:200px 130px}
+    .sm-pad canvas{position:relative;z-index:1;display:block;width:100%;height:auto;background:transparent;cursor:crosshair;touch-action:none}
+    .sm-foot{display:flex;gap:10px;padding:12px 16px;border-top:1px solid #eee}
+    .sm-foot button{flex:1;border:none;border-radius:8px;padding:12px 0;font-size:14px;font-weight:700;cursor:pointer}
+    .sm-clear{background:#f3f4f6;color:#374151}
+    .sm-ok{background:#E53935;color:#fff}
+    .sm-ok:disabled{background:#bbb;cursor:not-allowed}
     .meta-foot{display:flex;justify-content:space-between;font-size:12px;color:#888;margin-top:14px;border-top:1px dashed #eee;padding-top:8px}
     .tip{background:#FFF8E1;border-left:3px solid #FBBF24;padding:10px 14px;font-size:13px;color:#555;border-radius:6px;margin-bottom:14px}
     .flow-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -210,8 +226,27 @@ export function renderShareHtml(r, pageUrl) {
     .act-bar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:12px}
     .act-bar button{border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:7px;padding:7px 16px;font-size:13px;cursor:pointer}
     .act-bar button:hover{background:#f3f4f6}
-    @media (max-width:540px){.sign-block{grid-template-columns:1fr}}
-    @media print{ .act-bar,.tip,.flow-steps{display:none!important} .sheet{box-shadow:none;page-break-inside:avoid} .sig-pad canvas{display:none} }
+    /* v3.35：手机端紧凑版式 —— 字号/间距/列宽整体收缩，示意结构不被挤错位 */
+    @media (max-width:640px){
+      .wrap{padding:8px}
+      .sheet{padding:14px 12px;border-radius:8px}
+      h1.co{font-size:17px;letter-spacing:1px}
+      h2.title{font-size:15px;margin:6px 0 12px;letter-spacing:1px}
+      .top-row{flex-direction:column;align-items:flex-start;gap:6px;font-size:12px}
+      .head-qr{align-self:center}
+      .kv{flex-direction:column;gap:4px;font-size:12px;margin-bottom:10px}
+      table{min-width:520px}
+      .sum{font-size:13px}.sum .amt{font-size:15px}.sum .cap{font-size:12px}
+      .flow-steps{font-size:10px}
+      .flow-line{flex:0 0 14px}
+      .act-bar button{width:100%}
+      .sign-block{grid-template-columns:1fr}
+      .sig-cell{min-height:0}
+      .sm-modal{padding:0}
+      .sm-panel{max-width:none;height:100%;border-radius:0}
+      .sm-head,.sm-body,.sm-foot{padding-left:14px;padding-right:14px}
+    }
+    @media print{ .act-bar,.tip,.flow-steps,.sm-modal{display:none!important} .sheet{box-shadow:none;page-break-inside:avoid} .table-wrap{overflow:visible} table{font-size:12px} }
   </style></head><body><div class="wrap">
   <div class="act-bar">
     <button onclick="window.print()">🖨 打印本单 / 存为 PDF</button>
@@ -229,10 +264,10 @@ export function renderShareHtml(r, pageUrl) {
       ${d.warehouse_name ? `<span>${isSale ? '出库' : '入库'}仓库：<b>${escHtml(d.warehouse_name)}</b></span>` : ''}
       ${whLoc ? `<span>地址：${escHtml(whLoc)}</span>` : ''}
     </div>
-    <table><thead><tr>
-      <th style="width:34px">序号</th><th style="width:84px">产品编号</th><th>产品名称</th><th>产品规格</th><th style="width:48px">单位</th>
-      <th class="r" style="width:60px">数量</th><th class="r" style="width:80px">单价</th><th class="r" style="width:90px">金额</th><th>备注</th>
-    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="9" style="text-align:center;color:#888;padding:18px">无明细</td></tr>`}</tbody></table>
+    <div class="table-wrap"><table><thead><tr>
+      <th class="w-seq">序号</th><th class="w-code">产品编号</th><th>产品名称</th><th>产品规格</th><th class="w-unit">单位</th>
+      <th class="r w-num">数量</th><th class="r w-num">单价</th><th class="r w-num">金额</th><th class="w-note">备注</th>
+    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="9" style="text-align:center;color:#888;padding:18px">无明细</td></tr>`}</tbody></table></div>
     <div class="sum">
       <div>合计件数：<b>${items.length}</b> 项，合计金额：<span class="amt">¥ ${total.toFixed(2)}</span></div>
       <div class="cap">大写：${num2chnSafe(total)}</div>
@@ -264,39 +299,99 @@ export function renderShareHtml(r, pageUrl) {
   </div>
   <script>
   (function(){
-    const cells = document.querySelectorAll('.sig-pad');
-    cells.forEach(pad => {
-      const c = pad.querySelector('canvas'), inp = pad.querySelector('.sig-name-input'), btn = pad.querySelector('.sig-btn');
-      const ctx = c.getContext('2d'); ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-      let drawing = false, dirty = false;
-      const pos = (e) => {
-        const r = c.getBoundingClientRect();
-        const t = e.touches ? e.touches[0] : e;
-        return { x: (t.clientX - r.left) * (c.width / r.width), y: (t.clientY - r.top) * (c.height / r.height) };
-      };
-      const start = (e) => { e.preventDefault(); drawing = true; dirty = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
-      const move = (e) => { if (!drawing) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
-      const end = () => { drawing = false; };
-      c.addEventListener('mousedown', start); c.addEventListener('mousemove', move);
-      c.addEventListener('mouseup', end); c.addEventListener('mouseleave', end);
-      c.addEventListener('touchstart', start, { passive: false }); c.addEventListener('touchmove', move, { passive: false }); c.addEventListener('touchend', end);
-      btn.addEventListener('click', async () => {
-        const name = inp.value.trim();
-        if (!name) { alert('请填写姓名'); inp.focus(); return; }
-        if (!dirty) { alert('请在画板上签字'); return; }
-        btn.disabled = true; btn.textContent = '提交中…';
-        const dataUrl = c.toDataURL('image/png');
-        try {
-          const r = await fetch(window.location.pathname, {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ role: btn.dataset.role, name, image_data: dataUrl })
-          });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(d.error || '提交失败');
+    // v3.35：点「确认」→ 全屏签名弹窗（随机串 + 时间戳防伪水印平铺）；取消二次输入姓名，手写即签
+    var PAD_W = 1000, PAD_H = 340;
+    function randStr(n){
+      var s = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', o = '', i, a;
+      if (window.crypto && crypto.getRandomValues) { a = new Uint32Array(n); crypto.getRandomValues(a); for (i = 0; i < n; i++) o += s[a[i] % s.length]; }
+      else { for (i = 0; i < n; i++) o += s[Math.floor(Math.random() * s.length)]; }
+      return o;
+    }
+    function pad2(x){ return (x < 10 ? '0' : '') + x; }
+    function stamp(){ var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+    var WM_TEXT = 'CONFIRM-' + randStr(4) + '-' + randStr(4);
+    var WM_TS = stamp();
+    var wmTile = document.createElement('canvas'); wmTile.width = 200; wmTile.height = 130;
+    (function(){
+      var x = wmTile.getContext('2d');
+      x.translate(100, 65); x.rotate(-Math.PI / 9); x.textAlign = 'center';
+      x.fillStyle = 'rgba(17,24,39,0.13)'; x.font = '600 12px "PingFang SC",sans-serif'; x.fillText(WM_TEXT, 0, -8);
+      x.fillStyle = 'rgba(17,24,39,0.09)'; x.font = '10px "PingFang SC",sans-serif'; x.fillText(WM_TS, 0, 9);
+    })();
+    var wmUrl = wmTile.toDataURL('image/png');
+    var modal = null, canvas = null, ctx = null, okBtn = null, drawing = false, dirty = false, curRole = '';
+
+    function build(){
+      modal = document.createElement('div');
+      modal.className = 'sm-modal';
+      modal.innerHTML =
+        '<div class="sm-panel">' +
+          '<div class="sm-head"><span class="sm-title" id="smTitle">签名确认</span><button class="sm-close" type="button">&times;</button></div>' +
+          '<div class="sm-body"><div class="sm-tip" id="smTip"></div>' +
+            '<div class="sm-pad"><div class="sm-wm"></div><canvas width="' + PAD_W + '" height="' + PAD_H + '"></canvas></div></div>' +
+          '<div class="sm-foot"><button class="sm-clear" type="button">重签</button><button class="sm-ok" type="button">确认签名</button></div>' +
+        '</div>';
+      document.body.appendChild(modal);
+      modal.querySelector('.sm-wm').style.backgroundImage = 'url(' + wmUrl + ')';
+      canvas = modal.querySelector('canvas');
+      ctx = canvas.getContext('2d'); ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+      okBtn = modal.querySelector('.sm-ok');
+      modal.querySelector('.sm-close').addEventListener('click', close);
+      modal.addEventListener('click', function(e){ if (e.target === modal) close(); });
+      modal.querySelector('.sm-clear').addEventListener('click', function(){ ctx.clearRect(0, 0, PAD_W, PAD_H); dirty = false; });
+      okBtn.addEventListener('click', submit);
+      var pos = function(e){ var r = canvas.getBoundingClientRect(); var t = e.touches ? e.touches[0] : e; return { x: (t.clientX - r.left) * (PAD_W / r.width), y: (t.clientY - r.top) * (PAD_H / r.height) }; };
+      var start = function(e){ e.preventDefault(); drawing = true; dirty = true; var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+      var move = function(e){ if (!drawing) return; e.preventDefault(); var p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
+      var end = function(){ drawing = false; };
+      canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move);
+      canvas.addEventListener('mouseup', end); canvas.addEventListener('mouseleave', end);
+      canvas.addEventListener('touchstart', start, { passive: false });
+      canvas.addEventListener('touchmove', move, { passive: false });
+      canvas.addEventListener('touchend', end);
+    }
+    function open(role, label){
+      if (!modal) build();
+      curRole = role; dirty = false; ctx.clearRect(0, 0, PAD_W, PAD_H);
+      modal.querySelector('#smTitle').textContent = label + ' · 签名确认';
+      modal.querySelector('#smTip').textContent = '请在下方手写签名，确认后生成带防伪水印的电子签名（水印：' + WM_TEXT + ' ' + WM_TS + '）';
+      okBtn.disabled = false; okBtn.textContent = '确认签名';
+      modal.classList.add('on');
+      document.documentElement.style.overflow = 'hidden';
+    }
+    function close(){
+      if (modal) modal.classList.remove('on');
+      document.documentElement.style.overflow = '';
+    }
+    function exportPng(withWm){
+      var out = document.createElement('canvas'); out.width = PAD_W; out.height = PAD_H;
+      var o = out.getContext('2d');
+      if (withWm) { var pat = o.createPattern(wmTile, 'repeat'); o.fillStyle = pat; o.fillRect(0, 0, PAD_W, PAD_H); }
+      o.drawImage(canvas, 0, 0);
+      return out.toDataURL('image/png');
+    }
+    function submit(){
+      if (!dirty) { alert('请先在签名区手写签名'); return; }
+      okBtn.disabled = true; okBtn.textContent = '提交中…';
+      var img = exportPng(true);
+      if (img.length > 115000) img = exportPng(false); // 兜底：超限时退回无背景水印的手写图
+      fetch(window.location.pathname, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: curRole, image_data: img })
+      })
+        .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ return { ok: r.ok, d: d }; }); })
+        .then(function(res){
+          if (!res.ok) throw new Error((res.d && res.d.error) || '提交失败');
           location.reload();
-        } catch (e) { alert('提交失败：' + e.message); btn.disabled = false; btn.textContent = '签字确认'; }
-      });
-    });
+        })
+        .catch(function(e){ alert('提交失败：' + e.message); okBtn.disabled = false; okBtn.textContent = '确认签名'; });
+    }
+    var btns = document.querySelectorAll('.sig-confirm-btn');
+    for (var i = 0; i < btns.length; i++) {
+      (function(b){
+        b.addEventListener('click', function(){ open(b.getAttribute('data-role'), b.getAttribute('data-label')); });
+      })(btns[i]);
+    }
   })();
   </script></body></html>`;
 }

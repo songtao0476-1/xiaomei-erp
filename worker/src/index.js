@@ -17,8 +17,8 @@ import {
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
-  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
-  listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
+  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
+  listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
   bumpSalePrintCount, bumpPurchasePrintCount,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
@@ -1134,6 +1134,16 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseItems(db, id); return json(o); }
+        // v3.33 草稿再编辑：POST 更新采购草稿（仅 draft，保留原 id/单号）
+        if (method === 'POST') {
+          if (!(await may('purchase','create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updatePurchase(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'purchases'); return json({ ok: true, id: r.id, code: r.code });
+        }
       }
     }
     // 采购入库单打印数据
@@ -1166,7 +1176,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
@@ -1177,6 +1187,16 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleItems(db, id); return json(o); }
+        // v3.33 草稿再编辑：POST 更新销售草稿（仅 draft，保留原 id/单号）
+        if (method === 'POST') {
+          if (!(await may('sale','create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updateSale(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'sales'); return json({ ok: true, id: r.id, code: r.code });
+        }
       }
     }
     // 已确认销售单的可退明细（限量退货：统计已退数量，返回仍可退量）

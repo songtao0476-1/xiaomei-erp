@@ -974,6 +974,46 @@ export async function createPurchase(db, owner, data, items) {
   await bumpRevision(db, owner);
   return orderId;
 }
+// v3.33 草稿再编辑：更新采购草稿（仅 status=draft，保留原 id 与单号 code），重建明细并重算合计
+export async function updatePurchase(db, owner, orderId, data, items) {
+  const o = await getPurchase(db, orderId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'draft') return { error: 'not_draft' };
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['suppliers', data.supplier_id, '供应商'],
+    ['machine_models', data.machine_model_id, '机型'],
+    ['employees', data.receiver_emp_id, '领料人'],
+    ['employees', data.maker_emp_id, '制单人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  for (const it of items || []) {
+    it.batch_no = String(it.batch_no ?? '').trim();
+    it.produced_at = it.produced_at ? String(it.produced_at).slice(0, 10) : '';
+    it.expire_at = it.expire_at ? String(it.expire_at).slice(0, 10) : '';
+  }
+  const machine_model_id = data.machine_model_id ? Number(data.machine_model_id) : null;
+  const machine_no       = String(data.machine_no ?? '').trim();
+  const receiver_emp_id  = data.receiver_emp_id  ? Number(data.receiver_emp_id)  : null;
+  const receiver_name    = String(data.receiver_name ?? '').trim();
+  const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
+  const maker_name       = String(data.maker_name ?? '').trim();
+  const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
+  await run(db,
+    `UPDATE purchase_orders SET supplier_id=?, warehouse_id=?, note=?,
+       machine_model_id=?, machine_no=?, receiver_emp_id=?, receiver_name=?,
+       maker_emp_id=?, maker_name=?, maker_user_id=? WHERE id=? AND owner=?`,
+    [data.supplier_id || null, data.warehouse_id,
+     data.note !== undefined ? (data.note || '') : (o.note || ''),
+     machine_model_id, machine_no, receiver_emp_id, receiver_name,
+     maker_emp_id, maker_name, maker_user_id, orderId, owner]);
+  await run(db, `DELETE FROM purchase_items WHERE order_id=?`, [orderId]);
+  await normalizeItemsUnit(db, owner, items);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at']);
+  await recomputePurchase(db, orderId);
+  await bumpRevision(db, owner);
+  return { ok: true, id: orderId, code: o.code };
+}
 async function recomputePurchase(db, orderId) {
   const items = await all(db, `SELECT qty, price FROM purchase_items WHERE order_id=?`, [orderId]);
   const total = items.reduce((s, it) => s + (Number(it.qty) * Number(it.price)), 0);
@@ -1198,6 +1238,42 @@ export async function createSale(db, owner, data, items) {
   await bumpRevision(db, owner);
   return orderId;
 }
+// v3.33 草稿再编辑：更新销售草稿（仅 status=draft，保留原 id 与单号 code），重建明细并重算合计
+export async function updateSale(db, owner, orderId, data, items) {
+  const o = await getSale(db, orderId, owner);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'draft') return { error: 'not_draft' };
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['customers', data.customer_id, '客户'],
+    ['machine_models', data.machine_model_id, '机型'],
+    ['employees', data.receiver_emp_id, '领料人'],
+    ['employees', data.maker_emp_id, '制单人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  const machine_model_id = data.machine_model_id ? Number(data.machine_model_id) : null;
+  const machine_no       = String(data.machine_no ?? '').trim();
+  const receiver_emp_id  = data.receiver_emp_id  ? Number(data.receiver_emp_id)  : null;
+  const receiver_name    = String(data.receiver_name ?? '').trim();
+  const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
+  const maker_name       = String(data.maker_name ?? '').trim();
+  const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
+  await run(db,
+    `UPDATE sales_orders SET customer_id=?, warehouse_id=?, note=?, pay_method=?,
+       machine_model_id=?, machine_no=?, receiver_emp_id=?, receiver_name=?,
+       maker_emp_id=?, maker_name=?, maker_user_id=? WHERE id=? AND owner=?`,
+    [data.customer_id || null, data.warehouse_id,
+     data.note !== undefined ? (data.note || '') : (o.note || ''),
+     data.pay_method !== undefined ? (data.pay_method || '') : (o.pay_method || ''),
+     machine_model_id, machine_no, receiver_emp_id, receiver_name,
+     maker_emp_id, maker_name, maker_user_id, orderId, owner]);
+  await run(db, `DELETE FROM sales_items WHERE order_id=?`, [orderId]);
+  await normalizeItemsUnit(db, owner, items);
+  await writeSaleItems(db, owner, orderId, items);
+  await recomputeSale(db, orderId);
+  await bumpRevision(db, owner);
+  return { ok: true, id: orderId, code: o.code };
+}
 async function writeSaleItems(db, owner, orderId, items) {
   for (const it of items) {
     const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
@@ -1213,7 +1289,10 @@ async function recomputeSale(db, orderId) {
   for (const it of items) { total += Number(it.qty) * Number(it.price); profit += Number(it.qty) * (Number(it.price) - Number(it.cost)); }
   await run(db, `UPDATE sales_orders SET total=?, profit=? WHERE id=?`, [total, profit, orderId]);
 }
-export async function confirmSale(db, owner, orderId) {
+// v3.33 允许负库存出库：opts.force=true 时放行普通/批次商品不足（inventory 扣成负数、批次记 shortage），
+// 整机行仍需在库整机（insufficient_machine / machine_unavailable 不受 force 影响）
+export async function confirmSale(db, owner, orderId, opts = {}) {
+  const force = !!(opts && opts.force);
   const o = await getSale(db, orderId, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
@@ -1252,12 +1331,14 @@ export async function confirmSale(db, owner, orderId) {
            AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
         [owner, it.product_id, o.warehouse_id]);
       const avail = Number(av?.q || 0);
-      if (avail < Number(it.qty)) {
+      // v3.33 force=true 时跳过批次可售量校验：按可用量出批，不足部分由 consumeBatchesFefo 记 shortage
+      if (!force && avail < Number(it.qty)) {
         return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id, avail };
       }
     } else {
       const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.warehouse_id]);
-      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+      // v3.33 force=true 时放行：无库存记录也会被下方 upsert 扣成负数
+      if (!force && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
     }
   }
   // 执行扣减：普通/批次行扣 inventory；整机行不扣 inventory（由 machines 台账驱动）
@@ -1267,8 +1348,10 @@ export async function confirmSale(db, owner, orderId) {
     const info = prodInfo.get(it.product_id) || {};
     const mmid = Number(info.machine_model_id || 0);
     if (mmid) continue; // 整机行走机器台账（下方挑机置 sold）
-    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
-      .bind(it.qty, owner, it.product_id, o.warehouse_id));
+    // v3.33 upsert 扣减：库存不足(force)时同样能扣成负数（缺行则新建负库存行）
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty - ?`)
+      .bind(owner, it.product_id, o.warehouse_id, -Number(it.qty), Number(it.qty)));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, o.warehouse_id, 'sale', -Number(it.qty), orderId, Date.now()));
   }
@@ -1315,10 +1398,11 @@ export async function confirmSale(db, owner, orderId) {
     if (Number(info.machine_model_id || 0)) continue; // 整机无批次
     if (!info.track_batch || info.track_batch !== 1) continue;
     const r = await consumeBatchesFefo(db, owner, it.product_id, o.warehouse_id, Number(it.qty || 0), 'sale', orderId);
-    if (r.used && r.used.length) batchUsed.push({ product_id: it.product_id, used: r.used, shortage: r.shortage });
+    // v3.33 只要动过批次或存在缺口都记录（force 出库时可能 used 为空但 shortage>0）
+    if ((r.used && r.used.length) || r.shortage) batchUsed.push({ product_id: it.product_id, used: r.used || [], shortage: r.shortage || 0 });
   }
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchUsed, machinesSold };
+  return { ok: true, batches: batchUsed, machinesSold, forced: force };
 }
 
 // ---------- 调拨单 ----------
@@ -3592,7 +3676,8 @@ export async function getShareByToken(db, token) {
 // 公开：保存签字（限 < ~120KB base64 防滥用）
 export async function signShare(db, token, { role, signerName, imageData, ip }) {
   if (!['customer', 'handler', 'reviewer'].includes(role)) return { error: 'bad_role' };
-  const t = (signerName || '').trim();
+  // v3.35：签名页取消二次输入姓名（手写签名即凭证）；兼容旧调用，未传姓名时以角色名兜底
+  const t = (signerName || '').trim() || shareRoleLabel(role);
   const img = imageData || '';
   if (!t) return { error: 'name_required' };
   if (!img.startsWith('data:image/png;base64,') || img.length > 120000) return { error: 'bad_signature' };

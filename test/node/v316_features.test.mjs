@@ -56,6 +56,15 @@ async function main() {
   t('reviewer 可签', sigR.ok === true, JSON.stringify(sigR));
   lst = await S.listShareForOrder(db, O, 'sales', sid);
   t('两方签完 → signed', lst.rows[0].status === 'signed', JSON.stringify({ status: lst.rows[0].status, needed: lst.rows[0].needed_roles }));
+  // v3.35：签名页取消二次输入姓名 —— 未传 signerName 时以角色名兜底（不再报 name_required），空签名图仍拒
+  const IMG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const sid2 = await S.createSale(db, O, { customer_id: cust, warehouse_id: wid, remark: 't2', kind: '出库', date: now, code: 'XS2-' + now },
+    [{ product_id: pid, qty: 1, price: 20, unit: '个' }]);
+  const cr2 = await S.createOrReuseShare(db, { owner: O, orderKind: 'sales', orderId: sid2, createdBy: 1, ip: '' });
+  const sigNoName = await S.signShare(db, cr2.token, { role: 'customer', imageData: IMG1, ip: '' });
+  t('v3.35 未传姓名可签（角色名兜底）', sigNoName.ok === true, JSON.stringify(sigNoName));
+  const sigBadImg = await S.signShare(db, cr2.token, { role: 'reviewer', imageData: '', ip: '' });
+  t('v3.35 空签名图仍被拒 bad_signature', sigBadImg.error === 'bad_signature', JSON.stringify(sigBadImg));
   // 恢复默认
   await S.setShareRoles(db, O, ['customer', 'handler', 'reviewer']);
 
