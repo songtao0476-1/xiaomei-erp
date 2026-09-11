@@ -128,7 +128,7 @@ public class ScreenProducts {
         c.addView(code, k.full(12));
         final LinearLayout result = k.col();
         c.addView(result, k.full(0));
-        c.addView(k.primaryBtn("查询", () -> {
+        final Runnable run = () -> {
             String cd = code.getText().toString().trim();
             if (cd.isEmpty()) { h.toast("请输入条码或 SKU"); return; }
             result.removeAllViews();
@@ -162,7 +162,19 @@ public class ScreenProducts {
                     result.addView(card);
                 });
             });
-        }), k.fullTop(4));
+        };
+        c.addView(k.primaryBtn("查询", run), k.fullTop(4));
+        code.setSingleLine(true);
+        code.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        // 霍尼韦尔扫码枪（HID 键盘模式）：扫完自动回车 → 自动查询命中，免手点「查询」
+        code.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                || (ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) {
+                run.run();
+                return true;
+            }
+            return false;
+        });
         h.showSheet("扫码查货", "条码 / SKU 精确匹配", c);
         code.requestFocus();
         k.showKb(code);

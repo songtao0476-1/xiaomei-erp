@@ -2,8 +2,10 @@ package com.xiaomei.erp;
 
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -13,7 +15,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 开单页 · 移动销售开单
@@ -23,6 +27,12 @@ import java.util.List;
  *   ② 明细行点击即可改价改量，而不是只能加减数量；
  *   ③ 底栏结算金额吸底常驻，任何时候都能看到合计与提交按钮。
  * 草稿挂在 Activity 上，切页不丢单。
+ *
+ * 扫码连扫增强：
+ *   ④ 单头下方常驻「扫码连扫」输入条，进入页面自动聚焦且不弹软键盘（优先适配扫码枪 HID），
+ *      扫完自动回车命中即加车、输入框自清可连扫，命中短震 + 行高亮，未命中红字提示 + 双震；
+ *   ⑤ 每行后台并行拉取互换件清单，行内提示「可替代」徽标，点击抽屉即可「改用此件」；
+ *   ⑥ 命中/加减数量/改价只做局部 UI 更新（数量文本 + 底部合计），避免整屏重绘，提升连扫手感。
  */
 public class ScreenOrder {
 
@@ -32,6 +42,20 @@ public class ScreenOrder {
 
     private LinearLayout linesBox, footBar;
     private TextView totalTv, submitBtn, countTv;
+
+    // ==================== 扫码连扫 ====================
+    private EditText scanField;
+    private TextView scanErr;
+
+    // ==================== 行局部更新映射 ====================
+    /** 行 JSONObject → 卡片（命中高亮用） */
+    private final Map<JSONObject, View> lineCards = new HashMap<>();
+    /** 行 JSONObject → 数量 TextView（加减数量只用 setText，避免整屏重绘） */
+    private final Map<JSONObject, TextView> qtyViews = new HashMap<>();
+    /** 行 JSONObject → 金额行 meta TextView（“单价 × 数量 = 小计”） */
+    private final Map<JSONObject, TextView> metaViews = new HashMap<>();
+    /** 行 JSONObject → 行内替代信息区容器 */
+    private final Map<JSONObject, LinearLayout> altBoxes = new HashMap<>();
 
     public static View build(MainActivity h) {
         return new ScreenOrder(h).assemble();
@@ -119,6 +143,11 @@ public class ScreenOrder {
         wrap.addView(footBar, fp);
 
         h.setRefresh(null);
+        // 进场自动聚焦盲扫条；setShowSoftInputOnFocus(false) 保证不弹软键盘，避免干扰扫码枪 HID
+        if (scanField != null) {
+            scanField.setFocusableInTouchMode(true);
+            scanField.requestFocus();
+        }
         return wrap;
     }
 
@@ -146,11 +175,121 @@ public class ScreenOrder {
         return r;
     }
 
+    // ==================== 扫码连扫 ====================
+
+    /** 常驻「扫码连扫」输入条：扫码枪 HID 扫完自动发回车 → 命中即加车，支持连续扫 */
+    private View buildBlindScan() {
+        LinearLayout wrap = k.col();
+
+        LinearLayout bar = k.row();
+        bar.setBackground(k.roundStroke(Kit.R_CTRL, th.PANEL2, th.hairline(), 1f));
+        bar.setPadding(k.dp(12), 0, k.dp(8), 0);
+
+        IconView ic = new IconView(h, Ico.SCAN, th.DIM, k.dp(18), 1.1f);
+        LinearLayout.LayoutParams icp = new LinearLayout.LayoutParams(k.dp(18), k.dp(18));
+        icp.rightMargin = k.dp(8);
+        bar.addView(ic, icp);
+
+        scanField = new EditText(h);
+        scanField.setHint("扫条码 / SKU，命中自动加车");
+        scanField.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Kit.T_BODY);
+        scanField.setTextColor(th.TXT);
+        scanField.setHintTextColor(XTheme.alpha(th.DIM, 0.85f));
+        scanField.setBackground(null);
+        scanField.setSingleLine(true);
+        scanField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        scanField.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        // 获焦不弹软键盘：扫码枪（HID 键盘模式）直接键入，避免软键盘抢占焦点 / 干扰连扫
+        scanField.setShowSoftInputOnFocus(false);
+        scanField.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE
+                || (ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && ev.getAction() == KeyEvent.ACTION_DOWN)) {
+                blindScan();
+                return true;
+            }
+            return false;
+        });
+        bar.addView(scanField, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView badge = k.tag("连扫", th.ACC);
+        bar.addView(badge, new LinearLayout.LayoutParams(-2, -2));
+        wrap.addView(bar);
+
+        // 未命中 / 异常的红字提示（默认隐藏），展示不打断连扫
+        scanErr = k.txt("", Kit.T_MICRO, th.DANGER);
+        scanErr.setPadding(k.dp(2), k.dp(5), k.dp(2), 0);
+        scanErr.setVisibility(View.GONE);
+        wrap.addView(scanErr);
+        return wrap;
+    }
+
+    /** 盲扫：命中即加车并清空输入自动连扫；未命中不改写输入框、条下红字提示 + 双震 */
+    private void blindScan() {
+        final String cd = scanField.getText().toString().trim();
+        if (cd.isEmpty()) return;
+        h.bg(() -> {
+            JSONObject p = null;
+            String err = null;
+            try {
+                p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(cd)).optJSONObject("product");
+            } catch (Exception e) { err = e.getMessage(); }
+            final JSONObject pp = p;
+            final String ee = err;
+            final String code = cd;
+            h.ui(() -> {
+                if (ee != null) { setScanErr(ee); h.vibrate(false); return; }
+                if (pp == null) {
+                    setScanErr("未找到编码 " + code);
+                    h.vibrate(false);
+                    return;
+                }
+                clearScanErr();
+                addLine(pp.optLong("id"), pp.optString("name"),
+                    pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0,
+                    pp.optInt("total_qty", 0), true);
+                scanField.setText("");
+                h.vibrate(true);
+                scanField.requestFocus();
+            });
+        });
+    }
+
+    private void setScanErr(String s) {
+        if (scanErr == null) return;
+        scanErr.setText(s);
+        scanErr.setVisibility(View.VISIBLE);
+    }
+
+    private void clearScanErr() {
+        if (scanErr != null) scanErr.setVisibility(View.GONE);
+    }
+
+    /** 命中后对行卡片做短暂高亮视觉反馈 */
+    private void highlightCard(final JSONObject ln) {
+        final View card = lineCards.get(ln);
+        if (card == null) return;
+        card.setBackground(k.round(Kit.R_CARD, XTheme.alpha(th.ACC, 0.24f)));
+        card.postDelayed(() -> {
+            if (card.getParent() != null) card.setBackground(k.cardBg());
+        }, 320);
+    }
+
+    /** 新行只追加卡片到明细区末尾，不整屏重绘 */
+    private void appendLineCard(final JSONObject ln) {
+        if (linesBox == null) return;
+        linesBox.addView(lineCard(ln, h.draft.lines.size() - 1), k.full(9));
+    }
+
     // ==================== 明细渲染 ====================
 
     private void renderLines() {
         if (linesBox == null) return;
         linesBox.removeAllViews();
+        qtyViews.clear();
+        metaViews.clear();
+        altBoxes.clear();
+        lineCards.clear();
 
         LinearLayout hd = k.sectionHeader("明细商品" + (h.draft.lines.isEmpty() ? "" : "（" + h.draft.lines.size() + "）"));
         linesBox.addView(hd);
@@ -232,7 +371,12 @@ public class ScreenOrder {
         int q = ln.optInt("qty", 1) + delta;
         if (q < 1) q = 1;
         try { ln.put("qty", q); } catch (Exception ignore) { }
-        renderLines();
+        // 局部更新：加减数量只刷数量文本、金额行与底部合计，不整屏重绘
+        TextView qv = qtyViews.get(ln);
+        if (qv != null) qv.setText(String.valueOf(q));
+        TextView mv = metaViews.get(ln);
+        if (mv != null) mv.setText(k.money(ln.optDouble("price", 0)) + " × " + q + "　= " + k.money(ln.optDouble("price", 0) * q));
+        updateFoot();
     }
 
     /** 改价改量：现场议价是刚需，不能只给加减数量 */
@@ -361,19 +505,27 @@ public class ScreenOrder {
         TextView add = k.strong("加入", Kit.T_MICRO, k.onAccent());
         add.setBackground(k.solid(th.ACC, Kit.R_PILL));
         add.setPadding(k.dp(12), k.dp(6), k.dp(12), k.dp(6));
-        k.tap(add, Kit.R_PILL, () -> { addLine(pid, p.optString("name"), price, mm); });
+        k.tap(add, Kit.R_PILL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false); });
         r.addView(add);
 
-        k.tap(r, Kit.R_CTRL, () -> { addLine(pid, p.optString("name"), price, mm); });
+        k.tap(r, Kit.R_CTRL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false); });
         return r;
     }
 
-    private void addLine(long pid, String name, double price, int mm) {
+    private void addLine(long pid, String name, double price, int mm, int stock, boolean fromScan) {
         for (JSONObject ln : h.draft.lines) {
             if (ln.optLong("id") == pid && ln.optInt("mm", 0) == mm) {
                 if (mm == 1) { h.toast("整机每单按 1 台开单"); return; }
-                try { ln.put("qty", ln.optInt("qty", 1) + 1); } catch (Exception ignore) { }
-                renderLines();
+                final int q = ln.optInt("qty", 1) + 1;
+                try { ln.put("qty", q); } catch (Exception ignore) { }
+                // 命中已有行：只刷数量文本、金额行与底部合计，不整屏重绘
+                final double rowPrice = ln.optDouble("price", price);
+                TextView qv3 = qtyViews.get(ln);
+                if (qv3 != null) qv3.setText(String.valueOf(q));
+                TextView mv3 = metaViews.get(ln);
+                if (mv3 != null) mv3.setText(k.money(rowPrice) + " × " + q + "　= " + k.money(rowPrice * q));
+                updateFoot();
+                highlightCard(ln);
                 h.toast("已增加数量：" + name);
                 return;
             }
@@ -385,22 +537,168 @@ public class ScreenOrder {
             ln.put("price", price);
             ln.put("qty", 1);
             ln.put("mm", mm);
+            ln.put("stock", stock);
         } catch (Exception ignore) { }
         h.draft.lines.add(ln);
-        renderLines();
+        // 新行：卡片只追加到明细区末尾，不整屏重绘
+        appendLineCard(ln);
+        updateFoot();
         h.toast("已加入：" + name);
+        highlightCard(ln);
+        // 后台并行拉取该行替代件（实时替代号提示）
+        fetchInterchangeables(ln);
+    }
+
+    // ==================== 实时替代号提示 ====================
+
+    /** 行加入后后台并行拉取其互换件；请求返回时若该行已被移除，则忽略不渲染 */
+    private void fetchInterchangeables(final JSONObject ln) {
+        final long pid = ln.optLong("id", 0);
+        if (pid == 0) return;
+        h.bg(() -> {
+            JSONArray alts = null;
+            try {
+                alts = Api.get(h, "/api/products/interchangeables?product_id=" + pid).optJSONArray("alternates");
+            } catch (Exception ignore) { }
+            final JSONArray res = alts == null ? new JSONArray() : alts;
+            h.ui(() -> {
+                if (!h.draft.lines.contains(ln)) return; // 行已被移除，忽略
+                try { ln.put("alts", res); } catch (Exception ignore) { }
+                renderAltArea(ln);
+            });
+        });
+    }
+
+    /** 局部刷新某行的替代信息区：有替代件时展示「可替代」徽标，点击弹抽屉 */
+    private void renderAltArea(final JSONObject ln) {
+        final LinearLayout altBox = altBoxes.get(ln);
+        if (altBox == null) return;
+        altBox.removeAllViews();
+        final JSONArray alts = ln.optJSONArray("alts");
+        if (alts == null || alts.length() == 0) { altBox.setVisibility(View.GONE); return; }
+        altBox.setVisibility(View.VISIBLE);
+
+        LinearLayout row = k.row();
+        row.setPadding(0, k.dp(9), 0, 0);
+        row.addView(k.txt("可替代", Kit.T_MICRO, th.DIM));
+
+        final boolean mainOut = ln.optInt("stock", 0) <= 0;
+        boolean anyAltIn = false;
+        int shown = 0;
+        for (int i = 0; i < alts.length() && shown < 3; i++) {
+            final JSONObject a = alts.optJSONObject(i);
+            if (a == null) continue;
+            final int q = a.optInt("total_qty", 0);
+            if (q > 0) anyAltIn = true;
+            // 库存>0 用 OK 色；替代缺货标红
+            TextView tg = k.tag(a.optString("name") + "（" + q + "）", q > 0 ? th.OK : th.DANGER);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.leftMargin = k.dp(6);
+            row.addView(tg, tp);
+            shown++;
+        }
+        // 主件缺货但仍可替代 → 警示用替代
+        if (mainOut && anyAltIn) {
+            TextView warn = k.tag("主件缺货，可改用替代", th.WARN);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-2, -2);
+            wp.leftMargin = k.dp(6);
+            row.addView(warn, wp);
+        }
+        altBox.addView(row);
+        k.tap(altBox, Kit.R_CTRL, () -> showAltDrawer(ln));
+    }
+
+    /** 点击替代信息区弹出的替换抽屉：列出全部替代件（名称/SKU/库存/单价），提供「改用此件」 */
+    private void showAltDrawer(final JSONObject ln) {
+        final JSONArray alts = ln.optJSONArray("alts");
+        if (alts == null) return;
+        LinearLayout c = k.col();
+
+        LinearLayout cur = k.card();
+        cur.addView(k.kvRow("当前物料", ln.optString("name")));
+        cur.addView(k.kvRow("库存", String.valueOf(ln.optInt("stock", 0))));
+        c.addView(cur, k.full(12));
+
+        for (int i = 0; i < alts.length(); i++) {
+            final JSONObject a = alts.optJSONObject(i);
+            if (a == null) continue;
+            final int q = a.optInt("total_qty", 0);
+            final int col = q <= 0 ? th.DANGER : th.OK;
+            LinearLayout r = k.row();
+            r.setPadding(k.dp(2), k.dp(10), k.dp(2), k.dp(10));
+            r.addView(IconView.badge(h, Ico.BOX, col, XTheme.alpha(col, th.light ? 0.12f : 0.17f), 34, 0.52f),
+                new LinearLayout.LayoutParams(k.dp(34), k.dp(34)));
+            LinearLayout mid = k.col();
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1f);
+            mp.leftMargin = k.dp(11);
+            TextView nm = k.strong(a.optString("name", "—"), Kit.T_SM, th.TXT);
+            nm.setSingleLine(true);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            mid.addView(nm);
+            mid.addView(k.txt("SKU " + a.optString("sku", "—") + " · 库存 " + q + " · " + k.money(a.optDouble("sale_price", 0)),
+                Kit.T_MICRO, q <= 0 ? th.DANGER : th.DIM), k.fullTop(3));
+            r.addView(mid, mp);
+
+            final int btnCol = q <= 0 ? th.DANGER : th.ACC;
+            TextView use = k.strong("改用此件", Kit.T_MICRO, k.onAccent());
+            use.setBackground(k.solid(btnCol, Kit.R_PILL));
+            use.setPadding(k.dp(12), k.dp(6), k.dp(12), k.dp(6));
+            k.tap(use, Kit.R_PILL, () -> {
+                swapLine(ln, a);
+                h.hideSheet();
+            });
+            r.addView(use);
+            c.addView(r, k.full(4));
+            c.addView(k.divider());
+        }
+        h.showSheet("可替代件", "把当前商品替换为其它同组物料", c);
+    }
+
+    /** 「改用此件」：替换当前行的 物料 id/名称/单价/整机标记 并重新拉取其替代号与库存 */
+    private void swapLine(final JSONObject ln, final JSONObject a) {
+        final long newPid = a.optLong("id", 0);
+        if (newPid == 0) return;
+        try {
+            ln.put("id", newPid);
+            ln.put("name", a.optString("name"));
+            ln.put("price", a.optDouble("sale_price", a.optDouble("price", 0)));
+            ln.put("mm", a.optInt("machine_model_id", 0) > 0 ? 1 : 0);
+            ln.put("stock", a.optInt("total_qty", 0));
+            ln.remove("alts"); // 旧替代数据作废，等待重新拉取
+        } catch (Exception ignore) { }
+        // 卡片整行局部重绘（名称 / 单价 / 整机标记 / 替代区都变了），再重新拉替代号
+        rerenderCard(ln);
+        updateFoot();
+        h.toast("已改用：" + a.optString("name"));
+        fetchInterchangeables(ln);
+    }
+
+    /** 交换替代后重建该行卡片并插回原位置（序号不变，其余卡片不动） */
+    private void rerenderCard(final JSONObject ln) {
+        final int idx = h.draft.lines.indexOf(ln);
+        if (idx < 0) return;
+        final View old = lineCards.get(ln);
+        if (old != null && old.getParent() != null) linesBox.removeView(old);
+        lineCards.put(ln, null);
+        final View card = lineCard(ln, idx);
+        lineCards.put(ln, card);
+        // linesBox: child 0 为 sectionHeader，其后依次是对应 idx 的行卡片
+        linesBox.addView(card, Math.min(1 + idx, linesBox.getChildCount()), k.full(9));
     }
 
     private void scanAdd() {
         LinearLayout c = k.col();
-        c.addView(k.txt("输入条码 / SKU 后回车，命中即加入明细。", Kit.T_MICRO, th.DIM), k.full(12));
+        c.addView(k.txt("支持霍尼韦尔等扫码枪：扫完自动回车，命中即加入明细。", Kit.T_MICRO, th.DIM), k.full(12));
         final EditText code = k.field("条码 / SKU");
+        code.setInputType(InputType.TYPE_CLASS_TEXT);
+        code.setSingleLine(true);
+        code.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         c.addView(code, k.full(12));
         final LinearLayout res = k.col();
         c.addView(res, k.full(0));
         TextView go = k.primaryBtn("查询并加入", null);
         c.addView(go, k.fullTop(4));
-        go.setOnClickListener(v -> {
+        final Runnable run = () -> {
             String cd = code.getText().toString().trim();
             if (cd.isEmpty()) { h.toast("请输入条码或 SKU"); return; }
             h.bg(() -> {
@@ -418,11 +716,22 @@ public class ScreenOrder {
                         return;
                     }
                     addLine(pp.optLong("id"), pp.optString("name"),
-                        pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0);
+                        pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0,
+                        pp.optInt("total_qty", 0), false);
                     code.setText("");
                     res.addView(k.txt("✓ 已加入 " + pp.optString("name"), Kit.T_SM, th.OK));
                 });
             });
+        };
+        go.setOnClickListener(v -> run.run());
+        // 霍尼韦尔扫码枪（HID 键盘模式）：扫完自动发回车 → 命中即加入明细，免手点「查询并加入」
+        code.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                || (ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) {
+                run.run();
+                return true;
+            }
+            return false;
         });
         h.showSheet("扫码添加", "条码 / SKU 精确匹配", c);
         k.showKb(code);

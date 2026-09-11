@@ -113,6 +113,9 @@ public class ScreenDash {
         greetRow.addView(stamp);
         col.addView(greetRow, k.full(14));
 
+        // ==================== 快捷操作 · 置顶（v3.28：高频动作上移为工作台第一功能卡） ====================
+        col.addView(quickGrid(h), k.full(6));
+
         // ==================== 今日销售（英雄卡） ====================
         double todaySales = ov.optDouble("today_sales", 0);
         double monthSales = ov.optDouble("month_sales", 0);
@@ -300,8 +303,21 @@ public class ScreenDash {
             col.addView(bizGrid, k.full(14));
         }
 
-        // ==================== 快捷操作 ====================
-        col.addView(k.sectionHeader("快捷操作", null, null));
+        // ==================== 快捷操作（v3.28 已置顶为工作台第一功能卡，见 quickGrid()） ====================
+
+        TextView tip = k.txt("数据实时来自云端账套，下拉即可刷新。", Kit.T_MICRO, th.DIM);
+        tip.setGravity(Gravity.CENTER);
+        tip.setPadding(0, k.dp(10), 0, 0);
+        col.addView(tip);
+
+        return k.scroll(col);
+    }
+
+    /** 快捷操作网格：高频动作 8 宫格（v3.28 置顶于工作台第一功能位） */
+    private static LinearLayout quickGrid(final MainActivity h) {
+        final Kit k = h.k;
+        LinearLayout box = k.col();
+        box.addView(k.sectionHeader("快捷操作", "高频动作", null));
         LinearLayout grid = k.col();
         grid.setBackground(k.cardBg());
         grid.setPadding(k.dp(6), k.dp(12), k.dp(6), k.dp(12));
@@ -336,14 +352,8 @@ public class ScreenDash {
             if (r > 0) lp.topMargin = k.dp(6);
             grid.addView(line, lp);
         }
-        col.addView(grid, k.full(6));
-
-        TextView tip = k.txt("数据实时来自云端账套，下拉即可刷新。", Kit.T_MICRO, th.DIM);
-        tip.setGravity(Gravity.CENTER);
-        tip.setPadding(0, k.dp(10), 0, 0);
-        col.addView(tip);
-
-        return k.scroll(col);
+        box.addView(grid);
+        return box;
     }
 
     // ==================== 局部小部件 ====================
