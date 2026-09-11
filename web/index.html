@@ -3380,10 +3380,17 @@ async function showStatementQR(kind,id){
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-ghost" onclick="copyPpQrUrl()">🔗 复制链接</button>
       <button class="btn btn-primary" onclick="printStatementQr()">🖨 打印二维码</button>
     </div>`;
     openModal();
   }catch(e){toastErr(e)}
+}
+function copyPpQrUrl(){
+  const q=state._ppQR||{};
+  if(!q.url)return toast('暂无链接','err');
+  try{ navigator.clipboard.writeText(q.url).then(()=>toast('对账链接已复制，可发微信给客户')); }
+  catch(_){ document.execCommand('copy'); toast('对账链接已复制，可发微信给客户'); }
 }
 function printStatementQr(){
   const q=state._ppQR||{};
@@ -4724,12 +4731,13 @@ async function openPrintOrder(type,id){
   // 表体列（首长指定）：序号 / 编码 / 物料名称 / 单位(销售)或规格(采购) / 单价 / 数量 / 金额
   // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；单位列销售取 it.unit(兜底 base_unit)，采购取 it.spec。
   const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
+  const showPrice=cfg.showPrice!==false; // v3.30：模板「隐藏单价」对表体生效
   const rows=(d.items||[]).map((it,i)=>`<tr>
     <td class="c">${i+1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
     <td class="c">${esc(isSale?(it.unit||it.base_unit||''):(it.spec||it.model||''))}</td>
-    <td class="c">${Number(it.price).toFixed(2)}</td>
+    ${showPrice?`<td class="c">${Number(it.price).toFixed(2)}</td>`:''}
     <td class="c">${printQtyCell(it)}</td>
     <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
@@ -4786,7 +4794,7 @@ async function openPrintOrder(type,id){
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th>${showPrice?`<th class="c" style="width:72px">单价</th>`:''}<th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -4977,6 +4985,7 @@ function renderShareModalHtml(sh, type, id, isNew){
       <div style="text-align:center">
         <div id="qrBox" class="qr-box"></div>
         <div style="font-size:12px;color:var(--txt3);margin-top:6px">微信/浏览器扫一扫即可签字</div>
+        <div style="margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="downloadShareQr()">⬇ 下载二维码图片</button></div>
       </div>
     </div>
     <div style="margin-top:18px">
@@ -5005,6 +5014,25 @@ function bindShareModalEvents(type,id,freshUrl){
   } else {
     $('#qrBox').innerHTML='<div style="font-size:12px;color:var(--txt3);padding:18px">重新生成后生成二维码</div>';
   }
+}
+// v3.30：把分享二维码 SVG 转 PNG 下载，便于打印贴单/发给客户
+function downloadShareQr(){
+  const svg=document.querySelector('#qrBox svg');
+  const url=$('#shareUrl').value;
+  if(!svg||!url||!url.startsWith('http'))return toast('暂无可用二维码，请先生成/重新生成分享','err');
+  const xml=new XMLSerializer().serializeToString(svg);
+  const svg64='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml);
+  const img=new Image();
+  img.onload=function(){
+    const cs=200;const cv=document.createElement('canvas');cv.width=cs;cv.height=cs;
+    const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cs,cs);
+    const pad=cs*0.06;cx.drawImage(img,pad,pad,cs-pad*2,cs-pad*2);
+    const a=document.createElement('a');a.download='分享二维码.png';
+    a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove();
+    toast('二维码图片已下载');
+  };
+  img.onerror=function(){toast('二维码下载失败','err')};
+  img.src=svg64;
 }
 function copyShareUrl(){
   const el=$('#shareUrl');el.select();el.setSelectionRange(0,99999);
@@ -5815,7 +5843,8 @@ async function printMaterialCard(id){
       <div class="bct">${esc(bc||'')}</div></div>
     <div class="foot"><span>打印时间：${new Date().toLocaleString('zh-CN')}</span><span>制单：${esc(cfg.co||'')}</span></div>
   </div></body></html>`;
-  buildPrintFrame(doc);
+  // v3.30：与单据一致，先弹「打印预览」确认再走系统打印，防误触直接弹 OS 打印框
+  openDocPrintPreview(doc,'物料卡','product',id);
 }
 /* ---------- v3.26 标签尺寸体系（适配市面蓝牙热敏打印机） ----------
  * 覆盖两类设备：
@@ -6072,13 +6101,13 @@ function printLabelSelected(){
   const sel=[..._labelSel].map(Number);const items=_labelCache.filter(p=>sel.includes(Number(p.id)));
   if(!items.length){toast('请先勾选商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
+  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
 }
 function printLabelAll(){
   const items=_labelCache;
   if(!items.length){toast('暂无商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
+  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
 }
 
 /* ---------- 货位标签打印（库位贴纸 · 尺寸可变，适配蓝牙热敏机） ---------- */
@@ -6211,7 +6240,7 @@ function printRackLabels(mode){
   let rows=mode==='all'?_rackCache:_rackCache.filter(r=>_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id)));
   if(!rows.length){toast(mode==='all'?'没有可打印的货位（请先在货位管理排布）':'请先勾选货位','err');return}
   if(rows.length>100&&!confirm(`将打印 ${rows.length} 张货位标签，继续？`))return;
-  buildPrintFrame(buildRackLabelDoc(rows,labelOpt('rack')));closeModal();
+  closeModal();openDocPrintPreview(buildRackLabelDoc(rows,labelOpt('rack')),'货位标签','rack',0);
 }
 </script>
 

@@ -207,8 +207,15 @@ export function renderShareHtml(r, pageUrl) {
     .tl-item::before{content:'';position:absolute;left:-17px;top:6px;width:8px;height:8px;border-radius:50%;background:#c7d2fe}
     .tl-item:first-child::before{background:#6366F1}
     .tl-time{font-size:11px;color:#aaa;margin-top:2px}
+    .act-bar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:12px}
+    .act-bar button{border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:7px;padding:7px 16px;font-size:13px;cursor:pointer}
+    .act-bar button:hover{background:#f3f4f6}
     @media (max-width:540px){.sign-block{grid-template-columns:1fr}}
+    @media print{ .act-bar,.tip,.flow-steps{display:none!important} .sheet{box-shadow:none;page-break-inside:avoid} .sig-pad canvas{display:none} }
   </style></head><body><div class="wrap">
+  <div class="act-bar">
+    <button onclick="window.print()">🖨 打印本单 / 存为 PDF</button>
+  </div>
   <div class="tip">📨 出库方邀请您在线确认 ${escHtml(title)} <b>${escHtml(d.code || '')}</b>。请在下方对应角色区域完成签字确认。</div>
   <div class="sheet">
     <h1 class="co">${escHtml(isSale ? (partyName === '—' ? '电子单据' : (partyName + ' · 出库单')) : (partyName + ' · 入库单'))}</h1>
