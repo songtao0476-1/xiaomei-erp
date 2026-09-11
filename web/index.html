@@ -6,7 +6,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" data-page-node-id="NxJgxRKTYDdJ9hG5J1lKml">
 <meta name="theme-color" content="#0A0B0E" data-page-node-id="QjDjghh5LR94N5F1ADp2iL">
 <title>小莓ERP系统</title>
-<script src="/qrcode.js?v=3.34"></script>
+<script src="/qrcode.js"></script>
 <script>
 /* 主题预置：必须在首帧渲染前落地，避免刷新时深色↔浅色闪屏 */
 (function(){
@@ -697,7 +697,7 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
+const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
 function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
@@ -816,18 +816,11 @@ async function enterApp(d){
   renderUser();
   loadThemeCloud();   // 登录后拉取云端外观偏好（多端一致）
   // boot also calls this; safe to call twice
-  // v3.34 性能：启动链路并行化 —— 原为 perms→features→ws→base 共 6 次串行往返，
-  // 现改为「权限链（perms→features，需保序，保证导航按权限渲染）」与「账套列表 / 基础缓存 / 工作台数据」并发，
-  // 首屏串行批次数由 6+ 降至 3（其中基础缓存内部 3 请求亦并行）。
-  const pFeat=(async()=>{
-    await loadPerms();                             // RBAC：拉取当前用户模块权限
-    if(d.features)await applyFeatures(d.features); // v3.26：注册响应已带行业匹配的模块清单，先用上
-    await loadFeatures();                          // v3.26：再与服务端核对（切账套/多端一致）
-  })();
-  const pWs=refreshWs();
-  const pBase=ensureBase();
-  dashPrefetch();                                  // 预取工作台数据，与基础缓存并行（进入 dash 时直接消费）
-  await Promise.all([pFeat,pWs,pBase]);
+  await loadPerms();       // RBAC：拉取当前用户模块权限
+  if(d.features)await applyFeatures(d.features);  // v3.26：注册响应已带行业匹配的模块清单，先用上
+  await loadFeatures();    // v3.26：再与服务端核对（切账套/多端一致）
+  await refreshWs();
+  await ensureBase();
   if(d.need_setup){ openSetup(); return; }   // 未开账 → 期初建账向导
   showPage('dash');connectStream();
 }
@@ -1092,114 +1085,21 @@ const PAGE_MOD={
   transfer:'inventory',stocktake:'inventory',batches:'inventory',finance:'finance',
   crm:'crm',service:'service',machines:'machines',models:'models',parties:'parties',
   wreport:'reports',reports:'reports',export:'reports',
-  vouchers:'finance',accounts:'finance',ledger:'finance',balances:'finance',bsheet:'finance',
+  vouchers:'finance',accounts:'finance',ledger:'finance',balances:'finance',bsheet:'finance',fpq:'finance',
   racks:'inventory',modules:'rbac',
 };
 const NAV_GROUPS=[
   // AI 助手：置顶独立位
   {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
-  // 工作台：独立一级，直接进入
-  {id:'dash',label:'工作台',icon:ICONS.dash,big:true,noGroup:true,pages:[['dash','工作台',ICONS.dash]]},
-  // 进销存（含库存子页，原 moduleSubNav 下沉）
-  {id:'biz',label:'进销存',icon:'📦',pages:[
-    ['products','商品管理',ICONS.products],
-    ['purchase','采购进货',ICONS.purchase],
-    ['sale','销售开单',ICONS.sale],
-    ['inventory','实时库存',ICONS.inventory],
-    ['transfer','库存调拨',ICONS.transfer],
-    ['stocktake','库存盘点',ICONS.stocktake],
-    ['batches','批次效期',ICONS.batches],
-    ['warehouse','网点仓库',ICONS.warehouse],
-    ['racks','货位管理','🧊'],
-  ]},
-  // 财务管理：资金 5 视图 + 会计总账 5 页
-  {id:'fin',label:'财务管理',icon:ICONS.finance,pages:[
-    ['fin_overview','资金总览','💎'],
-    ['fin_pnl','经营损益','🧮'],
-    ['fin_cash','资金流水','📒'],
-    ['fin_fee','费用核算','🧾'],
-    ['fin_aging','应收应付','📌'],
-    ['vouchers','记账凭证','🧾'],
-    ['accounts','会计科目','📑'],
-    ['ledger','明细账','📒'],
-    ['balances','试算平衡','⚖️'],
-    ['bsheet','资产负债表','📊'],
-  ]},
-  // 报表分析：报表分析 + 网点报表
-  {id:'rep',label:'报表分析',icon:'📈',pages:[
-    ['reports','报表分析',ICONS.reports],
-    ['wreport','网点报表','🏭'],
-  ]},
-  // 客户与服务：CRM 5 视图 + 其它
-  {id:'cust',label:'客户与服务',icon:'🤝',pages:[
-    ['crm_customers','客户档案','👥'],
-    ['crm_leads','线索池','📥'],
-    ['crm_opps','商机漏斗','🧲'],
-    ['crm_follow','跟进日程','⏰'],
-    ['crm_report','客户报表','📈'],
-    ['service','售后工单',ICONS.service],
-    ['machines','整机档案',ICONS.machines],
-    ['models','机型/适配',ICONS.models],
-    ['parties','往来单位',ICONS.suppliers],
-  ]},
-  // 人事·权限：员工 3 视图 + 权限
-  {id:'hr',label:'人事·权限',icon:'👥',pages:[
-    ['hr_roster','员工花名册','👤'],
-    ['hr_org','组织架构','🏢'],
-    ['hr_dict','部门·岗位','📋'],
-    ['rbac','角色与权限','🔐'],
-  ]},
-  // 系统工具
-  {id:'sys',label:'系统工具',icon:'⚙️',pages:[
-    ['modules','功能模块','🧩'],
-    ['backup','数据备份',ICONS.backup],
-    ['export','数据导出',ICONS.export],
-  ]},
+  {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance],['fpq','在线收款','📲']]},
+  {id:'acct',label:'会计总账',icon:'🧾',pages:[['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
+  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory],['racks','货位管理','🧊']]},
+  {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
+  {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
+  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['modules','功能模块','🧩'],['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
 ];
 // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
 const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon}))).concat([{id:'ai',label:'AI 助手',icon:ICONS.ai}]);
-/* 方案A：页面内横排页签下沉为侧边栏子菜单。虚拟子页 id → 宿主页 + 内部 tab 状态设置 */
-const SUBPAGE_MAP={
-  // 财务管理 finTab
-  fin_overview:{host:'finance',set:()=>finTab='overview'},
-  fin_pnl:{host:'finance',set:()=>finTab='pnl'},
-  fin_cash:{host:'finance',set:()=>finTab='ledger'},
-  fin_fee:{host:'finance',set:()=>finTab='fee'},
-  fin_aging:{host:'finance',set:()=>finTab='aging'},
-  // 客户关系 crmTab
-  crm_customers:{host:'crm',set:()=>crmTab='customers'},
-  crm_leads:{host:'crm',set:()=>crmTab='leads'},
-  crm_opps:{host:'crm',set:()=>crmTab='opps'},
-  crm_follow:{host:'crm',set:()=>crmTab='follow'},
-  crm_report:{host:'crm',set:()=>crmTab='report'},
-  // 员工管理 _hrTab
-  hr_roster:{host:'employees',set:()=>_hrTab='roster'},
-  hr_org:{host:'employees',set:()=>_hrTab='org'},
-  hr_dict:{host:'employees',set:()=>_hrTab='dict'},
-};
-const SUBPAGE_META={
-  fin_overview:['资金总览','本月收支结余 · 现金流'],
-  fin_pnl:['经营损益','收入-成本=毛利-费用=净利'],
-  fin_cash:['资金流水','收款 · 付款 · 费用 统一台账'],
-  fin_fee:['费用核算','分类占比 · 录入报销'],
-  fin_aging:['应收应付','账龄 30/60/90/90+ · 预警'],
-  crm_customers:['客户档案','客户360° · 等级 · 应收 · 跟进'],
-  crm_leads:['线索池','潜客 → 转正式客户'],
-  crm_opps:['商机漏斗','阶段 · 金额 · 赢率'],
-  crm_follow:['跟进日程','下次联系提醒 · 逾期预警'],
-  crm_report:['客户报表','等级分布 · 应收 · 成交'],
-  hr_roster:['员工花名册','档案 · 头像 · 账号绑定'],
-  hr_org:['组织架构','部门树 · 汇报关系'],
-  hr_dict:['部门·岗位','分类字典'],
-};
-function hostFor(id){return (SUBPAGE_MAP[id]&&SUBPAGE_MAP[id].host)||id;}
-/* 当前应高亮的子页 id（用于 renderNav 高亮与标题；finTab 'ledger' 对应 fin_cash 资金流水） */
-function currentSubId(){
-  if(state.page==='finance'&&finTab)return 'fin_'+(finTab==='ledger'?'cash':finTab);
-  if(state.page==='crm'&&crmTab)return 'crm_'+crmTab;
-  if(state.page==='employees'&&_hrTab)return 'hr_'+_hrTab;
-  return null;
-}
 // 页面在哪个组
 function groupOfPage(id){
   if(id==='ai')return'ai';
@@ -1209,21 +1109,21 @@ function groupOfPage(id){
 /* v3.26 功能模块开关：state.features = 启用模块 id 数组；null/空 = 全开（向后兼容老账套） */
 const INV_SUBPAGES=['warehouse','transfer','stocktake','batches']; // 库存模块子页（跟随 inventory 开关）
 function pageEnabled(id){
-  if(SUBPAGE_MAP[id])return pageEnabled(SUBPAGE_MAP[id].host);
   const f=state.features;
   if(!f||!f.length)return true;      // 未配置 = 全开
   if(id==='ai'||id==='dash')return true; // AI 与工作台恒可用（否则关多了没落地页）
   if(INV_SUBPAGES.indexOf(id)>=0)return f.indexOf('inventory')>=0;
   if(id==='warehouses')return f.indexOf('warehouse')>=0;
+  if(id==='fpq')return f.indexOf('finance')>=0;   // 在线收款随财务模块开关（v3.29）
   return f.indexOf(id)>=0;
 }
 function groupVisible(g){
   // top 组(AI)恒显示；其它组按 模块开关 + 成员页 view 权限 过滤（全部隐藏则整组隐藏）
   if(g.top)return true;
-  return g.pages.some(([id])=>pageEnabled(hostFor(id))&&(!PAGE_MOD[hostFor(id)]||can(PAGE_MOD[hostFor(id)],'view')));
+  return g.pages.some(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
 }
 function groupItemsVisible(g){
-  return g.pages.filter(([id])=>pageEnabled(hostFor(id))&&(!PAGE_MOD[hostFor(id)]||can(PAGE_MOD[hostFor(id)],'view')));
+  return g.pages.filter(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
 }
 /** 应用模块清单（服务端下发 / 本地缓存），并重绘导航 */
 async function applyFeatures(list){
@@ -1261,6 +1161,7 @@ const PAGE_META={
   purchase:['采购进货','采购单 · 入库'],
   sale:['销售开单','销售单 · 出库'],
   finance:['财务管理','资金流水 · 经营损益 · 应收应付 · 费用'],
+  fpq:['在线收款','富掌柜扫码收款 · 主扫/被扫 · 支付成功自动核销'],
   racks:['货位管理','货位排布 · 批量编辑 · 编码规则 · 标签打印'],
   modules:['功能模块','按行业特性启用 · 可随时手动调整'],
   vouchers:['记账凭证','借贷分录 · 过账 · 作废 · 单据自动生凭证'],
@@ -1285,7 +1186,6 @@ const PAGE_META={
 };
 function renderNav(){
   const active=state.page;
-  const subId=currentSubId();
   const html=[];
   for(const g of NAV_GROUPS){
     if(!groupVisible(g))continue;
@@ -1296,19 +1196,12 @@ function renderNav(){
     }
     const items=groupItemsVisible(g);
     if(!items.length)continue;
-    if(g.noGroup){
-      const [id,label,icon]=items[0];
-      const b=navBadge(id);
-      html.push(`<div class="nav-item nav-ai${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`);
-      continue;
-    }
-    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active||id===subId);
+    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active);
     html.push(`<div class="nav-group${effOpen?' open':''}">
       <div class="nav-group-h" onclick="toggleGroup('${g.id}')"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span></div>
       ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
         const b=navBadge(id);
-        const on=id===active||id===subId;
-        return `<div class="nav-item nav-sub${on?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
       }).join('')+`</div>`:''}
     </div>`);
   }
@@ -1324,7 +1217,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓ERP系统 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet',racks:'renderRacks',modules:'renderModules',};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',fpq:'renderFpq',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet',racks:'renderRacks',modules:'renderModules',};
 
 /* ================= 库存管理模块（归集库存类业务） =================
    把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
@@ -1341,67 +1234,52 @@ const INV_MODULE={
 };
 const INV_PAGE_IDS=INV_MODULE.pages.map(x=>x[0]);
 function isInvPage(id){return INV_PAGE_IDS.indexOf(id)>=0}
-function drawInvModuleNav(){ /* 库存子页已下沉为侧边栏子菜单，此条不再使用 */ }
+function drawInvModuleNav(){
+  const strip=$('#moduleSubNav');
+  if(!isInvPage(state.invSub)&&!isInvPage(state.page)){strip.style.display='none';strip.innerHTML='';return;}
+  const act=isInvPage(state.invSub)?state.invSub:state.page;
+  strip.style.display='flex';
+  strip.innerHTML=`<div style="display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap">
+    <span style="font-size:12.5px;color:var(--txt3);margin-right:4px">库存管理</span>
+    ${INV_MODULE.pages.map(([id,ic,lb,sub,bd])=>`<div onclick="showPage('${id}')" title="${sub}"
+        style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:600;
+        color:${act===id?'var(--txt)':'var(--txt2)'};background:${act===id?'var(--red-soft)':'transparent'};transition:.15s">
+      <span>${ic}</span><span>${lb}</span>${bd&&bd()?`<span class="nav-badge">${bd()}</span>`:''}</div>`).join('')}
+  </div>`;
+}
 async function showPage(id){
-  const rawId=id;
-  // 虚拟子页 → 设置内部 tab 状态后路由到宿主页
-  const sub=SUBPAGE_MAP[id];
-  if(sub){sub.set();id=sub.host;}
   state.page=id;closeSidebar();
   // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
-  const _mod=PAGE_MOD[hostFor(id)]||PAGE_MOD[isInvPage(id)?'inventory':''];
+  const _mod=PAGE_MOD[id]||PAGE_MOD[isInvPage(id)?'inventory':''];
   if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
   // v3.26 模块开关守卫：该模块被行业模板关闭（且用户未手动开启）时，深链也退回工作台
   if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统工具 → 功能模块」中开启','err');return showPage('dash');}
-  // 库存子页不再重定向，成为各独立导航页；moduleSubNav 常驻条不再展示
-  state.invSub=null;setTitle(id);
+  // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
+  if(isInvPage(id)){
+    state.invSub=id;state.page='inventory';
+    setTitle('inventory');
+    const sub=INV_MODULE.pages.find(x=>x[0]===id);
+    $('#pageSub').textContent=(sub?sub[3]:'');document.title='小莓ERP系统 · 库存管理 · '+(sub?sub[2]:'');
+    drawInvModuleNav();
+  }else{state.invSub=null;drawInvModuleNav();setTitle(id);}
   renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   if(id==='products'||id==='parties'||id==='crm')$('#topSearchWrap').style.display='block';else $('#topSearchWrap').style.display='none';
-  const rmeta=SUBPAGE_META[rawId];
-  if(rmeta){$('#pageTitle').textContent=rmeta[0];$('#pageSub').textContent=rmeta[1];document.title='小莓ERP系统 · '+rmeta[0];}
   try{const fn=window[RENDER_MAP[id]||'renderDash'];if(fn)await fn();}catch(e){toastErr(e)}
 }
 let searchMode=null;
 function onGlobalSearch(v){v=v.trim();if(!v){const fn=window[RENDER_MAP[state.page]||'renderDash'];if(fn)fn();return;}renderSearch(v);}
 
 /* ================= 缓存加载 ================= */
-// v3.34 性能：三类基础缓存相互独立，改为并行拉取（原为 3 次串行往返）
 async function ensureBase(){
-  const jobs=[];
-  if(state.cache.categories.length===0)jobs.push(get('/api/categories').then(d=>{state.cache.categories=(d&&d.rows)||[]}));
-  if(state.cache.warehouses.length===0)jobs.push(get('/api/warehouses').then(d=>{state.cache.warehouses=(d&&d.rows)||[]}));
-  if(state.cache.products.length===0)jobs.push(get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[]}));
-  if(jobs.length)await Promise.all(jobs);
+  if(state.cache.categories.length===0)state.cache.categories=(await get('/api/categories')).rows;
+  if(state.cache.warehouses.length===0)state.cache.warehouses=(await get('/api/warehouses')).rows;
+  if(state.cache.products.length===0){const d=await get('/api/products?pageSize=200');state.cache.products=d.rows||d.results||[];}
 }
 function catName(id){if(!id&&id!==0)return '—';const c=(state.cache.categories||[]).find(x=>x&&x.id===Number(id));return c?c.name:'—'}
 function whName(id){const w=state.cache.warehouses.find(x=>x.id===Number(id));return w?w.name:'—'}
 function prodName(id){const p=state.cache.products.find(x=>x.id===Number(id));return p?p.name:'#'+id}
-// v3.34 性能：同一时刻只允许一批缓存刷新在跑，重复触发合并（避免 SSE 风暴下的重复拉取）
-let _refreshBusy=null,_refreshPending=false;
-function refreshCache(){
-  if(_refreshBusy){_refreshPending=true;return _refreshBusy;}
-  state.cache.categories=[];state.cache.warehouses=[];state.cache.products=[];
-  _refreshBusy=ensureBase().catch(e=>{console.warn('refreshCache fail',e)}).then(()=>{
-    _refreshBusy=null;
-    if(_refreshPending){_refreshPending=false;return refreshCache();}
-  });
-  return _refreshBusy;
-}
-/* 工作台首屏数据预取（cockpit/todos 两请求并行；10s 内有效，供 renderDash 直接消费） */
-let _dashPrefetchP=null,_dashPrefetchAt=0;
-function dashPrefetch(){
-  _dashPrefetchAt=Date.now();
-  _dashPrefetchP=Promise.all([
-    get('/api/reports/cockpit').catch(()=>({})),
-    get('/api/reports/todos').catch(()=>({})),
-  ]).then(([d,td])=>({d,td}));
-  return _dashPrefetchP;
-}
-function takeDashPrefetch(){
-  if(_dashPrefetchP&&Date.now()-_dashPrefetchAt<10000){const p=_dashPrefetchP;_dashPrefetchP=null;return p;}
-  _dashPrefetchP=null;return null;
-}
+async function refreshCache(){state.cache.categories=[];state.cache.warehouses=[];state.cache.products=[];await ensureBase()}
 </script>
 <script>
 /* ============================================================
@@ -1501,10 +1379,10 @@ function showTodos(){
   openDrawer();
 }
 async function renderDash(){
-  // v3.34 性能：cockpit 与 todos 原为两次串行往返，改为并行；启动链路已预取则直接消费，首屏零等待
-  const {d,td}=await (takeDashPrefetch()||dashPrefetch());
+  const d=await get('/api/reports/cockpit').catch(()=>({}));
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
   state.lowCount=ov.low_stock||0;
+  const td=await get('/api/reports/todos').catch(()=>({}));
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
   const kpis=[
@@ -1526,13 +1404,6 @@ async function renderDash(){
   const arB=bucketSum(ar.rows), apB=bucketSum(ap.rows);
   const lowRows=(d.low_stock||[]).slice(0,10), topRows=(d.top_products||[]).slice(0,5);
   $('#content').innerHTML=`
-  <div class="panel"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
-    <div class="panel-body"><div class="toolbar-left">
-      <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
-      <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
-      <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
-      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
-    </div></div></div>
   ${todoCardHTML(td)}
   <div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
@@ -1605,7 +1476,15 @@ async function renderDash(){
       <div class="panel-body" style="padding-top:4px">
         ${(topRows.length?topRows.map((r,i)=>kvRow(`<b style="color:var(--red,#e23);margin-right:6px">${i+1}</b>${esc(r.name)}`, money(r.revenue), 'red')).join(''):'<div class="empty">本月暂无销售</div>')}
       </div></div>
-  </div>`;
+  </div>
+
+  <div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
+    <div class="panel-body"><div class="toolbar-left">
+      <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
+      <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
+      <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
+      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
+    </div></div></div>`;
 }
 
 /* ---------- 商品管理 ---------- */
@@ -1670,11 +1549,10 @@ async function delCategory(id){
   catch(e){toastErr(e)}
 }
 
-/* 物料编码 → SKU/条形码 三码合一自动同步：仅在用户未手动改过对应字段时联动 */
+/* 物料编码 → SKU 自动同步：仅在用户未手动改过 SKU 时联动 */
 function matCodeSyncSku(mc){
-  const s=$('#p_sku'),b=$('#p_barcode');
-  if(s&&mc&&!state.skuEdited)s.value=mc;
-  if(b&&mc&&!state.barcodeEdited)b.value=mc;
+  const s=$('#p_sku');if(!s)return;
+  if(mc&&!state.skuEdited)s.value=mc;
 }
 /* ---------- 商品新增 / 编辑弹窗 ---------- */
 async function openProductModal(p){
@@ -1682,8 +1560,6 @@ async function openProductModal(p){
   if(typeof loadModels==='function' && (!state._mModels||!state._mModels.length)){ try{ await loadModels(); }catch(e){} }
   const edit=!!p;p=p||{};
   state.skuEdited=false;
-  // 已有条形码视为手动维护过，改物料编码时不覆盖
-  state.barcodeEdited=!!(p&&p.barcode);
   state.pendingImgKey=(p.image_key||'');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${edit?'编辑商品':'新增商品'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
@@ -1703,7 +1579,7 @@ async function openProductModal(p){
     <div><label>物料编码</label><input id="p_material_code" value="${esc(p.material_code||'')}" placeholder="如：WL-1001" oninput="matCodeSyncSku(this.value)"></div>
     <div><label>机型 / 型号</label><input id="p_model" value="${esc(p.model||'')}" placeholder="如：iPhone 15 128G"></div>
     <div><label>SKU</label><input id="p_sku" value="${esc(p.sku||p.material_code||'')}" placeholder="选填，可留空自动=物料编码" oninput="skuEdited=true"></div>
-    <div><label>条形码</label><input id="p_barcode" value="${esc(p.barcode||'')}" placeholder="商品条码（如 EAN-13），可扫码查商品" oninput="state.barcodeEdited=true"></div>
+    <div><label>条形码</label><input id="p_barcode" value="${esc(p.barcode||'')}" placeholder="商品条码（如 EAN-13），可扫码查商品"></div>
     <div class="full"><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div><label>售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required></div>
     <div><label>成本价（元）</label><input id="p_cost_price" type="number" step="0.01" min="0" value="${p.cost_price??''}"></div>
@@ -1740,7 +1616,7 @@ async function openProductModal(p){
       </select></div>
     <div class="full"><label>备注</label><input id="p_note" value="${esc(p.note||'')}"></div>
   </div>
-  <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 三码合一：填写「物料编码」后，SKU 与条形码将自动生成相同值（直接用于商品标签的二维码/条码）；手动编辑过 SKU 或条形码则保持手动值不被覆盖。</div></div>
+  <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 填写「物料编码」后 SKU 将自动生成相同值；两者一致可用于商品标签二维码。</div></div>
   <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
   <button type="submit" class="btn btn-primary">${edit?'保存修改':'创建商品'}</button></div></form>`;
   openModal();refreshProdImg();
@@ -2101,35 +1977,6 @@ async function onPartyChange(sel){
     renderOrderItems();
   }
 }
-/* v3.31 采购开单进阶：选供应商后拉取其全部商品历史采购价映射（最近价/均价/次数），
-   已存在明细中「价为空或=成本价」的行自动刷新为该商品最近采购价，手动改过的价保留；
-   行内再显示「上次¥/均价」提示，点击可回填，减少采购日制单手工填价。 */
-async function onPurPartyChange(sel){
-  const v=Number(sel.value);
-  curOrderExtras.supplier_id = v || '';
-  curOrderExtras.purPriceMap = null;
-  if(!v){ renderOrderItems(); return; }
-  try{
-    const r = await get('/api/purchase-price-map?supplier_id='+v);
-    const map = (r&&r.map)||{};
-    curOrderExtras.purPriceMap = map;
-    if(!Object.keys(map).length){ toast('该供应商暂无已确认采购记录，按成本价带出'); }
-    if(orderItems && orderItems.length){
-      let changed=false;
-      orderItems=orderItems.map(it=>{
-        if(!it.product_id) return it;
-        const p=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
-        const def=Number(p?(p.cost_price||0):0);
-        const cur=Number(it.price||0);
-        if((!cur||Math.abs(cur-def)<0.001) && map[it.product_id]!=null){
-          changed=true; return {...it, price: map[it.product_id].last};
-        }
-        return it;
-      });
-      if(changed) renderOrderItems();
-    }
-  }catch(e){ curOrderExtras.purPriceMap=null; toastErr(e); }
-}
 
 async function loadParties(){
   const [s,c]=await Promise.all([get('/api/suppliers'),get('/api/customers')]);
@@ -2187,9 +2034,6 @@ async function renderOrderItems(){
   const prodOptList = headMmid ? (state.cache.products||[]).filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : (state.cache.products||[]);
   h+=orderItems.map((it,i)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
-    // v3.31 采购开单进阶：该供应商历史最近采购价/均价提示（点击回填）
-    const pm=(curOrderType==='purchase'&&it.product_id&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap[it.product_id]:null;
-    const purHint=pm?`<div class="pur-price-hint" onclick="usePurPrice(${i},${pm.last})" title="点击填入最近采购价" style="font-size:11px;color:#3572b0;margin-top:2px;cursor:pointer">上次¥${num(pm.last)}${pm.count>1?(' · 均价¥'+num(pm.avg)+'（'+pm.count+'次）'):''}</div>`:'';
     const bu=!!(mu&&pp&&pp.big_unit&&Number(pp.big_ratio||0)>0);
     const curUnit=(it.unit||(pp?(pp.unit||''):''));
     const baseQty=lineBaseQty(pp,it);
@@ -2215,7 +2059,7 @@ async function renderOrderItems(){
       ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
-      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">${purHint}</div>
+      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
       ${batchLineHtml(pp,it,i)}</div>`;
@@ -2348,12 +2192,6 @@ function oiRow(i){
   if(b&&b.querySelector('.oi-prod'))return b;
   return a||b||null;
 }
-/* v3.31 采购开单进阶：点击行内「上次¥/均价」提示，把最近采购价回填到该行 */
-function usePurPrice(i,price){
-  if(!orderItems[i]) return;
-  orderItems[i]={...(orderItems[i]||{}),price:Number(price||0)};
-  renderOrderItems();
-}
 function oiUnitChange(i){
   const box=oiRow(i);if(!box)return;
   const u=box.querySelector('.oi-unit')?box.querySelector('.oi-unit').value:'';
@@ -2367,10 +2205,8 @@ function oiChange(i){
   const sel=sel0.selectedOptions[0];
   let price=Number(box.querySelector('.oi-price').value||0);
   if(prod&&!price&&sel){
-    // v3.31 采购单：该供应商历史最近采购价优先；否则客户价格带，最后默认售价/成本
-    const purM=(curOrderType==='purchase'&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap:null;
-    price=(purM&&purM[prod]!=null)?Number(purM[prod].last)
-         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0));
+    // 客户价格带优先，其次默认售价/成本
+    price=(orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0);
   }
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
@@ -2441,12 +2277,9 @@ async function renderSale(){
 let curOrderType='sale'; // 当前新建弹窗类型（决定是否启用扫码条）
 // v3.19 单头扩展字段（机型/机号/领料人/制单人）；saveOrder 时整 body 传给后端
 let curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:'' };
-let curEditOrderId=null; // v3.33 草稿再编辑：当前正在编辑的草稿单 id（null=新建）
 
-async function openOrderModal(type,orderId){
+async function openOrderModal(type){
   curOrderType=type||'sale';
-  curEditOrderId=orderId?Number(orderId):null; // v3.33：传入 orderId 即进入「编辑草稿」模式
-  const editing=!!curEditOrderId;
   orderItems=[{product_id:'',qty:'',price:''}];
   orderPriceMap=null;
   curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:(state&&state.user&&state.user.id)||'' };
@@ -2463,10 +2296,10 @@ async function openOrderModal(type,orderId){
   const me = (state&&state.user)||{};
   const makerHint = `${esc(me.name||me.username||'当前用户')}${me.id?' (uid='+me.id+')':''}`;
   $('#modalBox').innerHTML=`
-  <div class="modal-head"><div class="modal-title">${editing?'✏ 编辑草稿':(isP?'新增采购单':'销售开单')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-head"><div class="modal-title">${isP?'新增采购单':'销售开单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
     <div class="form-grid" style="margin-bottom:12px">
-      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'onchange="onPurPartyChange(this)"':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
+      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
       <div><label>入库/出库仓库</label><select id="o_wh" onchange="if(curOrderType==='sale')fillMachSelects()">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
     </div>
     <div class="form-grid" style="margin-bottom:14px">
@@ -2483,41 +2316,9 @@ async function openOrderModal(type,orderId){
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-  <button class="btn btn-primary" onclick="saveOrder('${type}')">${editing?'保存草稿':'创建草稿'}</button></div>`;
+  <button class="btn btn-primary" onclick="saveOrder('${type}')">${isP?'创建草稿':'创建草稿'}</button></div>`;
   openModal();
   if(!isP){const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}}
-  renderOrderItems();
-  if(editing) await loadOrderIntoForm(type,curEditOrderId); // v3.33 草稿回填
-}
-// v3.33 草稿再编辑：拉取草稿单回填单头与明细（整机行保留 machine_id，采购行保留批次字段）
-async function loadOrderIntoForm(type,id){
-  const isP=isPurchaseType(type);
-  let d;
-  try{ d=await get('/api/'+(isP?'purchases':'sales')+'/'+id); }
-  catch(e){ toastErr(e); return; }
-  if(!d||d.error){ toast('草稿读取失败，请稍后重试','err'); curEditOrderId=null; return; }
-  if(d.status!=='draft'){ toast('仅草稿单可编辑，当前单据已不可修改','err'); curEditOrderId=null; return; }
-  const setV=(sel,val)=>{const el=$(sel);if(el)el.value=(val===null||val===undefined?'':String(val));};
-  setV('#o_party', isP?(d.supplier_id||''):(d.customer_id||''));
-  setV('#o_wh', d.warehouse_id||'');
-  setV('#o_machine_model', d.machine_model_id||'');
-  setV('#o_machine_no', d.machine_no||'');
-  setV('#o_receiver', d.receiver_emp_id||'');
-  curOrderExtras.machine_model_id = d.machine_model_id?Number(d.machine_model_id):'';
-  const mo=$('#o_machine_model'); if(mo&&mo.selectedOptions&&mo.selectedOptions[0]) curOrderExtras._machine_model_name=mo.selectedOptions[0].getAttribute('data-name')||'';
-  curOrderExtras.receiver_emp_id = d.receiver_emp_id?Number(d.receiver_emp_id):'';
-  curOrderExtras.receiver_name = d.receiver_name||'';
-  // v3.31 采购开单进阶：编辑采购草稿时同步该供应商历史价映射，空价行兜底用最近采购价
-  if(isP&&d.supplier_id){
-    try{ const r=await get('/api/purchase-price-map?supplier_id='+Number(d.supplier_id)); curOrderExtras.purPriceMap=(r&&r.map)||{}; }
-    catch(e){ curOrderExtras.purPriceMap=null; }
-  }
-  // 明细回填：销售保留整机 machine_id（这是草稿再编辑的关键）；采购保留批次字段
-  orderItems=((d.items)||[]).map(it=>isP
-    ?{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}
-    :{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',machine_id:it.machine_id||null});
-  if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:'',unit:''}];
-  orderPriceMap=null;
   renderOrderItems();
 }
 // v3.19：头部机型变更后，把现有物料行限定为该机型的商品；保留已选的整机行
@@ -2584,37 +2385,17 @@ async function saveOrder(type){
     maker_user_id:muid,
   };
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
-  const ep=isPurchaseType(type)?'purchases':'sales';
-  try{
-    if(curEditOrderId){
-      // v3.33 编辑草稿 → 走更新接口（仅 draft 可改，保留原单 id 与单号 code）
-      await post('/api/'+ep+'/'+curEditOrderId,body);
-      toast('草稿已更新');
-      curEditOrderId=null;closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
-    }else{
-      await post('/api/'+ep,body);
-      toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));
-      closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
-    }
-  }
+  try{await post('/api/'+(isPurchaseType(type)?'purchases':'sales'),body);
+    toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty()}
   catch(e){toastErr(e)}
 }
 function isPurchaseType(t){return t==='purchase'}
 
 /* ---------- 确认（入库/出库） ---------- */
-async function confirmOrder(type,id,force){
-  if(!force&&!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
-  const ep=type==='purchase'?'purchases':'sales';
-  try{await post(`/api/${ep}/${id}/confirm`,{force:!!force});toast('已'+(type==='purchase'?'入库':'出库'));await (type==='purchase'?renderPurchase():renderSale());dirty()}
-  catch(e){
-    const key=(e&&e.error)||'';
-    // v3.33 允许负库存出库：销售出库遇库存不足时，二次确认后带 force 重试（采购入库不受影响）
-    if(type==='sale'&&!force&&['insufficient','insufficient_expired','insufficient_expiring'].includes(key)){
-      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖'))return confirmOrder(type,id,true);
-      return;
-    }
-    toastErr(e);
-  }
+async function confirmOrder(type,id){
+  if(!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
+  try{await post(`/api/${type==='purchase'?'purchases':'sales'}/${id}/confirm`);toast('已'+(type==='purchase'?'入库':'出库'));await (type==='purchase'?renderPurchase():renderSale());dirty()}
+  catch(e){toastErr(e)}
 }
 
 // 作废单据：confirm 后调用，回滚库存并刷新当前页
@@ -2906,13 +2687,10 @@ async function openOrderDetail(type,id){
         <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
       </div></div>
       <div id="batchTraceBox"></div>
-      <div id="printLogBox"></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
-    <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings('${type}')">⚙ 模板</button></span>`:''}
+    <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
     ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
-    ${type==='sale'||type==='purchase'?`<button class="btn btn-ghost btn-sm" title="复制本单信息，改数量即可再开" onclick="closeDrawer();copyOpenOrder('${type}',${id})">📋 复制本单</button>`:''}
-    ${d.status==='draft'?`<button class="btn btn-primary btn-sm" title="继续编辑该草稿（保留原单号与明细）" onclick="closeDrawer();openOrderModal('${type}',${id})">✏ 编辑草稿</button>`:''}
     ${d.status==='confirmed'&&type==='sale'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openSaleReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${d.status==='confirmed'&&type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openPurchaseReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货给供应商</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
@@ -2920,47 +2698,7 @@ async function openOrderDetail(type,id){
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
     loadBatchTrace(type,id);
-    loadPrintLogs(type,id);
   }catch(e){toastErr(e)}
-}
-// v3.29: 复制本单再开——把当前销售/采购单的客户(供应商)/仓库/机型/机号/领料人/明细一键带入开单弹窗。
-// 明细只带商品行(qty/price/unit)，剥离已售/已入库整机的 machine_id（=再开时重新选机，避免误用旧机号）；
-// 用户改数量/单价后保存即生成新草稿，避免重复选品填数，提升日制单效率。
-async function copyOpenOrder(type,id){
-  let d;
-  try{ d = await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}`); }
-  catch(e){ toastErr(e); return; }
-  if(!d) return toast('取单失败，稍后再试','err');
-  await openOrderModal(type); // 初始化开单弹窗（机型/员工下拉、重置全局 orderItems/curOrderExtras）
-  // —— 单头预填：客户(供应商)/仓库/机型/机号/领料人 ——
-  const party = type==='purchase' ? (d.supplier_id||'') : (d.customer_id||'');
-  const poP = $('#o_party'); if(poP && party) poP.value = String(party);
-  const poW = $('#o_wh');    if(poW && d.warehouse_id) poW.value = String(d.warehouse_id);
-  const poM = $('#o_machine_model'); if(poM && d.machine_model_id) poM.value = String(d.machine_model_id);
-  const poN = $('#o_machine_no');    if(poN) poN.value = d.machine_no||'';
-  const poR = $('#o_receiver');      if(poR && d.receiver_emp_id) poR.value = String(d.receiver_emp_id);
-  if(d.machine_model_id){ curOrderExtras.machine_model_id = Number(d.machine_model_id);
-    const mo = poM && poM.selectedOptions && poM.selectedOptions[0];
-    curOrderExtras._machine_model_name = mo ? (mo.getAttribute('data-name')||'') : ''; }
-  if(d.receiver_emp_id){ curOrderExtras.receiver_emp_id = Number(d.receiver_emp_id);
-    const ro = poR && poR.selectedOptions && poR.selectedOptions[0];
-    curOrderExtras.receiver_name = ro ? (ro.getAttribute('data-name')||'') : ''; }
-  // —— 明细：复制商品行（qty/price/unit），剥离已售/已入库整机的 machine_id ——
-  orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'' }));
-  if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:''}];
-  orderPriceMap = null;
-  // v3.31 采购开单进阶：复制采购单同步该供应商历史价映射，空价行兜底用最近采购价
-  if(type==='purchase' && party){
-    try{
-      const r=await get('/api/purchase-price-map?supplier_id='+Number(party));
-      curOrderExtras.purPriceMap=(r&&r.map)||{};
-      if(curOrderExtras.purPriceMap&&orderItems.length){
-        orderItems=orderItems.map(it=>{ if(it.product_id&&!Number(it.price||0)&&curOrderExtras.purPriceMap[it.product_id]!=null)return{...it,price:curOrderExtras.purPriceMap[it.product_id].last}; return it; });
-      }
-    }catch(e){ curOrderExtras.purPriceMap=null; }
-  }
-  renderOrderItems();
-  toast('已复制 '+ (d.code||('#'+id)) +' — 客户/明细已带入，改数量/单价后保存即可');
 }
 /* 批次追溯（v3.0）：该单据入库/出库动用了哪些批号，可反向定位「这批货卖给了谁」 */
 async function loadBatchTrace(type,id){
@@ -2976,20 +2714,6 @@ async function loadBatchTrace(type,id){
         <td>${esc(m.produced_at||'—')}</td><td>${esc(m.expire_at||'—')}</td>
         <td class="num" style="text-align:right;color:${Number(m.qty_change)<0?'var(--red)':'#2fbf71'}">${Number(m.qty_change)>0?'+':''}${num(m.qty_change)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }catch(e){box.innerHTML=''}
-}
-
-/* v3.32 打印审计流水：详情抽屉「打印记录」——谁在何时打印过这张单，供对账留痕谨慎追溯 */
-async function loadPrintLogs(type,id){
-  const box=$('#printLogBox');if(!box)return;
-  let logs=[];
-  try{ const r=await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}/print-logs`); logs=(r&&r.logs)||[]; }
-  catch(e){ box.innerHTML=''; return; }
-  if(!logs.length){ box.innerHTML=''; return; }
-  box.innerHTML=`<div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">🖨 打印记录（共 ${logs.length} 次）</div>
-    <span style="font-size:12px;color:var(--txt3)">每次打印留痕，时间+操作人可追溯；打印版式右上角显示「第 N 次打印」</span></div>
-    <div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th style="text-align:right">次数</th></tr></thead>
-    <tbody>${logs.map((l,i)=>`<tr><td style="font-size:12px">${esc(l.printed_at||'—')}</td><td>${esc(l.operator||'—')}</td>
-      <td class="num" style="text-align:right">第 ${logs.length-i} 次</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 /* ---------- 调拨 ---------- */
@@ -3093,7 +2817,20 @@ function crmRenderKpi(){
     ].map(c=>`<div class="mini-card" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 15px"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:21px">${c.i}</span><div style="font-size:22px;font-weight:700">${c.v}</div></div><div style="font-size:12px;color:var(--txt2);margin-top:3px">${c.l}</div><div style="font-size:11.5px;color:${c.c==='amber'?'#e5a50a':'var(--txt3)'};margin-top:1px">${c.f}</div></div>`).join('')}
   </div>`;
 }
-function crmSubNav(){return ''} /* 方案A：CRM 页签已下沉为侧边栏子菜单 */
+function crmSubNav(){
+  const items=[
+    ['customers','👥','客户',crmData.customers.length],
+    ['leads','📥','线索池',crmData.leads.length],
+    ['opps','🧲','商机',crmData.opps.length],
+    ['follow','⏰','跟进',crmData.customers.filter(c=>c.next_follow_at&&Number(c.next_follow_at)<Date.now()).length],
+    ['report','📈','报表',0],
+  ];
+  return `<div class="crm-subnav" style="display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;flex-wrap:wrap">
+    ${items.map(([id,ic,lb,bd])=>`<div class="crm-subnav-item${crmTab===id?' on':''}" onclick="crmSwitchTab('${id}')" style="flex:1;min-width:86px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:9px;font-size:13.5px;font-weight:600;color:${crmTab===id?'var(--txt)':'var(--txt2)'};background:${crmTab===id?'var(--red-soft)':'transparent'};transition:.15s">
+      <span>${ic}</span><span>${lb}</span>${bd?`<span style="min-width:17px;height:17px;line-height:17px;padding:0 5px;border-radius:9px;font-size:11px;text-align:center;background:${crmTab==='follow'&&bd>0?'var(--red)':'var(--line2)'};color:${bd>0?'#fff':'var(--txt3)'}">${bd>99?'99+':bd}</span>`:''}
+    </div>`).join('')}
+  </div>`;
+}
 function renderCrmUi(){
   const sdef=CRM_STAGE_DEF;
   const toolBtn={
@@ -3536,17 +3273,10 @@ async function showStatementQR(kind,id){
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
-      <button class="btn btn-ghost" onclick="copyPpQrUrl()">🔗 复制链接</button>
       <button class="btn btn-primary" onclick="printStatementQr()">🖨 打印二维码</button>
     </div>`;
     openModal();
   }catch(e){toastErr(e)}
-}
-function copyPpQrUrl(){
-  const q=state._ppQR||{};
-  if(!q.url)return toast('暂无链接','err');
-  try{ navigator.clipboard.writeText(q.url).then(()=>toast('对账链接已复制，可发微信给客户')); }
-  catch(_){ document.execCommand('copy'); toast('对账链接已复制，可发微信给客户'); }
 }
 function printStatementQr(){
   const q=state._ppQR||{};
@@ -4106,27 +3836,18 @@ async function doBackup(){
 
 /* ================= 员工管理（HRM，017） ================= */
 let _hrTab='roster', _hrDept=0, _hrPos=0, _hrStatus='', _hrKw='';
-let _empAvatarKey='';
-/* 员工头像：有图用 R2 图，无图显示姓名首字占位圆形 */
-const empAvatarHtml=(key,name,size=34)=>key?`<img src="${prodImagePath(key)}" onerror="this.style.display='none'" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;border:1px solid var(--line)">`:`<span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:50%;background:var(--red-soft);color:var(--red);font-size:${Math.max(size*0.42,11)}px;font-weight:700">${esc((name||'?').charAt(0))}</span>`;
-async function uploadEmpAvatar(inp){
-  const f=inp&&inp.files&&inp.files[0];if(!f)return;
-  if(f.size>2*1024*1024)return toast('图片不能超过 2MB','err');
-  const fd=new FormData();fd.append('file',f);
-  try{const d=await post('/api/upload',fd);if(d&&d.key){_empAvatarKey=d.key;refreshEmpAvatar();toast('头像已上传');}}
-  catch(e){toastErr(e)}finally{inp.value='';}
-}
-function refreshEmpAvatar(){const el=$('#empAvatarPrev');if(!el)return;el.innerHTML=empAvatarHtml(_empAvatarKey,($('#e_name')&&$('#e_name').value)||'员工',64);}
-function clearEmpAvatar(){_empAvatarKey='';refreshEmpAvatar();toast('已移除头像');}
 const HR_STATUS={active:['在职','tag-done'],leave:['停用','tag-warn'],resigned:['离职','tag-muted']};
 function hrRoleCn(r){return {owner:'老板',admin:'管理员',operator:'员工',viewer:'只读'}[r]||r}
 function hrStatusTag(s){const m=HR_STATUS[s]||['—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`}
 async function renderEmployees(){
   if(!can('employees','view')){toast('无查看员工权限');return showPage('dash');}
   renderNav();
+  const tab=(id,lb,ic)=>{const on=_hrTab===id;return `<div onclick="_hrTab='${id}';renderEmployees()" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:9px;font-size:13.5px;font-weight:600;color:${on?'var(--txt)':'var(--txt2)'};background:${on?'var(--red-soft)':'transparent'}"><span>${ic}</span><span>${lb}</span></div>`};
   const canMan=can('employees','create')||can('employees','edit');
   $('#content').innerHTML=`
-    <div class="toolbar" style="display:flex;align-items:center">
+    <div class="toolbar"><div class="toolbar-left" style="display:inline-flex;gap:4px">
+      ${tab('roster','👥 员工花名册','👥')}${tab('org','🏢 组织架构','🏢')}${tab('dict','📋 部门·岗位','📋')}
+    </div>
     ${_hrTab==='roster'?`<div class="toolbar-right">${canMan?`<button class="btn btn-primary" onclick="openEmpForm()">＋ 新增员工</button>`:''}<button class="btn btn-ghost" onclick="hrRefreshStat()">📊 人事概览</button></div>`:''}
     ${_hrTab==='dict'&&canMan?`<div class="toolbar-right"><button class="btn btn-primary" onclick="openDeptForm(0)">＋ 部门</button><button class="btn btn-ghost" onclick="openPosForm()">＋ 岗位</button></div>`:''}
     </div>
@@ -4146,10 +3867,9 @@ async function hrRenderRoster(){
       <input id="hrKw" value="${esc(_hrKw)}" placeholder="搜 姓名/工号/手机/邮箱" style="margin-left:auto;width:200px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel)" onchange="_hrKw=this.value;renderEmployees()">
     </div>
     <div class="panel"><div class="table-wrap"><table>
-      <thead><tr><th>工号</th><th>头像</th><th>姓名</th><th>部门</th><th>岗位</th><th>手机</th><th>状态</th><th>账号</th><th style="text-align:right">操作</th></tr></thead>
+      <thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>手机</th><th>状态</th><th>账号</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${rows.length?rows.map(e=>`<tr>
         <td>${esc(e.emp_no||'—')}</td>
-        <td>${empAvatarHtml(e.avatar_key,e.name,34)}</td>
         <td><b>${esc(e.name)}</b>${e.gender?` <span style="color:var(--txt3);font-size:12px">${esc(e.gender)}</span>`:''}</td>
         <td>${esc(e.dept_name||'—')}</td>
         <td>${esc(e.pos_name||'—')}</td>
@@ -4157,7 +3877,7 @@ async function hrRenderRoster(){
         <td>${hrStatusTag(e.employee_status)}</td>
         <td>${e.user_email?`<span class="tag tag-info" title="已绑定登录账号：${esc(e.user_role)}">${esc(e.user_name||e.user_email)}</span>`:'<span style="color:var(--txt3)">未绑定</span>'}</td>
         <td style="text-align:right">${canEdit?`<button class="btn btn-ghost btn-sm" onclick="openEmpForm(${e.id})">编辑</button>`:''}${can('employees','delete')?`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="delEmp(${e.id})">删</button>`:''}</td>
-      </tr>`).join(''):`<tr><td colspan="9" style="text-align:center;color:var(--txt3);padding:26px">暂无员工，点右上「新增员工」建立花名册</td></tr>`}</tbody>
+      </tr>`).join(''):`<tr><td colspan="8" style="text-align:center;color:var(--txt3);padding:26px">暂无员工，点右上「新增员工」建立花名册</td></tr>`}</tbody>
     </table></div></div>`;
 }
 async function hrRenderOrg(){
@@ -4198,24 +3918,14 @@ async function hrRenderDict(){
 }
 async function openEmpForm(id,presetDept){
   const [deps,poss,av] = id?[null,null,null]:[await get('/api/hr/departments').catch(()=>({rows:[]})),await get('/api/hr/positions').catch(()=>({rows:[]})),await get('/api/hr/available-users').catch(()=>({rows:[]}))];
-  let e={};_empAvatarKey='';
-  if(id){e=(await get('/api/hr/employees/'+id)).row||{};_empAvatarKey=e.avatar_key||''; }
+  let e={};
+  if(id){e=(await get('/api/hr/employees/'+id)).row||{}; }
   const deps2 = id?(await get('/api/hr/departments').catch(()=>({rows:[]}))).rows:(deps.rows||[]);
   const poss2 = id?(await get('/api/hr/positions').catch(()=>({rows:[]}))).rows:(poss.rows||[]);
   const av2 = id?(await get('/api/hr/available-users').catch(()=>({rows:[]}))).rows:(av.rows||[]);
   const dd=Number(e.department_id||presetDept||0), pp=Number(e.position_id||0), uu=Number(e.user_id||0);
   $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${id?'✏️ 编辑员工':'👤 新增员工'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px">
-      <div id="empAvatarPrev">${empAvatarHtml(_empAvatarKey, e.name||'员工', 64)}</div>
-      <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">
-        <div style="display:flex;gap:8px;align-items:center">
-          <label class="btn btn-ghost btn-sm" style="cursor:pointer">📷 上传头像<input type="file" accept="image/*" style="display:none" onchange="uploadEmpAvatar(this)"></label>
-          ${_empAvatarKey?`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="clearEmpAvatar()">移除</button>`:''}
-        </div>
-        <span style="font-size:12px;color:var(--txt3)">支持 jpg/png，≤2MB</span>
-      </div>
-    </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div><label>姓名 *</label><input id="e_name" value="${esc(e.name||'')}"></div>
       <div><label>工号</label><input id="e_empno" value="${esc(e.emp_no||'')}"></div>
@@ -4234,7 +3944,7 @@ async function openEmpForm(id,presetDept){
 async function saveEmp(id){
   const body={name:$('#e_name').value.trim(),emp_no:$('#e_empno').value.trim(),gender:$('#e_gender').value,
     phone:$('#e_phone').value.trim(),department_id:+$('#e_dept').value||null,position_id:+$('#e_pos').value||null,
-    employee_status:$('#e_status').value,user_id:+$('#e_user').value||null,remark:$('#e_remark').value.trim(),avatar_key:_empAvatarKey};
+    employee_status:$('#e_status').value,user_id:+$('#e_user').value||null,remark:$('#e_remark').value.trim()};
   if(!body.name)return toast('请填写姓名');
   try{ if(id){await put('/api/hr/employees/'+id,body);toast('已保存');}else{await post('/api/hr/employees',body);toast('已新增员工');} closeModal();renderEmployees(); }
   catch(e){toastErr(e)}
@@ -4324,26 +4034,14 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeD
 /* ================= 实时同步（SSE） ================= */
 let es=null;
 function syncBadgeDirty(){/* 跨端提示 */const d=$('.sync-dot');if(d)d.title='其他设备有更新，点击刷新'} 
-/* v3.34 性能：刷新合并 —— 同一窗口内多次触发（SSE 更新风暴 / 连续写操作）只刷一次。
-   SSE 事件用 400ms 去抖；本地写操作用 0ms（同 tick 合并，实际表现与原来一致，但不再重复发请求）。 */
-let _syncTimer=null;
-function syncNow(){
-  refreshCache();
-  if(state.page==='dash')renderDash();
-  else if(state.page==='products'||state.page==='inventory')showPage(state.page);
-}
-function scheduleSync(delay){
-  if(_syncTimer)return;                    // 窗口内已有待执行刷新 → 合并，不叠加
-  _syncTimer=setTimeout(()=>{_syncTimer=null;syncNow();},delay||0);
-}
-function dirty(){scheduleSync(0);}
+function dirty(){refreshCache();if(state.page==='dash')renderDash();}
 function connectStream(){
   if(!state.token)return;
   try{
     if(typeof EventSource==='undefined')return;
     es=new EventSource('/api/stream?token='+encodeURIComponent(state.token));
     es.onopen=()=>{const d=$('.sync-dot');if(d)d.innerHTML='<span class="dot"></span><span>实时同步</span>';};
-    es.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m&&m.type==='update')scheduleSync(400);}catch(e){}};
+    es.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m&&m.type==='update'){refreshCache();if(state.page==='dash')renderDash();else if(state.page==='products'||state.page==='inventory')showPage(state.page);}}catch(e){}};
     es.onerror=()=>{/* 自动重连由 EventSource 内建 */}
   }catch(e){}
 }
@@ -4698,7 +4396,7 @@ async function printStockTakeReport(takeId){
   let t;
   try{ t=await get('/api/stocktakes/'+takeId); }catch(e){toastErr(e);return}
   const rep=t.report;
-  const cfg=printCfg('stocktake');
+  const cfg=printCfg();
   const items=(t.items||[]).filter(it=>it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs((it.counted_qty||0)-(it.expected_qty||0))>0.0001);
   const rows=items.map((it,i)=>{const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
     return `<tr><td class="c">${i+1}</td><td class="l">${esc(it.sku||'')}</td><td class="l">${esc(it.product_name||'')}</td>
@@ -4756,7 +4454,7 @@ async function printStockTakeSheet(id){
   catch(e){toastErr(e);return}
   const items=t.items||[];
   const counting=t.status==='counting';
-  const cfg=printCfg('stocktake');
+  const cfg=printCfg();
   const rows=items.map((it,i)=>{
     const exp=Number(it.expected_qty||0);
     const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
@@ -4819,38 +4517,9 @@ async function printStockTakeSheet(id){
 }
 
 /* ================= 单据打印引擎（iframe 独立打印，不干扰主 UI） ================= */
-// v3.33 打印模板按模块独立：localStorage erpPrintCfgModules={ sale:{...}, purchase:{...}, ... }
-// 旧的平铺 erpPrintCfg 保留为「公共默认」：模块未单独设置时回退该默认（兼容老数据）
-const PRINT_MODULES=[
-  {id:'',        label:'公共默认（全部模块）'},
-  {id:'sale',    label:'销售出库单'},
-  {id:'purchase',label:'采购入库单'},
-  {id:'material',label:'物料卡'},
-  {id:'label',   label:'物料/商品标签'},
-  {id:'rack',    label:'货位标签'},
-  {id:'stocktake',label:'盘点表/盘点报告'},
-  {id:'statement',label:'对账单'},
-];
-const PRINT_MODULE_ALIAS={product:'material',stock:'stocktake'};
-function pcModLabel(k){const m=PRINT_MODULES.find(x=>x.id===(k||''));return m?m.label:'公共默认';}
-function printCfg(type){
-  const def={co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1};
-  let base={},mod={};
-  try{ base=JSON.parse(localStorage.getItem('erpPrintCfg')||'{}')||{}; }catch(e){ base={}; }
-  const key=PRINT_MODULE_ALIAS[type]||type||'';
-  if(key){
-    try{ const mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; mod=(mods&&mods[key])||{}; }catch(e){ mod={}; }
-  }
-  return Object.assign({},def,base,mod);
-}
-function printCfgSave(type,c){
-  const key=PRINT_MODULE_ALIAS[type]||type||'';
-  if(!key){ localStorage.setItem('erpPrintCfg',JSON.stringify(c)); return; }
-  let mods={};
-  try{ mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; }catch(e){ mods={}; }
-  mods[key]=c;
-  localStorage.setItem('erpPrintCfgModules',JSON.stringify(mods));
-}
+// 自定义模板设置：localStorage erpPrintCfg = { co, tel, addr, foot, size:'A4'|'58', showPrice:1 }
+function printCfg(){try{return Object.assign({co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1},JSON.parse(localStorage.getItem('erpPrintCfg')||'{}'))}catch(e){return {co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1}}}
+function printCfgSave(c){localStorage.setItem('erpPrintCfg',JSON.stringify(c))}
 function num2chn(n){
   n=Math.round((Number(n)||0)*100)/100;
   if(n<0)return '负'+num2chn(-n);
@@ -4908,11 +4577,7 @@ async function openPrintOrder(type,id){
   try{ d=await get((isSale?'/api/sales/':'/api/purchases/')+id+'/print'); }
   catch(e){toastErr(e);return}
   if(!d){toast('无单据打印数据','err');return}
-  const cfg=printCfg(type);
-  // v3.29 打印次数标记：每次发起打印自增一次，版式回显「第 N 次打印」；接口异常不阻塞打印（回退用已存次数）
-  let printCount = Number(d.print_count||0);
-  try{ const pc=await post((isSale?'/api/sales/':'/api/purchases/')+id+'/print-count',{}); if(pc&&Number.isFinite(pc.print_count)) printCount=Number(pc.print_count); }
-  catch(e){}
+  const cfg=printCfg();
   // 销售出库单打印：附带客户电子对账单二维码（扫码免登录核对往来/应收）。对账链每次生成即刷新，行为与对账弹窗二维码一致。
   let stmtQrImg='';
   if(isSale && d.customer_id){
@@ -4925,16 +4590,15 @@ async function openPrintOrder(type,id){
   const partyTel  =isSale?(d.customer_phone||d.customer_contact||''):(d.supplier_phone||d.supplier_contact||'');
   const whName=d.warehouse_name||'', whLoc=d.warehouse_location||'';
   const total=Number(d.total||0),due=Number(d.due||0),settle=Number(d.settle||0);
-  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 单位(销售)或规格(采购) / 单价 / 数量 / 金额
-  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；单位列销售取 it.unit(兜底 base_unit)，采购取 it.spec。
+  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
+  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
   const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
-  const showPrice=cfg.showPrice!==false; // v3.30：模板「隐藏单价」对表体生效
   const rows=(d.items||[]).map((it,i)=>`<tr>
     <td class="c">${i+1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(isSale?(it.unit||it.base_unit||''):(it.spec||it.model||''))}</td>
-    ${showPrice?`<td class="c">${Number(it.price).toFixed(2)}</td>`:''}
+    <td class="c">${esc(it.model||'')}</td>
+    <td class="c">${Number(it.price).toFixed(2)}</td>
     <td class="c">${printQtyCell(it)}</td>
     <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
@@ -4980,18 +4644,18 @@ async function openPrintOrder(type,id){
     <h1 class="co">${esc(cfg.co||'')}</h1>
     ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
     <h2 class="title">${isSale?'销 售 出 库 单':'采 购 入 库 单'}</h2>
-    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span>${printCount>0?`<span>打印次数：第 <b style="color:#A3001D">${printCount}</b> 次</span>`:''}</div>
+    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span></div>
     <div class="kv">
       ${isSale?`<span>客户名称：<b class="party" style="display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
       ${whLoc?`<span>仓库地址：${esc(whLoc)}</span>`:''}
     </div>
     ${(d.machine_model_name||d.machine_no)?`<div class="kv mach">
-      ${d.machine_model_name?`<span>机型：<b>${esc(d.machine_model_name)}</b></span>`:''}
+      ${d.machine_model_name?`<span>规格：<b>${esc(d.machine_model_name)}</b></span>`:''}
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th>${showPrice?`<th class="c" style="width:72px">单价</th>`:''}<th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -5035,7 +4699,7 @@ function openDocPrintPreview(doc, title, type, id){
   </div>
   <div class="modal-foot">
     <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
-    <button class="btn btn-ghost" onclick="openPrintSettings('${type}')">⚙ 模板设置</button>
+    <button class="btn btn-ghost" onclick="openPrintSettings()">⚙ 模板设置</button>
     <button class="btn btn-primary" onclick="doPrintFromPreview('${type}',${id})">🖨 打印</button>
   </div>`;
   openModal();
@@ -5057,30 +4721,11 @@ function buildPrintFrame(doc){
   f.srcdoc=doc;
   f.onload=function(){ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ alert('打印失败，请稍后再试或直接打印本页'); } };
 }
-let _pcMod='';
-function openPrintSettings(type){// 打印模板自定义面板（v3.33：按模块独立配置）
-  _pcMod=PRINT_MODULE_ALIAS[type]||type||'';
-  if(!PRINT_MODULES.some(m=>m.id===_pcMod))_pcMod='';
+function openPrintSettings(){// 打印模板自定义面板
+  const c=printCfg();
   $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">🖨 打印模板自定义</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-    <div class="form-row"><label>打印模块</label>
-      <select id="pc_mod" onchange="pcSwitchMod(this.value)">${PRINT_MODULES.map(m=>`<option value="${m.id}" ${m.id===_pcMod?'selected':''}>${m.label}</option>`).join('')}</select></div>
-    <div id="pc_modtip" style="font-size:12px;color:var(--txt3)"></div>
-    <div id="pc_fields" style="display:flex;flex-direction:column;gap:12px"></div>
-    <div style="font-size:12px;color:var(--txt3)">各模块模板相互独立；未单独设置的模块自动回退「公共默认」。改动保存在本机浏览器。</div>
-  </div>
-  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-  <button class="btn btn-primary" onclick="printSaveCfg()">保存模板</button></div>`;
-  openModal();
-  pcSwitchMod(_pcMod);
-}
-function pcSwitchMod(k){
-  _pcMod=(k===undefined||k===null)?'':k;
-  const sel=$('#pc_mod');if(sel)sel.value=_pcMod;
-  const c=printCfg(_pcMod||null);
-  const box=$('#pc_fields');if(!box)return;
-  box.innerHTML=`
-    <div class="form-row"><label>单据抬头（公司/门店名）</label><input id="pc_co" value="${esc(c.co||'')}" placeholder="不填则用账套名"></div>
+    <div class="form-row"><label>单据抬头（公司/门店名）</label><input id="pc_co" value="${esc(c.co)}" placeholder="不填则用账套名"></div>
     <div class="form-row"><label>电话</label><input id="pc_tel" value="${esc(c.tel||'')}" placeholder="选填"></div>
     <div class="form-row"><label>地址</label><input id="pc_addr" value="${esc(c.addr||'')}" placeholder="选填"></div>
     <div class="form-row"><label>页脚 / 落款</label><input id="pc_foot" value="${esc(c.foot||'')}" placeholder="自定义落款文字"></div>
@@ -5089,14 +4734,17 @@ function pcSwitchMod(k){
     <div class="form-row"><label>打印单价与条码列</label>
       <select id="pc_price"><option value="1" ${c.showPrice?'selected':''}>显示</option><option value="0" ${!c.showPrice?'selected':''}>隐藏</option></select></div>
     <div class="form-row"><label>显示页脚（签字栏）</label>
-      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>`;
-  const EXTRA={label:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',rack:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',statement:'（对账单为在线门户版式）'};
-  const tip=$('#pc_modtip');if(tip)tip.textContent=_pcMod?('当前为「'+pcModLabel(_pcMod)+'」独立模板，仅影响该模块。'+(EXTRA[_pcMod]||'')):'当前为「公共默认」：未单独配置的模块都使用这份模板。';
+      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>
+    <div style="font-size:12px;color:var(--txt3)">改动后对后续打印生效，模板信息保存在本机浏览器。</div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="printSaveCfg()">保存模板</button></div>`;
+  openModal();
 }
 function printSaveCfg(){
   const c={co:$('#pc_co').value.trim(),tel:$('#pc_tel').value.trim(),addr:$('#pc_addr').value.trim(),foot:$('#pc_foot').value.trim(),size:$('#pc_size').value,showPrice:$('#pc_price').value==='1',showFoot:$('#pc_foot_show').value==='1'};
   if(!c.co)c.co=state.wsName||'';
-  printCfgSave(_pcMod||null,c);toast('打印模板已保存（'+pcModLabel(_pcMod)+'）');closeModal();
+  printCfgSave(c);toast('打印模板已保存');closeModal();
 }
 
 /* ================= 电子单据分享（在线签字） ================= */
@@ -5198,7 +4846,6 @@ function renderShareModalHtml(sh, type, id, isNew){
       <div style="text-align:center">
         <div id="qrBox" class="qr-box"></div>
         <div style="font-size:12px;color:var(--txt3);margin-top:6px">微信/浏览器扫一扫即可签字</div>
-        <div style="margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="downloadShareQr()">⬇ 下载二维码图片</button></div>
       </div>
     </div>
     <div style="margin-top:18px">
@@ -5227,25 +4874,6 @@ function bindShareModalEvents(type,id,freshUrl){
   } else {
     $('#qrBox').innerHTML='<div style="font-size:12px;color:var(--txt3);padding:18px">重新生成后生成二维码</div>';
   }
-}
-// v3.30：把分享二维码 SVG 转 PNG 下载，便于打印贴单/发给客户
-function downloadShareQr(){
-  const svg=document.querySelector('#qrBox svg');
-  const url=$('#shareUrl').value;
-  if(!svg||!url||!url.startsWith('http'))return toast('暂无可用二维码，请先生成/重新生成分享','err');
-  const xml=new XMLSerializer().serializeToString(svg);
-  const svg64='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml);
-  const img=new Image();
-  img.onload=function(){
-    const cs=200;const cv=document.createElement('canvas');cv.width=cs;cv.height=cs;
-    const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cs,cs);
-    const pad=cs*0.06;cx.drawImage(img,pad,pad,cs-pad*2,cs-pad*2);
-    const a=document.createElement('a');a.download='分享二维码.png';
-    a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove();
-    toast('二维码图片已下载');
-  };
-  img.onerror=function(){toast('二维码下载失败','err')};
-  img.src=svg64;
 }
 function copyShareUrl(){
   const el=$('#shareUrl');el.select();el.setSelectionRange(0,99999);
@@ -5919,17 +5547,15 @@ async function openMaterialCard(id){
           ${md?tag(md):''}<span style="font-size:12px;color:var(--txt3)">${bstr?('条码 '):''}${esc(bstr||'')}</span>
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
-      <button class="btn btn-ghost" onclick="openKmCardSize()">📐 纸张尺寸</button>
-      </div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px">
       <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">规格（机型/型号）</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
       <div style="min-width:110px"><div style="font-size:11px;color:var(--txt3)">分类</div><div style="font-size:15px;font-weight:700">${catName(p.category_id)}</div></div>
       <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">计量单位</div><div style="font-size:15px;font-weight:700">${esc(p.unit||'—')}${unitTag(p)?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${unitTag(p)}</div>`:''}</div></div>
     </div>
-    <div class="form-grid" style="grid-template-columns:1fr 1fr">
+    <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
+      <div><label>进价（成本）</label><div style="padding:4px 0;font-weight:600">${money(p.cost_price)}</div></div>
       <div><label>售价</label><div style="padding:4px 0;font-weight:600">${money(p.sale_price)}</div></div>
       <div><label>安全库存</label><div style="padding:4px 0;font-weight:600">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
     </div>
@@ -5957,90 +5583,57 @@ async function fillInterchangeBadge(id){
           <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
             <span style="font-size:13px;font-weight:800;color:${q>0?'#2f9e44':'#d64541'}">${q>0?('在库 '+num(q)+' '+esc(unit)):'缺货'}</span>
             <span class="money" style="font-size:12px">${money(a.sale_price)}</span>
+            <span class="money down" style="font-size:12px">${money(a.cost_price)}</span>
           </div></div>`;}).join('')
       +'</div></div>';
   }catch(e){z.innerHTML='';}
 }
-/* ---------- 物料卡纸张尺寸（默认 12.5×9cm 卡片纸，可切 A4；网页/手机同源同步） ---------- */
-const KM_CARD_SIZES=[{id:'12.5x9',w:125,h:90,label:'卡片 12.5×9 cm'},{id:'A4',w:0,h:0,label:'A4 整页'}];
-function kmCardCfg(){try{return Object.assign({size:'12.5x9',w:125,h:90},JSON.parse(localStorage.getItem('erpKmCardCfg')||'{}'));}catch(e){return {size:'12.5x9',w:125,h:90}}}
-function kmCardSave(c){try{localStorage.setItem('erpKmCardCfg',JSON.stringify(c))}catch(e){}}
-function kmCardDims(c){const s=KM_CARD_SIZES.find(x=>x.id===c.size);const w=+c.w||(s?s.w:125),h=+c.h||(s?s.h:90);return {w,h,isCard:c.size!=='A4'};}
-function openKmCardSize(){
-  const c=kmCardCfg(),D=kmCardDims(c);
-  $('#modalBox').innerHTML=`
-  <div class="modal-head"><div class="modal-title">📐 物料卡纸张尺寸</div><div class="modal-x" onclick="closeModal()">×</div></div>
-  <div style="height:4px;background:linear-gradient(90deg,#2f7cf6,#6aa6ff,#9cc3ff)"></div>
-  <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-    <div style="font-size:12.5px;color:var(--txt3)">物料卡按所选纸张排版打印，默认 <b>12.5×9cm 卡片纸</b>（适配手机端打印与卡片热敏机），可随时切回 A4 整页。</div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-      ${KM_CARD_SIZES.map(s=>`<button class="btn ${c.size===s.id?'btn-primary':'btn-ghost'}" onclick="kmCardPick('${s.id}')" style="min-width:150px">${s.label}</button>`).join('')}
-      <button class="btn ${c.size==='_custom'?'btn-primary':'btn-ghost'}" onclick="kmCardPick('_custom')" style="min-width:150px">自定义…</button>
-    </div>
-    <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px">
-      <div style="font-size:12.5px;color:var(--txt2)">宽 <input id="km_w" type="number" min="40" max="297" value="${c.w||125}" style="width:80px;margin-left:4px"> mm · 高 <input id="km_h" type="number" min="30" max="210" value="${c.h||90}" style="width:80px;margin-left:4px"> mm</div>
-      <div style="font-size:11.5px;color:var(--txt3);margin-top:6px">点「自定义」后在此填写宽高并保存；预设尺寸点击即生效并覆盖。</div>
-    </div>
-  </div>
-  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-  <button class="btn btn-primary" onclick="kmCardSaveCfg()">保存尺寸</button></div>`;
-  openModal();
-}
-function kmCardPick(v){
-  const c=kmCardCfg(),f=KM_CARD_SIZES.find(x=>x.id===v);
-  if(f){c.size=v;c.w=f.w;c.h=f.h;kmCardSave(c);toast('物料卡纸张：'+f.label);closeModal();}
-  else{c.size='_custom';kmCardSave(c);toast('已切「自定义」，请填写宽高后保存');}
-}
-function kmCardSaveCfg(){
-  const c=kmCardCfg();c.size='_custom';
-  c.w=Math.max(40,Math.min(297,+($('#km_w')||{}).value||125));
-  c.h=Math.max(30,Math.min(210,+($('#km_h')||{}).value||90));
-  kmCardSave(c);toast('物料卡尺寸已设为 '+c.w+'×'+c.h+'mm');closeModal();
-}
-
 async function printMaterialCard(id){
   let p;
   try{p=await get('/api/products/'+id);}catch(e){toastErr(e);return}
-  const cfg=printCfg('material'),img=prodImagePath(p.image_key);
+  const cfg=printCfg();const img=prodImagePath(p.image_key);
   const stock=p.stock||[];const total=stock.reduce((s,r)=>s+Number(r.qty||0),0);
   const bc=p.barcode||p.sku||'';
-  const C=kmCardCfg(),D=kmCardDims(C);
-  const isCard=D.isCard;
-  const pw=isCard?125:186; // 卡片纸固定 125mm 宽；A4 取内侧可用宽
-  const pageCss=isCard?`@page{size:${D.w}mm ${D.h}mm;margin:0}`:`@page{size:A4;margin:12mm}`;
-  const pad=isCard?5:0;
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:13px}
-    ${pageCss}
-    .card{width:${pw}mm;margin:0 auto;display:flex;flex-direction:column;${isCard?`padding:${pad}mm;min-height:${D.h}mm;border:0.4mm solid #b9d0f5;border-radius:1.5mm`:''}}
-    .hd{display:flex;gap:${isCard?8:14}px;align-items:center;${isCard?'border-bottom:0.4mm solid #2f7cf6;padding-bottom:2.5mm;margin-bottom:3mm;':''}}
-    .hd .img{width:${isCard?58:84}px;height:${isCard?58:84}px;object-fit:contain;border-radius:8px;border:1px solid #cfe0ff;background:#f0f6ff;flex:none}
-    .hd .t1{font-size:${isCard?14:22}px;font-weight:800;color:#1d5fd0;line-height:1.2}
-    .hd .mc{display:inline-block;background:#eaf2ff;border:1px solid #cfe0ff;color:#1d5fd0;border-radius:5px;padding:1px 7px;font-size:${isCard?11:13}px;font-weight:700;margin-top:2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .hd .t2{font-size:${isCard?15.5:16}px;color:#111;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-    .hd .co{font-size:10px;color:#888;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-    .kv{display:flex;flex-wrap:wrap;border:0.4mm solid #b9d0f5;border-left:0;border-top:0;border-radius:${isCard?'0 0 1mm 1mm':'0'}}
-    .kv>div{width:50%;display:flex;border-left:0.4mm solid #b9d0f5;border-top:0.4mm solid #b9d0f5}
-    .kv .k{width:${isCard?26:92}px;flex:none;background:#eef4ff;padding:${isCard?3:7}px ${isCard?5:8}px;font-size:${isCard?10:12}px;color:#1d5fd0;font-weight:600;display:flex;align-items:center;line-height:1.25}
-    .kv .v{padding:${isCard?3:7}px ${isCard?6:10}px;font-weight:600;word-break:break-all;font-size:${isCard?11.5:13}px;display:flex;align-items:center;line-height:1.25;min-width:0}
+    @page{size:A4;margin:12mm}
+    .card{width:100%;max-width:186mm;margin:0 auto}
+    .hd{display:flex;gap:14px;align-items:center;border-bottom:3px double #2f7cf6;padding-bottom:10px;margin-bottom:14px}
+    .hd .img{width:84px;height:84px;object-fit:contain;border-radius:10px;border:1px solid #cfe0ff;background:#f0f6ff}
+    .hd .t1{font-size:22px;font-weight:800;color:#1d5fd0}
+    .hd .mc{display:inline-block;background:#eaf2ff;border:1px solid #cfe0ff;color:#1d5fd0;border-radius:6px;padding:2px 8px;font-size:13px;font-weight:700;margin-top:6px}
+    .hd .t2{font-size:16px;color:#111;margin-top:5px}
+    .hd .co{font-size:11px;color:#888;margin-top:3px}
+    .kv{display:flex;flex-wrap:wrap;border:1px solid #b9d0f5;border-left:0;border-top:0}
+    .kv>div{width:50%;display:flex;border-left:1px solid #b9d0f5;border-top:1px solid #b9d0f5}
+    .kv .k{width:92px;flex:none;background:#eef4ff;padding:7px 8px;font-size:12px;color:#1d5fd0;font-weight:600}
+    .kv .v{padding:7px 10px;font-weight:600;word-break:break-all}
+    table{width:100%;border-collapse:collapse;margin-top:6px;font-size:13px}
+    th,td{border:1px solid #9db8e8;padding:6px 8px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
+    tr{page-break-inside:avoid}
+    th{background:#eef4ff;font-weight:700;color:#1d5fd0}
     .r{text-align:right}
-    .bimg{height:${isCard?10.5:54}px;display:block;margin:0 auto}
-    .bcrow{${isCard?'margin-top:2.8mm;text-align:center;flex:none':'margin-top:10px'}}
-    .bct{font-size:10px;color:#555;margin-top:${isCard?0.6:2}px;letter-spacing:1px}
-    .foot{margin-top:auto;display:flex;justify-content:space-between;font-size:10px;color:#555;flex:none;${isCard?'padding-top:2mm;border-top:0.4mm dashed #c9d8f5':''}}
+    .sec{font-size:14px;font-weight:800;margin:16px 0 4px;padding-left:6px;border-left:4px solid #2f7cf6;color:#1d5fd0}
+    .bimg{height:54px;display:block}
+    .center{text-align:center}
+    .foot{margin-top:28px;display:flex;justify-content:space-between;font-size:12px;color:#555}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
   </style></head><body><div class="card">
     <div class="hd">
       ${img?`<img class="img" src="${img}">`:'<div class="img"></div>'}
-      <div style="flex:1;min-width:0">
+      <div style="flex:1">
         <div class="t1">物料卡</div>
-        <span class="mc">🔖 ${esc(p.material_code||p.sku||'未填物料编码')}</span>
+        <div class="mc">🔖 ${esc(p.material_code||p.sku||'未填物料编码')}</div>
         <div class="t2">${esc(p.name)}</div>
         <div class="co">${esc(cfg.co||'')}</div>
       </div>
-      ${(()=>{const qd=qrDataURL(p.material_code||p.sku||p.name,{cellSize:isCard?2:3,margin:2});return qd?`<div style="text-align:center;flex:none"><img style="height:${isCard?19:60}px;max-width:${isCard?19:60}px" src="${qd}"><div style="font-size:8px;color:#555;margin-top:0">物料编码</div></div>`:'';})()}
+      <div style="text-align:center;display:flex;gap:8px;align-items:flex-start">
+        ${(()=>{const qd=qrDataURL(p.material_code||p.sku||p.name,{cellSize:3,margin:3});return qd?`<div><img style="height:60px;width:60px" src="${qd}"><div style="font-size:9px;color:#555;margin-top:1px">物料编码</div></div>`:'';})()}
+        <div>${bc?barcodeImgHTML(bc,{height:54}):'<div style="color:#999;padding:6px">无条码</div>'}
+        <div style="font-size:11px;color:#555;margin-top:2px">${esc(bc||'')}</div></div>
+      </div>
     </div>
     <div class="kv">
       <div><div class="k">物料编码</div><div class="v">${esc(p.material_code||'—')}</div></div>
@@ -6049,16 +5642,15 @@ async function printMaterialCard(id){
       <div><div class="k">SKU / 条码</div><div class="v">${esc(p.sku||p.barcode||'—')}</div></div>
       <div><div class="k">分类</div><div class="v">${catName(p.category_id)}</div></div>
       <div><div class="k">单位</div><div class="v">${esc(p.unit||'—')}</div></div>
+      <div><div class="k">进价（成本）</div><div class="v">${money(p.cost_price)}</div></div>
       <div><div class="k">售价</div><div class="v">${money(p.sale_price)}</div></div>
       <div><div class="k">安全库存</div><div class="v">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
     </div>
-    <div class="bcrow">${bc?barcodeImgHTML(bc,{height:isCard?40:54}):'<div style="color:#999;padding:6px">无条码</div>'}
-      <div class="bct">${esc(bc||'')}</div></div>
     <div class="foot"><span>打印时间：${new Date().toLocaleString('zh-CN')}</span><span>制单：${esc(cfg.co||'')}</span></div>
   </div></body></html>`;
-  // v3.30：与单据一致，先弹「打印预览」确认再走系统打印，防误触直接弹 OS 打印框
-  openDocPrintPreview(doc,'物料卡','product',id);
+  buildPrintFrame(doc);
 }
+
 /* ---------- v3.26 标签尺寸体系（适配市面蓝牙热敏打印机） ----------
  * 覆盖两类设备：
  *   · 便携蓝牙标签机（精臣/汉印/得力/芝柯等）：20×10 ~ 80×60mm
@@ -6242,7 +5834,7 @@ function buildProductLabelDoc(items,opt){
   const showQr=!!F.qr;
   const qrMax=+Math.min(S*0.46,innerW*0.42).toFixed(2);
   const bcMM=+Math.min(S*0.17,9).toFixed(2);
-  const fCode=S*0.135, fModel=S*0.088, fName=S*0.132, fPrice=S*0.130, fInfo=S*0.075, fCap=S*0.062, fUnit=S*0.078;
+  const fCode=S*0.100, fModel=S*0.088, fName=S*0.118, fPrice=S*0.130, fInfo=S*0.075, fCap=S*0.062, fUnit=S*0.078;
   const one=p=>{
     const mc=String(p.material_code||p.sku||'').trim();
     const md=String(p.model||'').trim();
@@ -6252,37 +5844,36 @@ function buildProductLabelDoc(items,opt){
     const bcTxt=String(p.barcode||mc||'').trim();
     const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
     const showMc=!!(F.code&&mc), showMd=!!(F.model&&md), showNm=!!(F.name&&nm);
-    /* ① 主视觉（上）：物料编码 + 商品名称，加粗加大、按宽度拟合绝不截断 */
-    const fMc=fitMM(mc,innerW,fCode,2.2,0.62);
-    const fNm=fitMM(nm,innerW,fName,1.9,0.92);
-    const fMd=fitMM(md,innerW,fModel,1.15,0.62);
-    const hLead=(showMc?fMc*1.14:0)+(showNm?fNm*1.14:0)+((showMc&&showNm)?vgap:0);
+    const hasTop=showMc||showMd, bothTop=showMc&&showMd;
+    /* ① 按可用宽度拟合字号 */
+    const fMc=fitMM(mc,innerW*(bothTop?0.60:1),fCode,1.2,0.62);
+    const fMd=fitMM(md,innerW*(bothTop?0.38:1),fModel,1.1,0.62);
+    const fNm=fitMM(nm,innerW,fName,1.4,0.92);
+    /* ② 竖向预算 → body 可用高度 */
+    const hTop=hasTop?Math.max(fMc,fMd)*1.30:0;
+    const hName=showNm?fNm*1.22:0;
     const hBc=bcData?(bcMM+vgap):0;
+    const availH=Math.max(4,h-pad*2-hTop-hName-hBc-vgap*2);
+    /* ③ 二维码受高度约束；信息列按行数做统一竖向收敛 */
+    const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
+    const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
     const info=[];
     if(F.sku&&p.sku) info.push({t:'SKU '+p.sku,per:0.60,base:fInfo,pri:3});
     if(p && F.price!==undefined && F.price) info.push({t:price,per:0.56,base:fPrice,cls:'price',pri:1});
     if(F.unit&&p.unit) info.push({t:String(p.unit)+(p.big_unit?(' / '+p.big_unit):''),per:0.90,base:fUnit,pri:2});
     if(F.qty) info.push({t:'库存 '+num(p.qty||0),per:0.90,base:fInfo,pri:3});
-    /* ② 剩余高度 freeH：底部 foot(机型+二维码并排) 优先，中部信息行用余量 */
-    const freeH=Math.max(0,h-pad*2-hLead-hBc-vgap*3);
-    const qrTarget=showQr?Math.min(qrMax,Math.max(S*0.26,freeH*0.62)):0;
-    const mdRowH=showMd?fMd*1.05:0;
-    const qrMM=+Math.max(0,Math.min(qrTarget,Math.max(0,freeH-mdRowH))).toFixed(2);
-    const footH=Math.max(mdRowH,qrMM);
-    const infoFree=Math.max(0,freeH-footH);
-    const infoN=info.length;
-    const showInfo=infoN>0&&infoFree>=infoN*fInfo*1.15;
-    const rowCap=(showInfo&&infoFree>0)?Math.max(2,infoFree/infoN):99;
+    const rowCap=info.length?availH/info.length:99;
+    const showInfo=info.length>0;
     return `<div class="label">
-      ${(showMc||showNm)?`<div class="head">
-        ${showMc?`<div class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</div>`:''}
-        ${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(showMc?vgap:0)}">${esc(nm)}</div>`:''}
+      ${hasTop?`<div class="top">
+        ${showMc?`<span class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</span>`:''}
+        ${showMd?`<span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span>`:''}
       </div>`:''}
-      ${showInfo?`<div class="body" style="margin-top:${_mm(vgap)}"><div class="rcol" style="gap:${_mm(vgap)}">${info.map(x=>`<div class="${x.cls||'i'}" style="font-size:${_mm(Math.min(fitMM(x.t,innerW,x.base,x.cls==='price'?1.3:0.95,x.per),rowCap*0.80))}">${esc(x.t)}</div>`).join('')}</div></div>`:''}
-      ${(showMd||qrMM>0)?`<div class="foot" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
-        ${showMd?`<div class="fleft"><span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span></div>`:''}
-        ${qrMM>0?`<div class="lcol" style="width:${_mm(qrMM)};height:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(qrTxt,{cellSize:4,margin:2})}"></div>`:''}
-      </div>`:''}
+      ${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(vgap)}">${esc(nm)}</div>`:''}
+      <div class="body" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
+        ${qrMM>0?`<div class="lcol" style="width:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(qrTxt,{cellSize:4,margin:2})}">${showMc?`<div class="qrcap" style="font-size:${_mm(fitMM(mc||qrTxt,qrMM,fCap,0.9,0.62))}">${esc(mc||qrTxt)}</div>`:''}</div>`:(showInfo?'':'<div class="fill"></div>')}
+        ${showInfo?`<div class="rcol">${info.map(x=>`<div class="${x.cls||'i'}" style="font-size:${_mm(Math.min(fitMM(x.t,colW,x.base,x.cls==='price'?1.3:0.95,x.per),rowCap*0.78))}">${esc(x.t)}</div>`).join('')}</div>`:''}
+      </div>
       ${bcData?`<div class="bc" style="margin-top:${_mm(vgap)}"><img src="${bcData}" style="height:${_mm(bcMM)}"></div>`:''}
     </div>`;
   };
@@ -6294,18 +5885,18 @@ function buildProductLabelDoc(items,opt){
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;border-bottom:1px dashed #ccc}
     .label:last-child{page-break-after:auto;border-bottom:0}
-    .head{flex:none;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start}
-    .head .mc{font-weight:900;color:#1d5fd0;letter-spacing:.2px;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
-    .head .nm{font-weight:800;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
-    .body{flex:none;overflow:hidden}
-    .rcol{display:flex;flex-direction:column;justify-content:center;min-width:0;overflow:hidden}
+    .top{display:flex;justify-content:space-between;align-items:baseline;gap:1mm;flex:none;overflow:hidden}
+    .top .mc{font-weight:800;color:#1d5fd0;letter-spacing:.2px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .top .md{color:#2f7cf6;font-weight:600;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .nm{font-weight:700;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .body{flex:1;display:flex;align-items:center;min-height:0;overflow:hidden}
+    .lcol{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;max-height:100%;overflow:hidden}
+    .lcol .qr{width:100%;height:auto;max-height:100%;object-fit:contain;display:block}
+    .lcol .qrcap{color:#333;margin-top:.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .rcol{flex:1;display:flex;flex-direction:column;justify-content:center;min-width:0;max-height:100%;overflow:hidden;gap:${_mm(vgap)}}
     .rcol .i{color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .rcol .price{font-weight:800;color:#c1121f;white-space:nowrap;overflow:hidden}
-    .foot{flex:none;display:flex;justify-content:space-between;align-items:flex-end;overflow:hidden}
-    .fleft{min-width:0;display:flex;align-items:center;overflow:hidden}
-    .fleft .md{color:#2f7cf6;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .lcol{display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden}
-    .lcol .qr{width:100%;height:100%;object-fit:contain;display:block}
+    .fill{flex:1}
     .bc{flex:none;display:flex;align-items:center;justify-content:center}
     .bc img{max-width:100%;object-fit:contain}
   </style></head><body>${items.map(one).join('')}</body></html>`;
@@ -6314,13 +5905,13 @@ function printLabelSelected(){
   const sel=[..._labelSel].map(Number);const items=_labelCache.filter(p=>sel.includes(Number(p.id)));
   if(!items.length){toast('请先勾选商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
+  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
 }
 function printLabelAll(){
   const items=_labelCache;
   if(!items.length){toast('暂无商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
+  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
 }
 
 /* ---------- 货位标签打印（库位贴纸 · 尺寸可变，适配蓝牙热敏机） ---------- */
@@ -6453,7 +6044,7 @@ function printRackLabels(mode){
   let rows=mode==='all'?_rackCache:_rackCache.filter(r=>_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id)));
   if(!rows.length){toast(mode==='all'?'没有可打印的货位（请先在货位管理排布）':'请先勾选货位','err');return}
   if(rows.length>100&&!confirm(`将打印 ${rows.length} 张货位标签，继续？`))return;
-  closeModal();openDocPrintPreview(buildRackLabelDoc(rows,labelOpt('rack')),'货位标签','rack',0);
+  buildPrintFrame(buildRackLabelDoc(rows,labelOpt('rack')));closeModal();
 }
 </script>
 
@@ -7429,7 +7020,12 @@ const FIN_NAV=[
   ['aging','📌','应收应付','账龄 30/60/90/90+ · 预警'],
 ];
 const FIN_METHODS=['现金','微信','支付宝','银行转账','其他'];
-function finSubNav(){return ''} /* 方案A：财务页签已下沉为侧边栏子菜单 */
+function finSubNav(){
+  return `<div style="display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;flex-wrap:wrap">
+    ${FIN_NAV.map(([id,ic,lb,sub])=>`<div onclick="finSwitchTab('${id}')" title="${sub}" style="flex:1;min-width:92px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:9px;font-size:13.5px;font-weight:600;color:${finTab===id?'var(--txt)':'var(--txt2)'};background:${finTab===id?'var(--red-soft)':'transparent'};transition:.15s">
+      <span>${ic}</span><span>${lb}</span></div>`).join('')}
+  </div>`;
+}
 function finSwitchTab(t){finTab=t;renderFinance()}
 
 /* ================= 货位管理（v3.26）：批量编辑 / 导入 / 编码规则 / 标签 ================= */
@@ -7814,7 +7410,10 @@ const ACC_CAT_COLOR={asset:'#2f7cf6',liability:'#e8a33d',equity:'#7a5cf0',cost:'
 const VCH_SOURCE_LABEL={manual:'手工',sale:'销售',purchase:'采购',receive:'收款',pay:'付款',expense:'费用',payment:'收付款',payroll:'工资',auto:'系统'};
 const VCH_STATUS={draft:['草稿','tag'],posted:['已过账','tag-ok'],void:['已作废','tag-warn']};
 function accPeriodNow(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
-function accSubNav(){return ''} /* 方案A：会计总账页签已下沉为侧边栏子菜单 */
+function accSubNav(){
+  const tabs=[['vouchers','🧾 记账凭证'],['accounts','📑 会计科目'],['ledger','📒 明细账'],['balances','⚖️ 试算平衡'],['bsheet','📊 资产负债表']];
+  return `<div class="seg" style="margin-bottom:12px;flex-wrap:wrap">${tabs.map(([k,l])=>`<div class="seg-item${state.page===k?' on':''}" onclick="showPage('${k}')">${l}</div>`).join('')}</div>`;
+}
 /* ——— 记账凭证列表 ——— */
 let vchFilter={period:'',status:'',q:''};
 async function renderVouchers(){
@@ -8414,4 +8013,322 @@ function finExportAging(dir){
 }
 /* 跳转到往来单位页做对账收款/付款 */
 function finAgingOpenParty(dir){showPage('parties');}
+
+/* ============================================================
+   在线收款 · 富掌柜（富友）扫码支付（v3.29）
+   ------------------------------------------------------------
+   后端：/api/fpq/*（独立模块；凭据走环境变量，未配置时接口 503）
+   主扫：下单取 qr_code → 本地渲染二维码 → 轮询查单（交易结果以查询为准）
+   被扫：提交顾客付款码 → 立即扣款；USERPAYING 时自动轮询确认
+   核销：收款成功且挂账本地销售单时，后端复用 createPayment 自动累加单据已收
+   ============================================================ */
+const FPQ_TYPES=[['WECHAT','微信'],['ALIPAY','支付宝'],['UNIONPAY','银联'],['BESTPAY','翼支付']];
+const FPQ_TYPE_LABEL={WECHAT:'微信',WXAPP:'微信',WXH5:'微信',WXXS:'微信',ALIPAY:'支付宝',UNIONPAY:'银联',BESTPAY:'翼支付'};
+const FPQ_STATUS={pending:['待支付','tag-warn'],paid:['已收款','tag-done'],closed:['已关闭','tag-muted'],failed:['失败','tag-danger'],refunded:['已全额退款','tag-info'],partial_refunded:['部分退款','tag-info']};
+const fpqCache={cfg:null,rows:[],sales:null,timer:null};
+function fpqS(){state.fpq=state.fpq||{tab:'desk',status:''};return state.fpq;}
+function fpqTypeLabel(t){return FPQ_TYPE_LABEL[String(t||'').toUpperCase()]||t||'—';}
+function fpqStTag(s){const m=FPQ_STATUS[s]||[s||'—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`;}
+function fpqStopTimer(){if(fpqCache.timer){clearInterval(fpqCache.timer);fpqCache.timer=null;}}
+async function fpqCfg(force){
+  if(fpqCache.cfg&&!force)return fpqCache.cfg;
+  try{fpqCache.cfg=await get('/api/fpq/config');}
+  catch(e){fpqCache.cfg={enabled:false,ready:false,missing:[],error:String((e&&e.error)||e||'')};}
+  return fpqCache.cfg;
+}
+/* 网关错误优先展示后端返回的中文 msg（如 result_code/result_msg），无则回退通用提示 */
+function fpqErr(e){
+  const key=(e&&e.error)||'';
+  const msg=(e&&e.msg)||ERR_MSG[key]||(typeof e==='string'?e:'')||(e&&e.message)||(e&&e.error)||'操作失败';
+  toast(typeof msg==='string'?msg:'操作失败','err');
+}
+
+async function renderFpq(){
+  const $c=$('#content');fpqStopTimer();
+  const s=fpqS();
+  $c.innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载在线收款…</div>';
+  const cfg=await fpqCfg(true);
+  if(!cfg.enabled||!cfg.ready){$c.innerHTML=fpqSetupCard(cfg);return;}
+  let st={},rows=[];
+  try{st=(await get('/api/fpq/stats'))||{};}catch(e){st={};}
+  if(s.tab==='orders'){
+    try{const d=await get('/api/fpq/orders?'+new URLSearchParams({status:s.status||'',limit:'100'}));rows=d.rows||[];}
+    catch(e){fpqErr(e);}
+  }else if(!fpqCache.sales){
+    try{const d=await get('/api/sales?status=confirmed&pageSize=100');
+      fpqCache.sales=(d.rows||[]).filter(o=>Number(o.total||0)-Number(o.settle||0)>0.005);
+    }catch(e){fpqCache.sales=[];}
+  }
+  fpqCache.rows=rows;
+  $c.innerHTML=fpqStatsHead(st,cfg)+fpqTabs(s)+(s.tab==='orders'?fpqOrdersPanel(rows,s):fpqDeskPanel());
+}
+
+function fpqSetupCard(cfg){
+  const miss=(cfg.missing||[]).join('、');
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">📲 在线收款（富掌柜）尚未就绪</div></div>
+  <div class="panel-body">
+    <div style="font-size:13px;color:var(--txt2);line-height:1.9">
+      在线收款模块已内置，但当前 Worker 未注入富掌柜配置（接口返回 503），收款入口仅作降级提示。
+      请在 <code>worker/</code> 目录执行以下命令注入凭据（凭据不写入代码仓库）：
+    </div>
+    <pre style="background:var(--panel2);padding:12px;border-radius:10px;font-size:12px;overflow:auto;line-height:1.8">wrangler secret put FPQ_ENABLED      # 1
+wrangler secret put FPQ_GATEWAY      # 测试 https://fundwx.payfuiouo2o.com（生产以富友验收后下发为准）
+wrangler secret put FPQ_INS_CD       # 机构号
+wrangler secret put FPQ_MCHNT_CD     # 商户号
+wrangler secret put FPQ_TERM_ID      # 终端号，无真实终端号固定 88888888
+wrangler secret put FPQ_PRIVATE_KEY  # 商户私钥（PKCS#8 Base64，可带 PEM 头）
+wrangler secret put FPQ_PUBLIC_KEY   # 富友公钥（X.509/PKCS#1 Base64）
+wrangler secret put FPQ_NOTIFY_URL   # https://erp.mbbm.asia/api/fpq/notify</pre>
+    ${miss?`<div style="margin-top:8px;font-size:13px">检测到仍缺失：<b>${esc(miss)}</b></div>`:''}
+    <div style="margin-top:8px;font-size:12px;color:var(--txt3)">配置完成后点「刷新配置」即可开始收款；异步通知地址须为可直接访问的域名且不带参数。</div>
+    <div style="margin-top:12px"><button class="btn btn-ghost" onclick="fpqCfg(true).then(renderFpq)">🔄 刷新配置</button></div>
+  </div></div>`;
+}
+
+function fpqStatsHead(st,cfg){
+  const cards=[['累计收款单',num(st.total||0),'笔'],['已收款金额',money(st.paid_amount||0),num(st.paid_count||0)+' 笔'],
+    ['待支付',num(st.pending_count||0),'笔'],['已退款',money(st.refund_amount||0),'']];
+  return `<div class="stat-grid">${cards.map(c=>`<div class="stat-card"><div class="stat-label">${c[0]}</div><div class="stat-value">${c[1]}</div>${c[2]?`<div class="stat-foot">${c[2]}</div>`:''}</div>`).join('')}</div>
+  <div style="font-size:12px;color:var(--txt3);margin:-10px 2px 14px">网关 ${esc(cfg.gateway||'')} · 商户号 ${esc(cfg.mchnt_cd||'')} · 机构号 ${esc(cfg.ins_cd||'')} · 通知 ${esc(cfg.notify_url||'')}</div>`;
+}
+
+function fpqTabs(s){
+  const c=(k,l)=>`<span class="fchip${s.tab===k?' on':''}" onclick="fpqS().tab='${k}';renderFpq()">${l}</span>`;
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${c('desk','📲 收款台')}${c('orders','🧾 收款单')}</div>`;
+}
+
+function fpqSaleOptions(){
+  const list=fpqCache.sales||[];
+  if(!list.length)return '<option value="">— 暂无已确认且未结清的销售单 —</option>';
+  return list.map(o=>{const due=(Number(o.total||0)-Number(o.settle||0)).toFixed(2);
+    return `<option value="${o.id}">${esc(o.code||('SO'+o.id))} · ${esc(o.customer_name||'散客')} · 未结 ¥${due}</option>`;}).join('');
+}
+function fpqPickSale(id){
+  const o=(fpqCache.sales||[]).find(x=>String(x.id)===String(id));
+  const el=$('#fpq_amt');
+  if(o&&el&&!el.value)el.value=(Number(o.total||0)-Number(o.settle||0)).toFixed(2);
+}
+
+function fpqDeskPanel(){
+  const typeOpts=(sel)=>FPQ_TYPES.map(t=>`<option value="${t[0]}"${sel===t[0]?' selected':''}>${t[1]}</option>`).join('');
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">主扫收款 · 顾客扫我的收款码</div></div>
+  <div class="panel-body">
+    <div class="form-grid">
+      <div><label>收款金额(元) *</label><input id="fpq_amt" type="number" min="0.01" step="0.01" placeholder="如 128.00"></div>
+      <div><label>收款渠道</label><select id="fpq_type">${typeOpts('WECHAT')}</select></div>
+      <div class="full"><label>关联销售单（可选 · 关联后支付成功自动核销应收）</label>
+        <select id="fpq_sale" onchange="fpqPickSale(this.value)"><option value="">— 不关联（纯扫码收款）—</option>${fpqSaleOptions()}</select></div>
+      <div class="full"><label>收款备注（可选）</label><input id="fpq_note" placeholder="如：3 号工位 维修费"></div>
+    </div>
+    <div style="margin-top:12px"><button class="btn btn-primary" id="fpqBtn1" onclick="fpqNative()">📲 生成收款二维码</button>
+      <span style="font-size:12px;color:var(--txt3);margin-left:10px">下单后弹出二维码，顾客支付成功自动入账（默认 120 分钟有效）</span></div>
+  </div></div>
+
+  <div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">被扫收款 · 收银员扫顾客付款码</div></div>
+  <div class="panel-body">
+    <div class="form-grid">
+      <div><label>顾客付款码 *</label><input id="fpq_code" placeholder="扫描枪扫描 / 手动输入顾客付款码数字" autocomplete="off"></div>
+      <div><label>收款金额(元) *</label><input id="fpq_amt2" type="number" min="0.01" step="0.01" placeholder="如 128.00"></div>
+      <div><label>收款渠道</label><select id="fpq_type2">${typeOpts('WECHAT')}</select></div>
+      <div><label>关联销售单（可选）</label><select id="fpq_sale2"><option value="">— 不关联 —</option>${fpqSaleOptions()}</select></div>
+    </div>
+    <div style="margin-top:12px"><button class="btn btn-primary" id="fpqBtn2" onclick="fpqBarcode()">💳 立即收款</button>
+      <span style="font-size:12px;color:var(--txt3);margin-left:10px">付款码 1 分钟内有效；「支付中」会自动轮询确认结果</span></div>
+  </div></div>`;
+}
+
+async function fpqNative(){
+  const btn=$('#fpqBtn1');
+  const amt=Number(($('#fpq_amt')||{}).value);
+  if(!(amt>0))return toast('请输入大于 0 的收款金额','err');
+  const body={amount:amt,order_type:$('#fpq_type').value,note:($('#fpq_note')||{value:''}).value.trim(),source:'web'};
+  const sale=$('#fpq_sale').value;
+  if(sale){body.order_kind='sale';body.order_id=Number(sale);}
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span> 下单中…';}
+  try{
+    const r=await post('/api/fpq/native',body);
+    $('#fpq_amt').value='';$('#fpq_note').value='';
+    fpqQrModal(r);
+  }catch(e){fpqErr(e);}
+  if(btn){btn.disabled=false;btn.textContent='📲 生成收款二维码';}
+}
+
+function fpqQrModal(r){
+  const img=qrImgHTML(r.qr_code,{cellSize:6,margin:3,style:'width:220px;height:220px;background:#fff;border-radius:10px;padding:6px'});
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">扫码收款 ${money(r.amount)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="text-align:center">
+      <div style="font-size:13px;color:var(--txt3);margin-bottom:10px">请顾客使用「${esc(fpqTypeLabel(r.order_type))}」扫描下方二维码完成支付</div>
+      ${img||`<div style="padding:14px;background:var(--panel2);border-radius:10px;word-break:break-all;font-size:12px">${esc(r.qr_code||'（网关未返回二维码）')}</div>`}
+      <div style="margin-top:12px;font-size:12px;color:var(--txt3)">商户单号：${esc(r.out_order_no)}</div>
+      <div id="fpqQrState" style="margin-top:10px;font-size:13px;color:var(--txt2)"><span class="spinner"></span> 等待顾客支付…（每 4 秒自动查询）</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" onclick="fpqQuery(${r.id},true)">🔄 立即查询支付结果</button></div>`;
+  openModal();
+  fpqPollStart(r.id);
+}
+function fpqWaitModal(r){
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">支付处理中 ${money(r.amount)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="text-align:center">
+      <div id="fpqQrState" style="font-size:13px;color:var(--txt2)"><span class="spinner"></span> 顾客支付处理中（USERPAYING），正在自动查询…</div>
+      <div style="margin-top:8px;font-size:12px;color:var(--txt3)">商户单号：${esc(r.out_order_no)}</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" onclick="fpqQuery(${r.id},true)">🔄 立即查询</button></div>`;
+  openModal();
+  fpqPollStart(r.id);
+}
+function fpqPollStart(id){
+  fpqStopTimer();
+  fpqCache.timer=setInterval(()=>{
+    if(!$('#fpqQrState')){fpqStopTimer();return;}
+    fpqQuery(id,false,true);
+  },4000);
+}
+
+async function fpqQuery(id,manual,silent){
+  try{
+    const r=await post(`/api/fpq/orders/${id}/query`,{});
+    const o=(r&&r.order)||{};
+    if(o.status==='paid'){
+      fpqStopTimer();toast('收款成功 '+money(o.settle_amount||o.amount));
+      closeModal();fpqCache.sales=null;renderFpq();return;
+    }
+    if(o.status==='closed'){fpqStopTimer();const el=$('#fpqQrState');if(el)el.textContent='该收款单已关闭';if(!silent)toast('该收款单已关闭');return;}
+    const el=$('#fpqQrState');
+    if(el)el.innerHTML=`<span class="spinner"></span> 等待顾客支付…（当前状态 ${esc(o.trans_stat||'NOTPAY')}）`;
+    if(!silent)toast('暂未查询到支付成功，请稍候或让顾客确认支付');
+  }catch(e){if(manual)fpqErr(e);}
+}
+
+async function fpqBarcode(){
+  const btn=$('#fpqBtn2');
+  const code=(($('#fpq_code')||{}).value||'').trim();
+  const amt=Number(($('#fpq_amt2')||{}).value);
+  if(!code)return toast('请扫描或输入顾客付款码','err');
+  if(!(amt>0))return toast('请输入大于 0 的收款金额','err');
+  const body={auth_code:code,amount:amt,order_type:$('#fpq_type2').value,source:'web'};
+  const sale=$('#fpq_sale2').value;
+  if(sale){body.order_kind='sale';body.order_id=Number(sale);}
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span> 扣款中…';}
+  try{
+    const r=await post('/api/fpq/barcode',body);
+    $('#fpq_code').value='';$('#fpq_amt2').value='';
+    if(r.paid){toast('收款成功 '+money(r.total_amount?Number(r.total_amount)/100:amt));fpqCache.sales=null;renderFpq();}
+    else if(r.waiting){toast('顾客支付中，正在自动查询结果…');fpqWaitModal(r);}
+    else toast(r.msg||'已提交');
+  }catch(e){fpqErr(e);}
+  if(btn){btn.disabled=false;btn.textContent='💳 立即收款';}
+}
+
+function fpqOrdersPanel(rows,s){
+  const chips=[['','全部'],['pending','待支付'],['paid','已收款'],['refunded','已退款'],['closed','已关闭'],['failed','失败']]
+    .map(([v,l])=>`<span class="fchip${(s.status||'')===v?' on':''}" onclick="fpqS().status='${v}';renderFpq()">${l}</span>`).join('');
+  const body=rows.length?`<div class="table-wrap"><table><thead><tr>
+    <th>商户单号</th><th>渠道</th><th>方式</th><th style="text-align:right">金额</th><th>状态</th><th>关联单据</th><th>时间</th><th style="text-align:right">操作</th></tr></thead><tbody>
+    ${rows.map(o=>`<tr>
+      <td><b style="font-size:12px">${esc(o.out_order_no)}</b>${o.transaction_id?`<div style="font-size:11px;color:var(--txt3)">渠道单号 ${esc(o.transaction_id)}</div>`:''}</td>
+      <td>${esc(fpqTypeLabel(o.order_type))}</td>
+      <td>${o.pay_mode==='barcode'?'被扫':'主扫'}</td>
+      <td style="text-align:right"><b>${money(o.amount)}</b>${o.settle_amount!=null&&Number(o.settle_amount)!==Number(o.amount)?`<div style="font-size:11px;color:var(--txt3)">实收 ${money(o.settle_amount)}</div>`:''}</td>
+      <td>${fpqStTag(o.status)}${o.trans_stat&&o.status!=='paid'?`<div style="font-size:11px;color:var(--txt3)">${esc(o.trans_stat)}</div>`:''}</td>
+      <td style="font-size:12px">${o.order_id?((o.order_kind==='service'?'工单 #':'销售单 #')+o.order_id):'—'}</td>
+      <td style="font-size:12px">${o.created_at?fmtDay(o.created_at):'—'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-ghost btn-sm" onclick="fpqDetail(${o.id})">详情</button>
+        ${o.status==='pending'?`<button class="btn btn-ghost btn-sm" onclick="fpqQuery(${o.id},true)">查单</button><button class="btn btn-ghost btn-sm" onclick="fpqClose(${o.id})">关单</button>`:''}
+        ${(o.status==='paid'||o.status==='partial_refunded')?`<button class="btn btn-ghost btn-sm" onclick="fpqRefundForm(${o.id},${Number(o.amount)})">退款</button>`:''}
+        ${(o.pay_mode==='barcode'&&(o.status==='paid'||o.status==='pending'))?`<button class="btn btn-ghost btn-sm" onclick="fpqCancel(${o.id})">撤销</button>`:''}
+      </td></tr>`).join('')}</tbody></table></div>`
+    :`<div class="empty"><div class="e-ico">🧾</div><div class="e-t">暂无在线收款单</div><div class="e-s">在「收款台」生成收款二维码或扫描顾客付款码，收款单会实时出现在这里</div></div>`;
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">在线收款单 · ${rows.length} 笔</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${chips}
+    <button class="btn btn-ghost btn-sm" onclick="fpqExport()">导出 CSV</button>
+    <button class="btn btn-ghost btn-sm" onclick="fpqCache.sales=null;renderFpq()">🔄 刷新</button></div></div>${body}</div>`;
+}
+
+async function fpqDetail(id){
+  try{
+    const d=await get('/api/fpq/orders/'+id);
+    const o=d.order||{},rs=d.refunds||[];
+    const row=(k,v)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)"><span style="color:var(--txt3);font-size:12.5px">${k}</span><span style="font-size:13px;text-align:right">${v}</span></div>`;
+    $('#modalBox').innerHTML=`
+      <div class="modal-head"><div class="modal-title">收款单 ${esc(o.out_order_no||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+      <div class="modal-body" style="max-height:60vh;overflow:auto">
+        ${row('状态',fpqStTag(o.status)+(o.trans_stat?` <span style="font-size:12px;color:var(--txt3)">${esc(o.trans_stat)}</span>`:''))}
+        ${row('金额',`<b>${money(o.amount)}</b>`+(o.settle_amount!=null&&o.settle_amount!==''?`（实收 ${money(o.settle_amount)}）`:''))}
+        ${row('渠道 / 方式',esc(fpqTypeLabel(o.order_type))+' / '+(o.pay_mode==='barcode'?'被扫（条码支付）':'主扫（二维码）'))}
+        ${row('商户订单号',esc(o.out_order_no||'—'))}
+        ${row('渠道交易号',esc(o.transaction_id||'—'))}
+        ${row('支付完成时间',esc(o.txn_fin_ts||'—'))}
+        ${row('关联单据',o.order_id?((o.order_kind==='service'?'工单 #':'销售单 #')+o.order_id):'未挂账（纯扫码收款）')}
+        ${row('核销流水',o.payment_id?('payments #'+o.payment_id+'（已累加单据已收）'):'—')}
+        ${row('备注',esc(o.note||'—'))}
+        ${row('创建时间',o.created_at?new Date(o.created_at).toLocaleString('zh-CN'):'—')}
+        <div style="margin-top:14px;font-weight:600;font-size:13px">退款记录${rs.length?'（'+rs.length+'）':''}</div>
+        ${rs.length?rs.map(r=>`<div style="font-size:12.5px;padding:8px 0;border-bottom:1px solid var(--line)">${money(r.amount)} · ${esc(r.status||'')} · ${esc(r.refund_order_no||'')}${r.reason?' · '+esc(r.reason):''}</div>`).join(''):'<div style="font-size:12.5px;color:var(--txt3);padding:8px 0">暂无退款</div>'}
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+        ${o.status==='pending'?`<button class="btn btn-ghost" onclick="closeModal();fpqQuery(${o.id},true)">查单</button>`:''}
+        ${(o.status==='paid'||o.status==='partial_refunded')?`<button class="btn btn-danger" onclick="closeModal();fpqRefundForm(${o.id},${Number(o.amount)})">退款</button>`:''}
+      </div>`;
+    openModal();
+  }catch(e){fpqErr(e);}
+}
+
+async function fpqClose(id){
+  if(!confirm('确认关闭该收款单？关闭后顾客将无法继续扫码支付。'))return;
+  try{await post(`/api/fpq/orders/${id}/close`,{});toast('已关闭');renderFpq();}catch(e){fpqErr(e);}
+}
+
+async function fpqCancel(id){
+  if(!confirm('撤销仅支持被扫（条码支付）且仅限当日交易，撤销后资金原路退回。确认撤销？'))return;
+  const doCancel=async()=>{
+    try{await post(`/api/fpq/orders/${id}/cancel`,{});toast('已撤销');renderFpq();}
+    catch(e){
+      if(e&&e.error==='need_recall'){if(confirm('网关要求再次发起撤销（recall=Y），是否立即重试？'))return doCancel();return;}
+      fpqErr(e);
+    }
+  };
+  doCancel();
+}
+
+function fpqRefundForm(id,amount){
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">退款 · 收款单 #${id}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div style="font-size:12.5px;color:var(--txt3);margin-bottom:10px">原收款金额 ${money(amount)}；支持多次部分退款，累计退款不得超过原金额，退款资金原路退回顾客。</div>
+      <label style="font-size:12.5px;color:var(--txt2)">退款金额(元)</label>
+      <input id="fpq_rf_amt" type="number" min="0.01" step="0.01" value="${Number(amount||0).toFixed(2)}" style="width:100%;margin:6px 0 12px">
+      <label style="font-size:12.5px;color:var(--txt2)">退款原因</label>
+      <input id="fpq_rf_rs" placeholder="如：客户取消 / 商品质量问题" style="width:100%;margin-top:6px">
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-danger" id="fpq_rf_btn" onclick="fpqRefund(${id})">确认退款</button></div>`;
+  openModal();
+}
+async function fpqRefund(id){
+  const btn=$('#fpq_rf_btn');
+  const amt=Number($('#fpq_rf_amt').value);
+  if(!(amt>0))return toast('请输入大于 0 的退款金额','err');
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span> 提交中…';}
+  try{
+    const r=await post(`/api/fpq/orders/${id}/refund`,{amount:amt,reason:$('#fpq_rf_rs').value.trim()});
+    toast('退款成功 '+money(r.amount));closeModal();renderFpq();
+  }catch(e){fpqErr(e);if(btn){btn.disabled=false;btn.textContent='确认退款';}}
+}
+
+function fpqExport(){
+  const rows=fpqCache.rows||[];
+  if(!rows.length)return toast('当前列表无可导出的收款单','err');
+  exportRowsCsv(`在线收款_${new Date().toISOString().slice(0,10)}.csv`,
+    ['商户单号','渠道','方式','金额(元)','业务状态','网关状态','渠道交易号','关联单据','创建时间'],
+    rows.map(o=>[o.out_order_no,fpqTypeLabel(o.order_type),o.pay_mode==='barcode'?'被扫':'主扫',
+      Number(o.amount||0),o.status||'',o.trans_stat||'',o.transaction_id||'',
+      o.order_id?((o.order_kind==='service'?'工单#':'销售单#')+o.order_id):'',
+      o.created_at?new Date(o.created_at).toLocaleString('zh-CN'):'']));
+  toast('已导出');
+}
 </script>

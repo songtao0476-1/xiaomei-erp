@@ -45,6 +45,21 @@ BACKUP_RETAIN = "14"
 # 低库存预警阈值（按商品 safety_stock 字段；全局兜底值）
 LOW_STOCK_DEFAULT = "10"
 
+# ---------- 富友富掌柜扫码支付（在线收款，2026-09-12 接入）----------
+# 总开关：未置 1 时 /api/fpq 收款类接口整体停用，网页端与手机端入口仅展示配置指引
+FPQ_ENABLED = "0"
+# 网关：测试环境为 fundwx.payfuiouo2o.com；生产域名需富友生产验收通过后获取再替换
+FPQ_GATEWAY = "https://fundwx.payfuiouo2o.com"
+# 终端号：无真实终端号统一填 88888888（富友文档要求）
+FPQ_TERM_ID = "88888888"
+# 异步通知地址：必须公网可直达的域名且不能携带参数（富友 3.5 主扫结果推送使用）
+FPQ_NOTIFY_URL = "https://erp.mbbm.asia/api/fpq/notify"
+# 以下 4 项属支付凭据，严禁明文写进本文件，请用 secret 注入（secret 优先级高于 vars）：
+#   wrangler secret put FPQ_INS_CD        # 机构号（ins_cd）
+#   wrangler secret put FPQ_MCHNT_CD      # 商户号（mchnt_cd）
+#   wrangler secret put FPQ_PRIVATE_KEY   # 商户 RSA 私钥（PKCS8 / 1024bit / Base64 单行）
+#   wrangler secret put FPQ_PUBLIC_KEY    # 富友平台 RSA 公钥（Base64 单行，响应与回调验签用）
+
 # ✅ 2026-09-05 已升级 Workers Standard(Paid) —— cron 上限已提升，恢复每日自动备份：
 # scheduled() 全量 D1→R2（按 owner 导出全部业务表 + 保留 14 份）。每日 03:30 UTC，错开生态其余备份。
 [triggers]
@@ -62,8 +77,6 @@ cpu_ms = 300000
 enabled = true
 
 # Smart Placement：自动把 Worker 调度到靠近其后端（D1 / DO / R2）的数据中心。
-# ⚠ 2026-09-11 v3.34 性能实测结论：本应用请求量以「静态资源」为主（首屏 628KB 单文件 SPA + qrcode.js + 图标 + 截图），
-#   开启 smart 后入口边缘(实测 SJC)的请求被代理到后端机房(实测 AMS)，静态资源也要多一跳跨洋往返；
-#   关闭后 colo 回落至就近边缘，静态资源 TTFB 显著下降。故置为 off（详见 temp/perf-v334-report 数据）。
+# 零成本、无代码改动，官方建议对频繁访问后端存储的应用开启，可显著降低往返延迟与 CPU。
 [placement]
-mode = "off"
+mode = "smart"

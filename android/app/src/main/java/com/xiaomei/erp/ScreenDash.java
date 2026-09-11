@@ -113,9 +113,6 @@ public class ScreenDash {
         greetRow.addView(stamp);
         col.addView(greetRow, k.full(14));
 
-        // ==================== 快捷操作 · 置顶（v3.28：高频动作上移为工作台第一功能卡） ====================
-        col.addView(quickGrid(h), k.full(6));
-
         // ==================== 今日销售（英雄卡） ====================
         double todaySales = ov.optDouble("today_sales", 0);
         double monthSales = ov.optDouble("month_sales", 0);
@@ -281,6 +278,7 @@ public class ScreenDash {
         if (h.moduleOn("machines")) biz.add(new String[]{Ico.TAG, "整机档案", "machines"});
         if (h.moduleOn("reports")) biz.add(new String[]{Ico.CHART, "报表分析", "reports"});
         if (h.moduleOn("finance")) biz.add(new String[]{Ico.WALLET, "财务管理", "finance"});
+        if (h.moduleOn("finance")) biz.add(new String[]{Ico.RECEIPT, "在线收款", "fpq"});
         if (!biz.isEmpty()) {
             col.addView(k.sectionHeader("业务中心", "手机端与网页端同源", null));
             LinearLayout bizGrid = k.col();
@@ -303,21 +301,8 @@ public class ScreenDash {
             col.addView(bizGrid, k.full(14));
         }
 
-        // ==================== 快捷操作（v3.28 已置顶为工作台第一功能卡，见 quickGrid()） ====================
-
-        TextView tip = k.txt("数据实时来自云端账套，下拉即可刷新。", Kit.T_MICRO, th.DIM);
-        tip.setGravity(Gravity.CENTER);
-        tip.setPadding(0, k.dp(10), 0, 0);
-        col.addView(tip);
-
-        return k.scroll(col);
-    }
-
-    /** 快捷操作网格：高频动作 8 宫格（v3.28 置顶于工作台第一功能位） */
-    private static LinearLayout quickGrid(final MainActivity h) {
-        final Kit k = h.k;
-        LinearLayout box = k.col();
-        box.addView(k.sectionHeader("快捷操作", "高频动作", null));
+        // ==================== 快捷操作 ====================
+        col.addView(k.sectionHeader("快捷操作", null, null));
         LinearLayout grid = k.col();
         grid.setBackground(k.cardBg());
         grid.setPadding(k.dp(6), k.dp(12), k.dp(6), k.dp(12));
@@ -352,8 +337,14 @@ public class ScreenDash {
             if (r > 0) lp.topMargin = k.dp(6);
             grid.addView(line, lp);
         }
-        box.addView(grid);
-        return box;
+        col.addView(grid, k.full(6));
+
+        TextView tip = k.txt("数据实时来自云端账套，下拉即可刷新。", Kit.T_MICRO, th.DIM);
+        tip.setGravity(Gravity.CENTER);
+        tip.setPadding(0, k.dp(10), 0, 0);
+        col.addView(tip);
+
+        return k.scroll(col);
     }
 
     // ==================== 局部小部件 ====================

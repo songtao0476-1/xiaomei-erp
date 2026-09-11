@@ -1,15 +1,11 @@
 package com.xiaomei.erp;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -136,20 +132,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void toastNow(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
-
-    /** 震动反馈：命中成功短震一次，未命中失败双震；无震动硬件 / 权限时静默忽略，不抛错 */
-    public void vibrate(final boolean ok) {
-        try {
-            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (v == null || !v.hasVibrator()) return;
-            long[] pat = ok ? new long[]{0, 35} : new long[]{0, 45, 55, 45};
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                v.vibrate(VibrationEffect.createWaveform(pat, -1));
-            } else {
-                v.vibrate(pat, -1);
-            }
-        } catch (Exception ignore) { }
-    }
 
     public void toastErr(Exception e) {
         String m = e instanceof Api.ApiException ? e.getMessage() : "网络异常，请检查连接后重试";
@@ -386,6 +368,7 @@ public class MainActivity extends AppCompatActivity {
             case "machines": return ScreenMachines.build(this, arg);
             case "reports": return ScreenReports.build(this, arg);
             case "finance": return ScreenFinance.build(this, arg);
+            case "fpq": return ScreenFpq.build(this, arg);
             case "order": return ScreenOrder.build(this);
             case "service": return ScreenService.build(this, arg);
             case "mine": return ScreenMine.build(this);
@@ -580,6 +563,7 @@ public class MainActivity extends AppCompatActivity {
             case "machines": return "整机档案";
             case "reports": return "报表分析";
             case "finance": return "财务管理";
+            case "fpq": return "在线收款";
             case "products": return "货品";
             case "order": return "开单";
             case "service": return "工单";
@@ -640,15 +624,7 @@ public class MainActivity extends AppCompatActivity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.TOP);
         bar.setBackgroundColor(th.TOP);
-        bar.setPadding(k.dp(6), k.dp(8), k.dp(6), k.dp(11));
-        // 底部安全区适配（全面屏手势条 / 虚拟导航栏）：navBar 贴底不变形，避免按钮被系统条压住导致错位
-        if (android.os.Build.VERSION.SDK_INT >= 21) {
-            bar.setOnApplyWindowInsetsListener((v, insets) -> {
-                int bot = Math.max(insets.getSystemWindowInsetBottom(), 0);
-                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), (int)(k.dp(11) + bot));
-                return insets;
-            });
-        }
+        bar.setPadding(k.dp(6), k.dp(7), k.dp(6), k.dp(9));
 
         for (String id : ids) {
             boolean sel = id.equals(cur);
@@ -1016,6 +992,7 @@ public class MainActivity extends AppCompatActivity {
             case "machines": push("machines", null); break;
             case "reports": push("reports", null); break;
             case "finance": push("finance", "aging"); break;
+            case "fpq": push("fpq", null); break;
             case "service": push("service", null); break;
             default: push("dash", null); break;
         }
@@ -1033,6 +1010,7 @@ public class MainActivity extends AppCompatActivity {
             case "machines": return moduleOn("machines");
             case "reports": return moduleOn("reports");
             case "finance": return moduleOn("finance");
+            case "fpq": return moduleOn("finance");
             case "service": return moduleOn("service");
             default: return true;
         }
@@ -1109,6 +1087,7 @@ public class MainActivity extends AppCompatActivity {
             case "machines": return "整机档案";
             case "reports": return "报表分析";
             case "finance": return "财务管理";
+            case "fpq": return "在线收款";
             case "service": return "售后工单";
             default: return "该";
         }

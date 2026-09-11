@@ -15,18 +15,20 @@ import {
   parseRackCode, formatRackCode, getRackRule, setRackRule,
   MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures, parseFeatures,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
+  listCustomFieldDefs, listAllCustomFieldDefs, upsertCustomFieldDef, deleteCustomFieldDef,
+  getEntityAttrsBulk, setEntityAttrs, attachExtraFields,
+  getModuleCustomization, setModuleCustomization, applyModuleCustomization,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
-  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
-  listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
-  bumpSalePrintCount, bumpPurchasePrintCount,
+  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
+  listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
   getShareRoles, setShareRoles,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, supplierPriceMap, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail, industryTerms, industryNote,
@@ -70,6 +72,8 @@ import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
 import { moduleOfPath, gateModule } from './moduleGate.js';
+// 富掌柜（富友）在线收款模块（v3.29）：独立子模块，凭据走环境变量，未配置时自动停用
+import { handleFpqRoutes, handleFpqNotify } from './fpq/index.js';
 export { Realtime } from './realtime.js';
 
 async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -185,6 +189,12 @@ export default {
       }
     }
     if (p === '/api/health') return json({ ok: true, ts: Date.now() });
+
+    // ---- 免鉴权：富掌柜支付结果异步通知（富友服务器回调，无 JWT；验签由模块内部完成）----
+    if (p === '/api/fpq/notify') {
+      if (method === 'POST') return await handleFpqNotify(request, env);
+      return fail('method_not_allowed', 405);
+    }
 
     // ---- 免鉴权：电子单据分享（按 token 取公开快照 / 在线签字）----
     {
@@ -637,7 +647,16 @@ export default {
 
     // ---- 供应商 / 客户 ----
     for (const t of ['suppliers', 'customers']) {
-      if (p === `/api/${t}` && method === 'GET') return json({ rows: await listParties(db, t, wsid) });
+      if (p === `/api/${t}` && method === 'GET') {
+        let rows = await listParties(db, t, wsid);
+        try {
+          const defs = await listCustomFieldDefs(db, wsid, t === 'suppliers' ? 'supplier' : 'customer');
+          const ids = rows.map(r => r.id);
+          const extra = await getEntityAttrsBulk(db, wsid, t === 'suppliers' ? 'supplier' : 'customer', ids);
+          rows = attachExtraFields(rows, defs, extra);
+        } catch (_) { /* 自定义表未就绪时不影响主路径 */ }
+        return json({ rows });
+      }
       if (p === `/api/${t}` && method === 'POST') {
         if (!(await may('parties','create'))) return fail('no_permission', 403);
         const b = await body(request); if (!b.name) return fail('名称必填');
@@ -1045,15 +1064,71 @@ export default {
       const f = await getWorkspaceFeatures(db, wsid);
       const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first().catch(() => null);
       const ind = (row && row.industry) || null;
+      const modulesCustom = await getModuleCustomization(db, wsid);
       return json({
-        modules: MODULES,                                    // 每项带 gate: hard(服务端硬门禁) / soft(仅前端隐藏)
+        modules: applyModuleCustomization(MODULES, modulesCustom),  // v3.29：叠加账套定制（重命名/排序/分组）
         hard_gate: true,                                     // v3.28：标注门禁已下沉到 API 层
         ...f,
         industry: ind,
         industry_terms: industryTerms(ind),                  // 行业术语：商品/仓库/客户的行业叫法
         industry_note: industryNote(ind),
         industry_default_disabled: disabledForIndustry(ind),
+        modules_custom: modulesCustom,                       // v3.29：定制原文，供前端编辑器
       });
+    }
+    // v3.29：账套模块定制（rename / order / group_rename）
+    if (p === '/api/settings/module-custom' && method === 'GET') {
+      return json({ modules_custom: await getModuleCustomization(db, wsid) });
+    }
+    if (p === '/api/settings/module-custom' && method === 'PUT') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await setModuleCustomization(db, wsid, b);
+      notify(env, wsid, 'rbac');
+      return json(r);
+    }
+    // v3.29：自定义字段定义（按 entity_type 列表/增删）
+    if (p === '/api/custom-fields' && method === 'GET') {
+      const q = url.searchParams.get('type');
+      if (q) return json({ defs: await listCustomFieldDefs(db, wsid, q) });
+      return json({ by_type: await listAllCustomFieldDefs(db, wsid) });
+    }
+    if (p === '/api/custom-fields' && method === 'POST') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin' && wsGate.role !== 'editor') return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await upsertCustomFieldDef(db, wsid, b.entity_type, b);
+      if (r && r.error) return json({ ok: false, error: r.error }, 400);
+      notify(env, wsid, b.entity_type);
+      return json({ ok: true });
+    }
+    if (p === '/api/custom-fields' && method === 'DELETE') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
+      const entityType = url.searchParams.get('type');
+      const key = url.searchParams.get('key');
+      if (!entityType || !key) return fail('params_required', 400);
+      const r = await deleteCustomFieldDef(db, wsid, entityType, key);
+      notify(env, wsid, entityType);
+      return json(r);
+    }
+    // v3.29：实体级属性 GET/PUT（接口形式：/api/entities/:type/:id/attrs）
+    const attrMatch = p.match(/^\/api\/entities\/(product|customer|supplier)\/(\d+)\/attrs$/);
+    if (attrMatch && method === 'GET') {
+      const [, et, eidStr] = attrMatch;
+      const eid = +eidStr;
+      const defs = await listCustomFieldDefs(db, wsid, et);
+      const bulk = await getEntityAttrsBulk(db, wsid, et, [eid]);
+      return json({ defs, attrs: bulk[eid] || {} });
+    }
+    if (attrMatch && method === 'PUT') {
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin' && wsGate.role !== 'editor') return fail('no_permission', 403);
+      const [, et, eidStr] = attrMatch;
+      const eid = +eidStr;
+      const b = await body(request);
+      const defs = await listCustomFieldDefs(db, wsid, et);
+      const r = await setEntityAttrs(db, wsid, et, eid, b.attrs || {}, defs);
+      if (r && r.error) return json({ ok: false, error: r.error }, 400);
+      notify(env, wsid, et);
+      return json({ ok: true });
     }
     if (p === '/api/settings/features' && method === 'PUT') {
       if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
@@ -1115,12 +1190,6 @@ export default {
       const map = await productLastSuppliers(db, wsid, ids);
       return json({ map });
     }
-    // 供应商历史采购价映射（v3.31 采购开单进阶）：采购开单选品自动带出最近价/均价提示
-    if (p === '/api/purchase-price-map' && method === 'GET') {
-      const sid = Number(url.searchParams.get('supplier_id')) || 0;
-      const map = sid ? await supplierPriceMap(db, wsid, sid) : {};
-      return json({ map });
-    }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
       if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
@@ -1134,32 +1203,12 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseItems(db, id); return json(o); }
-        // v3.33 草稿再编辑：POST 更新采购草稿（仅 draft，保留原 id/单号）
-        if (method === 'POST') {
-          if (!(await may('purchase','create'))) return fail('no_permission', 403);
-          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
-          const b = await body(request);
-          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
-          const r = await updatePurchase(db, wsid, id, b, b.items);
-          if (r.error) return fail(r.error, 400);
-          notify(env, wsid, 'purchases'); return json({ ok: true, id: r.id, code: r.code });
-        }
       }
     }
     // 采购入库单打印数据
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await purchasePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
-    }
-    // 采购入库单打印次数自增（打印版式回显「第 N 次」）；同落打印审计流水（v3.32）
-    {
-      const m = p.match(/^\/api\/purchases\/(\d+)\/print-count$/);
-      if (m && method === 'POST') { const c = await bumpPurchasePrintCount(db, wsid, +m[1], String(auth.user.id||''), auth.user.name||''); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
-    }
-    // 采购入库单打印审计流水（v3.32）：详情抽屉「打印记录」
-    {
-      const m = p.match(/^\/api\/purchases\/(\d+)\/print-logs$/);
-      if (m && method === 'GET') { const logs = await listPrintLogs(db, wsid, 'purchase', +m[1]); return json({ ok: true, logs }); }
     }
 
     // ---- 销售单（开单）----
@@ -1176,7 +1225,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
@@ -1187,16 +1236,6 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleItems(db, id); return json(o); }
-        // v3.33 草稿再编辑：POST 更新销售草稿（仅 draft，保留原 id/单号）
-        if (method === 'POST') {
-          if (!(await may('sale','create'))) return fail('no_permission', 403);
-          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
-          const b = await body(request);
-          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
-          const r = await updateSale(db, wsid, id, b, b.items);
-          if (r.error) return fail(r.error, 400);
-          notify(env, wsid, 'sales'); return json({ ok: true, id: r.id, code: r.code });
-        }
       }
     }
     // 已确认销售单的可退明细（限量退货：统计已退数量，返回仍可退量）
@@ -1327,16 +1366,6 @@ export default {
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await salePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
-    }
-    // 销售出库单打印次数自增（打印版式回显「第 N 次」）；同落打印审计流水（v3.32）
-    {
-      const m = p.match(/^\/api\/sales\/(\d+)\/print-count$/);
-      if (m && method === 'POST') { const c = await bumpSalePrintCount(db, wsid, +m[1], String(auth.user.id||''), auth.user.name||''); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
-    }
-    // 销售出库单打印审计流水（v3.32）：详情抽屉「打印记录」
-    {
-      const m = p.match(/^\/api\/sales\/(\d+)\/print-logs$/);
-      if (m && method === 'GET') { const logs = await listPrintLogs(db, wsid, 'sale', +m[1]); return json({ ok: true, logs }); }
     }
     // 销售单分享与签字状态：生成短链、查状态、撤销（仅 owner/admin 可操作）
     {
@@ -1557,6 +1586,13 @@ export default {
         notify(env, wsid, 'payments');
         return json({ ok: true });
       }
+    }
+
+    // ---- 富掌柜在线收款（v3.29）：主扫下单 / 被扫条码 / 查询 / 关单 / 退款 / 撤销 ----
+    // 独立子模块，未配置 FPQ_* 环境变量时接口返回 503（前端据 /api/fpq/config 自动隐藏入口）
+    {
+      const rsp = await handleFpqRoutes({ request, env, db, url, p, method, wsid, uid, may });
+      if (rsp) return rsp;
     }
 
     // ---- 库存盘点（账实核对 / 盘盈盘亏 / 抽盘 / 审批流 / 差异报表）----

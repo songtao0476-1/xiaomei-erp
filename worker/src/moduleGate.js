@@ -22,7 +22,7 @@ const ALWAYS_ON = new Set(['dash', 'ai']);
 // m:null = 显式放行（系统/账套/工具类，不参与硬门禁）
 const RULES = [
   // ---- 系统与账套体系：认证、账套、模块设置本身（放行，否则用户无法自助开回模块）----
-  { m: null, re: /^\/api\/(auth|me|workspaces|settings|industries|sync|stream|upload|image|health|prefs)/ },
+  { m: null, re: /^\/api\/(auth|me|workspaces|settings|industries|sync|stream|upload|image|health|prefs|custom-fields|entities)/ },
 
   // ---- 匿名分享链路：凭一次性 token 访问，天然无账套上下文 ----
   { m: null, re: /^\/api\/(share|statement-links)/ },
@@ -55,6 +55,7 @@ const RULES = [
 
   // ---- 财务 ----
   { m: 'finance', re: /^\/api\/(finance|payments|aging)(\/|$|\?)/ },
+  { m: 'finance', re: /^\/api\/fpq(\/|$|\?)/ }, // v3.29 富掌柜在线收款（随财务模块开关；异步通知 /api/fpq/notify 在鉴权前放行）
   { m: 'vouchers', re: /^\/api\/vouchers(\/|$|\?)/ },
   { m: 'accounts', re: /^\/api\/accounts(\/|$|\?)/ },
 

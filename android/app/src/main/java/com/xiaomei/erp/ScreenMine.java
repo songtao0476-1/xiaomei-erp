@@ -116,6 +116,8 @@ public class ScreenMine {
             "趋势 · 排行 · 毛利 · 网点 · 库存健康", null, () -> h.push("reports", null)));
         if (h.moduleOn("finance")) bizRows.add(k.listRow(Ico.WALLET, th.OK, "财务管理",
             "资金流水 · 损益 · 费用 · 账龄", null, () -> h.push("finance", null)));
+        if (h.moduleOn("finance")) bizRows.add(k.listRow(Ico.RECEIPT, th.BLUE, "在线收款",
+            "富掌柜扫码支付 · 主扫 / 被扫 · 支付自动核销", null, () -> h.push("fpq", null)));
         if (!bizRows.isEmpty()) {
             col.addView(k.sectionHeader("业务中心", "与网页端同源", null));
             LinearLayout bizCard = k.card();
