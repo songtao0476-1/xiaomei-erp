@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-node-id="OxoZqxD7O4TuYcTUFfD1dZ">
+<head data-page-node-id="Nr4gciMzWl7gYFWgWGKBMY">
+<meta charset="utf-8" data-page-node-id="444NvJgHcbIIWGT4qypaVM">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" data-page-node-id="bQMP7y2A7qHXkYy1tPUiQT">
+<meta name="format-detection" content="telephone=no" data-page-node-id="EIx0av6TdsTAs01IrfPzau">
+<title>小莓ERP · 收款</title>
+<script src="/qrcode.js"></script>
+<style>
+  :root{
+    --brand:#2f7cf6; --brand2:#6aa6ff; --brand-d:#1d5fd0;
+    --bg:#f3f6fb; --panel:#fff; --txt:#16243b; --txt2:#5b6b85; --txt3:#9aa7bd;
+    --line:#e7edf6; --ok:#1fae6b; --warn:#f0a020; --err:#e5484d;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:480px;margin:0 auto;min-height:100vh;padding:24px 18px calc(28px + env(safe-area-inset-bottom));
+    display:flex;flex-direction:column;align-items:center}
+  .brand{display:flex;align-items:center;gap:9px;margin:6px 0 22px;color:var(--brand-d);font-weight:800;font-size:17px}
+  .brand .dot{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--brand),var(--brand2));
+    color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;box-shadow:0 4px 12px rgba(47,124,246,.3)}
+  .card{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    box-shadow:0 10px 30px rgba(31,55,99,.08);padding:22px 20px;text-align:center}
+  .amount{font-size:40px;font-weight:800;letter-spacing:-.5px;margin:6px 0 2px}
+  .amount .cur{font-size:22px;font-weight:700;color:var(--txt2);margin-right:4px}
+  .ch{font-size:13px;color:var(--txt3);margin-bottom:16px}
+  .qrbox{display:inline-block;padding:14px;background:#fff;border:1px solid var(--line);border-radius:14px;margin:4px 0 14px}
+  .qrbox img{display:block;width:240px;height:240px}
+  .qrfallback{width:240px;height:240px;display:flex;align-items:center;justify-content:center;
+    background:var(--bg);border-radius:10px;color:var(--txt3);font-size:12px;padding:12px;word-break:break-all}
+  .tip{font-size:12.5px;color:var(--txt2);line-height:1.7;background:var(--bg);border-radius:10px;padding:10px 12px;margin-top:4px}
+  .status{margin-top:16px;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+  .status .dot{width:9px;height:9px;border-radius:50%;background:var(--warn)}
+  .status.ok .dot{background:var(--ok)} .status.closed .dot{background:var(--err)}
+  .spinner{width:14px;height:14px;border:2px solid var(--brand2);border-top-color:transparent;border-radius:50%;
+    display:inline-block;animation:spin .8s linear infinite;vertical-align:-2px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .note{font-size:12px;color:var(--txt3);margin-top:12px;word-break:break-all}
+  .errbox{color:var(--err);font-size:14px;line-height:1.8;padding:20px 0}
+  .foot{margin-top:18px;font-size:11px;color:var(--txt3)}
+  .okicon{width:64px;height:64px;border-radius:50%;background:var(--ok);color:#fff;display:flex;align-items:center;
+    justify-content:center;font-size:34px;margin:8px auto 10px;box-shadow:0 8px 20px rgba(31,174,107,.35)}
+</style>
+</head>
+<body data-page-node-id="73stAphIfHjauLe3Y7jZ7G">
+<div class="wrap" data-page-node-id="MGqnuJNcReFfIjeVbohhyr">
+  <div class="brand" data-page-node-id="xKus0a8YXm4AFyPTdto4yn"><span class="dot" data-page-node-id="pHO7tqSNNMJXKK5DlBCTgu">莓</span> 小莓ERP · 收款</div>
+  <div class="card" id="card" data-page-node-id="dxGa3VkgSYLSDZkAgLwy7u"><div class="spinner" data-page-node-id="McWN0ovzusxDFmponogC4c"></div></div>
+  <div class="foot" data-page-node-id="KSJzKymiSpWu5hteSvIfqR">由 富掌柜（富友）提供支付通道 · 支付结果实时核销</div>
+</div>
+<script>
+(function(){
+  var card=document.getElementById('card');
+  function getParam(){
+    var s=new URLSearchParams(location.search);
+    var o=s.get('o'); if(o)return o;
+    // 兼容 hash 形式 #o=123
+    var h=location.hash.replace(/^#/,'');
+    var sh=new URLSearchParams(h);
+    return sh.get('o')||'';
+  }
+  var id=getParam();
+  function chLabel(t){
+    t=String(t||'').toUpperCase();
+    if(t==='WECHAT'||t==='WXAPP'||t==='WXH5'||t==='WXXS')return '微信';
+    if(t==='ALIPAY')return '支付宝';
+    if(t==='UNIONPAY')return '银联';
+    if(t==='BESTPAY')return '翼支付';
+    return '在线收款';
+  }
+  function qrDataURL(text){
+    if(!text)return '';
+    try{
+      if(typeof qrcode!=='function')return '';
+      var qr=qrcode(0,'M'); qr.addData(String(text)); qr.make();
+      var n=qr.getModuleCount(), cell=6, margin=4, size=n*cell+margin*2;
+      var c=document.createElement('canvas'); c.width=c.height=size;
+      var ctx=c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,size,size); ctx.fillStyle='#000';
+      for(var r=0;r<n;r++)for(var cc=0;cc<n;cc++)if(qr.isDark(r,cc))ctx.fillRect(cc*cell+margin,r*cell+margin,cell,cell);
+      return c.toDataURL('image/png');
+    }catch(e){return '';}
+  }
+  function money(v){return '¥'+(Number(v||0)).toFixed(2);}
+  var timer=null;
+  function stopPoll(){ if(timer){clearInterval(timer);timer=null;} }
+
+  function render(o){
+    var qr=qrDataURL(o.qr_code);
+    var qrHtml=qr?('<img src="'+qr+'" alt="收款二维码">')
+      :('<div class="qrfallback">'+(o.qr_code||'（获取二维码失败）')+'</div>');
+    var html=''
+      +'<div style="font-size:13px;color:var(--txt3)">收款金额</div>'
+      +'<div class="amount"><span class="cur">¥</span>'+(Number(o.amount||0)).toFixed(2)+'</div>'
+      +'<div class="ch">'+chLabel(o.order_type)+(o.order_kind?(' · 关联'+(o.order_kind==='service'?'工单':'销售单')):'')+'</div>'
+      +'<div class="qrbox">'+qrHtml+'</div>'
+      +'<div class="tip">请使用 <b>'+chLabel(o.order_type)+'</b> 扫一扫，或在微信内<b>长按二维码识别</b>完成付款。<br>付款成功后将自动跳转至成功页。</div>';
+    if(o.note)html+='<div class="note">备注：'+esc(o.note)+'</div>';
+    card.innerHTML=html;
+  }
+  function renderState(o){
+    if(o.status==='paid'){
+      stopPoll();
+      card.innerHTML='<div class="okicon">✓</div>'
+        +'<div style="font-size:18px;font-weight:800;color:var(--ok)">收款成功</div>'
+        +'<div class="amount" style="margin-top:8px"><span class="cur">¥</span>'+(Number(o.amount||0)).toFixed(2)+'</div>'
+        +'<div class="tip">本笔收款已到账并自动核销，您可关闭此页面。</div>';
+      return true;
+    }
+    if(o.status==='closed'||o.status==='failed'){
+      stopPoll();
+      card.innerHTML='<div style="font-size:16px;font-weight:700;color:var(--err);margin:14px 0">该收款单已关闭</div>'
+        +'<div class="tip">请联系商家重新发起收款。</div>';
+      return true;
+    }
+    if(o.expire_at && Date.now()>Number(o.expire_at)){
+      stopPoll();
+      card.innerHTML='<div style="font-size:16px;font-weight:700;color:var(--err);margin:14px 0">收款码已失效</div>'
+        +'<div class="tip">已超过有效时间，请联系商家重新发起收款。</div>';
+      return true;
+    }
+    return false;
+  }
+  function renderWaiting(o){
+    card.innerHTML='<div style="font-size:16px;font-weight:700;margin:10px 0 4px">等待支付…</div>'
+      +'<div class="status"><span class="spinner"></span><span>正在等待顾客付款</span></div>';
+  }
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+
+  function load(){
+    if(!id){ stopPoll(); card.innerHTML='<div class="errbox">缺少收款单参数<br>请使用完整的收款链接打开</div>'; return; }
+    fetch('/api/fpq/share/'+id,{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+      if(!d||!d.ok||!d.order){ stopPoll(); card.innerHTML='<div class="errbox">收款单不存在或已失效</div>'; return; }
+      var o=d.order;
+      if(renderState(o))return;
+      render(o);
+      renderWaiting(o);
+      if(!timer){
+        timer=setInterval(function(){
+          fetch('/api/fpq/share/'+id,{cache:'no-store'}).then(function(r){return r.json();}).then(function(dd){
+            if(dd&&dd.ok&&dd.order){ if(!renderState(dd.order)){ /* 仍在等待 */ } }
+          }).catch(function(){});
+        },4000);
+      }
+    }).catch(function(){ stopPoll(); card.innerHTML='<div class="errbox">网络异常，请稍后重试</div>'; });
+  }
+  load();
+})();
+</script>
+</body>
+</html>

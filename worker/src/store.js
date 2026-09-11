@@ -2191,6 +2191,216 @@ export const MODULE_IDS = MODULES.map(m => m.id);
 /** 硬门禁模块清单（服务端强制拦截的模块 id） */
 export const HARD_GATE_IDS = MODULES.filter(m => m.gate === 'hard').map(m => m.id);
 
+// ---------- 模块定制（v3.29）：重命名 / 排序 / 分组重命名 ----------
+// 存储表：module_customizations（迁移 025_module_customization.sql），每账套一行，JSON 落字段。
+// 注意：本段实现曾于 v3.33-v3.35 合并中丢失，导致 index.js / v329 测试引用悬空；此处按
+// v329_custom_module.test.mjs 的契约补齐，使构建与定制功能恢复正常。
+const MODULE_GROUPS = [...new Set(MODULES.map(m => m.group))];
+
+/** 纯函数：把账套定制叠加到 MODULES 上，返回新数组（不改原数组） */
+export function applyModuleCustomization(modules, cust) {
+  cust = cust || {};
+  const rename = cust.rename || {};
+  const groupRename = cust.group_rename || {};
+  const order = Array.isArray(cust.order) ? cust.order.filter(id => MODULE_IDS.includes(id)) : null;
+  const mapped = modules.map(m => {
+    const nm = { ...m };
+    if (rename[m.id]) nm.label = String(rename[m.id]);
+    if (groupRename[m.group]) nm.group = String(groupRename[m.group]);
+    return nm;
+  });
+  if (!order || !order.length) return mapped;
+  // order 中的模块按序前置，其余保持原相对顺序排末
+  const inOrder = order.map(id => mapped.find(m => m.id === id)).filter(Boolean);
+  const rest = mapped.filter(m => !order.includes(m.id));
+  return [...inOrder, ...rest];
+}
+
+/** 读取账套模块定制；无记录返回默认空定制 */
+export async function getModuleCustomization(db, wsid) {
+  const row = await db.prepare(
+    `SELECT rename, module_order, group_rename FROM module_customizations WHERE workspace_id=?`
+  ).bind(wsid).first();
+  if (!row) return { rename: {}, order: null, group_rename: {} };
+  let rename = {}, order = null, group_rename = {};
+  try { rename = row.rename ? JSON.parse(row.rename) : {}; } catch (e) { rename = {}; }
+  try { order = row.module_order ? JSON.parse(row.module_order) : null; } catch (e) { order = null; }
+  try { group_rename = row.group_rename ? JSON.parse(row.group_rename) : {}; } catch (e) { group_rename = {}; }
+  return { rename: rename || {}, order, group_rename: group_rename || {} };
+}
+
+/** 写入账套模块定制；非法 key（非模块 id / 非合法分组）静默剔除，不报错 */
+export async function setModuleCustomization(db, wsid, patch) {
+  patch = patch || {};
+  const rename = {};
+  if (patch.rename && typeof patch.rename === 'object') {
+    for (const k of Object.keys(patch.rename)) {
+      if (MODULE_IDS.includes(k)) rename[k] = String(patch.rename[k]);
+    }
+  }
+  const group_rename = {};
+  if (patch.group_rename && typeof patch.group_rename === 'object') {
+    for (const k of Object.keys(patch.group_rename)) {
+      if (MODULE_GROUPS.includes(k)) group_rename[k] = String(patch.group_rename[k]);
+    }
+  }
+  let order = null;
+  if (Array.isArray(patch.order)) {
+    const ids = patch.order.filter(id => MODULE_IDS.includes(id));
+    order = ids.length ? ids : null;
+  }
+  await db.prepare(
+    `INSERT INTO module_customizations(workspace_id, rename, module_order, group_rename, updated_at)
+     VALUES(?,?,?,?,?)
+     ON CONFLICT(workspace_id) DO UPDATE SET rename=excluded.rename, module_order=excluded.module_order, group_rename=excluded.group_rename, updated_at=excluded.updated_at`
+  ).bind(wsid, JSON.stringify(rename), order ? JSON.stringify(order) : null, JSON.stringify(group_rename), Date.now()).run();
+  return { ok: true, rename, order, group_rename };
+}
+
+// ---------- 自定义字段（v3.29 Custom Fields，EAV 存储，依赖迁移 022）----------
+// 本段实现曾于 v3.33-v3.35 合并中丢失，现随 v329_custom_module.test.mjs 的契约补齐。
+const CF_ENTITY_TYPES = ['product', 'customer', 'supplier'];
+const CF_FIELD_TYPES = ['text', 'textarea', 'int', 'num', 'date', 'select', 'bool'];
+const CF_KEY_RE = /^[a-z_][a-z0-9_]{0,39}$/;
+
+function normCfDef(r) {
+  let options = null;
+  try { options = r.options_json ? JSON.parse(r.options_json) : null; } catch (e) { options = null; }
+  return {
+    id: r.id, owner: r.owner, entity_type: r.entity_type, key: r.field_key,
+    label: r.label, type: r.field_type, options,
+    required: !!r.required, show_in_list: !!r.show_in_list, sort_order: r.sort_order,
+  };
+}
+
+export async function upsertCustomFieldDef(db, owner, entityType, def) {
+  if (!CF_ENTITY_TYPES.includes(entityType)) return { error: 'bad_entity_type' };
+  const key = String(def.key || '').trim();
+  if (!CF_KEY_RE.test(key)) return { error: 'bad_key（仅 [a-z_] 开头，限 40 字符）' };
+  const type = String(def.type || '');
+  if (!CF_FIELD_TYPES.includes(type)) return { error: 'bad_type' };
+  if (type === 'select' && (!Array.isArray(def.options) || !def.options.length)) return { error: 'select 需 options' };
+  const label = String(def.label || key);
+  const optionsJson = type === 'select' ? JSON.stringify(def.options) : null;
+  const required = def.required ? 1 : 0;
+  const showInList = def.show_in_list ? 1 : 0;
+  const now = new Date().toISOString();
+  const existing = await db.prepare(
+    `SELECT id FROM custom_field_defs WHERE owner=? AND entity_type=? AND field_key=?`
+  ).bind(owner, entityType, key).first();
+  if (existing) {
+    await db.prepare(
+      `UPDATE custom_field_defs SET label=?, field_type=?, options_json=?, required=?, show_in_list=?, updated_at=?
+       WHERE owner=? AND entity_type=? AND field_key=?`
+    ).bind(label, type, optionsJson, required, showInList, now, owner, entityType, key).run();
+    return { ok: true, id: existing.id, updated: true };
+  }
+  const r = await db.prepare(
+    `INSERT INTO custom_field_defs(owner, entity_type, field_key, label, field_type, options_json, required, show_in_list, sort_order, created_at, updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`
+  ).bind(owner, entityType, key, label, type, optionsJson, required, showInList, 100, now, now).run();
+  return { ok: true, id: Number(r.lastRowId || 0) };
+}
+
+export async function listCustomFieldDefs(db, owner, entityType) {
+  const rows = await db.prepare(
+    `SELECT id, owner, entity_type, field_key, label, field_type, options_json, required, show_in_list, sort_order
+     FROM custom_field_defs WHERE owner=? AND entity_type=? ORDER BY sort_order, id`
+  ).bind(owner, entityType).all();
+  return (rows.results || []).map(normCfDef);
+}
+
+export async function listAllCustomFieldDefs(db, owner) {
+  const rows = await db.prepare(
+    `SELECT id, owner, entity_type, field_key, label, field_type, options_json, required, show_in_list, sort_order
+     FROM custom_field_defs WHERE owner=? ORDER BY sort_order, id`
+  ).bind(owner).all();
+  const out = {};
+  for (const r of (rows.results || [])) (out[r.entity_type] = out[r.entity_type] || []).push(normCfDef(r));
+  return out;
+}
+
+export async function deleteCustomFieldDef(db, owner, entityType, key) {
+  // 删定义同时清空该字段全部值（EAV 孤儿清理）
+  await db.prepare(
+    `DELETE FROM entity_attributes WHERE owner=? AND entity_type=? AND field_key=?`
+  ).bind(owner, entityType, key).run();
+  await db.prepare(
+    `DELETE FROM custom_field_defs WHERE owner=? AND entity_type=? AND field_key=?`
+  ).bind(owner, entityType, key).run();
+  return { ok: true };
+}
+
+export async function setEntityAttrs(db, owner, entityType, entityId, values, defs) {
+  const defMap = {};
+  for (const d of (defs || [])) defMap[d.key] = d;
+  const now = new Date().toISOString();
+  for (const k of Object.keys(values || {})) {
+    const def = defMap[k];
+    if (!def) continue; // 未知字段忽略
+    const v = values[k];
+    if (def.required && (v === '' || v === null || v === undefined)) {
+      return { error: `必填字段 ${def.label || k} 不能为空` };
+    }
+    if (def.type === 'int' || def.type === 'num') {
+      if (v !== '' && v !== null && v !== undefined && isNaN(Number(v))) return { error: `数字字段 ${def.label || k} 需填数字` };
+    } else if (def.type === 'date') {
+      if (v !== '' && v !== null && v !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
+        return { error: `日期字段 ${def.label || k} 格式错误（yyyy-MM-dd）` };
+      }
+    } else if (def.type === 'select') {
+      const opts = def.options || [];
+      if (v !== '' && v !== null && v !== undefined && !opts.includes(v)) return { error: `值 ${v} 不在选项内` };
+    }
+    if (v === '' || v === null || v === undefined) {
+      await db.prepare(
+        `DELETE FROM entity_attributes WHERE owner=? AND entity_type=? AND entity_id=? AND field_key=?`
+      ).bind(owner, entityType, entityId, k).run();
+      continue;
+    }
+    let valueText = null, valueNum = null;
+    if (def.type === 'int' || def.type === 'num') valueNum = Number(v);
+    else if (def.type === 'bool') valueText = v ? '1' : '0';
+    else valueText = String(v);
+    await db.prepare(
+      `INSERT INTO entity_attributes(owner, entity_type, entity_id, field_key, value_text, value_num, updated_at)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(owner, entity_type, entity_id, field_key)
+       DO UPDATE SET value_text=excluded.value_text, value_num=excluded.value_num, updated_at=excluded.updated_at`
+    ).bind(owner, entityType, entityId, k, valueText, valueNum, now).run();
+  }
+  return { ok: true };
+}
+
+export async function getEntityAttrsBulk(db, owner, entityType, entityIds) {
+  const out = {};
+  if (!entityIds || !entityIds.length) return out;
+  const defs = await listCustomFieldDefs(db, owner, entityType);
+  const typeOf = {};
+  for (const d of defs) typeOf[d.key] = d.type;
+  const ph = entityIds.map(() => '?').join(',');
+  const rows = await db.prepare(
+    `SELECT entity_id, field_key, value_text, value_num FROM entity_attributes
+     WHERE owner=? AND entity_type=? AND entity_id IN (${ph})`
+  ).bind(owner, entityType, ...entityIds).all();
+  for (const r of (rows.results || [])) {
+    const t = typeOf[r.field_key];
+    const val = (t === 'int' || t === 'num') ? r.value_num : r.value_text;
+    (out[r.entity_id] = out[r.entity_id] || {})[r.field_key] = val;
+  }
+  return out;
+}
+
+export function attachExtraFields(rows, defs, ex) {
+  const listKeys = new Set((defs || []).filter(d => d.show_in_list).map(d => d.key));
+  return (rows || []).map(r => {
+    const extra = {};
+    const m = ex[r.id] || {};
+    for (const k of listKeys) if (m[k] !== undefined && m[k] !== null) extra[k] = m[k];
+    return { ...r, _extra: extra };
+  });
+}
+
 // 模块组合助手：把「整组关闭」写成可读常量，避免每行业重复列举、漏项。
 const ACCT_GROUP = ['vouchers', 'accounts', 'ledger', 'balances', 'bsheet']; // 会计总账五件套（依赖链：无凭证则其余无意义）
 const SVC_GROUP = ['service', 'machines', 'models'];                          // 机械售后三件套（整机档案+机型适配+工单）

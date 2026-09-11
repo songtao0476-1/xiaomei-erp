@@ -27,6 +27,7 @@ export function methodLabel(orderType) {
   if (t === 'WECHAT' || t === 'WXAPP' || t === 'WXH5' || t === 'WXXS') return '微信';
   if (t === 'ALIPAY') return '支付宝';
   if (t === 'UNIONPAY') return '银联';
+  if (t === 'BESTPAY') return '翼支付';
   return '在线收款';
 }
 
@@ -53,6 +54,35 @@ export async function createFpqOrder(db, owner, data) {
 
 export async function getFpqOrder(db, owner, id) {
   return await first(db, `SELECT * FROM fpq_orders WHERE id=? AND owner=?`, [id, owner]);
+}
+
+/** 免 owner 全局查（仅供收款账单公开页使用，返回字段经 fpqShareView 收敛） */
+export async function getFpqOrderById(db, id) {
+  return await first(db, `SELECT * FROM fpq_orders WHERE id=?`, [id]);
+}
+
+/**
+ * 收款账单公开视图：把一条收款单收敛为客户面可见的最小字段。
+ * 刻意剔除 transaction_id / fy_order_no / channel_order_id / buyer_id / party_id / payment_id
+ * 等敏感或内部字段，仅保留支付二维码、金额、渠道、状态等「本就该对付款人展示」的信息。
+ * @param {object|null} o
+ */
+export function fpqShareView(o) {
+  if (!o) return null;
+  return {
+    id: o.id,
+    out_order_no: o.out_order_no || '',
+    amount: Number(o.amount || 0),
+    order_type: o.order_type || 'WECHAT',
+    order_kind: o.order_kind || null,     // 仅 'sale' | 'service' 字样，不暴露具体单据 id
+    pay_mode: o.pay_mode || 'native',
+    status: o.status || 'pending',
+    trans_stat: o.trans_stat || null,
+    expire_at: o.expire_at || null,
+    note: o.note || '',
+    created_at: o.created_at || null,
+    qr_code: o.qr_code || '',
+  };
 }
 
 export async function getFpqOrderByOutNo(db, outOrderNo) {

@@ -8164,9 +8164,27 @@ function fpqQrModal(r){
       <div id="fpqQrState" style="margin-top:10px;font-size:13px;color:var(--txt2)"><span class="spinner"></span> 等待顾客支付…（每 4 秒自动查询）</div>
     </div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-ghost" onclick="fpqShareLink(${r.id},${r.amount})">🔗 复制收款链接</button>
       <button class="btn btn-primary" onclick="fpqQuery(${r.id},true)">🔄 立即查询支付结果</button></div>`;
   openModal();
   fpqPollStart(r.id);
+}
+
+/** 远程收款：把公开收款页链接发给客户（优先系统分享面板，兜底复制到剪贴板） */
+async function fpqShareLink(id, amount){
+  const url=`${location.origin}/pay.html?o=${id}`;
+  if(navigator.share){
+    try{ await navigator.share({ title:'小莓ERP收款', text:`请支付 ${money(Number(amount||0))}`, url }); return; }catch(e){ if(e&&e.name==='AbortError') return; }
+  }
+  try{
+    await navigator.clipboard.writeText(url);
+    toast('收款链接已复制，可发给客户远程支付');
+  }catch(e){
+    const ta=document.createElement('textarea'); ta.value=url; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); toast('收款链接已复制，可发给客户远程支付'); }catch(_){ toast('复制失败，链接：'+url,'err'); }
+    ta.remove();
+  }
 }
 function fpqWaitModal(r){
   $('#modalBox').innerHTML=`

@@ -74,6 +74,7 @@ import { aiAnswer, aiForecast } from './ai.js';
 import { moduleOfPath, gateModule } from './moduleGate.js';
 // 富掌柜（富友）在线收款模块（v3.29）：独立子模块，凭据走环境变量，未配置时自动停用
 import { handleFpqRoutes, handleFpqNotify } from './fpq/index.js';
+import { getFpqOrderById, fpqShareView } from './fpq/store.js';
 export { Realtime } from './realtime.js';
 
 async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -194,6 +195,19 @@ export default {
     if (p === '/api/fpq/notify') {
       if (method === 'POST') return await handleFpqNotify(request, env);
       return fail('method_not_allowed', 405);
+    }
+
+    // ---- 免鉴权：收款账单公开页（2026-09-12 远程收款链接）----
+    // 商户在网页端收款台生成主扫收款单后，把 /pay.html?o=<id> 发给客户；
+    // 客户在微信/浏览器打开即可看到收款二维码并扫码/长按识别付款，状态由本接口轮询。
+    // 仅返回 fpqShareView 收敛后的最小字段（无 transaction_id / party_id / payment_id 等敏感信息）。
+    {
+      const m = p.match(/^\/api\/fpq\/share\/(\d+)$/);
+      if (m && method === 'GET') {
+        const o = await getFpqOrderById(env.DB, +m[1]);
+        if (!o) return json({ error: 'not_found' }, 404);
+        return json({ ok: true, order: fpqShareView(o) }, 200, { 'cache-control': 'no-store' });
+      }
     }
 
     // ---- 免鉴权：电子单据分享（按 token 取公开快照 / 在线签字）----

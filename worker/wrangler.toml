@@ -4,7 +4,8 @@ compatibility_date = "2024-11-01"
 # 纯 Web Crypto（crypto.subtle / getRandomValues）属 Workers 原生能力，无需 nodejs_compat
 
 # 前端 SPA 静态资源（web/index.html 等），与 API 同域一体，免跨域
-assets = { directory = "../web", binding = "ASSETS" }
+# html_handling=none：/pay.html 等带扩展名资源直接 200 返回，不 307 重写到 /pay（避免丢失 ?o=<id> 查询参数）
+assets = { directory = "../web", binding = "ASSETS", html_handling = "none" }
 
 # 自有域名避 workers.dev 的 GFW SNI 阻断；放 [[d1_databases]] 之前
 routes = [
