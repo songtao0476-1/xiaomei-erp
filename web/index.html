@@ -2067,6 +2067,35 @@ async function onPartyChange(sel){
     renderOrderItems();
   }
 }
+/* v3.31 采购开单进阶：选供应商后拉取其全部商品历史采购价映射（最近价/均价/次数），
+   已存在明细中「价为空或=成本价」的行自动刷新为该商品最近采购价，手动改过的价保留；
+   行内再显示「上次¥/均价」提示，点击可回填，减少采购日制单手工填价。 */
+async function onPurPartyChange(sel){
+  const v=Number(sel.value);
+  curOrderExtras.supplier_id = v || '';
+  curOrderExtras.purPriceMap = null;
+  if(!v){ renderOrderItems(); return; }
+  try{
+    const r = await get('/api/purchase-price-map?supplier_id='+v);
+    const map = (r&&r.map)||{};
+    curOrderExtras.purPriceMap = map;
+    if(!Object.keys(map).length){ toast('该供应商暂无已确认采购记录，按成本价带出'); }
+    if(orderItems && orderItems.length){
+      let changed=false;
+      orderItems=orderItems.map(it=>{
+        if(!it.product_id) return it;
+        const p=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
+        const def=Number(p?(p.cost_price||0):0);
+        const cur=Number(it.price||0);
+        if((!cur||Math.abs(cur-def)<0.001) && map[it.product_id]!=null){
+          changed=true; return {...it, price: map[it.product_id].last};
+        }
+        return it;
+      });
+      if(changed) renderOrderItems();
+    }
+  }catch(e){ curOrderExtras.purPriceMap=null; toastErr(e); }
+}
 
 async function loadParties(){
   const [s,c]=await Promise.all([get('/api/suppliers'),get('/api/customers')]);
@@ -2124,6 +2153,9 @@ async function renderOrderItems(){
   const prodOptList = headMmid ? (state.cache.products||[]).filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : (state.cache.products||[]);
   h+=orderItems.map((it,i)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
+    // v3.31 采购开单进阶：该供应商历史最近采购价/均价提示（点击回填）
+    const pm=(curOrderType==='purchase'&&it.product_id&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap[it.product_id]:null;
+    const purHint=pm?`<div class="pur-price-hint" onclick="usePurPrice(${i},${pm.last})" title="点击填入最近采购价" style="font-size:11px;color:#3572b0;margin-top:2px;cursor:pointer">上次¥${num(pm.last)}${pm.count>1?(' · 均价¥'+num(pm.avg)+'（'+pm.count+'次）'):''}</div>`:'';
     const bu=!!(mu&&pp&&pp.big_unit&&Number(pp.big_ratio||0)>0);
     const curUnit=(it.unit||(pp?(pp.unit||''):''));
     const baseQty=lineBaseQty(pp,it);
@@ -2149,7 +2181,7 @@ async function renderOrderItems(){
       ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
-      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
+      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">${purHint}</div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
       ${batchLineHtml(pp,it,i)}</div>`;
@@ -2282,6 +2314,12 @@ function oiRow(i){
   if(b&&b.querySelector('.oi-prod'))return b;
   return a||b||null;
 }
+/* v3.31 采购开单进阶：点击行内「上次¥/均价」提示，把最近采购价回填到该行 */
+function usePurPrice(i,price){
+  if(!orderItems[i]) return;
+  orderItems[i]={...(orderItems[i]||{}),price:Number(price||0)};
+  renderOrderItems();
+}
 function oiUnitChange(i){
   const box=oiRow(i);if(!box)return;
   const u=box.querySelector('.oi-unit')?box.querySelector('.oi-unit').value:'';
@@ -2295,8 +2333,10 @@ function oiChange(i){
   const sel=sel0.selectedOptions[0];
   let price=Number(box.querySelector('.oi-price').value||0);
   if(prod&&!price&&sel){
-    // 客户价格带优先，其次默认售价/成本
-    price=(orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0);
+    // v3.31 采购单：该供应商历史最近采购价优先；否则客户价格带，最后默认售价/成本
+    const purM=(curOrderType==='purchase'&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap:null;
+    price=(purM&&purM[prod]!=null)?Number(purM[prod].last)
+         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0));
   }
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
@@ -2389,7 +2429,7 @@ async function openOrderModal(type){
   <div class="modal-head"><div class="modal-title">${isP?'新增采购单':'销售开单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
     <div class="form-grid" style="margin-bottom:12px">
-      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
+      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'onchange="onPurPartyChange(this)"':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
       <div><label>入库/出库仓库</label><select id="o_wh" onchange="if(curOrderType==='sale')fillMachSelects()">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
     </div>
     <div class="form-grid" style="margin-bottom:14px">
@@ -2817,6 +2857,16 @@ async function copyOpenOrder(type,id){
   orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'' }));
   if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:''}];
   orderPriceMap = null;
+  // v3.31 采购开单进阶：复制采购单同步该供应商历史价映射，空价行兜底用最近采购价
+  if(type==='purchase' && party){
+    try{
+      const r=await get('/api/purchase-price-map?supplier_id='+Number(party));
+      curOrderExtras.purPriceMap=(r&&r.map)||{};
+      if(curOrderExtras.purPriceMap&&orderItems.length){
+        orderItems=orderItems.map(it=>{ if(it.product_id&&!Number(it.price||0)&&curOrderExtras.purPriceMap[it.product_id]!=null)return{...it,price:curOrderExtras.purPriceMap[it.product_id].last}; return it; });
+      }
+    }catch(e){ curOrderExtras.purPriceMap=null; }
+  }
   renderOrderItems();
   toast('已复制 '+ (d.code||('#'+id)) +' — 客户/明细已带入，改数量/单价后保存即可');
 }

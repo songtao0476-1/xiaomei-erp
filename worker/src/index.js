@@ -26,7 +26,7 @@ import {
   getShareRoles, setShareRoles,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, supplierPriceMap, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail, industryTerms, industryNote,
@@ -1113,6 +1113,12 @@ export default {
     if (p === '/api/products/last-suppliers' && method === 'GET') {
       const ids = (url.searchParams.get('ids') || '').split(',').map(s => Number(s)).filter(Boolean);
       const map = await productLastSuppliers(db, wsid, ids);
+      return json({ map });
+    }
+    // 供应商历史采购价映射（v3.31 采购开单进阶）：采购开单选品自动带出最近价/均价提示
+    if (p === '/api/purchase-price-map' && method === 'GET') {
+      const sid = Number(url.searchParams.get('supplier_id')) || 0;
+      const map = sid ? await supplierPriceMap(db, wsid, sid) : {};
       return json({ map });
     }
     {

@@ -1607,6 +1607,29 @@ export async function productLastSuppliers(db, owner, productIds) {
   return map;
 }
 
+// 供应商历史采购价映射（v3.31 采购开单进阶）：
+// 返回该供应商全部「已确认采购单」中每个商品的最近一次采购单价 / 历史均价 / 次数，
+// 采购开单选品时自动带出最近价、行内提示均价，减少手工填价。
+export async function supplierPriceMap(db, owner, supplierId) {
+  const rows = await all(db,
+    `SELECT pi.product_id AS product_id, pi.price AS price, po.code AS code, po.created_at AS created_at
+     FROM purchase_items pi JOIN purchase_orders po ON po.id=pi.order_id
+     WHERE po.owner=? AND po.supplier_id=? AND po.status='confirmed'
+       AND pi.product_id IS NOT NULL AND pi.price IS NOT NULL
+     ORDER BY po.created_at ASC, po.id ASC`, [owner, supplierId]);
+  const map = {};
+  for (const r of rows) {
+    const id = r.product_id;
+    const pr = Number(r.price || 0);
+    let e = map[id];
+    if (!e) { map[id] = e = { last: pr, avg: pr, count: 0, last_code: r.code || '', last_at: r.created_at || '' }; }
+    else { e.avg = (e.avg * e.count + pr) / (e.count + 1); e.avg = Math.round(e.avg * 100) / 100; }
+    e.count += 1;
+    e.last = pr; e.last_code = r.code || ''; e.last_at = r.created_at || '';
+  }
+  return map;
+}
+
 // 全部仓库补货建议（v3.22 增强）：按仓库分别算建议量，返回 [{warehouse_id, warehouse_name, rows}]
 export async function reportReorderSuggestionsAll(db, owner, leadDays = 14, windowDays = 30, limitPerWh = 50) {
   const whs = await all(db, `SELECT id, name FROM warehouses WHERE owner=? ORDER BY id`, [owner]);
