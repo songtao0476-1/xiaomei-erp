@@ -184,8 +184,14 @@ export default {
       if (method === 'GET' || method === 'HEAD') {
         try {
           const a = await env.ASSETS.fetch(request);
-          // ASSETS 找不到资源（404）就 fallthrough 走业务路由（如 /share/:token 等）
+          // ASSETS 命中（含 /pay.html 等带扩展名精确资源）直接返回
           if (a && a.status !== 404) return a;
+          // html_handling=none 下 Cloudflare 不做目录索引 / SPA 回退：
+          // 友好 URL（根路径 / 与无扩展名业务页，如 /dashboard、/login）手动回退 index.html
+          if (p === '/' || !/\.[a-z0-9]+$/i.test(p)) {
+            const idx = await env.ASSETS.fetch(new Request(new URL('/index.html', request.url)));
+            if (idx && idx.status === 200) return new Response(idx.body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
+          }
         } catch (e) { /* fallthrough */ }
       }
     }
