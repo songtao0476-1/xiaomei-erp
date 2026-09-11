@@ -1547,10 +1547,11 @@ async function delCategory(id){
   catch(e){toastErr(e)}
 }
 
-/* 物料编码 → SKU 自动同步：仅在用户未手动改过 SKU 时联动 */
+/* 物料编码 → SKU/条形码 三码合一自动同步：仅在用户未手动改过对应字段时联动 */
 function matCodeSyncSku(mc){
-  const s=$('#p_sku');if(!s)return;
-  if(mc&&!state.skuEdited)s.value=mc;
+  const s=$('#p_sku'),b=$('#p_barcode');
+  if(s&&mc&&!state.skuEdited)s.value=mc;
+  if(b&&mc&&!state.barcodeEdited)b.value=mc;
 }
 /* ---------- 商品新增 / 编辑弹窗 ---------- */
 async function openProductModal(p){
@@ -1558,6 +1559,8 @@ async function openProductModal(p){
   if(typeof loadModels==='function' && (!state._mModels||!state._mModels.length)){ try{ await loadModels(); }catch(e){} }
   const edit=!!p;p=p||{};
   state.skuEdited=false;
+  // 已有条形码视为手动维护过，改物料编码时不覆盖
+  state.barcodeEdited=!!(p&&p.barcode);
   state.pendingImgKey=(p.image_key||'');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${edit?'编辑商品':'新增商品'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
@@ -1577,7 +1580,7 @@ async function openProductModal(p){
     <div><label>物料编码</label><input id="p_material_code" value="${esc(p.material_code||'')}" placeholder="如：WL-1001" oninput="matCodeSyncSku(this.value)"></div>
     <div><label>机型 / 型号</label><input id="p_model" value="${esc(p.model||'')}" placeholder="如：iPhone 15 128G"></div>
     <div><label>SKU</label><input id="p_sku" value="${esc(p.sku||p.material_code||'')}" placeholder="选填，可留空自动=物料编码" oninput="skuEdited=true"></div>
-    <div><label>条形码</label><input id="p_barcode" value="${esc(p.barcode||'')}" placeholder="商品条码（如 EAN-13），可扫码查商品"></div>
+    <div><label>条形码</label><input id="p_barcode" value="${esc(p.barcode||'')}" placeholder="商品条码（如 EAN-13），可扫码查商品" oninput="state.barcodeEdited=true"></div>
     <div class="full"><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div><label>售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required></div>
     <div><label>成本价（元）</label><input id="p_cost_price" type="number" step="0.01" min="0" value="${p.cost_price??''}"></div>
@@ -1614,7 +1617,7 @@ async function openProductModal(p){
       </select></div>
     <div class="full"><label>备注</label><input id="p_note" value="${esc(p.note||'')}"></div>
   </div>
-  <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 填写「物料编码」后 SKU 将自动生成相同值；两者一致可用于商品标签二维码。</div></div>
+  <div style="font-size:11px;color:var(--txt3);margin:2px 18px 0;line-height:1.6">💡 三码合一：填写「物料编码」后，SKU 与条形码将自动生成相同值（直接用于商品标签的二维码/条码）；手动编辑过 SKU 或条形码则保持手动值不被覆盖。</div></div>
   <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
   <button type="submit" class="btn btn-primary">${edit?'保存修改':'创建商品'}</button></div></form>`;
   openModal();refreshProdImg();
@@ -2689,6 +2692,7 @@ async function openOrderDetail(type,id){
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
     ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
+    ${type==='sale'||type==='purchase'?`<button class="btn btn-ghost btn-sm" title="复制本单信息，改数量即可再开" onclick="closeDrawer();copyOpenOrder('${type}',${id})">📋 复制本单</button>`:''}
     ${d.status==='confirmed'&&type==='sale'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openSaleReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${d.status==='confirmed'&&type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openPurchaseReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货给供应商</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
@@ -2697,6 +2701,35 @@ async function openOrderDetail(type,id){
     openDrawer();
     loadBatchTrace(type,id);
   }catch(e){toastErr(e)}
+}
+// v3.29: 复制本单再开——把当前销售/采购单的客户(供应商)/仓库/机型/机号/领料人/明细一键带入开单弹窗。
+// 明细只带商品行(qty/price/unit)，剥离已售/已入库整机的 machine_id（=再开时重新选机，避免误用旧机号）；
+// 用户改数量/单价后保存即生成新草稿，避免重复选品填数，提升日制单效率。
+async function copyOpenOrder(type,id){
+  let d;
+  try{ d = await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}`); }
+  catch(e){ toastErr(e); return; }
+  if(!d) return toast('取单失败，稍后再试','err');
+  await openOrderModal(type); // 初始化开单弹窗（机型/员工下拉、重置全局 orderItems/curOrderExtras）
+  // —— 单头预填：客户(供应商)/仓库/机型/机号/领料人 ——
+  const party = type==='purchase' ? (d.supplier_id||'') : (d.customer_id||'');
+  const poP = $('#o_party'); if(poP && party) poP.value = String(party);
+  const poW = $('#o_wh');    if(poW && d.warehouse_id) poW.value = String(d.warehouse_id);
+  const poM = $('#o_machine_model'); if(poM && d.machine_model_id) poM.value = String(d.machine_model_id);
+  const poN = $('#o_machine_no');    if(poN) poN.value = d.machine_no||'';
+  const poR = $('#o_receiver');      if(poR && d.receiver_emp_id) poR.value = String(d.receiver_emp_id);
+  if(d.machine_model_id){ curOrderExtras.machine_model_id = Number(d.machine_model_id);
+    const mo = poM && poM.selectedOptions && poM.selectedOptions[0];
+    curOrderExtras._machine_model_name = mo ? (mo.getAttribute('data-name')||'') : ''; }
+  if(d.receiver_emp_id){ curOrderExtras.receiver_emp_id = Number(d.receiver_emp_id);
+    const ro = poR && poR.selectedOptions && poR.selectedOptions[0];
+    curOrderExtras.receiver_name = ro ? (ro.getAttribute('data-name')||'') : ''; }
+  // —— 明细：复制商品行（qty/price/unit），剥离已售/已入库整机的 machine_id ——
+  orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'' }));
+  if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:''}];
+  orderPriceMap = null;
+  renderOrderItems();
+  toast('已复制 '+ (d.code||('#'+id)) +' — 客户/明细已带入，改数量/单价后保存即可');
 }
 /* 批次追溯（v3.0）：该单据入库/出库动用了哪些批号，可反向定位「这批货卖给了谁」 */
 async function loadBatchTrace(type,id){
@@ -3834,13 +3867,25 @@ async function doBackup(){
 
 /* ================= 员工管理（HRM，017） ================= */
 let _hrTab='roster', _hrDept=0, _hrPos=0, _hrStatus='', _hrKw='';
+let _empAvatarKey='';
+/* 员工头像：有图用 R2 图，无图显示姓名首字占位圆形 */
+const empAvatarHtml=(key,name,size=34)=>key?`<img src="${prodImagePath(key)}" onerror="this.style.display='none'" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;border:1px solid var(--line)">`:`<span style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:50%;background:var(--red-soft);color:var(--red);font-size:${Math.max(size*0.42,11)}px;font-weight:700">${esc((name||'?').charAt(0))}</span>`;
+async function uploadEmpAvatar(inp){
+  const f=inp&&inp.files&&inp.files[0];if(!f)return;
+  if(f.size>2*1024*1024)return toast('图片不能超过 2MB','err');
+  const fd=new FormData();fd.append('file',f);
+  try{const d=await post('/api/upload',fd);if(d&&d.key){_empAvatarKey=d.key;refreshEmpAvatar();toast('头像已上传');}}
+  catch(e){toastErr(e)}finally{inp.value='';}
+}
+function refreshEmpAvatar(){const el=$('#empAvatarPrev');if(!el)return;el.innerHTML=empAvatarHtml(_empAvatarKey,($('#e_name')&&$('#e_name').value)||'员工',64);}
+function clearEmpAvatar(){_empAvatarKey='';refreshEmpAvatar();toast('已移除头像');}
 const HR_STATUS={active:['在职','tag-done'],leave:['停用','tag-warn'],resigned:['离职','tag-muted']};
 function hrRoleCn(r){return {owner:'老板',admin:'管理员',operator:'员工',viewer:'只读'}[r]||r}
 function hrStatusTag(s){const m=HR_STATUS[s]||['—','tag-muted'];return `<span class="tag ${m[1]}">${m[0]}</span>`}
 async function renderEmployees(){
   if(!can('employees','view')){toast('无查看员工权限');return showPage('dash');}
   renderNav();
-  const tab=(id,lb,ic)=>{const on=_hrTab===id;return `<div onclick="_hrTab='${id}';renderEmployees()" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:9px;font-size:13.5px;font-weight:600;color:${on?'var(--txt)':'var(--txt2)'};background:${on?'var(--red-soft)':'transparent'}"><span>${ic}</span><span>${lb}</span></div>`};
+  const tab=(id,lb,ic)=>{const on=_hrTab===id;return `<div onclick="_hrTab='${id}';renderEmployees()" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:9px;font-size:13.5px;font-weight:600;color:${on?'var(--txt)':'var(--txt2)'};background:${on?'var(--red-soft)':'transparent'}'>${ic&&lb.indexOf(ic)<0?`<span>${ic}</span>`:''}<span>${lb}</span></div>`};
   const canMan=can('employees','create')||can('employees','edit');
   $('#content').innerHTML=`
     <div class="toolbar"><div class="toolbar-left" style="display:inline-flex;gap:4px">
@@ -3865,9 +3910,10 @@ async function hrRenderRoster(){
       <input id="hrKw" value="${esc(_hrKw)}" placeholder="搜 姓名/工号/手机/邮箱" style="margin-left:auto;width:200px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel)" onchange="_hrKw=this.value;renderEmployees()">
     </div>
     <div class="panel"><div class="table-wrap"><table>
-      <thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>手机</th><th>状态</th><th>账号</th><th style="text-align:right">操作</th></tr></thead>
+      <thead><tr><th>工号</th><th>头像</th><th>姓名</th><th>部门</th><th>岗位</th><th>手机</th><th>状态</th><th>账号</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${rows.length?rows.map(e=>`<tr>
         <td>${esc(e.emp_no||'—')}</td>
+        <td>${empAvatarHtml(e.avatar_key,e.name,34)}</td>
         <td><b>${esc(e.name)}</b>${e.gender?` <span style="color:var(--txt3);font-size:12px">${esc(e.gender)}</span>`:''}</td>
         <td>${esc(e.dept_name||'—')}</td>
         <td>${esc(e.pos_name||'—')}</td>
@@ -3875,7 +3921,7 @@ async function hrRenderRoster(){
         <td>${hrStatusTag(e.employee_status)}</td>
         <td>${e.user_email?`<span class="tag tag-info" title="已绑定登录账号：${esc(e.user_role)}">${esc(e.user_name||e.user_email)}</span>`:'<span style="color:var(--txt3)">未绑定</span>'}</td>
         <td style="text-align:right">${canEdit?`<button class="btn btn-ghost btn-sm" onclick="openEmpForm(${e.id})">编辑</button>`:''}${can('employees','delete')?`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="delEmp(${e.id})">删</button>`:''}</td>
-      </tr>`).join(''):`<tr><td colspan="8" style="text-align:center;color:var(--txt3);padding:26px">暂无员工，点右上「新增员工」建立花名册</td></tr>`}</tbody>
+      </tr>`).join(''):`<tr><td colspan="9" style="text-align:center;color:var(--txt3);padding:26px">暂无员工，点右上「新增员工」建立花名册</td></tr>`}</tbody>
     </table></div></div>`;
 }
 async function hrRenderOrg(){
@@ -3916,14 +3962,24 @@ async function hrRenderDict(){
 }
 async function openEmpForm(id,presetDept){
   const [deps,poss,av] = id?[null,null,null]:[await get('/api/hr/departments').catch(()=>({rows:[]})),await get('/api/hr/positions').catch(()=>({rows:[]})),await get('/api/hr/available-users').catch(()=>({rows:[]}))];
-  let e={};
-  if(id){e=(await get('/api/hr/employees/'+id)).row||{}; }
+  let e={};_empAvatarKey='';
+  if(id){e=(await get('/api/hr/employees/'+id)).row||{};_empAvatarKey=e.avatar_key||''; }
   const deps2 = id?(await get('/api/hr/departments').catch(()=>({rows:[]}))).rows:(deps.rows||[]);
   const poss2 = id?(await get('/api/hr/positions').catch(()=>({rows:[]}))).rows:(poss.rows||[]);
   const av2 = id?(await get('/api/hr/available-users').catch(()=>({rows:[]}))).rows:(av.rows||[]);
   const dd=Number(e.department_id||presetDept||0), pp=Number(e.position_id||0), uu=Number(e.user_id||0);
   $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">${id?'✏️ 编辑员工':'👤 新增员工'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px">
+      <div id="empAvatarPrev">${empAvatarHtml(_empAvatarKey, e.name||'员工', 64)}</div>
+      <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">
+        <div style="display:flex;gap:8px;align-items:center">
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer">📷 上传头像<input type="file" accept="image/*" style="display:none" onchange="uploadEmpAvatar(this)"></label>
+          ${_empAvatarKey?`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="clearEmpAvatar()">移除</button>`:''}
+        </div>
+        <span style="font-size:12px;color:var(--txt3)">支持 jpg/png，≤2MB</span>
+      </div>
+    </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div><label>姓名 *</label><input id="e_name" value="${esc(e.name||'')}"></div>
       <div><label>工号</label><input id="e_empno" value="${esc(e.emp_no||'')}"></div>
@@ -3942,7 +3998,7 @@ async function openEmpForm(id,presetDept){
 async function saveEmp(id){
   const body={name:$('#e_name').value.trim(),emp_no:$('#e_empno').value.trim(),gender:$('#e_gender').value,
     phone:$('#e_phone').value.trim(),department_id:+$('#e_dept').value||null,position_id:+$('#e_pos').value||null,
-    employee_status:$('#e_status').value,user_id:+$('#e_user').value||null,remark:$('#e_remark').value.trim()};
+    employee_status:$('#e_status').value,user_id:+$('#e_user').value||null,remark:$('#e_remark').value.trim(),avatar_key:_empAvatarKey};
   if(!body.name)return toast('请填写姓名');
   try{ if(id){await put('/api/hr/employees/'+id,body);toast('已保存');}else{await post('/api/hr/employees',body);toast('已新增员工');} closeModal();renderEmployees(); }
   catch(e){toastErr(e)}
@@ -4576,6 +4632,10 @@ async function openPrintOrder(type,id){
   catch(e){toastErr(e);return}
   if(!d){toast('无单据打印数据','err');return}
   const cfg=printCfg();
+  // v3.29 打印次数标记：每次发起打印自增一次，版式回显「第 N 次打印」；接口异常不阻塞打印（回退用已存次数）
+  let printCount = Number(d.print_count||0);
+  try{ const pc=await post((isSale?'/api/sales/':'/api/purchases/')+id+'/print-count',{}); if(pc&&Number.isFinite(pc.print_count)) printCount=Number(pc.print_count); }
+  catch(e){}
   // 销售出库单打印：附带客户电子对账单二维码（扫码免登录核对往来/应收）。对账链每次生成即刷新，行为与对账弹窗二维码一致。
   let stmtQrImg='';
   if(isSale && d.customer_id){
@@ -4588,14 +4648,14 @@ async function openPrintOrder(type,id){
   const partyTel  =isSale?(d.customer_phone||d.customer_contact||''):(d.supplier_phone||d.supplier_contact||'');
   const whName=d.warehouse_name||'', whLoc=d.warehouse_location||'';
   const total=Number(d.total||0),due=Number(d.due||0),settle=Number(d.settle||0);
-  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
-  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
+  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 单位(销售)或规格(采购) / 单价 / 数量 / 金额
+  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；单位列销售取 it.unit(兜底 base_unit)，采购取 it.spec。
   const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
   const rows=(d.items||[]).map((it,i)=>`<tr>
     <td class="c">${i+1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(it.model||'')}</td>
+    <td class="c">${esc(isSale?(it.unit||it.base_unit||''):(it.spec||it.model||''))}</td>
     <td class="c">${Number(it.price).toFixed(2)}</td>
     <td class="c">${printQtyCell(it)}</td>
     <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
@@ -4642,7 +4702,7 @@ async function openPrintOrder(type,id){
     <h1 class="co">${esc(cfg.co||'')}</h1>
     ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
     <h2 class="title">${isSale?'销 售 出 库 单':'采 购 入 库 单'}</h2>
-    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span></div>
+    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span><span>日期：${printFmtDate(d.created_at)}</span>${printCount>0?`<span>打印次数：第 <b style="color:#A3001D">${printCount}</b> 次</span>`:''}</div>
     <div class="kv">
       ${isSale?`<span>客户名称：<b class="party" style="display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
@@ -4653,7 +4713,7 @@ async function openPrintOrder(type,id){
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -5832,7 +5892,7 @@ function buildProductLabelDoc(items,opt){
   const showQr=!!F.qr;
   const qrMax=+Math.min(S*0.46,innerW*0.42).toFixed(2);
   const bcMM=+Math.min(S*0.17,9).toFixed(2);
-  const fCode=S*0.100, fModel=S*0.088, fName=S*0.118, fPrice=S*0.130, fInfo=S*0.075, fCap=S*0.062, fUnit=S*0.078;
+  const fCode=S*0.135, fModel=S*0.088, fName=S*0.132, fPrice=S*0.130, fInfo=S*0.075, fCap=S*0.062, fUnit=S*0.078;
   const one=p=>{
     const mc=String(p.material_code||p.sku||'').trim();
     const md=String(p.model||'').trim();
@@ -5842,36 +5902,37 @@ function buildProductLabelDoc(items,opt){
     const bcTxt=String(p.barcode||mc||'').trim();
     const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
     const showMc=!!(F.code&&mc), showMd=!!(F.model&&md), showNm=!!(F.name&&nm);
-    const hasTop=showMc||showMd, bothTop=showMc&&showMd;
-    /* ① 按可用宽度拟合字号 */
-    const fMc=fitMM(mc,innerW*(bothTop?0.60:1),fCode,1.2,0.62);
-    const fMd=fitMM(md,innerW*(bothTop?0.38:1),fModel,1.1,0.62);
-    const fNm=fitMM(nm,innerW,fName,1.4,0.92);
-    /* ② 竖向预算 → body 可用高度 */
-    const hTop=hasTop?Math.max(fMc,fMd)*1.30:0;
-    const hName=showNm?fNm*1.22:0;
+    /* ① 主视觉（上）：物料编码 + 商品名称，加粗加大、按宽度拟合绝不截断 */
+    const fMc=fitMM(mc,innerW,fCode,2.2,0.62);
+    const fNm=fitMM(nm,innerW,fName,1.9,0.92);
+    const fMd=fitMM(md,innerW,fModel,1.15,0.62);
+    const hLead=(showMc?fMc*1.14:0)+(showNm?fNm*1.14:0)+((showMc&&showNm)?vgap:0);
     const hBc=bcData?(bcMM+vgap):0;
-    const availH=Math.max(4,h-pad*2-hTop-hName-hBc-vgap*2);
-    /* ③ 二维码受高度约束；信息列按行数做统一竖向收敛 */
-    const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
-    const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
     const info=[];
     if(F.sku&&p.sku) info.push({t:'SKU '+p.sku,per:0.60,base:fInfo,pri:3});
     if(p && F.price!==undefined && F.price) info.push({t:price,per:0.56,base:fPrice,cls:'price',pri:1});
     if(F.unit&&p.unit) info.push({t:String(p.unit)+(p.big_unit?(' / '+p.big_unit):''),per:0.90,base:fUnit,pri:2});
     if(F.qty) info.push({t:'库存 '+num(p.qty||0),per:0.90,base:fInfo,pri:3});
-    const rowCap=info.length?availH/info.length:99;
-    const showInfo=info.length>0;
+    /* ② 剩余高度 freeH：底部 foot(机型+二维码并排) 优先，中部信息行用余量 */
+    const freeH=Math.max(0,h-pad*2-hLead-hBc-vgap*3);
+    const qrTarget=showQr?Math.min(qrMax,Math.max(S*0.26,freeH*0.62)):0;
+    const mdRowH=showMd?fMd*1.05:0;
+    const qrMM=+Math.max(0,Math.min(qrTarget,Math.max(0,freeH-mdRowH))).toFixed(2);
+    const footH=Math.max(mdRowH,qrMM);
+    const infoFree=Math.max(0,freeH-footH);
+    const infoN=info.length;
+    const showInfo=infoN>0&&infoFree>=infoN*fInfo*1.15;
+    const rowCap=(showInfo&&infoFree>0)?Math.max(2,infoFree/infoN):99;
     return `<div class="label">
-      ${hasTop?`<div class="top">
-        ${showMc?`<span class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</span>`:''}
-        ${showMd?`<span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span>`:''}
+      ${(showMc||showNm)?`<div class="head">
+        ${showMc?`<div class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</div>`:''}
+        ${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(showMc?vgap:0)}">${esc(nm)}</div>`:''}
       </div>`:''}
-      ${showNm?`<div class="nm" style="font-size:${_mm(fNm)};margin-top:${_mm(vgap)}">${esc(nm)}</div>`:''}
-      <div class="body" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
-        ${qrMM>0?`<div class="lcol" style="width:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(qrTxt,{cellSize:4,margin:2})}">${showMc?`<div class="qrcap" style="font-size:${_mm(fitMM(mc||qrTxt,qrMM,fCap,0.9,0.62))}">${esc(mc||qrTxt)}</div>`:''}</div>`:(showInfo?'':'<div class="fill"></div>')}
-        ${showInfo?`<div class="rcol">${info.map(x=>`<div class="${x.cls||'i'}" style="font-size:${_mm(Math.min(fitMM(x.t,colW,x.base,x.cls==='price'?1.3:0.95,x.per),rowCap*0.78))}">${esc(x.t)}</div>`).join('')}</div>`:''}
-      </div>
+      ${showInfo?`<div class="body" style="margin-top:${_mm(vgap)}"><div class="rcol" style="gap:${_mm(vgap)}">${info.map(x=>`<div class="${x.cls||'i'}" style="font-size:${_mm(Math.min(fitMM(x.t,innerW,x.base,x.cls==='price'?1.3:0.95,x.per),rowCap*0.80))}">${esc(x.t)}</div>`).join('')}</div></div>`:''}
+      ${(showMd||qrMM>0)?`<div class="foot" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
+        ${showMd?`<div class="fleft"><span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span></div>`:''}
+        ${qrMM>0?`<div class="lcol" style="width:${_mm(qrMM)};height:${_mm(qrMM)}"><img class="qr" src="${qrDataURL(qrTxt,{cellSize:4,margin:2})}"></div>`:''}
+      </div>`:''}
       ${bcData?`<div class="bc" style="margin-top:${_mm(vgap)}"><img src="${bcData}" style="height:${_mm(bcMM)}"></div>`:''}
     </div>`;
   };
@@ -5883,18 +5944,18 @@ function buildProductLabelDoc(items,opt){
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;border-bottom:1px dashed #ccc}
     .label:last-child{page-break-after:auto;border-bottom:0}
-    .top{display:flex;justify-content:space-between;align-items:baseline;gap:1mm;flex:none;overflow:hidden}
-    .top .mc{font-weight:800;color:#1d5fd0;letter-spacing:.2px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
-    .top .md{color:#2f7cf6;font-weight:600;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
-    .nm{font-weight:700;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
-    .body{flex:1;display:flex;align-items:center;min-height:0;overflow:hidden}
-    .lcol{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;max-height:100%;overflow:hidden}
-    .lcol .qr{width:100%;height:auto;max-height:100%;object-fit:contain;display:block}
-    .lcol .qrcap{color:#333;margin-top:.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-    .rcol{flex:1;display:flex;flex-direction:column;justify-content:center;min-width:0;max-height:100%;overflow:hidden;gap:${_mm(vgap)}}
+    .head{flex:none;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start}
+    .head .mc{font-weight:900;color:#1d5fd0;letter-spacing:.2px;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .head .nm{font-weight:800;line-height:1.12;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+    .body{flex:none;overflow:hidden}
+    .rcol{display:flex;flex-direction:column;justify-content:center;min-width:0;overflow:hidden}
     .rcol .i{color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .rcol .price{font-weight:800;color:#c1121f;white-space:nowrap;overflow:hidden}
-    .fill{flex:1}
+    .foot{flex:none;display:flex;justify-content:space-between;align-items:flex-end;overflow:hidden}
+    .fleft{min-width:0;display:flex;align-items:center;overflow:hidden}
+    .fleft .md{color:#2f7cf6;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lcol{display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden}
+    .lcol .qr{width:100%;height:100%;object-fit:contain;display:block}
     .bc{flex:none;display:flex;align-items:center;justify-content:center}
     .bc img{max-width:100%;object-fit:contain}
   </style></head><body>${items.map(one).join('')}</body></html>`;

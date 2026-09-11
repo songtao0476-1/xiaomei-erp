@@ -876,6 +876,7 @@ export async function purchasePrintData(db, owner, id) {
     maker_emp_id: o.maker_emp_id || null, maker_name: o.maker_name || '',
     maker_user_id: o.maker_user_id || null,
     due: Number(o.total || 0) - Number(o.settle || 0),
+    print_count: Number(o.print_count || 0),  // 已打印次数（打印版式回显「第 N 次」）
     qty_total: qtyTotal, items,
   };
 }
@@ -1121,8 +1122,27 @@ export async function salePrintData(db, owner, id) {
     maker_emp_id: o.maker_emp_id || null, maker_name: o.maker_name || '',
     maker_user_id: o.maker_user_id || null,
     due: Number(o.total || 0) - Number(o.settle || 0),  // 未收款
+    print_count: Number(o.print_count || 0),  // 已打印次数（打印版式回显「第 N 次」）
     qty_total: qtyTotal, items,
   };
+}
+
+// 单据打印次数自增（销售出库单）：每次发起打印 +1，返回最新次数供版式回显「第 N 次打印」。
+export async function bumpSalePrintCount(db, owner, id) {
+  const o = await first(db, `SELECT id FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return null;
+  await run(db, `UPDATE sales_orders SET print_count = print_count + 1 WHERE id=? AND owner=?`, [id, owner]);
+  const r = await first(db, `SELECT print_count FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
+  return Number(r ? r.print_count : 1);
+}
+
+// 单据打印次数自增（采购入库单），与销售对称。
+export async function bumpPurchasePrintCount(db, owner, id) {
+  const o = await first(db, `SELECT id FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return null;
+  await run(db, `UPDATE purchase_orders SET print_count = print_count + 1 WHERE id=? AND owner=?`, [id, owner]);
+  const r = await first(db, `SELECT print_count FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
+  return Number(r ? r.print_count : 1);
 }
 
 export async function createSale(db, owner, data, items) {
@@ -2685,7 +2705,7 @@ export async function listEmployees(db, owner, { dept, pos, status, keyword, pag
   if (status) { cond.push('e.employee_status=?'); args.push(String(status)); }
   if (keyword) { cond.push('(e.name LIKE ? OR e.emp_no LIKE ? OR e.phone LIKE ? OR e.email LIKE ?)'); const k = `%${keyword}%`; args.push(k, k, k, k); }
   const total = (await first(db, `SELECT COUNT(*) AS c FROM employees e WHERE ${cond.join(' AND ')}`, args))?.c || 0;
-  const rows = await all(db, `SELECT e.id,e.emp_no,e.name,e.gender,e.phone,e.email,e.department_id,e.position_id,e.hire_date,e.birthday,e.id_number,e.address,e.user_id,e.employee_status,e.remark,e.created_at,e.updated_at,
+  const rows = await all(db, `SELECT e.id,e.emp_no,e.name,e.avatar_key,e.gender,e.phone,e.email,e.department_id,e.position_id,e.hire_date,e.birthday,e.id_number,e.address,e.user_id,e.employee_status,e.remark,e.created_at,e.updated_at,
       d.name AS dept_name,p.name AS pos_name,u.email AS user_email,u.name AS user_name,wm.role AS user_role
     ${EMP_JOIN} WHERE ${cond.join(' AND ')} ORDER BY e.employee_status='active' DESC, e.id DESC LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize]);
@@ -2709,11 +2729,11 @@ export async function createEmployee(db, owner, e) {
   }
   const ts = Date.now();
   const r = await run(db,
-    `INSERT INTO employees(owner,emp_no,name,gender,phone,email,department_id,position_id,hire_date,birthday,id_number,address,user_id,employee_status,remark,created_at,updated_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO employees(owner,emp_no,name,gender,phone,email,department_id,position_id,hire_date,birthday,id_number,address,avatar_key,user_id,employee_status,remark,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, e.emp_no ? String(e.emp_no).trim() : '', name, e.gender || '', e.phone || '', e.email || '',
       e.department_id ? Number(e.department_id) : null, e.position_id ? Number(e.position_id) : null,
-      e.hire_date || null, e.birthday || null, e.id_number || '', e.address || '', uid,
+      e.hire_date || null, e.birthday || null, e.id_number || '', e.address || '', e.avatar_key || '', uid,
       e.employee_status || 'active', e.remark || '', ts, ts]);
   await bumpRevision(db, owner);
   return { ok: true, id: lid(r) };
@@ -2721,7 +2741,7 @@ export async function createEmployee(db, owner, e) {
 export async function updateEmployee(db, owner, id, e) {
   const cur = await first(db, `SELECT id FROM employees WHERE owner=? AND id=?`, [owner, id]); if (!cur) return { error: 'not_found' };
   const sets = []; const a = [];
-  const text = ['emp_no','name','gender','phone','email','id_number','address','remark'];
+  const text = ['emp_no','name','gender','phone','email','id_number','address','avatar_key','remark'];
   const nums = ['department_id','position_id','hire_date','birthday','user_id'];
   for (const k of text) if (e[k] !== undefined) { sets.push(`${k}=?`); a.push(k === 'name' ? String(e[k]).trim() : (e[k] || '')); }
   for (const k of nums) if (e[k] !== undefined) { sets.push(`${k}=?`); a.push(e[k] === '' || e[k] === null || e[k] === undefined ? null : Number(e[k])); }

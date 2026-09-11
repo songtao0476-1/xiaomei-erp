@@ -19,6 +19,7 @@ import {
   listInventory, adjustInventory, recomputeAllCosts,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
+  bumpSalePrintCount, bumpPurchasePrintCount,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
@@ -1134,6 +1135,11 @@ export default {
       const m = p.match(/^\/api\/purchases\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await purchasePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
     }
+    // 采购入库单打印次数自增（打印版式回显「第 N 次」）
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/print-count$/);
+      if (m && method === 'POST') { const c = await bumpPurchasePrintCount(db, wsid, +m[1]); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
+    }
 
     // ---- 销售单（开单）----
     if (p === '/api/sales' && method === 'GET') {
@@ -1290,6 +1296,11 @@ export default {
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await salePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
+    }
+    // 销售出库单打印次数自增（打印版式回显「第 N 次」）
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/print-count$/);
+      if (m && method === 'POST') { const c = await bumpSalePrintCount(db, wsid, +m[1]); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
     }
     // 销售单分享与签字状态：生成短链、查状态、撤销（仅 owner/admin 可操作）
     {

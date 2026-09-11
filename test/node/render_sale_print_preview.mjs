@@ -11,7 +11,7 @@ const d = {
   machine_model_name: 'ZE215E', machine_no: 'ZE215E-0176',
   receiver_name: '李工', maker_name: '丛松涛',
   note: '本单为服务站日常配件领用出库，含液压滤芯与油封总成；客户已电话确认，货款月结。',
-  total: 1020, settle: 0, due: 1020, qty_total: 6,
+  total: 1020, settle: 0, due: 1020, qty_total: 6, print_count: 3,
   items: [
     { product_id: 1, product_name: '液压滤芯', material_code: 'WL-1001', sku: 'WL-1001', spec: 'Φ120×80', unit: '个', base_unit: '个', qty: 4, price: 200, subtotal: 800 },
     { product_id: 2, product_name: '油封总成', material_code: '', sku: 'SKU-ONLY-9', spec: 'TC-50×72×8', unit: '套', base_unit: '套', qty: 2, price: 110, subtotal: 220 },
@@ -34,6 +34,7 @@ const partyName = d.customer_name || '散客';
 const partyTel = d.customer_phone || '';
 const whName = d.warehouse_name || '', whLoc = d.warehouse_location || '';
 const total = Number(d.total || 0), due = Number(d.due || 0), settle = Number(d.settle || 0);
+const printCount = Number(d.print_count || 0); // 已打印次数，版式回显「第 N 次打印」
 const stmtQrImg = qrDataURL('https://erp.mbbm.asia/s/statement-demo-token');
 
 const cellCode = it => esc(it.material_code || it.sku || it.barcode || '');
@@ -41,7 +42,7 @@ const rows = (d.items || []).map((it, i) => `<tr>
     <td class="c">${i + 1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name || '')}${(!it.material_code && it.sku) ? `<span class="mut">${esc(it.sku)}</span>` : ''}</td>
-    <td class="c">${esc(it.spec || '')}</td>
+    <td class="c">${esc(it.unit || it.base_unit || '')}</td>
     <td class="r">${Number(it.price).toFixed(2)}</td>
     <td class="r">${printQtyCell(it)}</td>
     <td class="r">${Number(it.subtotal || it.qty * it.price).toFixed(2)}</td></tr>`).join('');
@@ -81,7 +82,7 @@ const doc = `<!doctype html><html><head><meta charset="utf-8">
   <h1 class="co">${esc(cfg.co || '')}</h1>
   ${cfg.tel || cfg.addr ? `<div class="meta-co">${[cfg.tel && ('电话:' + cfg.tel), cfg.addr && ('地址:' + cfg.addr)].filter(Boolean).join('　')}</div>` : ''}
   <h2 class="title">${isSale ? '销 售 出 库 单' : '采 购 入 库 单'}</h2>
-  <div class="row"><span>单据编号：<b>${esc(d.code || '')}</b></span><span>日期：${printFmtDate(d.created_at)}</span></div>
+  <div class="row"><span>单据编号：<b>${esc(d.code || '')}</b></span><span>日期：${printFmtDate(d.created_at)}</span>${printCount > 0 ? `<span>打印次数：第 <b style="color:#A3001D">${printCount}</b> 次</span>` : ''}</div>
   <div class="kv">
     <span>客户名称：<b class="party">${esc(partyName)}</b></span>
     ${partyTel ? `<span>电话：${esc(partyTel)}</span>` : ''}
@@ -93,7 +94,7 @@ const doc = `<!doctype html><html><head><meta charset="utf-8">
     ${d.machine_no ? `<span>机号：<b>${esc(d.machine_no)}</b></span>` : ''}
   </div>` : ''}
   <table>
-    <thead><tr><th style="width:26px">序号</th><th style="width:15%">编码</th><th>物料名称</th><th style="width:13%">规格</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
+    <thead><tr><th style="width:26px">序号</th><th style="width:15%">编码</th><th>物料名称</th><th style="width:13%">单位</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <div class="sums">
@@ -122,5 +123,5 @@ const doc = `<!doctype html><html><head><meta charset="utf-8">
   })()}
 </div></body></html>`;
 
-writeFileSync('outputs/销售单打印版式预览_20260910.html', doc, 'utf8');
-console.log('已生成 outputs/销售单打印版式预览_20260910.html');
+writeFileSync('outputs/销售单打印版式预览_20260911.html', doc, 'utf8');
+console.log('已生成 outputs/销售单打印版式预览_20260911.html');

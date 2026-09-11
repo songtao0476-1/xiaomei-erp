@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   maker_emp_id INTEGER,              -- -> employees.id (制单人/采购员)
   maker_name TEXT DEFAULT '',
   maker_user_id INTEGER,             -- -> users.id (审计)
+  print_count INTEGER NOT NULL DEFAULT 0,  -- 单据打印次数（每次打印+1，回显「第 N 次打印」）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -166,6 +167,7 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   maker_emp_id INTEGER,              -- -> employees.id (制单人)
   maker_name TEXT DEFAULT '',        -- 制单人姓名快照
   maker_user_id INTEGER,             -- -> users.id (制单人账号,审计)
+  print_count INTEGER NOT NULL DEFAULT 0,  -- 单据打印次数（每次打印+1，回显「第 N 次打印」）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -835,6 +837,7 @@ CREATE TABLE IF NOT EXISTS employees (
   address     TEXT    DEFAULT '',
   user_id     INTEGER,
   employee_status TEXT DEFAULT 'active',
+  avatar_key  TEXT    DEFAULT '',   -- 头像(上传至R2的key)
   remark      TEXT    DEFAULT '',
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL

@@ -1,14 +1,17 @@
 // v3.22: 销售单打印版式数据 — 表体「编码/规格」字段（material_code / spec）回传单测
+// v3.29: 同步字段模板——销售打印表头第 4 列「规格」改为「单位」，渲染字段 it.unit；
+//        并新增打印次数标记 print_count（后端自增 + 数据回传）断言。
 // 运行：node --experimental-sqlite test/node/v322_sale_print_layout.test.mjs
-// 首长需求：销售单表头(单据号/客户/机型/机号)、表体(序号/编码/物料名称/规格/单价/数量/金额)、
-//          制单人/领料人/客户签字、页脚(地址/服务电话)、电子账单分享二维码。
-// 本测试聚焦后端：salePrintData / purchasePrintData 的 items 必须带 material_code 与 spec，
-// 供前端「编码」列(回退 sku)与「规格」列渲染。
+// 首长需求：销售单表头(单据号/客户/机型/机号)、表体(序号/编码/物料名称/单位/单价/数量/金额)、
+//          订单打印次数(第 N 次)、制单人/领料人/客户签字、页脚(地址/服务电话)、电子账单分享二维码。
+// 本测试聚焦后端：salePrintData / purchasePrintData 的 items 必须带 material_code 与 spec（采购「规格」列用），
+//                  销售「单位」列用 it.unit/base_unit，并回传 print_count 支持「第 N 次打印」标记。
 import { readFileSync } from 'node:fs';
 import { makeD1, applySql } from './d1.mjs';
 import {
   createSale, salePrintData, createPurchase, purchasePrintData,
   createWarehouse, createProduct, createMachineModel,
+  bumpSalePrintCount, bumpPurchasePrintCount,
 } from '../../worker/src/store.js';
 
 const schema = readFileSync(new URL('../../worker/schema.sql', import.meta.url), 'utf8');
@@ -16,6 +19,7 @@ const MIG = [
   '002_multi_unit.sql', '003_share_flow.sql', '004_material_model_note.sql', '005_batch_expiry.sql',
   '013_finance.sql', '014_user_prefs.sql', '015_stocktake_enhance.sql', '016_share_roles_stocktake_report.sql',
   '017_rbac_hr.sql', '018_order_extras.sql', '019_service_fullflow.sql',
+  '020_accounting.sql', '021_rack_label_features.sql', '022_sale_purchase_print_count.sql',
 ].map(f => readFileSync(new URL(`../../worker/schema_migrations/${f}`, import.meta.url), 'utf8'));
 
 let pass = 0, fail = 0;
@@ -86,7 +90,23 @@ async function main(){
   t('采购行 带 material_code=WL-1001', rP && rP.material_code==='WL-1001', JSON.stringify(rP));
   t('采购行 带 spec=Φ120×80', rP && rP.spec==='Φ120×80');
 
-  console.log(`\n==== v3.22 销售单打印版式数据测试：通过 ${pass}/${pass+fail} ====`);
+  // ---------- [D] 打印次数标记 + 单位列字段（v3.29）----------
+  console.log('\n[D] 销售打印「单位」列字段 + 打印次数标记');
+  t('销售行A 带 unit=个（单位列渲染字段）', rA && rA.unit==='个', JSON.stringify(rA&&rA.unit));
+  t('销售行B 带 unit=套', rB && rB.unit==='套');
+  t('行A/行B 带 base_unit 冗余（前端兜底）', rA && rA.base_unit==='个' && rB && rB.base_unit==='套');
+  t('sale print 回传 print_count=0（初始）', Number(sp.print_count)===0, String(sp.print_count));
+  const pc1 = await bumpSalePrintCount(db, owner, saleId);
+  const pc2 = await bumpSalePrintCount(db, owner, saleId);
+  t('销售打印自增：第1次=1', pc1===1, String(pc1));
+  t('销售打印自增：第2次=2', pc2===2, String(pc2));
+  const sp2 = await salePrintData(db, owner, saleId);
+  t('自增后 print 数据回传 print_count=2（版式回显第2次）', Number(sp2.print_count)===2, String(sp2.print_count));
+  t('bump 不存在的单返回 null（隔离）', await bumpSalePrintCount(db, owner, 999999)===null);
+  const ppo = await bumpPurchasePrintCount(db, owner, poId);
+  t('采购打印自增：第1次=1（对称）', ppo===1, String(ppo));
+
+  console.log(`\n==== v3.22/v3.29 销售单打印版式数据测试：通过 ${pass}/${pass+fail} ====`);
   if (fail) process.exit(1);
 }
 main().catch(e => { console.error(e); process.exit(1); });
