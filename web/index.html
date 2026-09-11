@@ -1091,15 +1091,108 @@ const PAGE_MOD={
 const NAV_GROUPS=[
   // AI 助手：置顶独立位
   {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
-  {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance]]},
-  {id:'acct',label:'会计总账',icon:'🧾',pages:[['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
-  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory],['racks','货位管理','🧊']]},
-  {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
-  {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
-  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['modules','功能模块','🧩'],['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
+  // 工作台：独立一级，直接进入
+  {id:'dash',label:'工作台',icon:ICONS.dash,big:true,noGroup:true,pages:[['dash','工作台',ICONS.dash]]},
+  // 进销存（含库存子页，原 moduleSubNav 下沉）
+  {id:'biz',label:'进销存',icon:'📦',pages:[
+    ['products','商品管理',ICONS.products],
+    ['purchase','采购进货',ICONS.purchase],
+    ['sale','销售开单',ICONS.sale],
+    ['inventory','实时库存',ICONS.inventory],
+    ['transfer','库存调拨',ICONS.transfer],
+    ['stocktake','库存盘点',ICONS.stocktake],
+    ['batches','批次效期',ICONS.batches],
+    ['warehouse','网点仓库',ICONS.warehouse],
+    ['racks','货位管理','🧊'],
+  ]},
+  // 财务管理：资金 5 视图 + 会计总账 5 页
+  {id:'fin',label:'财务管理',icon:ICONS.finance,pages:[
+    ['fin_overview','资金总览','💎'],
+    ['fin_pnl','经营损益','🧮'],
+    ['fin_cash','资金流水','📒'],
+    ['fin_fee','费用核算','🧾'],
+    ['fin_aging','应收应付','📌'],
+    ['vouchers','记账凭证','🧾'],
+    ['accounts','会计科目','📑'],
+    ['ledger','明细账','📒'],
+    ['balances','试算平衡','⚖️'],
+    ['bsheet','资产负债表','📊'],
+  ]},
+  // 报表分析：报表分析 + 网点报表
+  {id:'rep',label:'报表分析',icon:'📈',pages:[
+    ['reports','报表分析',ICONS.reports],
+    ['wreport','网点报表','🏭'],
+  ]},
+  // 客户与服务：CRM 5 视图 + 其它
+  {id:'cust',label:'客户与服务',icon:'🤝',pages:[
+    ['crm_customers','客户档案','👥'],
+    ['crm_leads','线索池','📥'],
+    ['crm_opps','商机漏斗','🧲'],
+    ['crm_follow','跟进日程','⏰'],
+    ['crm_report','客户报表','📈'],
+    ['service','售后工单',ICONS.service],
+    ['machines','整机档案',ICONS.machines],
+    ['models','机型/适配',ICONS.models],
+    ['parties','往来单位',ICONS.suppliers],
+  ]},
+  // 人事·权限：员工 3 视图 + 权限
+  {id:'hr',label:'人事·权限',icon:'👥',pages:[
+    ['hr_roster','员工花名册','👤'],
+    ['hr_org','组织架构','🏢'],
+    ['hr_dict','部门·岗位','📋'],
+    ['rbac','角色与权限','🔐'],
+  ]},
+  // 系统工具
+  {id:'sys',label:'系统工具',icon:'⚙️',pages:[
+    ['modules','功能模块','🧩'],
+    ['backup','数据备份',ICONS.backup],
+    ['export','数据导出',ICONS.export],
+  ]},
 ];
 // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
 const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon}))).concat([{id:'ai',label:'AI 助手',icon:ICONS.ai}]);
+/* 方案A：页面内横排页签下沉为侧边栏子菜单。虚拟子页 id → 宿主页 + 内部 tab 状态设置 */
+const SUBPAGE_MAP={
+  // 财务管理 finTab
+  fin_overview:{host:'finance',set:()=>finTab='overview'},
+  fin_pnl:{host:'finance',set:()=>finTab='pnl'},
+  fin_cash:{host:'finance',set:()=>finTab='ledger'},
+  fin_fee:{host:'finance',set:()=>finTab='fee'},
+  fin_aging:{host:'finance',set:()=>finTab='aging'},
+  // 客户关系 crmTab
+  crm_customers:{host:'crm',set:()=>crmTab='customers'},
+  crm_leads:{host:'crm',set:()=>crmTab='leads'},
+  crm_opps:{host:'crm',set:()=>crmTab='opps'},
+  crm_follow:{host:'crm',set:()=>crmTab='follow'},
+  crm_report:{host:'crm',set:()=>crmTab='report'},
+  // 员工管理 _hrTab
+  hr_roster:{host:'employees',set:()=>_hrTab='roster'},
+  hr_org:{host:'employees',set:()=>_hrTab='org'},
+  hr_dict:{host:'employees',set:()=>_hrTab='dict'},
+};
+const SUBPAGE_META={
+  fin_overview:['资金总览','本月收支结余 · 现金流'],
+  fin_pnl:['经营损益','收入-成本=毛利-费用=净利'],
+  fin_cash:['资金流水','收款 · 付款 · 费用 统一台账'],
+  fin_fee:['费用核算','分类占比 · 录入报销'],
+  fin_aging:['应收应付','账龄 30/60/90/90+ · 预警'],
+  crm_customers:['客户档案','客户360° · 等级 · 应收 · 跟进'],
+  crm_leads:['线索池','潜客 → 转正式客户'],
+  crm_opps:['商机漏斗','阶段 · 金额 · 赢率'],
+  crm_follow:['跟进日程','下次联系提醒 · 逾期预警'],
+  crm_report:['客户报表','等级分布 · 应收 · 成交'],
+  hr_roster:['员工花名册','档案 · 头像 · 账号绑定'],
+  hr_org:['组织架构','部门树 · 汇报关系'],
+  hr_dict:['部门·岗位','分类字典'],
+};
+function hostFor(id){return (SUBPAGE_MAP[id]&&SUBPAGE_MAP[id].host)||id;}
+/* 当前应高亮的子页 id（用于 renderNav 高亮与标题；finTab 'ledger' 对应 fin_cash 资金流水） */
+function currentSubId(){
+  if(state.page==='finance'&&finTab)return 'fin_'+(finTab==='ledger'?'cash':finTab);
+  if(state.page==='crm'&&crmTab)return 'crm_'+crmTab;
+  if(state.page==='employees'&&_hrTab)return 'hr_'+_hrTab;
+  return null;
+}
 // 页面在哪个组
 function groupOfPage(id){
   if(id==='ai')return'ai';
@@ -1109,6 +1202,7 @@ function groupOfPage(id){
 /* v3.26 功能模块开关：state.features = 启用模块 id 数组；null/空 = 全开（向后兼容老账套） */
 const INV_SUBPAGES=['warehouse','transfer','stocktake','batches']; // 库存模块子页（跟随 inventory 开关）
 function pageEnabled(id){
+  if(SUBPAGE_MAP[id])return pageEnabled(SUBPAGE_MAP[id].host);
   const f=state.features;
   if(!f||!f.length)return true;      // 未配置 = 全开
   if(id==='ai'||id==='dash')return true; // AI 与工作台恒可用（否则关多了没落地页）
@@ -1119,10 +1213,10 @@ function pageEnabled(id){
 function groupVisible(g){
   // top 组(AI)恒显示；其它组按 模块开关 + 成员页 view 权限 过滤（全部隐藏则整组隐藏）
   if(g.top)return true;
-  return g.pages.some(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  return g.pages.some(([id])=>pageEnabled(hostFor(id))&&(!PAGE_MOD[hostFor(id)]||can(PAGE_MOD[hostFor(id)],'view')));
 }
 function groupItemsVisible(g){
-  return g.pages.filter(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  return g.pages.filter(([id])=>pageEnabled(hostFor(id))&&(!PAGE_MOD[hostFor(id)]||can(PAGE_MOD[hostFor(id)],'view')));
 }
 /** 应用模块清单（服务端下发 / 本地缓存），并重绘导航 */
 async function applyFeatures(list){
@@ -1184,6 +1278,7 @@ const PAGE_META={
 };
 function renderNav(){
   const active=state.page;
+  const subId=currentSubId();
   const html=[];
   for(const g of NAV_GROUPS){
     if(!groupVisible(g))continue;
@@ -1194,12 +1289,19 @@ function renderNav(){
     }
     const items=groupItemsVisible(g);
     if(!items.length)continue;
-    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active);
+    if(g.noGroup){
+      const [id,label,icon]=items[0];
+      const b=navBadge(id);
+      html.push(`<div class="nav-item nav-ai${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`);
+      continue;
+    }
+    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active||id===subId);
     html.push(`<div class="nav-group${effOpen?' open':''}">
       <div class="nav-group-h" onclick="toggleGroup('${g.id}')"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span></div>
       ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
         const b=navBadge(id);
-        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+        const on=id===active||id===subId;
+        return `<div class="nav-item nav-sub${on?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
       }).join('')+`</div>`:''}
     </div>`);
   }
@@ -1232,37 +1334,25 @@ const INV_MODULE={
 };
 const INV_PAGE_IDS=INV_MODULE.pages.map(x=>x[0]);
 function isInvPage(id){return INV_PAGE_IDS.indexOf(id)>=0}
-function drawInvModuleNav(){
-  const strip=$('#moduleSubNav');
-  if(!isInvPage(state.invSub)&&!isInvPage(state.page)){strip.style.display='none';strip.innerHTML='';return;}
-  const act=isInvPage(state.invSub)?state.invSub:state.page;
-  strip.style.display='flex';
-  strip.innerHTML=`<div style="display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap">
-    <span style="font-size:12.5px;color:var(--txt3);margin-right:4px">库存管理</span>
-    ${INV_MODULE.pages.map(([id,ic,lb,sub,bd])=>`<div onclick="showPage('${id}')" title="${sub}"
-        style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:600;
-        color:${act===id?'var(--txt)':'var(--txt2)'};background:${act===id?'var(--red-soft)':'transparent'};transition:.15s">
-      <span>${ic}</span><span>${lb}</span>${bd&&bd()?`<span class="nav-badge">${bd()}</span>`:''}</div>`).join('')}
-  </div>`;
-}
+function drawInvModuleNav(){ /* 库存子页已下沉为侧边栏子菜单，此条不再使用 */ }
 async function showPage(id){
+  const rawId=id;
+  // 虚拟子页 → 设置内部 tab 状态后路由到宿主页
+  const sub=SUBPAGE_MAP[id];
+  if(sub){sub.set();id=sub.host;}
   state.page=id;closeSidebar();
   // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
-  const _mod=PAGE_MOD[id]||PAGE_MOD[isInvPage(id)?'inventory':''];
+  const _mod=PAGE_MOD[hostFor(id)]||PAGE_MOD[isInvPage(id)?'inventory':''];
   if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
   // v3.26 模块开关守卫：该模块被行业模板关闭（且用户未手动开启）时，深链也退回工作台
   if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统工具 → 功能模块」中开启','err');return showPage('dash');}
-  // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
-  if(isInvPage(id)){
-    state.invSub=id;state.page='inventory';
-    setTitle('inventory');
-    const sub=INV_MODULE.pages.find(x=>x[0]===id);
-    $('#pageSub').textContent=(sub?sub[3]:'');document.title='小莓ERP系统 · 库存管理 · '+(sub?sub[2]:'');
-    drawInvModuleNav();
-  }else{state.invSub=null;drawInvModuleNav();setTitle(id);}
+  // 库存子页不再重定向，成为各独立导航页；moduleSubNav 常驻条不再展示
+  state.invSub=null;setTitle(id);
   renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   if(id==='products'||id==='parties'||id==='crm')$('#topSearchWrap').style.display='block';else $('#topSearchWrap').style.display='none';
+  const rmeta=SUBPAGE_META[rawId];
+  if(rmeta){$('#pageTitle').textContent=rmeta[0];$('#pageSub').textContent=rmeta[1];document.title='小莓ERP系统 · '+rmeta[0];}
   try{const fn=window[RENDER_MAP[id]||'renderDash'];if(fn)await fn();}catch(e){toastErr(e)}
 }
 let searchMode=null;
@@ -1402,6 +1492,13 @@ async function renderDash(){
   const arB=bucketSum(ar.rows), apB=bucketSum(ap.rows);
   const lowRows=(d.low_stock||[]).slice(0,10), topRows=(d.top_products||[]).slice(0,5);
   $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
+    <div class="panel-body"><div class="toolbar-left">
+      <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
+      <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
+      <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
+      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
+    </div></div></div>
   ${todoCardHTML(td)}
   <div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
@@ -1474,15 +1571,7 @@ async function renderDash(){
       <div class="panel-body" style="padding-top:4px">
         ${(topRows.length?topRows.map((r,i)=>kvRow(`<b style="color:var(--red,#e23);margin-right:6px">${i+1}</b>${esc(r.name)}`, money(r.revenue), 'red')).join(''):'<div class="empty">本月暂无销售</div>')}
       </div></div>
-  </div>
-
-  <div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
-    <div class="panel-body"><div class="toolbar-left">
-      <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
-      <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
-      <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
-      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
-    </div></div></div>`;
+  </div>`;
 }
 
 /* ---------- 商品管理 ---------- */
@@ -2848,20 +2937,7 @@ function crmRenderKpi(){
     ].map(c=>`<div class="mini-card" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 15px"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:21px">${c.i}</span><div style="font-size:22px;font-weight:700">${c.v}</div></div><div style="font-size:12px;color:var(--txt2);margin-top:3px">${c.l}</div><div style="font-size:11.5px;color:${c.c==='amber'?'#e5a50a':'var(--txt3)'};margin-top:1px">${c.f}</div></div>`).join('')}
   </div>`;
 }
-function crmSubNav(){
-  const items=[
-    ['customers','👥','客户',crmData.customers.length],
-    ['leads','📥','线索池',crmData.leads.length],
-    ['opps','🧲','商机',crmData.opps.length],
-    ['follow','⏰','跟进',crmData.customers.filter(c=>c.next_follow_at&&Number(c.next_follow_at)<Date.now()).length],
-    ['report','📈','报表',0],
-  ];
-  return `<div class="crm-subnav" style="display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;flex-wrap:wrap">
-    ${items.map(([id,ic,lb,bd])=>`<div class="crm-subnav-item${crmTab===id?' on':''}" onclick="crmSwitchTab('${id}')" style="flex:1;min-width:86px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:9px;font-size:13.5px;font-weight:600;color:${crmTab===id?'var(--txt)':'var(--txt2)'};background:${crmTab===id?'var(--red-soft)':'transparent'};transition:.15s">
-      <span>${ic}</span><span>${lb}</span>${bd?`<span style="min-width:17px;height:17px;line-height:17px;padding:0 5px;border-radius:9px;font-size:11px;text-align:center;background:${crmTab==='follow'&&bd>0?'var(--red)':'var(--line2)'};color:${bd>0?'#fff':'var(--txt3)'}">${bd>99?'99+':bd}</span>`:''}
-    </div>`).join('')}
-  </div>`;
-}
+function crmSubNav(){return ''} /* 方案A：CRM 页签已下沉为侧边栏子菜单 */
 function renderCrmUi(){
   const sdef=CRM_STAGE_DEF;
   const toolBtn={
@@ -3885,12 +3961,9 @@ function hrStatusTag(s){const m=HR_STATUS[s]||['—','tag-muted'];return `<span 
 async function renderEmployees(){
   if(!can('employees','view')){toast('无查看员工权限');return showPage('dash');}
   renderNav();
-  const tab=(id,lb,ic)=>{const on=_hrTab===id;return `<div onclick="_hrTab='${id}';renderEmployees()" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:9px;font-size:13.5px;font-weight:600;color:${on?'var(--txt)':'var(--txt2)'};background:${on?'var(--red-soft)':'transparent'}'>${ic&&lb.indexOf(ic)<0?`<span>${ic}</span>`:''}<span>${lb}</span></div>`};
   const canMan=can('employees','create')||can('employees','edit');
   $('#content').innerHTML=`
-    <div class="toolbar"><div class="toolbar-left" style="display:inline-flex;gap:4px">
-      ${tab('roster','👥 员工花名册','👥')}${tab('org','🏢 组织架构','🏢')}${tab('dict','📋 部门·岗位','📋')}
-    </div>
+    <div class="toolbar" style="display:flex;align-items:center">
     ${_hrTab==='roster'?`<div class="toolbar-right">${canMan?`<button class="btn btn-primary" onclick="openEmpForm()">＋ 新增员工</button>`:''}<button class="btn btn-ghost" onclick="hrRefreshStat()">📊 人事概览</button></div>`:''}
     ${_hrTab==='dict'&&canMan?`<div class="toolbar-right"><button class="btn btn-primary" onclick="openDeptForm(0)">＋ 部门</button><button class="btn btn-ghost" onclick="openPosForm()">＋ 岗位</button></div>`:''}
     </div>
@@ -5605,15 +5678,17 @@ async function openMaterialCard(id){
           ${md?tag(md):''}<span style="font-size:12px;color:var(--txt3)">${bstr?('条码 '):''}${esc(bstr||'')}</span>
         </div>
       </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
+      <button class="btn btn-ghost" onclick="openKmCardSize()">📐 纸张尺寸</button>
+      </div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px">
       <div style="min-width:120px"><div style="font-size:11px;color:var(--txt3)">规格（机型/型号）</div><div style="font-size:15px;font-weight:700;color:#1d5fd0">${esc(md||'—')}</div></div>
       <div style="min-width:110px"><div style="font-size:11px;color:var(--txt3)">分类</div><div style="font-size:15px;font-weight:700">${catName(p.category_id)}</div></div>
       <div style="min-width:90px"><div style="font-size:11px;color:var(--txt3)">计量单位</div><div style="font-size:15px;font-weight:700">${esc(p.unit||'—')}${unitTag(p)?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">${unitTag(p)}</div>`:''}</div></div>
     </div>
-    <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
-      <div><label>进价（成本）</label><div style="padding:4px 0;font-weight:600">${money(p.cost_price)}</div></div>
+    <div class="form-grid" style="grid-template-columns:1fr 1fr">
       <div><label>售价</label><div style="padding:4px 0;font-weight:600">${money(p.sale_price)}</div></div>
       <div><label>安全库存</label><div style="padding:4px 0;font-weight:600">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
     </div>
@@ -5641,57 +5716,90 @@ async function fillInterchangeBadge(id){
           <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
             <span style="font-size:13px;font-weight:800;color:${q>0?'#2f9e44':'#d64541'}">${q>0?('在库 '+num(q)+' '+esc(unit)):'缺货'}</span>
             <span class="money" style="font-size:12px">${money(a.sale_price)}</span>
-            <span class="money down" style="font-size:12px">${money(a.cost_price)}</span>
           </div></div>`;}).join('')
       +'</div></div>';
   }catch(e){z.innerHTML='';}
 }
+/* ---------- 物料卡纸张尺寸（默认 12.5×9cm 卡片纸，可切 A4；网页/手机同源同步） ---------- */
+const KM_CARD_SIZES=[{id:'12.5x9',w:125,h:90,label:'卡片 12.5×9 cm'},{id:'A4',w:0,h:0,label:'A4 整页'}];
+function kmCardCfg(){try{return Object.assign({size:'12.5x9',w:125,h:90},JSON.parse(localStorage.getItem('erpKmCardCfg')||'{}'));}catch(e){return {size:'12.5x9',w:125,h:90}}}
+function kmCardSave(c){try{localStorage.setItem('erpKmCardCfg',JSON.stringify(c))}catch(e){}}
+function kmCardDims(c){const s=KM_CARD_SIZES.find(x=>x.id===c.size);const w=+c.w||(s?s.w:125),h=+c.h||(s?s.h:90);return {w,h,isCard:c.size!=='A4'};}
+function openKmCardSize(){
+  const c=kmCardCfg(),D=kmCardDims(c);
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📐 物料卡纸张尺寸</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div style="height:4px;background:linear-gradient(90deg,#2f7cf6,#6aa6ff,#9cc3ff)"></div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+    <div style="font-size:12.5px;color:var(--txt3)">物料卡按所选纸张排版打印，默认 <b>12.5×9cm 卡片纸</b>（适配手机端打印与卡片热敏机），可随时切回 A4 整页。</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      ${KM_CARD_SIZES.map(s=>`<button class="btn ${c.size===s.id?'btn-primary':'btn-ghost'}" onclick="kmCardPick('${s.id}')" style="min-width:150px">${s.label}</button>`).join('')}
+      <button class="btn ${c.size==='_custom'?'btn-primary':'btn-ghost'}" onclick="kmCardPick('_custom')" style="min-width:150px">自定义…</button>
+    </div>
+    <div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+      <div style="font-size:12.5px;color:var(--txt2)">宽 <input id="km_w" type="number" min="40" max="297" value="${c.w||125}" style="width:80px;margin-left:4px"> mm · 高 <input id="km_h" type="number" min="30" max="210" value="${c.h||90}" style="width:80px;margin-left:4px"> mm</div>
+      <div style="font-size:11.5px;color:var(--txt3);margin-top:6px">点「自定义」后在此填写宽高并保存；预设尺寸点击即生效并覆盖。</div>
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="kmCardSaveCfg()">保存尺寸</button></div>`;
+  openModal();
+}
+function kmCardPick(v){
+  const c=kmCardCfg(),f=KM_CARD_SIZES.find(x=>x.id===v);
+  if(f){c.size=v;c.w=f.w;c.h=f.h;kmCardSave(c);toast('物料卡纸张：'+f.label);closeModal();}
+  else{c.size='_custom';kmCardSave(c);toast('已切「自定义」，请填写宽高后保存');}
+}
+function kmCardSaveCfg(){
+  const c=kmCardCfg();c.size='_custom';
+  c.w=Math.max(40,Math.min(297,+($('#km_w')||{}).value||125));
+  c.h=Math.max(30,Math.min(210,+($('#km_h')||{}).value||90));
+  kmCardSave(c);toast('物料卡尺寸已设为 '+c.w+'×'+c.h+'mm');closeModal();
+}
+
 async function printMaterialCard(id){
   let p;
   try{p=await get('/api/products/'+id);}catch(e){toastErr(e);return}
-  const cfg=printCfg();const img=prodImagePath(p.image_key);
+  const cfg=printCfg(),img=prodImagePath(p.image_key);
   const stock=p.stock||[];const total=stock.reduce((s,r)=>s+Number(r.qty||0),0);
   const bc=p.barcode||p.sku||'';
+  const C=kmCardCfg(),D=kmCardDims(C);
+  const isCard=D.isCard;
+  const pw=isCard?125:186; // 卡片纸固定 125mm 宽；A4 取内侧可用宽
+  const pageCss=isCard?`@page{size:${D.w}mm ${D.h}mm;margin:0}`:`@page{size:A4;margin:12mm}`;
+  const pad=isCard?5:0;
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:13px}
-    @page{size:A4;margin:12mm}
-    .card{width:100%;max-width:186mm;margin:0 auto}
-    .hd{display:flex;gap:14px;align-items:center;border-bottom:3px double #2f7cf6;padding-bottom:10px;margin-bottom:14px}
-    .hd .img{width:84px;height:84px;object-fit:contain;border-radius:10px;border:1px solid #cfe0ff;background:#f0f6ff}
-    .hd .t1{font-size:22px;font-weight:800;color:#1d5fd0}
-    .hd .mc{display:inline-block;background:#eaf2ff;border:1px solid #cfe0ff;color:#1d5fd0;border-radius:6px;padding:2px 8px;font-size:13px;font-weight:700;margin-top:6px}
-    .hd .t2{font-size:16px;color:#111;margin-top:5px}
-    .hd .co{font-size:11px;color:#888;margin-top:3px}
-    .kv{display:flex;flex-wrap:wrap;border:1px solid #b9d0f5;border-left:0;border-top:0}
-    .kv>div{width:50%;display:flex;border-left:1px solid #b9d0f5;border-top:1px solid #b9d0f5}
-    .kv .k{width:92px;flex:none;background:#eef4ff;padding:7px 8px;font-size:12px;color:#1d5fd0;font-weight:600}
-    .kv .v{padding:7px 10px;font-weight:600;word-break:break-all}
-    table{width:100%;border-collapse:collapse;margin-top:6px;font-size:13px}
-    th,td{border:1px solid #9db8e8;padding:6px 8px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
-    tr{page-break-inside:avoid}
-    th{background:#eef4ff;font-weight:700;color:#1d5fd0}
+    ${pageCss}
+    .card{width:${pw}mm;margin:0 auto;display:flex;flex-direction:column;${isCard?`padding:${pad}mm;min-height:${D.h}mm;border:0.4mm solid #b9d0f5;border-radius:1.5mm`:''}}
+    .hd{display:flex;gap:${isCard?8:14}px;align-items:center;${isCard?'border-bottom:0.4mm solid #2f7cf6;padding-bottom:2.5mm;margin-bottom:3mm;':''}}
+    .hd .img{width:${isCard?58:84}px;height:${isCard?58:84}px;object-fit:contain;border-radius:8px;border:1px solid #cfe0ff;background:#f0f6ff;flex:none}
+    .hd .t1{font-size:${isCard?14:22}px;font-weight:800;color:#1d5fd0;line-height:1.2}
+    .hd .mc{display:inline-block;background:#eaf2ff;border:1px solid #cfe0ff;color:#1d5fd0;border-radius:5px;padding:1px 7px;font-size:${isCard?11:13}px;font-weight:700;margin-top:2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .hd .t2{font-size:${isCard?15.5:16}px;color:#111;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .hd .co{font-size:10px;color:#888;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .kv{display:flex;flex-wrap:wrap;border:0.4mm solid #b9d0f5;border-left:0;border-top:0;border-radius:${isCard?'0 0 1mm 1mm':'0'}}
+    .kv>div{width:50%;display:flex;border-left:0.4mm solid #b9d0f5;border-top:0.4mm solid #b9d0f5}
+    .kv .k{width:${isCard?26:92}px;flex:none;background:#eef4ff;padding:${isCard?3:7}px ${isCard?5:8}px;font-size:${isCard?10:12}px;color:#1d5fd0;font-weight:600;display:flex;align-items:center;line-height:1.25}
+    .kv .v{padding:${isCard?3:7}px ${isCard?6:10}px;font-weight:600;word-break:break-all;font-size:${isCard?11.5:13}px;display:flex;align-items:center;line-height:1.25;min-width:0}
     .r{text-align:right}
-    .sec{font-size:14px;font-weight:800;margin:16px 0 4px;padding-left:6px;border-left:4px solid #2f7cf6;color:#1d5fd0}
-    .bimg{height:54px;display:block}
-    .center{text-align:center}
-    .foot{margin-top:28px;display:flex;justify-content:space-between;font-size:12px;color:#555}
+    .bimg{height:${isCard?10.5:54}px;display:block;margin:0 auto}
+    .bcrow{${isCard?'margin-top:2.8mm;text-align:center;flex:none':'margin-top:10px'}}
+    .bct{font-size:10px;color:#555;margin-top:${isCard?0.6:2}px;letter-spacing:1px}
+    .foot{margin-top:auto;display:flex;justify-content:space-between;font-size:10px;color:#555;flex:none;${isCard?'padding-top:2mm;border-top:0.4mm dashed #c9d8f5':''}}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
   </style></head><body><div class="card">
     <div class="hd">
       ${img?`<img class="img" src="${img}">`:'<div class="img"></div>'}
-      <div style="flex:1">
+      <div style="flex:1;min-width:0">
         <div class="t1">物料卡</div>
-        <div class="mc">🔖 ${esc(p.material_code||p.sku||'未填物料编码')}</div>
+        <span class="mc">🔖 ${esc(p.material_code||p.sku||'未填物料编码')}</span>
         <div class="t2">${esc(p.name)}</div>
         <div class="co">${esc(cfg.co||'')}</div>
       </div>
-      <div style="text-align:center;display:flex;gap:8px;align-items:flex-start">
-        ${(()=>{const qd=qrDataURL(p.material_code||p.sku||p.name,{cellSize:3,margin:3});return qd?`<div><img style="height:60px;width:60px" src="${qd}"><div style="font-size:9px;color:#555;margin-top:1px">物料编码</div></div>`:'';})()}
-        <div>${bc?barcodeImgHTML(bc,{height:54}):'<div style="color:#999;padding:6px">无条码</div>'}
-        <div style="font-size:11px;color:#555;margin-top:2px">${esc(bc||'')}</div></div>
-      </div>
+      ${(()=>{const qd=qrDataURL(p.material_code||p.sku||p.name,{cellSize:isCard?2:3,margin:2});return qd?`<div style="text-align:center;flex:none"><img style="height:${isCard?19:60}px;max-width:${isCard?19:60}px" src="${qd}"><div style="font-size:8px;color:#555;margin-top:0">物料编码</div></div>`:'';})()}
     </div>
     <div class="kv">
       <div><div class="k">物料编码</div><div class="v">${esc(p.material_code||'—')}</div></div>
@@ -5700,15 +5808,15 @@ async function printMaterialCard(id){
       <div><div class="k">SKU / 条码</div><div class="v">${esc(p.sku||p.barcode||'—')}</div></div>
       <div><div class="k">分类</div><div class="v">${catName(p.category_id)}</div></div>
       <div><div class="k">单位</div><div class="v">${esc(p.unit||'—')}</div></div>
-      <div><div class="k">进价（成本）</div><div class="v">${money(p.cost_price)}</div></div>
       <div><div class="k">售价</div><div class="v">${money(p.sale_price)}</div></div>
       <div><div class="k">安全库存</div><div class="v">${num(p.safety_stock||0)} ${esc(p.unit||'')}</div></div>
     </div>
+    <div class="bcrow">${bc?barcodeImgHTML(bc,{height:isCard?40:54}):'<div style="color:#999;padding:6px">无条码</div>'}
+      <div class="bct">${esc(bc||'')}</div></div>
     <div class="foot"><span>打印时间：${new Date().toLocaleString('zh-CN')}</span><span>制单：${esc(cfg.co||'')}</span></div>
   </div></body></html>`;
   buildPrintFrame(doc);
 }
-
 /* ---------- v3.26 标签尺寸体系（适配市面蓝牙热敏打印机） ----------
  * 覆盖两类设备：
  *   · 便携蓝牙标签机（精臣/汉印/得力/芝柯等）：20×10 ~ 80×60mm
@@ -7079,12 +7187,7 @@ const FIN_NAV=[
   ['aging','📌','应收应付','账龄 30/60/90/90+ · 预警'],
 ];
 const FIN_METHODS=['现金','微信','支付宝','银行转账','其他'];
-function finSubNav(){
-  return `<div style="display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;flex-wrap:wrap">
-    ${FIN_NAV.map(([id,ic,lb,sub])=>`<div onclick="finSwitchTab('${id}')" title="${sub}" style="flex:1;min-width:92px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:9px;font-size:13.5px;font-weight:600;color:${finTab===id?'var(--txt)':'var(--txt2)'};background:${finTab===id?'var(--red-soft)':'transparent'};transition:.15s">
-      <span>${ic}</span><span>${lb}</span></div>`).join('')}
-  </div>`;
-}
+function finSubNav(){return ''} /* 方案A：财务页签已下沉为侧边栏子菜单 */
 function finSwitchTab(t){finTab=t;renderFinance()}
 
 /* ================= 货位管理（v3.26）：批量编辑 / 导入 / 编码规则 / 标签 ================= */
@@ -7469,10 +7572,7 @@ const ACC_CAT_COLOR={asset:'#2f7cf6',liability:'#e8a33d',equity:'#7a5cf0',cost:'
 const VCH_SOURCE_LABEL={manual:'手工',sale:'销售',purchase:'采购',receive:'收款',pay:'付款',expense:'费用',payment:'收付款',payroll:'工资',auto:'系统'};
 const VCH_STATUS={draft:['草稿','tag'],posted:['已过账','tag-ok'],void:['已作废','tag-warn']};
 function accPeriodNow(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
-function accSubNav(){
-  const tabs=[['vouchers','🧾 记账凭证'],['accounts','📑 会计科目'],['ledger','📒 明细账'],['balances','⚖️ 试算平衡'],['bsheet','📊 资产负债表']];
-  return `<div class="seg" style="margin-bottom:12px;flex-wrap:wrap">${tabs.map(([k,l])=>`<div class="seg-item${state.page===k?' on':''}" onclick="showPage('${k}')">${l}</div>`).join('')}</div>`;
-}
+function accSubNav(){return ''} /* 方案A：会计总账页签已下沉为侧边栏子菜单 */
 /* ——— 记账凭证列表 ——— */
 let vchFilter={period:'',status:'',q:''};
 async function renderVouchers(){
