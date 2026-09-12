@@ -135,21 +135,25 @@ ok('组头带二级条目数角标', nav.includes('grp-n'));
 ok('侧栏不再出现旧分组名（经营决策/进销存/会计总账）',
   !nav.includes('经营决策') && !nav.includes('进销存') && !nav.includes('会计总账'));
 
-/* ================= 5. 二级菜单条 ================= */
+/* ================= 5. 一二级菜单（v3.40：层级只在侧栏表达，顶部横向标签条已下线） ================= */
 await W.showPage('output');
-const strip = q('#moduleSubNav');
-ok('进入一级菜单后二级菜单条显示', strip && strip.style.display === 'flex');
-const stripHTML = strip ? strip.innerHTML : '';
-ok('二级菜单条含该组 4 个二级项', (stripHTML.match(/class="modsub-i/g) || []).length === 4, '实际 ' + (stripHTML.match(/class="modsub-i/g) || []).length);
-ok('二级菜单条高亮当前项', /modsub-i on/.test(stripHTML) && stripHTML.includes('输出设置'));
-ok('二级菜单条标题为一级菜单名', stripHTML.includes('标签与打印'));
+ok('已无顶部横向二级标签条（#moduleSubNav 下线）', !q('#moduleSubNav'));
+const nav2 = txt('#sideNav');
+ok('侧栏渲染出全部二级项（.nav-item.nav-sub）', (nav2.match(/nav-item nav-sub/g) || []).length >= 30,
+  '实际 ' + (nav2.match(/nav-item nav-sub/g) || []).length);
+ok('当前二级项在侧栏高亮', /nav-item nav-sub active/.test(nav2) && nav2.includes('输出设置'));
+ok('一级功能域默认展开，一二级同屏可见', (nav2.match(/class="nav-group open"/g) || []).length === 6,
+  '实际 ' + (nav2.match(/class="nav-group open"/g) || []).length);
+ok('侧栏不再出现旧分组名（经营决策/进销存/会计总账）',
+  !nav2.includes('经营决策') && !nav2.includes('进销存') && !nav2.includes('会计总账'));
 
 await W.showPage('dash');
-ok('直达页不显示二级菜单条', !q('#moduleSubNav') || q('#moduleSubNav').style.display === 'none');
+ok('直达页（工作台）在侧栏高亮', /nav-item active/.test(txt('#sideNav')));
 
 await W.showPage('transfer');
-ok('库存子页仍显示二级菜单条（兼容旧库存模块）',
-  q('#moduleSubNav').style.display === 'flex' && q('#moduleSubNav').innerHTML.includes('库存调拨'));
+const nav3 = txt('#sideNav');
+ok('库存子页在「采购与库存」域内高亮（兼容旧库存模块）',
+  /nav-item nav-sub active/.test(nav3) && nav3.includes('库存调拨'));
 
 /* ================= 6. 输出设置页 ================= */
 await W.showPage('output');

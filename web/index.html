@@ -237,19 +237,18 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .nav-group-h .grp-caret{width:14px;font-size:11px;color:var(--txt4);flex-shrink:0;text-align:center}
 .nav-group-h .grp-ico{font-size:13px}
 .nav-group.open .nav-group-h{color:var(--txt2)}
-.nav-group-bd{padding-left:6px}
-.nav-group-bd .nav-item{margin-bottom:1px}
-.nav-sub{font-size:13.5px;font-weight:500}
 .nav-ai{margin:6px 0 10px;padding:12px 14px;background:linear-gradient(120deg,rgba(91,124,250,.14),rgba(91,124,250,.05));border:1px solid rgba(91,124,250,.25);border-radius:12px;font-weight:700}
 .nav-ai .nav-hint{margin-left:auto;font-size:10.5px;color:var(--blue,#5B7CFA);font-weight:600;background:rgba(91,124,250,.12);padding:2px 7px;border-radius:9px}
 .nav-ai.active{background:linear-gradient(120deg,var(--red-soft),transparent);border-color:var(--red-soft)}
-/* v3.37 一二级菜单：组内条目数角标 + 顶部常驻二级菜单条 */
+/* v3.40 一二级菜单：一级=功能域（可折叠）· 二级=域内页面。横向二级标签条已下线（只在侧栏呈现层级）。 */
 .nav-group-h .grp-n{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--txt4);background:var(--panel2);border-radius:8px;padding:0 6px;line-height:16px;flex-shrink:0}
-.modsub{display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)}
-.modsub-h{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--txt3);margin-right:6px;white-space:nowrap}
-.modsub-i{cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:500;color:var(--txt2);border:1px solid transparent;transition:.15s;white-space:nowrap}
-.modsub-i:hover{background:var(--panel2);color:var(--txt)}
-.modsub-i.on{color:var(--txt);font-weight:700;background:var(--red-soft);border-color:var(--red-line)}
+/* 二级项：左侧导轨 + 缩进体现从属；当前项用主色竖标（不再依赖顶部横向标签条） */
+.nav-group-bd{position:relative;margin:1px 0 6px 10px;padding-left:12px}
+.nav-group-bd::before{content:'';position:absolute;left:0;top:6px;bottom:6px;width:1px;background:var(--line)}
+.nav-group-bd .nav-item{margin-bottom:1px}
+.nav-sub{padding:8px 10px;font-size:13.5px}
+.nav-sub::before{content:'';position:absolute;left:-12px;top:50%;width:12px;height:1px;background:var(--line)}
+.nav-sub.active::before{left:-12px;top:8px;bottom:8px;width:3px;height:auto;border-radius:3px;background:var(--red)}
 .side-foot{padding:14px 16px;border-top:1px solid var(--line)}
 .user-box{display:flex;align-items:center;gap:10px;padding:8px}
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--line2),var(--line));display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--red-hi);font-size:14px;flex-shrink:0}
@@ -696,7 +695,7 @@ tbody tr:last-child td{border-bottom:none}
         <button class="iconbtn" title="外观主题" onclick="openThemePanel()" data-page-node-id="7wb2yt0OJfDIdPC15bK1qW">🎨</button>
       </div>
     </div>
-    <div id="moduleSubNav" style="display:none" data-page-node-id="8R3576rpMYjWg5FXA72K0c"></div>
+    <!-- v3.40 一二级菜单只在侧栏呈现：原 #moduleSubNav 横向二级标签条已下线 -->
     <div class="content" id="content" data-page-node-id="p46lDQGcEAmNCyWMIvqzzV"></div>
   </div>
 </div>
@@ -1225,71 +1224,108 @@ async function boot(){
    一级菜单 NAV_GROUPS、页面元信息 PAGE_META、视图分发 RENDER_MAP、权限模块 PAGE_MOD、
    页→组映射 groupOfPage、模块开关守卫 pageEnabled 全部由 PAGES 自动聚合；
    新增页面只需在 PAGES 加一行，菜单/分发/守卫同步生成，杜绝手工维护漂移。 */
-const GROUPS={
-  ai:  {top:true, label:'AI 助手',     icon:ICONS.ai,   desc:''},
-  home: {top:true, label:'工作台',      icon:ICONS.dash, desc:''},
-  oper: {label:'经营分析', icon:'📊', desc:'经营看板 · 报表 · 数据出口'},
-  cust: {label:'销售与服务', icon:'🤝', desc:'开单 · 客户 · 售后 · 收款'},
-  biz:  {label:'采购与库存', icon:'📦', desc:'进出存 · 仓库 · 货位 · 机型适配'},
-  acct: {label:'财务',     icon:'🧾', desc:'总账 · 凭证 · 报表'},
-  print:{label:'标签与打印', icon:'🖨️', desc:'物料卡 · 标签 · 货位牌 · 输出设置'},
-  sys:  {label:'系统',     icon:'⚙️', desc:'组织 · 权限 · 模块 · 备份'},
+/* 功能域注册表 DOMAINS —— 一级菜单的唯一锚点（order 决定一级菜单顺序，自动排序）
+   ------------------------------------------------------------
+   一级菜单 = 功能域；二级菜单 = 域内页面。页面归集完全自动，四层兜底：
+     ① PAGES[id].domain 显式声明（推荐）
+     ② 未声明 → 按功能模块 feature 自动映射（FEATURE_DOMAIN）
+     ③ 再未命中 → 按 RBAC 模块 mod 映射（MOD_DOMAIN）
+     ④ 仍无归属 → misc「其它功能」兜底（保证新页不会从菜单消失）
+   新增一页只要声明它属于哪个功能（domain 或 feature），上下级菜单自动归集。 */
+const DOMAINS={
+  ai:   {order:0, top:true, label:'AI 助手',     icon:ICONS.ai,   desc:'自然语言问经营 · 智能问答'},
+  home: {order:1, top:true, label:'工作台',      icon:ICONS.dash, desc:'经营概况一览'},
+  oper: {order:2, label:'经营分析',   icon:'📊',  desc:'经营看板 · 报表 · 数据出口'},
+  cust: {order:3, label:'销售与服务', icon:'🤝',  desc:'开单 · 客户 · 售后 · 收款'},
+  biz:  {order:4, label:'采购与库存', icon:'📦',  desc:'进出存 · 仓库 · 货位 · 机型适配'},
+  acct: {order:5, label:'财务',       icon:'🧾',  desc:'总账 · 凭证 · 报表'},
+  print:{order:6, label:'标签与打印', icon:'🖨️',  desc:'物料卡 · 标签 · 货位牌 · 输出设置'},
+  sys:  {order:7, label:'系统',       icon:'⚙️',  desc:'组织 · 权限 · 模块 · 备份'},
+  misc: {order:9, label:'其它功能',   icon:'🧩',  desc:'未显式归类的页面（自动兜底）'},
 };
+/* 功能模块 → 功能域（页面未声明 domain 时按功能自动归集，与后端 MODULES 对应） */
+const FEATURE_DOMAIN={
+  reports:'oper', wreport:'oper', export:'oper',
+  sale:'cust', crm:'cust', parties:'cust', service:'cust', machines:'cust',
+  products:'biz', purchase:'biz', inventory:'biz', racks:'biz', models:'biz',
+  finance:'acct', vouchers:'acct', accounts:'acct', ledger:'acct', balances:'acct', bsheet:'acct',
+  employees:'sys', rbac:'sys', backup:'sys',
+};
+/* RBAC 模块 → 功能域（feature 也缺省时的第二层兜底） */
+const MOD_DOMAIN={
+  products:'biz', purchase:'biz', inventory:'biz', warehouse:'biz', racks:'biz', models:'biz',
+  sale:'cust', crm:'cust', parties:'cust', service:'cust', machines:'cust',
+  finance:'acct', reports:'oper', employees:'sys', rbac:'sys', backup:'sys',
+};
+const GROUPS=DOMAINS;   // 兼容旧引用名
 const PAGES={
   // —— 直达页（top）——
-  ai:   {top:true, group:'ai',   title:'AI 助手',  sub:'自然语言查经营 · 智能问答 · 经营洞察', icon:ICONS.ai,     render:'renderAI',     order:1},
-  dash: {top:true, group:'home', title:'工作台',   sub:'经营概况一览',                     icon:ICONS.dash,   render:'renderDash',    order:1, badge:()=>state.todoBadge||null},
+  ai:   {top:true, domain:'ai',   title:'AI 助手',  sub:'自然语言查经营 · 智能问答 · 经营洞察', icon:ICONS.ai,     render:'renderAI',     order:1},
+  dash: {top:true, domain:'home', title:'工作台',   sub:'经营概况一览',                     icon:ICONS.dash,   render:'renderDash',    order:1, badge:()=>state.todoBadge||null},
   // —— 经营分析 ——
-  reports:  {group:'oper', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
-  wreport:  {group:'oper', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
-  export:   {group:'oper', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
+  reports:  {domain:'oper', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
+  wreport:  {domain:'oper', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
+  export:   {domain:'oper', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
   // —— 销售与服务 ——
-  sale:     {group:'cust', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale'},
-  crm:      {group:'cust', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:2, feature:'crm', search:true},
-  parties:   {group:'cust', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:3, feature:'parties', search:true},
-  service:  {group:'cust', title:'售后工单', sub:'进厂维修 · 保养 · 领料出库 · 工时费', icon:ICONS.service, render:'renderService', order:4, feature:'service', badge:()=>state.svcOpenCount||null},
-  machines: {group:'cust', title:'整机档案', sub:'机号 · 底盘号 · 去向追踪 · 服务历史', icon:ICONS.machines, render:'renderMachines', order:5, feature:'machines'},
-  fpq:      {group:'cust', title:'在线收款', sub:'富掌柜扫码收款 · 主扫/被扫 · 支付成功自动核销', icon:'📲', render:'renderFpq', order:6, feature:'finance'},
+  sale:     {domain:'cust', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale'},
+  crm:      {domain:'cust', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:2, feature:'crm', search:true},
+  parties:   {domain:'cust', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:3, feature:'parties', search:true},
+  service:  {domain:'cust', title:'售后工单', sub:'进厂维修 · 保养 · 领料出库 · 工时费', icon:ICONS.service, render:'renderService', order:4, feature:'service', badge:()=>state.svcOpenCount||null},
+  machines: {domain:'cust', title:'整机档案', sub:'机号 · 底盘号 · 去向追踪 · 服务历史', icon:ICONS.machines, render:'renderMachines', order:5, feature:'machines'},
+  fpq:      {domain:'cust', title:'在线收款', sub:'富掌柜扫码收款 · 主扫/被扫 · 支付成功自动核销', icon:'📲', render:'renderFpq', order:6, feature:'finance'},
   // —— 采购与库存 ——
-  products: {group:'biz', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:1, feature:'products', mod:'products', search:true},
-  purchase: {group:'biz', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:2, feature:'purchase', mod:'purchase'},
-  inventory:{group:'biz', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:3, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
-  transfer: {group:'biz', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:4, feature:'inventory', mod:'inventory', inv:true},
-  stocktake:{group:'biz', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:5, feature:'inventory', mod:'inventory', inv:true},
-  batches:  {group:'biz', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:6, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
-  warehouse:{group:'biz', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:7, feature:'inventory', mod:'warehouse', inv:true},
-  racks:    {group:'biz', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:8, feature:'racks', mod:'inventory'},
-  models:   {group:'biz', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:9, feature:'models', mod:'models'},
+  products: {domain:'biz', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:1, feature:'products', mod:'products', search:true},
+  purchase: {domain:'biz', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:2, feature:'purchase', mod:'purchase'},
+  inventory:{domain:'biz', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:3, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
+  transfer: {domain:'biz', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:4, feature:'inventory', mod:'inventory', inv:true},
+  stocktake:{domain:'biz', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:5, feature:'inventory', mod:'inventory', inv:true},
+  batches:  {domain:'biz', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:6, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
+  warehouse:{domain:'biz', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:7, feature:'inventory', mod:'warehouse', inv:true},
+  racks:    {domain:'biz', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:8, feature:'racks', mod:'inventory'},
+  models:   {domain:'biz', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:9, feature:'models', mod:'models'},
   // —— 财务 ——
-  finance:  {group:'acct', title:'财务管理', sub:'资金流水 · 经营损益 · 应收应付 · 费用', icon:ICONS.finance, render:'renderFinance', order:1, feature:'finance', mod:'finance'},
-  vouchers: {group:'acct', title:'记账凭证', sub:'借贷分录 · 过账 · 作废 · 单据自动生凭证', icon:'🧾', render:'renderVouchers', order:2, feature:'vouchers', mod:'finance'},
-  accounts: {group:'acct', title:'会计科目', sub:'科目表 · 类别 · 余额方向',        icon:'📑', render:'renderAccounts', order:3, feature:'accounts', mod:'finance'},
-  ledger:   {group:'acct', title:'明细账', sub:'按科目展开 · 逐行余额',            icon:'📒', render:'renderLedger', order:4, feature:'ledger', mod:'finance'},
-  balances: {group:'acct', title:'试算平衡', sub:'Σ借方 = Σ贷方 · 会计恒等式校验',   icon:'⚖️', render:'renderBalances', order:5, feature:'balances', mod:'finance'},
-  bsheet:   {group:'acct', title:'资产负债表', sub:'资产 = 负债 + 所有者权益',       icon:'📊', render:'renderBsheet', order:6, feature:'bsheet', mod:'finance'},
+  finance:  {domain:'acct', title:'财务管理', sub:'资金流水 · 经营损益 · 应收应付 · 费用', icon:ICONS.finance, render:'renderFinance', order:1, feature:'finance', mod:'finance'},
+  vouchers: {domain:'acct', title:'记账凭证', sub:'借贷分录 · 过账 · 作废 · 单据自动生凭证', icon:'🧾', render:'renderVouchers', order:2, feature:'vouchers', mod:'finance'},
+  accounts: {domain:'acct', title:'会计科目', sub:'科目表 · 类别 · 余额方向',        icon:'📑', render:'renderAccounts', order:3, feature:'accounts', mod:'finance'},
+  ledger:   {domain:'acct', title:'明细账', sub:'按科目展开 · 逐行余额',            icon:'📒', render:'renderLedger', order:4, feature:'ledger', mod:'finance'},
+  balances: {domain:'acct', title:'试算平衡', sub:'Σ借方 = Σ贷方 · 会计恒等式校验',   icon:'⚖️', render:'renderBalances', order:5, feature:'balances', mod:'finance'},
+  bsheet:   {domain:'acct', title:'资产负债表', sub:'资产 = 负债 + 所有者权益',       icon:'📊', render:'renderBsheet', order:6, feature:'bsheet', mod:'finance'},
   // —— 标签与打印 ——
-  mcard:    {group:'print', title:'物料卡', sub:'A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:1, feature:'products', mod:'products'},
-  label:    {group:'print', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:2, feature:'products', mod:'products'},
-  racklabel:{group:'print', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:3, feature:'products', mod:'inventory'},
-  output:   {group:'print', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:4, feature:'products', mod:''},
+  mcard:    {domain:'print', title:'物料卡', sub:'A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:1, feature:'products', mod:'products'},
+  label:    {domain:'print', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:2, feature:'products', mod:'products'},
+  racklabel:{domain:'print', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:3, feature:'products', mod:'inventory'},
+  output:   {domain:'print', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:4, feature:'products', mod:''},
   // —— 系统 ——
-  employees:{group:'sys', title:'员工管理', sub:'组织架构 · 花名册 · 部门岗位 · 账号绑定', icon:'👤', render:'renderEmployees', order:1, feature:'employees', mod:'employees'},
-  rbac:     {group:'sys', title:'角色与权限', sub:'角色 · 模块动作权限矩阵 · 成员授权', icon:'🔐', render:'renderRbac', order:2, feature:'rbac', mod:'rbac'},
-  modules:  {group:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:3, mod:'rbac'},
-  backup:   {group:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:4, feature:'backup', mod:'backup'},
+  employees:{domain:'sys', title:'员工管理', sub:'组织架构 · 花名册 · 部门岗位 · 账号绑定', icon:'👤', render:'renderEmployees', order:1, feature:'employees', mod:'employees'},
+  rbac:     {domain:'sys', title:'角色与权限', sub:'角色 · 模块动作权限矩阵 · 成员授权', icon:'🔐', render:'renderRbac', order:2, feature:'rbac', mod:'rbac'},
+  modules:  {domain:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:3, mod:'rbac'},
+  backup:   {domain:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:4, feature:'backup', mod:'backup'},
 };
 /* —— 由 PAGES 自动聚合（单一数据源 → 菜单结构 / 元信息 / 分发 / 权限 / 守卫）——
    v3.38 把「加载时一次性派生」升级为「可重跑派生器 syncDerived()」：
    新增页面只需在 PAGES 加一行（或运行时调 registerPage），
    菜单结构 / 页面元信息 / 视图分发 / RBAC 模块 / 库存子页 五张表即时同步，杜绝手工漂移。 */
-let NAV_GROUPS=[],NAV=[],PAGE_META={},RENDER_MAP={},PAGE_MOD={},INV_PAGE_IDS=[];
+let NAV_GROUPS=[],NAV=[],PAGE_META={},RENDER_MAP={},PAGE_MOD={},INV_PAGE_IDS=[],PAGE_DOMAIN={};
+/** 页面 → 功能域（自动归集）：显式 domain 优先 → feature 映射 → mod 映射 → misc 兜底 */
+function domainOfPage(id){
+  const p=PAGES[id];
+  if(!p)return null;
+  if(p.domain)return p.domain;
+  if(p.feature&&FEATURE_DOMAIN[p.feature])return FEATURE_DOMAIN[p.feature];
+  if(p.mod&&MOD_DOMAIN[p.mod])return MOD_DOMAIN[p.mod];
+  return 'misc';
+}
 function syncDerived(){
   NAV_GROUPS=[];
-  for(const gid of Object.keys(GROUPS)){
-    const g=GROUPS[gid];
-    const pages=Object.keys(PAGES).filter(id=>PAGES[id].group===gid)
+  PAGE_DOMAIN=Object.fromEntries(Object.keys(PAGES).map(id=>[id,domainOfPage(id)]));
+  // 一级菜单顺序由 DOMAINS.order 自动决定，域内二级按页面 order 自动排序
+  const gids=Object.keys(DOMAINS).sort((a,b)=>(DOMAINS[a].order==null?99:DOMAINS[a].order)-(DOMAINS[b].order==null?99:DOMAINS[b].order));
+  for(const gid of gids){
+    const g=DOMAINS[gid];
+    const pages=Object.keys(PAGES).filter(id=>PAGE_DOMAIN[id]===gid)
       .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order))
       .map(id=>[id,PAGES[id].title,PAGES[id].icon]);
+    if(!pages.length)continue;                    // 空域不出现（如暂无页面的兜底域）
     NAV_GROUPS.push({id:gid,label:g.label,icon:g.icon,top:!!g.top,big:gid==='ai',desc:g.desc,pages});
   }
   // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
@@ -1301,18 +1337,17 @@ function syncDerived(){
     .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order));
 }
 syncDerived();
-/* 运行时注册新页面：在 PAGES 登记一次，菜单/分发/元信息/守卫全链即时生效
-   例：registerPage('demo',{group:'sys',title:'演示页',sub:'说明',icon:'🧪',render:'renderDash',order:9}) */
+/* 运行时注册新页面：在 PAGES 登记一次，菜单/分发/元信息/守卫全链即时生效（功能域可不写，自动兜底）
+   例：registerPage('demo',{domain:'sys',title:'演示页',sub:'说明',icon:'🧪',render:'renderDash',order:9}) */
 function registerPage(id,def){
   if(!id||PAGES[id])return false;                 // 已存在则不覆盖（防误改既有页）
-  PAGES[id]=Object.assign({group:'sys',order:99,title:id,sub:'',icon:'•',render:'renderDash'},def||{});
+  PAGES[id]=Object.assign({order:99,title:id,sub:'',icon:'•',render:'renderDash'},def||{});
   syncDerived();
   try{renderNav()}catch(e){}
-  try{drawModuleNav()}catch(e){}
   return true;
 }
-// 页面在哪个组
-function groupOfPage(id){const p=PAGES[id];return p?p.group:null;}
+// 页面归属的功能域（一级菜单 id）
+function groupOfPage(id){return PAGES[id]?PAGE_DOMAIN[id]:null;}
 /* v3.26 功能模块开关：state.features = 启用模块 id 数组；null/空 = 全开（向后兼容老账套）。
    v3.37+ 模块开关守卫完全由 PAGES[id].feature 驱动（见导航区单一数据源），不再手写 INV_SUBPAGES/PRINT_PAGES。 */
 function pageEnabled(id){
@@ -1379,12 +1414,14 @@ function renderNav(){
     }
     const items=groupItemsVisible(g);
     if(!items.length)continue;
-    const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active);
+    // v3.40 默认展开功能域：一级与二级同屏可见（用户折叠后记住 false），当前页所在域恒展开
+    const effOpen=state.openGroups[g.id]!==false||items.some(([id])=>id===active);
     html.push(`<div class="nav-group${effOpen?' open':''}">
       <div class="nav-group-h" onclick="toggleGroup('${g.id}')" title="${esc(g.desc||g.label)}"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span><span class="grp-n">${items.length}</span></div>
       ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
         const b=navBadge(id);
-        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+        const tip=(PAGE_META[id]||['',''])[1]||label;
+        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')" title="${esc(tip)}"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
       }).join('')+`</div>`:''}
     </div>`);
   }
@@ -1403,37 +1440,12 @@ function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent
 /* RENDER_MAP 已由 syncDerived() 从 PAGES 聚合（见导航区单一数据源），此处不再声明 */
 
 /* ================= 库存管理模块（归集库存类业务） =================
-   把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
-   通过 #moduleSubNav 常驻子导航条切换子页；各子页沿用既有 renderXxx 独立实现，
-   故点击子tab=正常导航到该页，页面内部的所有 onclick / 刷新逻辑不受影响。
-   v3.37+ 库存子页清单不再手写：由 PAGES 中声明了 inv:true 的页面按 order 自动聚合，
+   实时库存 / 网点仓库 / 调拨 / 库存盘点 / 批次效期 在「采购与库存」功能域下作为二级菜单呈现。
+   v3.40 起不再有顶部横向二级标签条：层级只在侧栏一二级菜单中表达，点二级项即正常导航到该页。
+   库存子页清单由 PAGES 中声明了 inv:true 的页面按 order 自动聚合，
    与菜单结构 / 视图分发 / 模块守卫同源，杜绝「注册了页却漏进子导航」的漂移。 */
 /* INV_PAGE_IDS 已由 syncDerived() 从 PAGES 的 inv:true 聚合，此处不再手写 */
 function isInvPage(id){return INV_PAGE_IDS.indexOf(id)>=0}
-/* v3.37 通用二级菜单条：一级菜单（组）内的二级项常驻顶部，随一级菜单切换。
-   取代原先只服务库存模块的 drawInvModuleNav；徽标口径统一走 PAGES[id].badge。 */
-function drawModuleNav(){
-  const strip=$('#moduleSubNav');
-  if(!strip)return;
-  const act=curPage();
-  const gid=groupOfPage(act);
-  const g=NAV_GROUPS.find(x=>x.id===gid);
-  // 直达页（AI/工作台）、单页组、找不到组 → 不显示二级条
-  if(!g||g.top){strip.style.display='none';strip.innerHTML='';return;}
-  const items=groupItemsVisible(g);
-  if(items.length<2){strip.style.display='none';strip.innerHTML='';return;}
-  strip.style.display='flex';
-  strip.innerHTML=`<div class="modsub">
-    <span class="modsub-h">${g.icon}${esc(g.label)}</span>
-    ${items.map(([id,ic,lb])=>{
-      const b=navBadge(id);
-      const sub=(PAGE_META[id]||['',''])[1]||lb;
-      return `<div class="modsub-i${act===id?' on':''}" onclick="showPage('${id}')" title="${esc(sub)}"><span>${ic}</span><span>${lb}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
-    }).join('')}
-  </div>`;
-}
-// 兼容旧调用名（历史代码多处引用）
-function drawInvModuleNav(){return drawModuleNav()}
 async function showPage(id){
   state.act=id;state.page=id;closeSidebar();
   // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
@@ -1441,7 +1453,7 @@ async function showPage(id){
   if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
   // v3.26 模块开关守卫：该模块被行业模板关闭（且用户未手动开启）时，深链也退回工作台
   if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统 → 功能模块」中开启','err');return showPage('dash');}
-  // v3.37 库存子页：主标题统一为「库存管理」，顶部二级菜单条高亮当前子页并显示其说明
+  // v3.40 库存子页：主标题统一为「库存管理」，副标题显示当前子页说明（层级仅在侧栏一二级菜单表达）
   if(isInvPage(id)){
     state.invSub=id;state.page='inventory';
     setTitle('inventory');
@@ -1449,7 +1461,6 @@ async function showPage(id){
     if(p.sub)$('#pageSub').textContent=p.sub;
     document.title='小莓ERP系统 · 库存管理 · '+(p.title||'');
   }else{state.invSub=null;setTitle(id);}
-  drawModuleNav();
   renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   // v3.37+ 顶栏全局搜索的显示范围也由 PAGES[id].search 声明（商品/往来单位/客户），不再硬编码 id 判断

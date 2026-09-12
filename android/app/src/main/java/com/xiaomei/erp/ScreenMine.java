@@ -10,6 +10,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +27,103 @@ public class ScreenMine {
     private static final String[][] GROUPS = {
         {"oper", "运营"}, {"acct", "会计"}, {"biz", "业务"}, {"cust", "客户与售后"}, {"hr", "组织"}, {"sys", "系统"}
     };
+
+    /* ============================================================
+     *  一二级菜单 · 单一数据源（v1.9.0）
+     *  ------------------------------------------------------------
+     *  一级菜单 = 功能域 DOMAINS（按 order 自动排序）
+     *  二级菜单 = 域内页面 PAGES（按 order 自动排序，受账套模块开关过滤）
+     *  新增一个功能只要在 PAGES 登记一行（域 / 模块开关 / 路由 / 标题），
+     *  菜单自动归集到对应一级域，与网页端 PAGES/DOMAINS 同口径，杜绝两端漂移。
+     * ============================================================ */
+
+    /** 功能域（一级菜单）：{id, 标签, 图标, 副标题, order} */
+    private static final Object[][] DOMAINS = {
+        {"oper", "经营分析",   Ico.CHART,   "经营看板 · 报表 · 数据出口",      1},
+        {"cust", "销售与服务", Ico.CART,    "开单 · 客户 · 售后 · 收款",        2},
+        {"biz",  "采购与库存", Ico.BOX,     "进出存 · 仓库 · 货位 · 机型适配",   3},
+        {"acct", "财务",       Ico.WALLET,  "总账 · 凭证 · 报表",              4},
+        {"sys",  "系统",       Ico.SLIDERS, "组织 · 权限 · 模块 · 备份",        5},
+    };
+
+    /** 页面（二级菜单）：{域, 模块开关id, 路由, 图标, 标题, 副标题, order} */
+    private static final Object[][] PAGES = {
+        {"oper", "reports",   "reports",   Ico.CHART,     "报表分析", "销售趋势 · 排行 · 毛利 · 网点",       1},
+        {"cust", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     1},
+        {"cust", "machines",  "machines",  Ico.TAG,       "整机档案", "机号状态 · 去向追踪 · 服务历史",      2},
+        {"cust", "service",   "service",   Ico.JOB,       "售后工单", "进厂维修 · 保养 · 领料出库",          3},
+        {"cust", "finance",   "fpq",       Ico.RECEIPT,   "在线收款", "富掌柜扫码支付 · 主扫 / 被扫",        4},
+        {"biz",  "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   1},
+        {"biz",  "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        2},
+        {"biz",  "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     3},
+        {"acct", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1},
+        {"sys",  "rbac",      "mine",      Ico.SLIDERS,   "功能模块", "按行业启用 · 可随时手动调整",         1},
+    };
+
+    /** 功能域配色（避免注册表里写死主题色，跟随主题切换） */
+    private static int domainColor(String domain, XTheme th) {
+        switch (domain) {
+            case "oper": return th.ACC_HI;
+            case "cust": return th.GREEN;
+            case "biz":  return th.BLUE;
+            case "acct": return th.OK;
+            default:     return th.WARN;
+        }
+    }
+
+    /** 渲染「功能菜单」：一级功能域（含条目数）→ 二级功能行，全部由注册表自动归集，
+     *  空域（域内模块全被关闭）自动隐藏。 */
+    private static void addFunctionMenu(final MainActivity h, final Kit k, final XTheme th, LinearLayout col) {
+        List<Object[]> ds = new ArrayList<>();
+        for (Object[] d : DOMAINS) ds.add(d);
+        Collections.sort(ds, new Comparator<Object[]>() {
+            @Override public int compare(Object[] a, Object[] b) { return ((Integer) a[4]) - ((Integer) b[4]); }
+        });
+        LinearLayout holder = k.col();
+        int domainsShown = 0;
+        for (Object[] d : ds) {
+            final String did = (String) d[0];
+            final String dLabel = (String) d[1];
+            final String dDesc = (String) d[3];
+            final int dColor = domainColor(did, th);
+            // 二级：域内页面按 order 自动排序，受模块开关过滤
+            List<Object[]> ps = new ArrayList<>();
+            for (Object[] p : PAGES) if (did.equals(p[0]) && h.moduleOn((String) p[1])) ps.add(p);
+            if (ps.isEmpty()) continue;                        // 空域不显示
+            Collections.sort(ps, new Comparator<Object[]>() {
+                @Override public int compare(Object[] a, Object[] b) { return ((Integer) a[6]) - ((Integer) b[6]); }
+            });
+
+            // —— 一级：功能域行（图标 + 名称 + 说明 + 条目数）——
+            LinearLayout dh = k.row();
+            dh.setPadding(0, k.dp(14), 0, k.dp(7));
+            IconView di = new IconView(h, (String) d[2], dColor, k.dp(15), 1f);
+            dh.addView(di, new LinearLayout.LayoutParams(k.dp(15), k.dp(15)));
+            LinearLayout dmid = k.col();
+            dmid.addView(k.strong(dLabel, Kit.T_CAP, th.SUB));
+            dmid.addView(k.txt(dDesc, Kit.T_MICRO, th.DIM), k.fullTop(2));
+            LinearLayout.LayoutParams dmp = new LinearLayout.LayoutParams(0, -2, 1f);
+            dmp.leftMargin = k.dp(8);
+            dh.addView(dmid, dmp);
+            dh.addView(k.txt(ps.size() + " 项", Kit.T_MICRO, th.DIM));
+            holder.addView(dh);
+
+            // —— 二级：域内功能行 ——
+            LinearLayout card = k.card();
+            card.setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6));
+            for (int i = 0; i < ps.size(); i++) {
+                Object[] p = ps.get(i);
+                if (i > 0) card.addView(k.divider());
+                final String route = (String) p[2];
+                card.addView(k.listRow((String) p[3], dColor, (String) p[4], (String) p[5], null,
+                    new Runnable() { @Override public void run() { h.push(route, null); } }));
+            }
+            holder.addView(card);
+            domainsShown++;
+        }
+        if (domainsShown == 0) return;                         // 全被模块开关关闭时不占位
+        col.addView(holder, k.full(14));
+    }
 
     public static View build(final MainActivity h) {
         final Kit k = h.k;
@@ -102,32 +201,9 @@ public class ScreenMine {
             });
         });
 
-        // ==================== 业务中心（v3.27：六大业务屏入口，受模块开关控制） ====================
-        List<LinearLayout> bizRows = new ArrayList<>();
-        if (h.moduleOn("inventory")) bizRows.add(k.listRow(Ico.WAREHOUSE, th.ACC, "库存管理",
-            "实时库存 · 调拨 · 盘点 · 批次效期", null, () -> h.push("inventory", null)));
-        if (h.moduleOn("purchase")) bizRows.add(k.listRow(Ico.TRUCK, th.BLUE, "采购进货",
-            "采购单 · 确认入库 · 应付未付", null, () -> h.push("purchase", null)));
-        if (h.moduleOn("crm")) bizRows.add(k.listRow(Ico.USERS, th.GREEN, "客户关系",
-            "客户 360 · 跟进 · 线索池 · 商机", null, () -> h.push("crm", null)));
-        if (h.moduleOn("machines")) bizRows.add(k.listRow(Ico.TAG, th.WARN, "整机档案",
-            "机号状态 · 去向追踪 · 服务历史", null, () -> h.push("machines", null)));
-        if (h.moduleOn("reports")) bizRows.add(k.listRow(Ico.CHART, th.ACC_HI, "报表分析",
-            "趋势 · 排行 · 毛利 · 网点 · 库存健康", null, () -> h.push("reports", null)));
-        if (h.moduleOn("finance")) bizRows.add(k.listRow(Ico.WALLET, th.OK, "财务管理",
-            "资金流水 · 损益 · 费用 · 账龄", null, () -> h.push("finance", null)));
-        if (h.moduleOn("finance")) bizRows.add(k.listRow(Ico.RECEIPT, th.BLUE, "在线收款",
-            "富掌柜扫码支付 · 主扫 / 被扫 · 支付自动核销", null, () -> h.push("fpq", null)));
-        if (!bizRows.isEmpty()) {
-            col.addView(k.sectionHeader("业务中心", "与网页端同源", null));
-            LinearLayout bizCard = k.card();
-            bizCard.setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6));
-            for (int i = 0; i < bizRows.size(); i++) {
-                if (i > 0) bizCard.addView(k.divider());
-                bizCard.addView(bizRows.get(i));
-            }
-            col.addView(bizCard, k.full(14));
-        }
+        // ==================== 功能菜单（v1.9.0：一二级菜单 · 按功能域自动归集） ====================
+        // 页面入口不再逐条手写：由 DOMAINS / PAGES 注册表自动归集（与网页端 PAGES 同口径）
+        addFunctionMenu(h, k, th, col);
 
         // ==================== 设置 ====================
         col.addView(k.sectionHeader("设置", null, null));

@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="2354" viewBox="0 0 1760 2354">
+<rect width="1760" height="2354" fill="#0A0B0E"/>
+<defs><radialGradient id="glow" cx="18%" cy="0%" r="70%"><stop offset="0%" stop-color="#E53935" stop-opacity=".22"/><stop offset="100%" stop-color="#0A0B0E" stop-opacity="0"/></radialGradient><linearGradient id="rule" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#E53935"/><stop offset="60%" stop-color="#FF5A52" stop-opacity=".25"/><stop offset="100%" stop-color="#0A0B0E" stop-opacity="0"/></linearGradient><marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#FF5A52"/></marker></defs>
+<rect width="1760" height="560" fill="url(#glow)"/>
+<text x="60" y="106" font-family="PingFang SC" font-size="46" font-weight="700" fill="#EDEFF4">小莓ERP · 一二级菜单结构（功能域自动归集）</text>
+<text x="60" y="146" font-family="PingFang SC" font-size="23" fill="#A2A9B8">v3.40 层级只在侧栏表达 · 顶部横向标签条已下线 · 34 页按功能域自动归集成 6 个一级菜单 / 32 个二级项 + 2 个直达页</text>
+<rect x="60" y="168" width="1640" height="2" fill="url(#rule)"/>
+<rect x="60" y="192" width="470" height="172" rx="16" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<rect x="60" y="192" width="5" height="172" rx="2.5" fill="#E53935"/>
+<text x="88" y="236" font-family="PingFang SC" font-size="26" font-weight="700" fill="#EDEFF4">一级菜单 = 功能域 DOMAINS</text>
+<text x="88" y="266" font-family="PingFang SC" font-size="18" fill="#FF5A52">二级菜单 = 域内页面 PAGES</text>
+<text x="88" y="296" font-family="PingFang SC" font-size="16" fill="#A2A9B8">① PAGES[id].domain 显式声明</text>
+<text x="88" y="321" font-family="PingFang SC" font-size="16" fill="#A2A9B8">② 否则按功能模块 feature 自动映射</text>
+<text x="88" y="346" font-family="PingFang SC" font-size="16" fill="#A2A9B8">③ 再否则按 RBAC 模块 mod 映射</text>
+<text x="88" y="371" font-family="PingFang SC" font-size="16" fill="#6B7280">④ 仍未命中 → misc「其它功能」兜底</text>
+<line x1="552" y1="278.0" x2="698" y2="278.0" stroke="#FF5A52" stroke-width="2.5" marker-end="url(#arw)"/>
+<text x="625.0" y="262.0" font-family="SF Mono, Menlo, monospace" font-size="17" fill="#FF5A52" text-anchor="middle">syncDerived()</text>
+<text x="625.0" y="308.0" font-family="PingFang SC" font-size="15" fill="#6B7280" text-anchor="middle">自动聚合 · 可重跑</text>
+<rect x="720" y="192" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="736" y="217" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">DOMAINS</text>
+<text x="813" y="217" font-family="PingFang SC" font-size="15" fill="#A2A9B8">8 个域 · 按 order 自动排序</text>
+<text x="1188" y="217" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">一级菜单顺序</text>
+<rect x="1218" y="192" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="1234" y="217" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">NAV_GROUPS</text>
+<text x="1338" y="217" font-family="PingFang SC" font-size="15" fill="#A2A9B8">6 域 · 32 二级项 + 2 直达</text>
+<text x="1686" y="217" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">侧栏一二级树</text>
+<rect x="720" y="240" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="736" y="265" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">PAGE_META</text>
+<text x="831" y="265" font-family="PingFang SC" font-size="15" fill="#A2A9B8">34 页 × [标题, 副标题]</text>
+<text x="1188" y="265" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">页头标题栏</text>
+<rect x="1218" y="240" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="1234" y="265" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">RENDER_MAP</text>
+<text x="1338" y="265" font-family="PingFang SC" font-size="15" fill="#A2A9B8">34 页 → 渲染函数名</text>
+<text x="1686" y="265" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">视图分发</text>
+<rect x="720" y="288" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="736" y="313" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">PAGE_MOD</text>
+<text x="822" y="313" font-family="PingFang SC" font-size="15" fill="#A2A9B8">34 页 → RBAC 模块 key</text>
+<text x="1188" y="313" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">菜单权限过滤</text>
+<rect x="1218" y="288" width="482" height="40" rx="10" fill="#171A21" stroke="#262B36"/>
+<text x="1234" y="313" font-family="SF Mono, Menlo, monospace" font-size="16" fill="#FF5A52">PAGE_DOMAIN</text>
+<text x="1347" y="313" font-family="PingFang SC" font-size="15" fill="#A2A9B8">34 页 → 归集域（自动算出）</text>
+<text x="1686" y="313" font-family="PingFang SC" font-size="14" fill="#6B7280" text-anchor="end">菜单归集依据</text>
+<rect x="60" y="386" width="806" height="88" rx="16" fill="rgba(229,57,53,.16)" stroke="rgba(229,57,53,.40)"/>
+<rect x="80" y="408" width="44" height="44" rx="12" fill="#E53935"/>
+<text x="102" y="437" font-family="PingFang SC" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">直</text>
+<text x="140" y="428" font-family="PingFang SC" font-size="27" font-weight="700" fill="#EDEFF4">AI 助手</text>
+<text x="140" y="454" font-family="PingFang SC" font-size="19" fill="#A2A9B8">直达页 · 无二级 · 常驻侧栏顶部（域 order=0）</text>
+<rect x="894" y="386" width="806" height="88" rx="16" fill="rgba(229,57,53,.16)" stroke="rgba(229,57,53,.40)"/>
+<rect x="914" y="408" width="44" height="44" rx="12" fill="#E53935"/>
+<text x="936" y="437" font-family="PingFang SC" font-size="22" font-weight="700" fill="#fff" text-anchor="middle">直</text>
+<text x="974" y="428" font-family="PingFang SC" font-size="27" font-weight="700" fill="#EDEFF4">工作台</text>
+<text x="974" y="454" font-family="PingFang SC" font-size="19" fill="#A2A9B8">直达页 · 无二级 · 常驻侧栏顶部（域 order=1）</text>
+<rect x="60" y="496" width="1640" height="204" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="518" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="547" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">2</text>
+<text x="140" y="539" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">经营分析</text>
+<text x="140" y="564" font-family="PingFang SC" font-size="18" fill="#A2A9B8">经营看板 · 报表 · 数据出口</text>
+<rect x="1608" y="524" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="546" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">3 项</text>
+<rect x="82" y="634" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="662" font-family="PingFang SC" font-size="20" fill="#EDEFF4">报表分析</text>
+<text x="453" y="662" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">reports</text>
+<rect x="485" y="634" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="662" font-family="PingFang SC" font-size="20" fill="#EDEFF4">网点报表</text>
+<text x="856" y="662" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">wreport</text>
+<rect x="888" y="634" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="662" font-family="PingFang SC" font-size="20" fill="#EDEFF4">数据导出</text>
+<text x="1259" y="662" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">export</text>
+<rect x="60" y="722" width="1640" height="258" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="744" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="773" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">3</text>
+<text x="140" y="765" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">销售与服务</text>
+<text x="140" y="790" font-family="PingFang SC" font-size="18" fill="#A2A9B8">开单 · 客户 · 售后 · 收款</text>
+<rect x="1608" y="750" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="772" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">6 项</text>
+<rect x="82" y="860" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="888" font-family="PingFang SC" font-size="20" fill="#EDEFF4">销售开单</text>
+<text x="453" y="888" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">sale</text>
+<rect x="485" y="860" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="888" font-family="PingFang SC" font-size="20" fill="#EDEFF4">客户关系</text>
+<text x="856" y="888" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">crm</text>
+<rect x="888" y="860" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="888" font-family="PingFang SC" font-size="20" fill="#EDEFF4">往来单位</text>
+<text x="1259" y="888" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">parties</text>
+<rect x="1291" y="860" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="888" font-family="PingFang SC" font-size="20" fill="#EDEFF4">售后工单</text>
+<text x="1662" y="888" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">service</text>
+<rect x="82" y="914" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="942" font-family="PingFang SC" font-size="20" fill="#EDEFF4">整机档案</text>
+<text x="453" y="942" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">machines</text>
+<rect x="485" y="914" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="942" font-family="PingFang SC" font-size="20" fill="#EDEFF4">在线收款</text>
+<text x="856" y="942" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">finance</text>
+<rect x="60" y="1002" width="1640" height="312" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="1024" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="1053" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">4</text>
+<text x="140" y="1045" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">采购与库存</text>
+<text x="140" y="1070" font-family="PingFang SC" font-size="18" fill="#A2A9B8">进出存 · 仓库 · 货位 · 机型适配</text>
+<rect x="1608" y="1030" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="1052" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">9 项</text>
+<rect x="82" y="1140" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1168" font-family="PingFang SC" font-size="20" fill="#EDEFF4">商品管理</text>
+<text x="453" y="1168" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">products</text>
+<rect x="485" y="1140" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="1168" font-family="PingFang SC" font-size="20" fill="#EDEFF4">采购进货</text>
+<text x="856" y="1168" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">purchase</text>
+<rect x="888" y="1140" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="1168" font-family="PingFang SC" font-size="20" fill="#EDEFF4">实时库存</text>
+<text x="1259" y="1168" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">inventory</text>
+<rect x="1291" y="1140" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="1168" font-family="PingFang SC" font-size="20" fill="#EDEFF4">库存调拨</text>
+<text x="1662" y="1168" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">inventory</text>
+<rect x="82" y="1194" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1222" font-family="PingFang SC" font-size="20" fill="#EDEFF4">库存盘点</text>
+<text x="453" y="1222" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">inventory</text>
+<rect x="485" y="1194" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="1222" font-family="PingFang SC" font-size="20" fill="#EDEFF4">批次效期</text>
+<text x="856" y="1222" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">inventory</text>
+<rect x="888" y="1194" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="1222" font-family="PingFang SC" font-size="20" fill="#EDEFF4">网点仓库</text>
+<text x="1259" y="1222" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">inventory</text>
+<rect x="1291" y="1194" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="1222" font-family="PingFang SC" font-size="20" fill="#EDEFF4">货位管理</text>
+<text x="1662" y="1222" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">racks</text>
+<rect x="82" y="1248" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1276" font-family="PingFang SC" font-size="20" fill="#EDEFF4">机型 / 配件适配</text>
+<text x="453" y="1276" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">models</text>
+<rect x="60" y="1336" width="1640" height="258" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="1358" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="1387" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">5</text>
+<text x="140" y="1379" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">财务</text>
+<text x="140" y="1404" font-family="PingFang SC" font-size="18" fill="#A2A9B8">总账 · 凭证 · 报表</text>
+<rect x="1608" y="1364" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="1386" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">6 项</text>
+<rect x="82" y="1474" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1502" font-family="PingFang SC" font-size="20" fill="#EDEFF4">财务管理</text>
+<text x="453" y="1502" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">finance</text>
+<rect x="485" y="1474" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="1502" font-family="PingFang SC" font-size="20" fill="#EDEFF4">记账凭证</text>
+<text x="856" y="1502" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">vouchers</text>
+<rect x="888" y="1474" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="1502" font-family="PingFang SC" font-size="20" fill="#EDEFF4">会计科目</text>
+<text x="1259" y="1502" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">accounts</text>
+<rect x="1291" y="1474" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="1502" font-family="PingFang SC" font-size="20" fill="#EDEFF4">明细账</text>
+<text x="1662" y="1502" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">ledger</text>
+<rect x="82" y="1528" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1556" font-family="PingFang SC" font-size="20" fill="#EDEFF4">试算平衡</text>
+<text x="453" y="1556" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">balances</text>
+<rect x="485" y="1528" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="1556" font-family="PingFang SC" font-size="20" fill="#EDEFF4">资产负债表</text>
+<text x="856" y="1556" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">bsheet</text>
+<rect x="60" y="1616" width="1640" height="204" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="1638" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="1667" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">6</text>
+<text x="140" y="1659" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">标签与打印</text>
+<text x="140" y="1684" font-family="PingFang SC" font-size="18" fill="#A2A9B8">物料卡 · 标签 · 货位牌 · 输出设置</text>
+<rect x="1608" y="1644" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="1666" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">4 项</text>
+<rect x="82" y="1754" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="1782" font-family="PingFang SC" font-size="20" fill="#EDEFF4">物料卡</text>
+<text x="453" y="1782" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">products</text>
+<rect x="485" y="1754" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="1782" font-family="PingFang SC" font-size="20" fill="#EDEFF4">物料标签</text>
+<text x="856" y="1782" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">products</text>
+<rect x="888" y="1754" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="1782" font-family="PingFang SC" font-size="20" fill="#EDEFF4">货位标签</text>
+<text x="1259" y="1782" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">products</text>
+<rect x="1291" y="1754" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="1782" font-family="PingFang SC" font-size="20" fill="#EDEFF4">输出设置</text>
+<text x="1662" y="1782" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">products</text>
+<rect x="60" y="1842" width="1640" height="204" rx="18" fill="#171A21" stroke="#262B36"/>
+<rect x="82" y="1864" width="44" height="44" rx="13" fill="#1E222B" stroke="rgba(229,57,53,.40)"/>
+<text x="104" y="1893" font-family="PingFang SC" font-size="22" font-weight="700" fill="#FF5A52" text-anchor="middle">7</text>
+<text x="140" y="1885" font-family="PingFang SC" font-size="28" font-weight="700" fill="#EDEFF4">系统</text>
+<text x="140" y="1910" font-family="PingFang SC" font-size="18" fill="#A2A9B8">组织 · 权限 · 模块 · 备份</text>
+<rect x="1608" y="1870" width="70" height="32" rx="16" fill="#1E222B" stroke="#262B36"/>
+<text x="1643" y="1892" font-family="PingFang SC" font-size="17" fill="#A2A9B8" text-anchor="middle">4 项</text>
+<rect x="82" y="1980" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="100" y="2008" font-family="PingFang SC" font-size="20" fill="#EDEFF4">员工管理</text>
+<text x="453" y="2008" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">employees</text>
+<rect x="485" y="1980" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="503" y="2008" font-family="PingFang SC" font-size="20" fill="#EDEFF4">角色与权限</text>
+<text x="856" y="2008" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">rbac</text>
+<rect x="888" y="1980" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="906" y="2008" font-family="PingFang SC" font-size="20" fill="#EDEFF4">功能模块</text>
+<text x="1259" y="2008" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">—</text>
+<rect x="1291" y="1980" width="387" height="44" rx="11" fill="#1E222B" stroke="#262B36"/>
+<text x="1309" y="2008" font-family="PingFang SC" font-size="20" fill="#EDEFF4">数据备份</text>
+<text x="1662" y="2008" font-family="SF Mono, Menlo, monospace" font-size="14" fill="#6B7280" text-anchor="end">backup</text>
+<rect x="60" y="2072" width="1640" height="120" rx="14" fill="#171A21" stroke="#262B36"/>
+<circle cx="86" cy="2098" r="5" fill="#E53935"/>
+<text x="104" y="2104" font-family="PingFang SC" font-size="19" fill="#A2A9B8">每条二级项右侧灰字 = 该页的模块开关 id（feature），与后端模块目录同名；空则不受模块开关限制（—）</text>
+<text x="104" y="2132" font-family="PingFang SC" font-size="19" fill="#A2A9B8">v3.40：一级/二级菜单只在侧栏呈现（二级项带左侧导轨与缩进）；顶部横向二级标签条 #moduleSubNav 已删除，源码中无 .modsub 样式与 drawModuleNav() 调用</text>
+<text x="104" y="2160" font-family="PingFang SC" font-size="19" fill="#A2A9B8">归集字段由 group 统一改名为 domain；一级菜单顺序由 DOMAINS.order 自动决定，域内二级按页面 order 自动排序，空域自动隐藏</text>
+<text x="104" y="2188" font-family="PingFang SC" font-size="19" fill="#6B7280">验收：tools/v340_menu_domains.mjs（53 项，含「四层自动归集」与「无横向标签」实证）</text>
+</svg>
