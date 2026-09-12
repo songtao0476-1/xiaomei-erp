@@ -5,7 +5,7 @@ import {
   hashPassword, verifyPassword,
 } from './util.js';
 // v3.42 一句话开单：自然语言 → 草稿单（规则解析优先，Workers AI 兜底）
-import { draftFromText, commitAiOrder } from './aiorder.js';
+import { draftFromText, commitAiOrder, quickCreateEntity, learnAlias } from './aiorder.js';
 import {
   getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
   getUserPrefs, putUserPrefs,
@@ -17,6 +17,7 @@ import {
   parseRackCode, formatRackCode, getRackRule, setRackRule,
   MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures, parseFeatures,
   listParties, createParty, updateParty, deleteParty, getPartyProfile,
+  loadAliases, setAlias, clearAlias, normAlias,
   listCustomFieldDefs, listAllCustomFieldDefs, upsertCustomFieldDef, deleteCustomFieldDef,
   getEntityAttrsBulk, setEntityAttrs, attachExtraFields,
   getModuleCustomization, setModuleCustomization, applyModuleCustomization,
@@ -1900,6 +1901,39 @@ export default {
       if (r.error) return fail(r.error, 400);
       notify(env, wsid, kind === 'purchase' ? 'purchases' : 'sales');
       return json(r);
+    }
+    // v3.43 一句话开单：就地建档（识别不到不必跳去商品页），顺手把口述原名记成别名
+    if (p === '/api/ai/order-draft/quick-create' && method === 'POST') {
+      const b = await body(request);
+      const isParty = b.scope === 'customer' || b.scope === 'supplier';
+      if (!(await may(isParty ? 'parties' : 'products', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await quickCreateEntity(db, wsid, b);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, isParty ? (b.scope === 'customer' ? 'customers' : 'suppliers') : 'products');
+      return json(r);
+    }
+    // v3.43 别名自学习：把口述名绑到已有档案（手动挑完候选后顺手记住，下次直接命中）
+    if (p === '/api/ai/aliases' && method === 'POST') {
+      const b = await body(request);
+      const isParty = b.scope === 'customer' || b.scope === 'supplier';
+      if (!(await may(isParty ? 'parties' : 'products', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await learnAlias(db, wsid, b.scope, b.ref_id, b.alias, b.raw || '');
+      if (!r.ok) return json({ ok: false, skipped: r.skipped || 'not_saved' });
+      return json(r);
+    }
+    // v3.43 别名台账：列出（可按 scope 过滤）/ 忘记
+    if (p === '/api/ai/aliases' && method === 'GET') {
+      const rows = await loadAliases(db, wsid, url.searchParams.get('scope') || '');
+      return json({ items: rows });
+    }
+    if (p === '/api/ai/aliases/forget' && method === 'POST') {
+      const b = await body(request);
+      const isParty = b.scope === 'customer' || b.scope === 'supplier';
+      if (!(await may(isParty ? 'parties' : 'products', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      return json(await clearAlias(db, wsid, b.scope, b.ref_id, b.alias || ''));
     }
     if (p === '/api/logs/stock' && method === 'GET') {
       const r = await listStockLogs(db, wsid, {

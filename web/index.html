@@ -4107,6 +4107,7 @@ function aiOrderCardHTML(){
     <div class="panel-body">
       <div style="font-size:13px;color:var(--txt3);margin-bottom:12px;line-height:1.8">
         像跟同事说话一样下单：小莓自动认出客户与商品、带出价格，先生成草稿单给你确认，确认后才动库存。<br>
+        认不出的商品或客户<b>不用跳出去建</b>，在草稿表里点「＋建档」即可回填；小莓会记住这次的说法，下次同一句直接命中。<br>
         <span style="color:var(--txt2)">试试：</span>「给张三机械厂开一单：2个液压滤芯 单价50，4件轴承6204」·「向华兴液压采购 十箱 液压油46# 每箱380元」
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -4123,7 +4124,8 @@ async function aiOrderParse(){
   box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>小莓正在识别客户与商品…</div>';
   try{
     const r=await post('/api/ai/order-draft',{text,type:$('#aiOrType').value});
-    state.aiDraft=r;aiOrderRenderDraft();
+    state.aiDraft=r;state.aiNewRow=null;aiOrderRenderDraft();
+    if(!state.aiAliases)loadAiAliases().then(()=>aiOrderRenderDraft());
   }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">解析失败：'+esc(e.error||e)+'</div>';}
 }
 function aiOrderRenderDraft(){
@@ -4133,9 +4135,20 @@ function aiOrderRenderDraft(){
   const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',cost_price:'进货价'};
   const rows=d.items.map((it,i)=>{
     let nameCell;
-    if(it.status==='matched')nameCell=`<b>${esc(it.product_name)}</b>${it.product_spec?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.product_spec)}</span>`:''}${it.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.sku)}</span>`:''}`;
-    else if(it.status==='ambiguous')nameCell=`<span style="color:var(--amber,#f59e0b)">${esc(it.name)}</span>（有 ${it.candidates.length} 个相似商品，请选）<select onchange="aiOrderPick(${i},this.value)" style="margin-left:4px"><option value="">选择商品</option>${it.candidates.map(c=>`<option value="${c.id}">${esc(c.name)}${c.sku?' · '+esc(c.sku):''}</option>`).join('')}</select>`;
-    else nameCell=`<span style="color:var(--danger)">${esc(it.name)}</span><span style="font-size:11px;color:var(--txt3);margin-left:4px">未找到该商品，可先去「商品」新建再解析</span>`;
+    if(state.aiNewRow===i){
+      nameCell=`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <input id="aiNewName" value="${esc(it.name)}" style="width:148px;padding:4px 6px" placeholder="商品名">
+        <input id="aiNewSpec" value="" style="width:92px;padding:4px 6px" placeholder="规格(可选)">
+        <input id="aiNewUnit" value="${esc(it.unit||'个')}" style="width:52px;padding:4px 6px" placeholder="单位">
+        <input id="aiNewPrice" type="number" min="0" step="0.01" value="${it.price==null?'':it.price}" style="width:86px;padding:4px 6px" placeholder="${isPur?'进价':'售价'}">
+        <button class="btn btn-primary btn-sm" onclick="aiOrderNewConfirm(${i})">确认建档</button>
+        <button class="btn btn-ghost btn-sm" onclick="aiOrderNewCancel()">取消</button>
+        <span style="font-size:11px;color:var(--txt3)">建好自动记住「${esc(it.name)}」这个说法</span>
+      </div>`;
+    }
+    else if(it.status==='matched')nameCell=`<b>${esc(it.product_name)}</b>${it.product_spec?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.product_spec)}</span>`:''}${it.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.sku)}</span>`:''}${it.alias_hit?'<span style="font-size:11px;color:var(--txt3);margin-left:4px">🧠 已记住</span>':''}`;
+    else if(it.status==='ambiguous')nameCell=`<span style="color:var(--amber,#f59e0b)">${esc(it.name)}</span>（有 ${it.candidates.length} 个相似商品，请选）<select onchange="aiOrderPick(${i},this.value)" style="margin-left:4px"><option value="">选择商品</option>${it.candidates.map(c=>`<option value="${c.id}">${esc(c.name)}${c.sku?' · '+esc(c.sku):''}</option>`).join('')}</select><button class="btn btn-ghost btn-sm" style="margin-left:4px" onclick="aiOrderNewStart(${i})">都不是，新建</button>`;
+    else nameCell=`<span style="color:var(--danger)">${esc(it.name)}</span><span style="font-size:11px;color:var(--txt3);margin-left:4px">账套里没有这个商品</span><button class="btn btn-ghost btn-sm" style="margin-left:6px" onclick="aiOrderNewStart(${i})">＋建档并回填</button>`;
     return `<tr><td>${nameCell}</td>
       <td style="text-align:right"><input type="number" min="0" step="1" value="${it.qty}" onchange="aiOrderSet(${i},'qty',this.value)" style="width:76px;text-align:right;padding:4px 6px"></td>
       <td style="text-align:right"><input type="number" min="0" step="0.01" value="${it.price==null?'':it.price}" onchange="aiOrderSet(${i},'price',this.value)" style="width:92px;text-align:right;padding:4px 6px"></td>
@@ -4149,6 +4162,7 @@ function aiOrderRenderDraft(){
       <span class="btn btn-ghost btn-sm" style="cursor:default">${bar}</span>
       <span style="font-size:13px">${pName}：</span>
       <select id="aiOrParty" style="min-width:170px"><option value="">（未指定）</option>${d.party?`<option value="${d.party.id}" selected>${esc(d.party.name)}</option>`:''}${partyOpts}</select>
+      ${d.party?'':(d.party_query?`<button class="btn btn-ghost btn-sm" onclick="aiOrderQuickParty()">＋建档「${esc(d.party_query)}」</button>`:'')}
       <span style="font-size:13px">仓库：</span>
       <select id="aiOrWh" style="min-width:150px">${(d.warehouses||[]).map(w=>`<option value="${w.id}"${d.warehouse&&d.warehouse.id===w.id?' selected':''}>${esc(w.name)}</option>`).join('')}</select>
       <span style="font-size:12px;color:var(--txt3);margin-left:auto">识别引擎：${d.engine==='ai'?'🤖 AI':'⚙️ 规则'}${d.party_query?(d.party?'':'（原文「'+esc(d.party_query)+'」未匹配到档案）'):''}</span>
@@ -4160,10 +4174,65 @@ function aiOrderRenderDraft(){
       <b>合计 ${money(total)}</b>
       <span style="font-size:12px;color:var(--txt3)">${matchedN}/${d.items.length} 行已匹配商品；生成的是草稿单，到单据页确认后才影响库存</span>
       <button class="btn btn-primary" style="margin-left:auto" onclick="aiOrderCommit()">✅ 生成草稿单</button>
-    </div>`;
+    </div>
+    ${aiOrderAliasBarHTML()}`;
+}
+/* ---------- v3.43 别名自学习：台账 + 就地建档 ---------- */
+function aiOrderAliasBarHTML(){
+  const list=state.aiAliases;
+  if(!list||!list.length)return '';
+  const open=!!state.aiAliasOpen;
+  const scopeName={product:'商品',customer:'客户',supplier:'供应商'};
+  const rows=list.map(a=>`<tr><td>${esc(a.alias)}</td><td>${scopeName[a.scope]||a.scope}</td><td>${esc(a.raw||'')}</td><td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="aiOrderAliasForget('${a.scope}',${a.ref_id},'${esc(a.alias)}')">忘记</button></td></tr>`).join('');
+  return `<div style="margin-top:10px;border-top:1px dashed var(--line,#e5e7eb);padding-top:8px">
+    <span style="font-size:12px;color:var(--txt3);cursor:pointer" onclick="aiOrderAliasToggle()">🧠 小莓已记住 ${list.length} 条说法（口述名自动对应档案）${open?'▲ 收起':'▼ 展开管理'}</span>
+    ${open?`<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>口述名</th><th>类型</th><th>原始说法</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:''}
+  </div>`;
+}
+function aiOrderAliasToggle(){state.aiAliasOpen=!state.aiAliasOpen;aiOrderRenderDraft();}
+async function loadAiAliases(){
+  try{const r=await get('/api/ai/aliases');state.aiAliases=r.items||[];}catch(e){state.aiAliases=[];}
+}
+async function aiOrderAliasForget(scope,refId,alias){
+  try{await post('/api/ai/aliases/forget',{scope,ref_id:refId,alias});await loadAiAliases();aiOrderRenderDraft();toast('已忘记「'+alias+'」');}catch(e){toastErr(e);}
+}
+function aiOrderNewStart(i){state.aiNewRow=i;aiOrderRenderDraft();}
+function aiOrderNewCancel(){state.aiNewRow=null;aiOrderRenderDraft();}
+async function aiOrderNewConfirm(i){
+  const d=state.aiDraft;if(!d||!d.items[i])return;
+  const it=d.items[i],name=($('#aiNewName')&&$('#aiNewName').value||'').trim();
+  if(!name)return toast('请填商品名','err');
+  const unit=($('#aiNewUnit')&&$('#aiNewUnit').value||'个').trim();
+  const spec=($('#aiNewSpec')&&$('#aiNewSpec').value||'').trim();
+  const priceVal=$('#aiNewPrice')&&$('#aiNewPrice').value;
+  try{
+    const r=await post('/api/ai/order-draft/quick-create',{scope:'product',name,alias:it.name,raw:it.name,unit,spec,price:priceVal,type:d.type});
+    it.product_id=r.id;it.product_name=r.name;it.unit=unit;it.product_spec=r.spec||'';it.status='matched';it.alias_hit=!!r.alias_saved;
+    if((it.price==null||it.price==='')&&Number(priceVal)>0)it.price=Number(priceVal);
+    else if(it.price==null)it.price=d.type==='purchase'?Number(r.cost_price||0):Number(r.sale_price||0);
+    state.aiNewRow=null;
+    if(!state.aiAliases)await loadAiAliases();
+    aiOrderRenderDraft();
+    toast(r.created?'商品「'+r.name+'」已建档并回填':'已有同名商品，已绑定回填');
+  }catch(e){toastErr(e);}
+}
+async function aiOrderQuickParty(){
+  const d=state.aiDraft;if(!d||!d.party_query)return;
+  const scope=d.type==='purchase'?'supplier':'customer';
+  try{
+    const r=await post('/api/ai/order-draft/quick-create',{scope,name:d.party_query,alias:d.party_query,raw:d.party_query});
+    d.party={id:r.id,name:r.name,alias_hit:false};d.party_candidates=[];
+    if(!state.aiAliases)await loadAiAliases();
+    aiOrderRenderDraft();
+    toast((r.created?'已新建':'已复用')+(d.type==='purchase'?'供应商':'客户')+'「'+r.name+'」');
+  }catch(e){toastErr(e);}
 }
 function aiOrderSet(i,field,val){const d=state.aiDraft;if(!d||!d.items[i])return;d.items[i][field]=Number(val)||0;aiOrderRenderDraft();}
-function aiOrderPick(i,pid){const d=state.aiDraft;if(!d||!d.items[i])return;const it=d.items[i],c=(it.candidates||[]).find(x=>String(x.id)===String(pid));if(!c)return;it.product_id=c.id;it.product_name=c.name;it.sku=c.sku||'';it.status='matched';aiOrderRenderDraft();}
+function aiOrderPick(i,pid){const d=state.aiDraft;if(!d||!d.items[i])return;const it=d.items[i],c=(it.candidates||[]).find(x=>String(x.id)===String(pid));if(!c)return;it.product_id=c.id;it.product_name=c.name;it.sku=c.sku||'';it.status='matched';it.alias_hit=true;aiOrderRenderDraft();aiOrderLearn('product',c.id,it.name);}
+/* 手动挑完候选后，把口述原词记住，下次同一说法直接命中（静默，不打断开单） */
+async function aiOrderLearn(scope,refId,alias){
+  try{const r=await post('/api/ai/aliases',{scope,ref_id:refId,alias,raw:alias});if(r&&r.ok){await loadAiAliases();aiOrderRenderDraft();}}catch(e){}
+}
 async function aiOrderCommit(){
   const d=state.aiDraft;if(!d)return;
   const items=d.items.filter(x=>x.status==='matched'&&x.product_id).map(x=>({product_id:x.product_id,qty:Number(x.qty)||0,price:Number(x.price)||0,unit:x.unit||''}));

@@ -6146,3 +6146,44 @@ export async function financePnl(db, owner, days = 30, from = 0, to = 0) {
     byDay,
   };
 }
+
+/* ============================ 名称别名自学习（v3.43） ============================ */
+// 「一句话开单」口述名 ↔ 真实档案的映射。老板说过一次「滤芯」=「液压滤芯」，
+// 下次同一说法直接命中，不用再在候选里挑。
+/** 口述名归一化：去空白 + 小写（中英混排下也能稳定比对）。 */
+export function normAlias(s) {
+  return String(s || '').replace(/\s+/g, '').toLowerCase();
+}
+/** 批量取别名（一次装载，避免逐条查库）。scope 省略则取全部。表未迁移时降级为空，不影响主流程。 */
+export async function loadAliases(db, owner, scope = '') {
+  try {
+    const rows = scope
+      ? await all(db, `SELECT id,scope,ref_id,alias,raw,created_at FROM name_aliases WHERE owner=? AND scope=? ORDER BY id`, [owner, scope])
+      : await all(db, `SELECT id,scope,ref_id,alias,raw,created_at FROM name_aliases WHERE owner=? ORDER BY id`, [owner]);
+    return rows || [];
+  } catch (_) { return []; }
+}
+/** 记住「口述名 → 档案」。同一说法已绑到别的档案时以本次为准（改绑）。 */
+export async function setAlias(db, owner, scope, refId, alias, raw = '') {
+  const a = normAlias(alias);
+  const rid = Number(refId) || 0;
+  if (!a || !rid) return { error: 'invalid_alias' };
+  if (!['product', 'customer', 'supplier'].includes(scope)) return { error: 'invalid_scope' };
+  try {
+    await run(db, `DELETE FROM name_aliases WHERE owner=? AND scope=? AND alias=?`, [owner, scope, a]);
+    await run(db, `INSERT INTO name_aliases(owner,scope,ref_id,alias,raw,created_at) VALUES(?,?,?,?,?,?)`,
+      [owner, scope, rid, a, String(raw || ''), Date.now()]);
+    return { ok: 1, alias: a, ref_id: rid };
+  } catch (_) { return { error: 'alias_store_unavailable' }; }
+}
+/** 忘掉别名：带 alias 只删一条，不带则清空该档案全部别名。 */
+export async function clearAlias(db, owner, scope, refId, alias = '') {
+  const a = normAlias(alias);
+  const rid = Number(refId) || 0;
+  if (!rid) return { error: 'invalid_alias' };
+  try {
+    if (a) await run(db, `DELETE FROM name_aliases WHERE owner=? AND scope=? AND ref_id=? AND alias=?`, [owner, scope, rid, a]);
+    else await run(db, `DELETE FROM name_aliases WHERE owner=? AND scope=? AND ref_id=?`, [owner, scope, rid]);
+    return { ok: 1 };
+  } catch (_) { return { ok: 0, error: 'alias_store_unavailable' }; }
+}

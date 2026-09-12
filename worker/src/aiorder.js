@@ -11,6 +11,7 @@
 import {
   listProducts, listParties, listWarehouses, customerPriceMap,
   createSale, createPurchase, getProduct,
+  loadAliases, normAlias, setAlias, createProduct, createParty,
 } from './store.js';
 
 /* ============================ 基础 helper ============================ */
@@ -190,10 +191,12 @@ export function parseOrderText(text, forceType = '') {
 }
 
 /* ============================ ② 匹配层（与 D1 实体对齐） ============================ */
-/** 商品候选打分：条码 > SKU > 全名 > 包含。 */
-export function scoreProduct(p, key) {
+/** 商品候选打分：别名 > 条码 > SKU > 全名 > 包含。 */
+export function scoreProduct(p, key, aliasMap) {
   const k = String(key || '').replace(/\s+/g, '');
   if (!k) return 0;
+  // 别名优先（v3.43）：老板上次把「滤芯」认成了这个商品，这次不必再挑
+  if (aliasMap && aliasMap.get(k.toLowerCase()) === p.id) return 130;
   if (p.barcode && String(p.barcode) === k) return 120;
   if (p.sku && String(p.sku).toUpperCase() === k.toUpperCase()) return 110;
   if (p.material_code && String(p.material_code).toUpperCase() === k.toUpperCase()) return 108;
@@ -205,9 +208,9 @@ export function scoreProduct(p, key) {
   return 0;
 }
 
-function rankProducts(products, key) {
+function rankProducts(products, key, aliasMap) {
   const scored = products
-    .map((p) => ({ p, s: scoreProduct(p, key) }))
+    .map((p) => ({ p, s: scoreProduct(p, key, aliasMap) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s);
   if (!scored.length) return { best: null, candidates: [] };
@@ -219,9 +222,17 @@ function rankProducts(products, key) {
   };
 }
 
-function rankParty(parties, key) {
+function rankParty(parties, key, aliasMap) {
   const k = String(key || '').replace(/\s+/g, '');
   if (!k) return { best: null, candidates: [] };
+  // 别名优先（v3.43）：口述过的简称直接落到对应档案
+  if (aliasMap) {
+    const rid = aliasMap.get(k.toLowerCase());
+    if (rid) {
+      const hit = parties.find((x) => Number(x.id) === rid);
+      if (hit) return { best: hit, candidates: [] };
+    }
+  }
   const exact = parties.filter((x) => String(x.name || '').replace(/\s+/g, '') === k);
   if (exact.length === 1) return { best: exact[0], candidates: [] };
   if (exact.length > 1) return { best: null, candidates: exact.slice(0, 5).map((x) => ({ id: x.id, name: x.name })) };
@@ -247,10 +258,21 @@ export async function matchEntities(db, owner, parsed) {
   const plist = Array.isArray(products) ? products : (products && products.rows) || [];
   const parties = parsed.type === 'purchase' ? suppliers : customers;
 
+  // 别名（v3.43）：老板认过的口述名，本次直接命中
+  let aliasRows = [];
+  try { aliasRows = await loadAliases(db, owner); } catch (_) { aliasRows = []; }
+  const aliasOf = (sc) => {
+    const m = new Map();
+    for (const a of aliasRows) if (a.scope === sc) m.set(a.alias, Number(a.ref_id));
+    return m;
+  };
+  const pAlias = aliasOf('product');
+  const partyAlias = aliasOf(parsed.type === 'purchase' ? 'supplier' : 'customer');
+
   // 往来单位
   let party = null, partyCandidates = [];
   if (parsed.party_name) {
-    const r = rankParty(parties, parsed.party_name);
+    const r = rankParty(parties, parsed.party_name, partyAlias);
     party = r.best; partyCandidates = r.candidates;
   }
 
@@ -268,13 +290,14 @@ export async function matchEntities(db, owner, parsed) {
 
   const items = [], unresolved = [];
   for (const it of parsed.items) {
-    const { best, candidates } = rankProducts(plist, it.name);
+    const { best, candidates } = rankProducts(plist, it.name, pAlias);
     if (!best) {
       const row = { name: it.name, qty: it.qty, price: it.price, unit: it.unit, status: candidates.length ? 'ambiguous' : 'missing', candidates };
       items.push(row);
       unresolved.push({ name: it.name, kind: row.status, candidates });
       continue;
     }
+    const viaAlias = pAlias.get(normAlias(it.name)) === Number(best.id);
     let price = it.price, priceSource = 'user';
     if (price == null) {
       if (parsed.type === 'sale') {
@@ -289,13 +312,13 @@ export async function matchEntities(db, owner, parsed) {
     items.push({
       name: it.name, qty: it.qty, price, unit: it.unit || best.unit || '个',
       product_id: best.id, product_name: best.name, product_spec: best.spec || '', sku: best.sku || '',
-      price_source: priceSource, status: 'matched', candidates: [],
+      price_source: priceSource, status: 'matched', candidates: [], alias_hit: viaAlias,
     });
   }
 
   return {
     type: parsed.type,
-    party: party ? { id: party.id, name: party.name } : null,
+    party: party ? { id: party.id, name: party.name, alias_hit: partyAlias.get(normAlias(parsed.party_name)) === Number(party.id) } : null,
     party_query: parsed.party_name || '',
     party_candidates: partyCandidates,
     warehouse: warehouse ? { id: warehouse.id, name: warehouse.name } : null,
@@ -387,4 +410,73 @@ export async function commitAiOrder(db, owner, payload = {}) {
   const tbl = type === 'purchase' ? 'purchase_orders' : 'sales_orders';
   const row = await first(db, `SELECT code, total FROM ${tbl} WHERE id=? AND owner=?`, [id, owner]);
   return { ok: true, id, type, code: row ? row.code : '', total: row ? Number(row.total || 0) : 0 };
+}
+
+/* ==================== ④ 零跳转闭环（v3.43）：就地建档 + 别名自学习 ==================== */
+// 识别不到就跳去「商品」页新建，再回来重解析 —— 这是 v3.42 体验上最后一道坎。
+// 本层让老板在草稿表里直接建档并回填，顺手把口述原名记成别名，下次一句话直接命中。
+
+/** 记住「口述名 → 档案」。做三重防呆：太短不记、与其它档案重名不记、指向自己名字不记。 */
+export async function learnAlias(db, owner, scope, refId, alias, raw = '') {
+  const a = normAlias(alias);
+  const rid = Number(refId) || 0;
+  if (!a || !rid) return { skipped: 'invalid' };
+  if (a.length < 2) return { skipped: 'alias_too_short' };
+  if (!['product', 'customer', 'supplier'].includes(scope)) return { skipped: 'invalid_scope' };
+  const table = scope === 'product' ? 'products' : scope === 'customer' ? 'customers' : 'suppliers';
+  const self = await first(db, `SELECT name FROM ${table} WHERE id=? AND owner=?`, [rid, owner]);
+  if (!self) return { skipped: 'ref_not_found' };
+  if (normAlias(self.name) === a) return { skipped: 'same_as_name' };
+  // 别把某个真实档案的全名劫持成别人的别名
+  const clash = await first(db, `SELECT id FROM ${table} WHERE owner=? AND name=? AND id<>? LIMIT 1`, [owner, String(alias || '').trim(), rid]);
+  if (clash) return { skipped: 'name_conflict' };
+  const r = await setAlias(db, owner, scope, rid, a, raw || alias);
+  if (r.error) return { skipped: r.error };
+  return { ok: true, alias: r.alias, ref_id: rid, skipped: '' };
+}
+
+/**
+ * 草稿表里「就地建档」：同名档案已存在则直接复用（不重复建），随后补记别名。
+ * opts: { scope:'product'|'customer'|'supplier', name, alias, raw, type:'sale'|'purchase',
+ *         unit, spec, price, contact, phone }
+ */
+export async function quickCreateEntity(db, owner, opts = {}) {
+  const scope = opts.scope;
+  const name = String(opts.name || '').trim();
+  if (!name) return { error: 'name_required' };
+  if (!['product', 'customer', 'supplier'].includes(scope)) return { error: 'invalid_scope' };
+  const alias = String(opts.alias || name).trim();
+  const raw = String(opts.raw || alias).trim();
+
+  if (scope === 'product') {
+    const dup = await first(db, `SELECT * FROM products WHERE owner=? AND name=? LIMIT 1`, [owner, name]);
+    let p = dup, created = false;
+    if (!dup) {
+      const data = { name, spec: String(opts.spec || ''), unit: String(opts.unit || '个') };
+      if (opts.type === 'purchase') data.cost_price = Number(opts.price) || 0;
+      else data.sale_price = Number(opts.price) || 0;
+      const id = await createProduct(db, owner, data);
+      if (!id || typeof id === 'object') return { error: (id && id.error) || 'create_failed' };
+      p = await first(db, `SELECT * FROM products WHERE id=? AND owner=?`, [id, owner]);
+      created = true;
+    }
+    const la = await learnAlias(db, owner, 'product', p.id, alias, raw);
+    return {
+      scope: 'product', created, id: p.id, name: p.name, unit: p.unit || '个',
+      sale_price: Number(p.sale_price || 0), cost_price: Number(p.cost_price || 0),
+      spec: p.spec || '', sku: p.sku || '', alias_saved: !!la.ok, alias_skipped: la.skipped || '',
+    };
+  }
+
+  const table = scope === 'customer' ? 'customers' : 'suppliers';
+  const dup = await first(db, `SELECT id,name FROM ${table} WHERE owner=? AND name=? LIMIT 1`, [owner, name]);
+  let party = dup, created = false;
+  if (!dup) {
+    const id = await createParty(db, table, owner, { name, contact: String(opts.contact || ''), phone: String(opts.phone || '') });
+    if (!id || typeof id === 'object') return { error: (id && id.error) || 'create_failed' };
+    party = await first(db, `SELECT id,name FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
+    created = true;
+  }
+  const la = await learnAlias(db, owner, scope, party.id, alias, raw);
+  return { scope, created, id: party.id, name: party.name, alias_saved: !!la.ok, alias_skipped: la.skipped || '' };
 }
