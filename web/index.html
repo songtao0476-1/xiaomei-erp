@@ -575,6 +575,24 @@ tbody tr:last-child td{border-bottom:none}
 .sz-i b{display:block;font-size:13.5px;font-weight:700;color:var(--txt);margin-bottom:2px}
 .sz-i.on b{color:var(--red-hi)}
 .sz-i i{font-style:normal;font-size:11px;color:var(--txt3)}
+.sz-i em{display:block;font-style:normal;font-size:10.5px;font-weight:700;color:var(--txt2);margin-top:3px}
+.sz-i.on em{color:var(--red-hi)}
+.sz-i u{display:block;text-decoration:none;font-size:10px;color:var(--txt3);margin-top:1px}
+/* v3.39 物料卡尺寸：左档位选择 / 右真实预览（同一份打印文档等比缩放） */
+.mcsz-wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(300px,.95fr);gap:18px;align-items:start}
+.mcsz-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;font-weight:700;color:var(--txt2);margin-bottom:10px}
+.mcsz-hd .tag{font-weight:600;color:var(--txt3)}
+.mcsz-blocks{margin-top:12px;padding:10px 12px;background:var(--inset);border:1px dashed var(--line2);
+  border-radius:10px;font-size:11.5px;color:var(--txt3);line-height:1.9}
+.mcsz-blocks b{color:var(--txt2)}
+.mcsz-blocks span{display:inline-block;margin:0 6px 2px 0;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--txt2);font-size:10.5px}
+.mcsz-tip{margin-top:10px;font-size:11.5px;color:var(--txt3);line-height:1.75}
+.mcsz-pv{display:flex;align-items:flex-start;justify-content:center;padding:16px;background:var(--inset);
+  border:1px dashed var(--line2);border-radius:12px;max-height:min(72vh,640px);overflow:auto}
+.mcsz-pv-in{position:relative;background:#fff;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+#mcPvFrame{display:block;border:0;background:#fff}
+@media(max-width:1080px){.mcsz-wrap{grid-template-columns:minmax(0,1fr)}.mcsz-pv{max-height:none}}
 .out-field{display:grid;grid-template-columns:104px minmax(0,1fr);gap:11px 12px;align-items:center}
 .out-field>span{font-size:12.5px;color:var(--txt2)}
 .bt-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line2);color:var(--txt2);white-space:nowrap}
@@ -4885,10 +4903,16 @@ function doPrintFromPreview(type,id){
   if(document.getElementById('modalBox'))closeModal();
 }
 
-function buildPrintFrame(doc){
+function buildPrintFrame(doc,size){
   let f=document.getElementById('erpPrintFrame');
-  // height 取大（A4 多页高度），避免 WebKit/Safari 下 0 高 iframe 只捕获首屏/空白导致「打印不全」
-  if(!f){f=document.createElement('iframe');f.id='erpPrintFrame';f.style.cssText='position:fixed;left:-9999px;top:0;width:210mm;height:2970mm;border:0;background:#fff;z-index:-1';document.body.appendChild(f)}
+  /* v3.39：打印帧尺寸随出纸尺寸走（物料卡支持 A4~A6 / 货架卡），
+     否则窄纸文档会被 210mm 宽的帧按 A4 版心重排、打印错位。
+     高度取大（多页），避免 WebKit/Safari 下 0 高 iframe 只捕获首屏导致「打印不全」。 */
+  const wmm=Math.max(58,Math.round(+(size&&size.w)||210));
+  const hmm=Math.max(120,Math.round(+(size&&size.h)||297));
+  const w=wmm+'mm', h=Math.max(2970,hmm*10)+'mm';
+  if(!f){f=document.createElement('iframe');f.id='erpPrintFrame';document.body.appendChild(f)}
+  f.style.cssText='position:fixed;left:-9999px;top:0;width:'+w+';height:'+h+';border:0;background:#fff;z-index:-1';
   f.srcdoc=doc;
   f.onload=function(){ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ alert('打印失败，请稍后再试或直接打印本页'); } };
 }
@@ -5698,7 +5722,7 @@ function qrImgHTML(text,opt){
   return `<img style="${(opt&&opt.style)||''}" src="${d}" alt="QR">`;
 }
 
-/* ---------- 物料卡（商品管理行 · 查看 + A4 打印 · v3.36 主题自适应精修） ---------- */
+/* ---------- 物料卡（商品管理行 · 查看 + 多尺寸打印 · v3.39 尺寸体系） ---------- */
 function copyTxt(t,label){
   const s=String(t==null?'':t).trim();
   if(!s){toast('暂无可复制内容','err');return}
@@ -5757,7 +5781,7 @@ async function openMaterialCard(id){
         <div class="mc-meta">${bstr?('条码 / SKU：'+esc(bstr)):'条码未填写'}${p.note?(' · 备注：'+esc(p.note)):''}</div>
       </div>
       <div class="mc-acts">
-        <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
+        <button class="btn btn-primary" onclick="openMcardPrint(${p.id})">🖨 打印物料卡</button>
         <button class="btn btn-ghost" onclick="printThisLabel(${p.id})">🏷 标签打印</button>
         <button class="btn btn-ghost" onclick="editProduct(${p.id})">✎ 编辑商品</button>
       </div>
@@ -5819,7 +5843,7 @@ async function openMaterialCard(id){
     <span style="display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn btn-ghost" onclick="copyTxt(state.mcCopy.code,'物料编码已复制')">⧉ 复制编码</button>
       <button class="btn btn-ghost" onclick="copyTxt(state.mcCopy.barcode,'条码已复制')">⧉ 复制条码</button>
-      <button class="btn btn-primary" onclick="printMaterialCard(${p.id})">🖨 打印物料卡</button>
+      <button class="btn btn-primary" onclick="openMcardPrint(${p.id})">🖨 打印物料卡</button>
     </span>
   </div>`;
   openModal();
@@ -5849,168 +5873,493 @@ async function fillInterchangeBadge(id){
       +'</div>';
   }catch(e){z.innerHTML=''}
 }
-/* ---------- 物料卡 A4 打印（v3.36 精修：纸张保持浅色蓝白，不吃主题色） ---------- */
-async function printMaterialCard(id){
-  let p;
-  try{p=await get('/api/products/'+id);}catch(e){toastErr(e);return}
-  const cfg=printCfg();const img=prodImagePath(p.image_key);
+/* ============================================================================
+   v3.39 物料卡尺寸体系（标准纸 + 货架卡 · 9 档 + 自定义）
+   ----------------------------------------------------------------------------
+   ① 尺寸注册表 MCARD_SIZES —— 每档声明纸张 w/h(mm)、页边距 pd(mm)、分组与用途；
+      另有「自定义」档（cw/ch 手工给，自动钳位到 60~297 × 40~420）。
+   ② 版式档位 mcardPlan() —— 由纸面反推 wide/mid/narrow 三档 + 横版分栏，
+      据此决定区块取舍（商品图 / 二维码 / 统计条列数 / KV 列数 / 库存分布表 or 横排 /
+      互换件表 / 签字栏形态）与**整体字号缩放 u**；所有尺寸统一乘 u，
+      避免小纸溢出、大纸空旷。
+   ③ 单一版式源 —— mcardDoc() 产出的 HTML 同时供「打印」与「弹窗内真实预览」使用
+      （预览用同一份文档在 iframe 中等比缩放），做到所见即所打。
+   ============================================================================ */
+
+const MCARD_SIZES=[
+  // —— 标准纸：办公室打印机 / 归档 ——
+  {id:'a4',      page:'A4', w:210,h:297,pd:12,grp:'paper',name:'A4 纵向', use:'档案卡 · 归档装订', tags:['最常用']},
+  {id:'a4l',     page:'',   w:297,h:210,pd:12,grp:'paper',name:'A4 横向', use:'横向摆台 · 插页夹'},
+  {id:'b5',      page:'B5', w:176,h:250,pd:11,grp:'paper',name:'B5 纵向', use:'文件夹归档'},
+  {id:'a5',      page:'A5', w:148,h:210,pd:10,grp:'paper',name:'A5 纵向', use:'现场手持卡'},
+  {id:'a5l',     page:'',   w:210,h:148,pd:10,grp:'paper',name:'A5 横向', use:'货架横插卡'},
+  {id:'a6',      page:'A6', w:105,h:148,pd:7, grp:'paper',name:'A6 纵向', use:'小件 · 工具箱'},
+  // —— 货架卡：热敏标签机直打 / 插牌 ——
+  {id:'100x150', page:'',   w:100,h:150,pd:6, grp:'rack', name:'100×150', use:'热敏标签机直打', tags:['热敏']},
+  {id:'150x100', page:'',   w:150,h:100,pd:6, grp:'rack', name:'150×100', use:'货架横插牌'},
+  {id:'200x150', page:'',   w:200,h:150,pd:8, grp:'rack', name:'200×150', use:'库区大挂卡', tags:['远距可读']},
+];
+const MCARD_GRPS=[
+  {id:'paper',name:'标准纸 · 打印 / 归档',tip:'A4 ~ A6'},
+  {id:'rack', name:'货架卡 · 热敏 / 插牌',tip:'100×150 ~ 200×150'},
+];
+const MCARD_LS='erpMcardCfg';
+const MCARD_DEF={size:'a4',cw:0,ch:0,pd:0};
+function mcardCfgLoad(){try{return Object.assign({},MCARD_DEF,JSON.parse(localStorage.getItem(MCARD_LS)||'{}'))}catch(e){return Object.assign({},MCARD_DEF)}}
+function mcardCfgSave(o){try{localStorage.setItem(MCARD_LS,JSON.stringify(o))}catch(e){}}
+let MCARD=null;
+function mcardOpt(){if(!MCARD)MCARD=mcardCfgLoad();return MCARD}
+function mcardSet(id,patch){const o=Object.assign(mcardOpt(),{size:id},patch||{});MCARD=o;mcardCfgSave(o);return o}
+/* 当前档（含自定义）的纸张定义 */
+function mcardSize(o){
+  o=o||mcardOpt();
+  if(o.size==='_custom'){
+    const w=Math.max(60,Math.min(297,Math.round(+o.cw||148)));
+    const h=Math.max(40,Math.min(420,Math.round(+o.ch||210)));
+    return {id:'_custom',page:'',w:w,h:h,pd:(+o.pd>0?Math.min(20,+o.pd):8),grp:'custom',name:'自定义',use:'手工指定尺寸'};
+  }
+  return MCARD_SIZES.find(s=>s.id===o.size)||MCARD_SIZES[0];
+}
+function mcardLabel(o){const S=mcardSize(o);return S.id==='_custom'?(S.w+'×'+S.h+' mm 自定义'):(S.name+'（'+S.w+'×'+S.h+' mm）')}
+/* 纸面 → 版式档位与缩放（纯函数，供打印 / 预览 / 验收共用） */
+function mcardPlan(o){
+  const S=mcardSize(o);
+  const pd=S.pd, cw=Math.max(40,S.w-pd*2), ch=Math.max(30,S.h-pd*2);
+  const tier=cw>=170?'wide':(cw>=112?'mid':'narrow');
+  const base={
+    wide:  {tname:'完整版',img:88,qr:62,bc:56,statCols:5,kvCols:2,kvFields:12,alts:true},
+    mid:   {tname:'紧凑版',img:60,qr:46,bc:46,statCols:3,kvCols:2,kvFields:12,alts:ch>=168},
+    narrow:{tname:'精简版',img:0, qr:0, bc:38,statCols:2,kvCols:1,kvFields:7, alts:false},
+  }[tier];
+  const P=Object.assign({},base);
+  P.id=S.id;P.page=S.page||'';P.w=S.w;P.h=S.h;P.pd=pd;P.cw=cw;P.ch=ch;P.tier=tier;P.grp=S.grp;P.sname=S.name;
+  P.landscape=S.w>S.h;
+  P.split=!!(P.landscape&&cw>=170);                 // 横版宽纸：左右分栏，避免右半页空白
+  P.whTable=tier==='narrow'?'chips':(tier==='mid'?'mid':'full');
+  P.sign=tier==='narrow'?'inline':'cols';
+  P.dense=P.ch<150;
+  P.u=Math.max(0.60,Math.min(1.06,(cw/186)*(P.dense||P.split?0.94:1)));
+  P.baseFont=Math.round(13*P.u*100)/100;
+  return P;
+}
+/* 档位 → 区块清单（面板说明 + 验收断言共用） */
+function mcardBlocks(P){
+  const b=['抬头企业名/Logo'];
+  b.push('卡头 主码+品名');
+  if(P.img)b.push('商品图 '+P.img+'px');
+  b.push('条形码');
+  if(P.qr)b.push('二维码');
+  b.push('统计条 '+P.statCols+' 列'+(P.tier==='narrow'?'（价格并入统计条）':''));
+  if(P.tier!=='narrow')b.push('价格与核算表');
+  b.push('基本信息 '+(P.kvCols===2?'双列':'单列')+' · '+(P.tier==='narrow'?P.kvFields+' 项':'12 项'));
+  b.push(P.whTable==='chips'?'库存分布 横排':('库存分布表 '+(P.whTable==='mid'?'3 列':'4 列')));
+  if(P.alts)b.push('可互换替代件');
+  b.push('签字栏 '+(P.sign==='inline'?'单行':'三栏'));
+  b.push('页脚');
+  return b;
+}
+function mcardPlanText(P){
+  return '纸面 '+P.w+'×'+P.h+' mm · 内容区 '+Math.round(P.cw)+'×'+Math.round(P.ch)+' mm · '
+    +P.tname+(P.split?' · 横版左右分栏':'')+' · 字号基准 '+P.baseFont+'px';
+}
+
+/* ---------- 样式（全部尺寸乘 u，随纸面等比缩放） ---------- */
+function mcardCSS(P){
+  const u=P.u, px=v=>(Math.round(v*u*100)/100)+'px', mm=v=>(Math.round(v*100)/100)+'mm';
+  const pageCss=P.page||(P.w+'mm '+P.h+'mm');
+  const narrow=P.tier==='narrow';
+  return `
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:${px(13)};line-height:1.42;background:#fff}
+    @page{size:${pageCss};margin:${P.pd}mm}
+    .card{width:100%;max-width:${P.cw}mm;margin:0 auto}
+    /* —— 页面抬头 —— */
+    .masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:${mm(4)};
+      border-bottom:${px(2)} solid #2563EB;padding-bottom:${px(6)}}
+    .masthead .brand{font-size:${px(15)};font-weight:800;color:#1D4ED8;letter-spacing:.5px}
+    .masthead .mlogo{height:${px(32)};max-width:${mm(Math.max(24,P.cw*0.32))};object-fit:contain;flex:none}
+    .masthead .sub{font-size:${px(10.5)};color:#777;margin-top:${px(2)}}
+    .masthead .rr{text-align:right;flex:none}
+    /* —— 卡头 —— */
+    .hd{display:flex;gap:${mm(3.4)};align-items:flex-start;padding:${px(11)} 0 ${px(10)};break-inside:avoid}
+    .hd .img{width:${px(P.img||44)};height:${px(P.img||44)};object-fit:contain;border-radius:${px(10)};
+      border:1px solid #DBEAFE;background:#F8FBFF;flex:none}
+    .hd .ph{display:flex;align-items:center;justify-content:center;font-size:${px(30)};font-weight:800;color:#2563EB}
+    .hd .mid{flex:1;min-width:0}
+    .hd .t1{font-size:${px(12.5)};font-weight:700;color:#2563EB;letter-spacing:2px}
+    .hd .t2{font-size:${px(narrow?17:20)};font-weight:800;margin-top:${px(3)};word-break:break-word;line-height:1.24}
+    .hd .mcode{display:inline-block;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;
+      border-radius:${px(6)};padding:${px(2)} ${px(8)};font-size:${px(12.5)};font-weight:700;margin-top:${px(6)}}
+    .hd .co{font-size:${px(10.5)};color:#888;margin-top:${px(5)};word-break:break-word}
+    .hd .rt{display:flex;gap:${mm(2.6)};align-items:flex-start;flex:none;text-align:center}
+    .hd .rt .cap{font-size:${px(9)};color:#666;margin-top:${px(1)};word-break:break-all}
+    .hd .rt .bcw{display:flex;flex-direction:column;align-items:center;max-width:${mm(Math.max(20,P.cw*0.42))}}
+    .hd .rt img{display:block}
+    .hdr-rule{height:${px(1)};background:#DBEAFE;margin-bottom:0}
+    /* —— 统计条 —— */
+    .stats{display:flex;flex-wrap:wrap;border:1px solid #BFDBFE;background:#F8FBFF}
+    .stats>div{flex:1 1 ${P.statCols>2?'0':'40%'};padding:${px(7)} ${px(9)};border-left:1px solid #BFDBFE;min-width:0}
+    .stats>div:first-child{border-left:0}
+    .stats .k{font-size:${px(10)};color:#5B7BA8}
+    .stats .v{font-size:${px(narrow?13.5:16)};font-weight:800;color:#111;margin-top:${px(1)};font-variant-numeric:tabular-nums}
+    .stats .v .u{font-size:${px(10.5)};font-weight:600;color:#888;margin-left:${px(3)}}
+    .stats .v.low{color:#C2410C}
+    .stats .v .s{display:block;font-size:${px(9.5)};font-weight:600;color:#777;margin-top:${px(1)}}
+    /* —— 表 —— */
+    table{width:100%;border-collapse:collapse;font-size:${px(12.5)}}
+    .kv th,.kv td{border:1px solid #BFDBFE;padding:${px(5.6)} ${px(8)};vertical-align:top;overflow-wrap:anywhere;word-break:break-word}
+    .kv th{background:#EFF6FF;color:#1D4ED8;font-weight:700;${P.kvCols===2?'width:86px;':''}white-space:nowrap;text-align:left}
+    .kv td{font-weight:600}
+    .kv td.acc{color:#1D4ED8}
+    .kv td.low{color:#C2410C}
+    .kv tr{break-inside:avoid}
+    .dt th,.dt td{border:1px solid #9DB8E8;padding:${px(5.6)} ${px(8)};text-align:left}
+    .dt th{background:#EFF6FF;color:#1D4ED8;font-weight:700;white-space:nowrap}
+    .dt .r{text-align:right;font-variant-numeric:tabular-nums}
+    tr{page-break-inside:avoid}
+    /* —— 库存横排（窄纸） —— */
+    .wh-chips{display:flex;flex-wrap:wrap;gap:${mm(1.6)}}
+    .wh-chips .w{border:1px solid #BFDBFE;background:#F8FBFF;border-radius:${px(6)};
+      padding:${px(4)} ${px(7)};font-size:${px(11.5)};display:flex;align-items:baseline;gap:${px(5)}}
+    .wh-chips .w .n{color:#5B7BA8}
+    .wh-chips .w .q{font-weight:800;color:#111;font-variant-numeric:tabular-nums}
+    .wh-chips .w.zero .q{color:#999}
+    .wh-chips .w.hi{background:#FFF7ED;border-color:#C2410C}
+    /* —— 分区标题 —— */
+    .sec{font-size:${px(13)};font-weight:800;color:#1D4ED8;margin:${mm(4.2)} 0 ${mm(1.6)};padding-left:${px(7)};
+      border-left:${px(4)} solid #2563EB;display:flex;align-items:baseline;gap:${px(8)};break-after:avoid}
+    .sec .note{font-size:${px(10.5)};font-weight:600;color:#777}
+    .alert{margin-top:${mm(2.4)};border:1px dashed #C2410C;background:#FFF7ED;color:#9A3412;
+      border-radius:${px(8)};padding:${px(6)} ${px(10)};font-size:${px(12)};break-inside:avoid}
+    /* —— 页脚 —— */
+    .sign{margin-top:${mm(6)};display:flex;gap:${mm(4)};font-size:${px(11.5)};color:#333;break-inside:avoid}
+    .sign>div{flex:1;border-bottom:1px solid #999;padding-bottom:${px(20)}}
+    .sign.inline{margin-top:${mm(4)};border-top:1px solid #E2E8F0;padding-top:${mm(1.6)};font-size:${px(10.5)};color:#555}
+    .foot{margin-top:${mm(2.6)};display:flex;justify-content:space-between;gap:${mm(4)};
+      font-size:${px(10.5)};color:#666;border-top:1px solid #E2E8F0;padding-top:${px(6)}}
+    /* —— 横版分栏 —— */
+    .body2{display:grid;grid-template-columns:1fr 1fr;gap:0 ${mm(5)};align-items:start}
+    .body2>.col{min-width:0}
+    @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
+    @media screen{ body{padding:0} }`;
+}
+
+/* ---------- 物料卡 HTML（唯一版式源） ----------
+   p: /api/products/:id 返回体；alts: 可互换替代件数组；P: mcardPlan() 结果 */
+function mcardDoc(p,P,alts){
+  const u=P.u, px=v=>(Math.round(v*u*100)/100)+'px', mm=v=>(Math.round(v*100)/100)+'mm';
+  const cfg=printCfg();
+  const mc=p.material_code||p.sku||'';
   const unit=p.unit||'个';
   const whs=(Array.isArray(p.stock)?p.stock:[]).filter(r=>r&&r.warehouse_name!=null);
   const total=whs.reduce((s,r)=>s+Number(r.qty||0),0);
   const safe=Number(p.safety_stock||0);
   const low=safe>0&&total<safe;
-  const mc=p.material_code||p.sku||'';
-  const bc=p.barcode||p.sku||'';
-  const spec=p.spec||'';
+  const img=prodImagePath(p.image_key);
+  const bc=p.barcode||p.sku||mc||'';
   const cost=Number(p.cost_price||0),sale=Number(p.sale_price||0);
   const gp=sale-cost,gpr=sale>0?(gp/sale*100):0;
   const bigU=(p.big_unit&&Number(p.big_ratio||0)>0)?('1 '+esc(p.big_unit)+' = '+num(p.big_ratio)+' '+esc(unit)):'—';
   const shelf=p.shelf_life_days?(num(p.shelf_life_days)+' 天'+(p.expire_warn_days?('（提前 '+num(p.expire_warn_days)+' 天预警）'):'')):'—';
-  let alts=[];
-  try{const d=await get('/api/products/interchangeables?product_id='+id);
-    if(d&&Array.isArray(d.alternates))alts=d.alternates.filter(a=>a);}catch(e){}
-  const qd=qrDataURL(mc||p.name,{cellSize:3,margin:3});
-  const doc=`<!doctype html><html><head><meta charset="utf-8">
-  <style>
-    *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:13px;line-height:1.45}
-    @page{size:A4;margin:12mm}
-    .card{width:100%;max-width:186mm;margin:0 auto}
-    /* —— 页面抬头 —— */
-    .masthead{display:flex;align-items:center;justify-content:space-between;
-      border-bottom:2px solid #2563EB;padding-bottom:6px;margin-bottom:0}
-    .masthead .brand{font-size:15px;font-weight:800;color:#1D4ED8;letter-spacing:.5px}
-    .masthead .mlogo{height:34px;max-width:150px;object-fit:contain;flex:none}
-    .masthead .sub{font-size:10.5px;color:#777;margin-top:2px}
-    /* —— 卡头 —— */
-    .hd{display:flex;gap:14px;align-items:flex-start;padding:12px 0 12px;border-bottom:1px solid #DBEAFE}
-    .hd .img{width:88px;height:88px;object-fit:contain;border-radius:10px;border:1px solid #DBEAFE;background:#F8FBFF;flex:none}
-    .hd .ph{display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#2563EB}
-    .hd .mid{flex:1;min-width:0}
-    .hd .t1{font-size:13px;font-weight:700;color:#2563EB;letter-spacing:2px}
-    .hd .t2{font-size:20px;font-weight:800;margin-top:3px;word-break:break-word}
-    .hd .mc{display:inline-block;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;
-      border-radius:6px;padding:2px 8px;font-size:12.5px;font-weight:700;margin-top:6px}
-    .hd .co{font-size:10.5px;color:#888;margin-top:5px}
-    .hd .rt{display:flex;gap:10px;align-items:flex-start;flex:none;text-align:center}
-    .hd .rt .cap{font-size:9px;color:#666;margin-top:1px}
-    .hd .rt .bcw{display:flex;flex-direction:column;align-items:center}
-    /* —— 统计条 —— */
-    .stats{display:flex;border:1px solid #BFDBFE;border-top:0;background:#F8FBFF}
-    .stats>div{flex:1;padding:7px 10px;border-left:1px solid #BFDBFE;min-width:0}
-    .stats>div:first-child{border-left:0}
-    .stats .k{font-size:10px;color:#5B7BA8}
-    .stats .v{font-size:16px;font-weight:800;color:#111;margin-top:1px;font-variant-numeric:tabular-nums}
-    .stats .v .u{font-size:10.5px;font-weight:600;color:#888;margin-left:3px}
-    .stats .v.low{color:#C2410C}
-    /* —— KV 表 —— */
-    table{width:100%;border-collapse:collapse;font-size:12.5px}
-    .kv th,.kv td{border:1px solid #BFDBFE;padding:6px 8px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}
-    .kv th{background:#EFF6FF;color:#1D4ED8;font-weight:700;width:86px;white-space:nowrap;text-align:left}
-    .kv td{font-weight:600}
-    .kv td.acc{color:#1D4ED8}
-    .kv td.low{color:#C2410C}
-    /* —— 明细表 —— */
-    .dt th,.dt td{border:1px solid #9DB8E8;padding:6px 8px;text-align:left}
-    .dt th{background:#EFF6FF;color:#1D4ED8;font-weight:700;white-space:nowrap}
-    .dt .r{text-align:right;font-variant-numeric:tabular-nums}
-    tr{page-break-inside:avoid}
-    /* —— 分区标题 —— */
-    .sec{font-size:13px;font-weight:800;color:#1D4ED8;margin:14px 0 5px;padding-left:7px;border-left:4px solid #2563EB;
-      display:flex;align-items:baseline;gap:8px}
-    .sec .note{font-size:10.5px;font-weight:600;color:#777}
-    .alert{margin-top:8px;border:1px dashed #C2410C;background:#FFF7ED;color:#9A3412;
-      border-radius:8px;padding:6px 10px;font-size:12px}
-    /* —— 页脚 —— */
-    .sign{margin-top:20px;display:flex;gap:14px;font-size:11.5px;color:#333}
-    .sign>div{flex:1;border-bottom:1px solid #999;padding-bottom:22px}
-    .foot{margin-top:10px;display:flex;justify-content:space-between;font-size:10.5px;color:#666;
-      border-top:1px solid #E2E8F0;padding-top:6px}
-    @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
-  </style></head><body><div class="card">
+  const qd=P.qr>0?qrDataURL(mc||p.name,{cellSize:3,margin:3}):'';
+  const list=(Array.isArray(alts)?alts:[]).filter(a=>a);
+  const narrow=P.tier==='narrow';
 
-    <div class="masthead">
-      <div style="display:flex;align-items:center;gap:10px">
+  /* —— 表生成：KV 按档位分列 —— */
+  const kvRow=(k,v,cls)=>`<tr><th>${k}</th><td${cls?(' class="'+cls+'"'):''}>${v}</td></tr>`;
+  const kvBody=(rows)=>{
+    if(P.kvCols===1)return rows.map(r=>kvRow(r[0],r[1],r[2])).join('');
+    let out='';
+    for(let i=0;i<rows.length;i+=2){
+      const a=rows[i],b=rows[i+1];
+      out+=`<tr><th>${a[0]}</th><td${a[2]?(' class="'+a[2]+'"'):''}>${a[1]}</td>`
+        +(b?`<th>${b[0]}</th><td${b[2]?(' class="'+b[2]+'"'):''}>${b[1]}</td>`:'<th></th><td></td>')
+        +'</tr>';
+    }
+    return out;
+  };
+
+  /* —— ① 抬头 —— */
+  const brandTxt=outBrand()||cfg.co||'物料卡';
+  const mast=`<div class="masthead">
+      <div style="display:flex;align-items:center;gap:${mm(2.6)};min-width:0">
         ${(OUT_CFG.logo_on!=0&&OUT_CFG.logo_key)?`<img class="mlogo" src="${esc(outLogoAbs())}">`:''}
-        <div><div class="brand">${esc(outBrand()||cfg.co||'物料卡')}</div>
+        <div style="min-width:0"><div class="brand">${esc(brandTxt)}</div>
           <div class="sub">物料卡 / MATERIAL CARD · 工程机械进销存档案</div></div>
       </div>
-      <div style="text-align:right"><div class="sub">打印时间：${new Date().toLocaleString('zh-CN')}</div>
-        <div class="sub">物料编码：${esc(mc||'—')}</div></div>
-    </div>
+      <div class="rr">
+        <div class="sub">打印时间：${new Date().toLocaleString('zh-CN')}</div>
+        <div class="sub">物料编码：${esc(mc||'—')}</div>
+        ${narrow?'':('<div class="sub">'+(cfg.tel?('电话：'+esc(cfg.tel)):'')+(cfg.tel&&cfg.addr?'　':'')+(cfg.addr?('地址：'+esc(cfg.addr)):'')+'</div>')}
+      </div>
+    </div>`;
 
-    <div class="hd">
-      ${img?`<img class="img" src="${img}">`:'<div class="img ph">'+esc((p.name||'?').slice(0,1))+'</div>'}
+  /* —— ② 卡头：图 / 主码+品名 / 二维码+条码 —— */
+  const imgHtml=P.img>0
+    ?(img?`<img class="img" src="${img}">`:`<div class="img ph">${esc((p.name||'?').slice(0,1))}</div>`)
+    :`<div class="img ph" style="width:${px(30)};height:${px(30)};font-size:${px(15)}">${esc((p.name||'?').slice(0,1))}</div>`;
+  const hd=`<div class="hd">
+      ${imgHtml}
       <div class="mid">
         <div class="t1">物 料 卡</div>
         <div class="t2">${esc(p.name||'')}</div>
-        <div class="mc">🔖 ${esc(mc||'未填物料编码')}${p.model?('　·　'+esc(p.model)):''}</div>
-        <div class="co">${esc(cfg.co||'')}${cfg.tel?('　电话：'+esc(cfg.tel)):''}${cfg.addr?('　地址：'+esc(cfg.addr)):''}</div>
+        <div class="mcode">🔖 ${esc(mc||'未填物料编码')}${p.model?('　·　'+esc(p.model)):''}</div>
+        ${narrow?'':`<div class="co">${esc(cfg.co||'')}${cfg.tel?('　电话：'+esc(cfg.tel)):''}${cfg.addr?('　地址：'+esc(cfg.addr)):''}</div>`}
       </div>
       <div class="rt">
-        ${qd?`<div class="bcw"><img style="height:62px;width:62px" src="${qd}"><div class="cap">物料编码</div></div>`:''}
-        <div class="bcw">${bc?barcodeImgHTML(bc,{height:56}):'<div style="color:#999;padding:8px 0">无条码</div>'}
+        ${qd?`<div class="bcw"><img style="height:${px(P.qr)};width:${px(P.qr)}" src="${qd}"><div class="cap">物料编码</div></div>`:''}
+        <div class="bcw">${bc?barcodeImgHTML(bc,{height:P.bc}):'<div style="color:#999;padding:8px 0">无条码</div>'}
           <div class="cap">${esc(bc||'')}</div></div>
       </div>
     </div>
+    <div class="hdr-rule"></div>`;
 
-    <div class="stats">
-      <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
-      <div><div class="k">安全库存</div><div class="v">${num(safe)}<span class="u">${esc(unit)}</span></div></div>
-      <div><div class="k">计量单位</div><div class="v" style="font-size:13px;padding-top:3px">${esc(unit)}</div></div>
-      <div><div class="k">分类</div><div class="v" style="font-size:13px;padding-top:3px">${catName(p.category_id)}</div></div>
-      <div><div class="k">仓库数</div><div class="v">${whs.length}</div></div>
-    </div>
-    ${low?`<div class="alert">⚠ 当前在库 ${num(total)} ${esc(unit)} 低于安全库存 ${num(safe)} ${esc(unit)}，请及时补货或调拨。</div>`:''}
+  /* —— ③ 统计条 —— */
+  const stats = narrow
+    ? `<div class="stats">
+        <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
+        <div><div class="k">安全库存</div><div class="v${low?' low':''}">${num(safe)}<span class="u">${esc(unit)}</span></div></div>
+        <div><div class="k">售价</div><div class="v">${money(sale)}<span class="s">进价 ${money(cost)}</span></div></div>
+        <div><div class="k">单位毛利</div><div class="v">${money(gp)}<span class="s">毛利率 ${gpr.toFixed(1)}%</span></div></div>
+      </div>`
+    : `<div class="stats">
+        <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
+        <div><div class="k">安全库存</div><div class="v">${num(safe)}<span class="u">${esc(unit)}</span></div></div>
+        <div><div class="k">计量单位</div><div class="v" style="font-size:${px(13.5)};padding-top:${px(3)}">${esc(unit)}</div></div>
+        <div><div class="k">分类</div><div class="v" style="font-size:${px(13.5)};padding-top:${px(3)}">${catName(p.category_id)}</div></div>
+        <div><div class="k">仓库数</div><div class="v">${whs.length}</div></div>
+      </div>`;
 
-    <div class="sec">基本信息<span class="note">Basic Information</span></div>
-    <table class="kv">
-      <tr><th>物料编码</th><td class="acc">${esc(mc||'—')}</td><th>商品名称</th><td>${esc(p.name||'')}</td></tr>
-      <tr><th>规格</th><td>${esc(spec||'—')}</td><th>机型 / 型号</th><td>${esc(p.model||'—')}</td></tr>
-      <tr><th>SKU</th><td>${esc(p.sku||'—')}</td><th>条形码</th><td>${esc(p.barcode||'—')}</td></tr>
-      <tr><th>分类</th><td>${catName(p.category_id)}</td><th>计量单位</th><td>${esc(unit)}</td></tr>
-      <tr><th>多单位换算</th><td>${bigU}</td><th>批次管理</th><td>${p.track_batch?'启用':'关闭'}</td></tr>
-      <tr><th>保质期</th><td>${shelf}</td><th>安全库存</th><td class="${low?'low':''}">${num(safe)} ${esc(unit)}</td></tr>
-      <tr><th>备注</th><td colspan="3">${esc(p.note||'—')}</td></tr>
-    </table>
+  /* —— ④ 基本信息 + 价格 —— */
+  const kvAll=[
+    ['物料编码',esc(mc||'—'),'acc'],['商品名称',esc(p.name||'')],
+    ['规格',esc(p.spec||'—')],['机型 / 型号',esc(p.model||'—')],
+    ['SKU',esc(p.sku||'—')],['条形码',esc(p.barcode||'—')],
+    ['分类',catName(p.category_id)],['计量单位',esc(unit)],
+    ['多单位换算',bigU],['批次管理',p.track_batch?'启用':'关闭'],
+    ['保质期',shelf],['安全库存',num(safe)+' '+esc(unit)],
+    ['备注',esc(p.note||'—')],
+  ];
+  const kvRows = narrow
+    ? [kvAll[0],kvAll[2],kvAll[3],kvAll[4],kvAll[5],kvAll[8],kvAll[12]]
+    : kvAll;
+  const secBasic=`<div class="sec">基本信息<span class="note">Basic Information</span></div>
+    <table class="kv">${kvBody(kvRows)}</table>`;
+  const secPrice=narrow?'':
+    `<div class="sec">价格与核算<span class="note">Price</span></div>
+    <table class="kv">${kvBody([
+      ['进价（成本）',money(cost)],['售价',money(sale),'acc'],
+      ['单位毛利',money(gp),gp>=0?'acc':'low'],['毛利率',gpr.toFixed(1)+'%'],
+    ])}</table>`;
 
-    <div class="sec">价格与核算<span class="note">Price</span></div>
-    <table class="kv">
-      <tr><th>进价（成本）</th><td>${money(cost)}</td><th>售价</th><td class="acc">${money(sale)}</td></tr>
-      <tr><th>单位毛利</th><td class="${gp>=0?'acc':'low'}">${money(gp)}</td><th>毛利率</th><td>${gpr.toFixed(1)}%</td></tr>
-    </table>
-
-    <div class="sec">库存分布<span class="note">Stock by Warehouse</span></div>
-    <table class="dt">
-      <tr><th style="width:40%">仓库</th><th class="r">在库数量</th><th class="r" style="width:18%">占合计</th><th style="width:22%">状态</th></tr>
+  /* —— ⑤ 库存分布 —— */
+  const secWhHead='<div class="sec">库存分布<span class="note">Stock by Warehouse</span></div>';
+  const secWh=P.whTable==='chips'
+    ? secWhHead+`<div class="wh-chips">${whs.map(r=>{const q=Number(r.qty||0);
+        const hi=safe>0&&q<safe;return `<span class="w${q<=0?' zero':(hi?' hi':'')}"><span class="n">${esc(r.warehouse_name)}</span><span class="q">${num(q)} ${esc(unit)}</span></span>`}).join('')
+        ||'<span class="w zero"><span class="n">尚未设置仓库</span></span>'}</div>`
+    : secWhHead+`<table class="dt">
+      <tr><th style="width:${P.whTable==='mid'?'46%':'40%'}">仓库</th><th class="r">在库数量</th>
+        ${P.whTable==='mid'?'':'<th class="r" style="width:18%">占合计</th>'}<th style="width:22%">状态</th></tr>
       ${whs.map(r=>{const q=Number(r.qty||0);
         const pct=total>0?((q/total*100).toFixed(1)+'%'):'—';
         const st=q<=0?'无库存':(safe>0&&q<safe?'低于安全库存':'正常');
-        return `<tr><td>${esc(r.warehouse_name)}</td><td class="r">${num(q)} ${esc(unit)}</td>
-          <td class="r">${pct}</td><td>${st}</td></tr>`}).join('')
-        ||'<tr><td colspan="4" style="color:#999">尚未设置仓库</td></tr>'}
-      <tr><th>合计</th><th class="r">${num(total)} ${esc(unit)}</th><th class="r">100%</th><th>${low?'低于安全库存':'正常'}</th></tr>
-    </table>
+        return `<tr><td>${esc(r.warehouse_name)}</td><td class="r">${num(q)} ${esc(unit)}</td>`
+          +(P.whTable==='mid'?'':`<td class="r">${pct}</td>`)+`<td>${st}</td></tr>`}).join('')
+        ||`<tr><td colspan="${P.whTable==='mid'?3:4}" style="color:#999">尚未设置仓库</td></tr>`}
+      <tr><th>合计</th><th class="r">${num(total)} ${esc(unit)}</th>${P.whTable==='mid'?'':'<th class="r">100%</th>'}<th>${low?'低于安全库存':'正常'}</th></tr>
+    </table>`;
 
-    ${alts.length?`<div class="sec">可互换替代件<span class="note">Interchangeable</span></div>
+  /* —— ⑥ 可互换替代件（仅宽纸且高度足够） —— */
+  const secAlt=(P.alts&&list.length)
+    ? `<div class="sec">可互换替代件<span class="note">Interchangeable</span></div>
     <table class="dt">
       <tr><th>替代件名称</th><th style="width:21%">物料编码</th><th style="width:22%">可适配机型</th><th class="r" style="width:13%">在库</th><th class="r" style="width:16%">售价</th></tr>
-      ${alts.map(a=>{const q=Number(a.total_qty||0);
+      ${list.map(a=>{const q=Number(a.total_qty||0);
         const ms=(a.shared_models&&a.shared_models.length)?a.shared_models.map(m=>m.name).join('/'):'—';
         return `<tr><td>${esc(a.name)}</td><td>${esc(a.material_code||a.sku||'—')}</td><td>${esc(ms)}</td>
           <td class="r"${q<=0?' style="color:#C2410C"':''}>${q>0?(num(q)+' '+esc(unit)):'缺货'}</td>
           <td class="r">${money(a.sale_price)}</td></tr>`}).join('')}
-    </table>`:''}
+    </table>`:'';
 
-    <div class="sign">
-      <div>制单：</div><div>仓管员：</div><div>领用人：</div>
-    </div>
-    <div class="foot">
+  /* —— ⑦ 签字栏 + 页脚 —— */
+  const sign=P.sign==='inline'
+    ? `<div class="sign inline">制单：＿＿＿＿＿　　仓管员：＿＿＿＿＿　　领用人：＿＿＿＿＿</div>`
+    : `<div class="sign"><div>制单：</div><div>仓管员：</div><div>领用人：</div></div>`;
+  const foot=`<div class="foot">
       <span>${esc(cfg.foot||'')}</span>
-      <span>本卡由小莓ERP系统生成 · 数据以系统台账为准</span>
-    </div>
+      <span>小莓ERP · ${esc(mcardPlanText(P))}</span>
+    </div>`;
+
+  /* —— 组装：横版宽纸左右分栏，竖版单列 —— */
+  const body=P.split
+    ? `<div class="body2">
+        <div class="col">${secBasic}${secPrice}</div>
+        <div class="col">${secWh}${secAlt}</div>
+      </div>`
+    : `${secBasic}${secPrice}${secWh}${secAlt}`;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>物料卡 · ${esc(p.name||'')}</title>
+  <style>${mcardCSS(P)}</style></head><body><div class="card">
+    ${mast}${hd}${stats}
+    ${low?`<div class="alert">⚠ 当前在库 ${num(total)} ${esc(unit)} 低于安全库存 ${num(safe)} ${esc(unit)}，请及时补货或调拨。</div>`:''}
+    ${body}
+    ${sign}${foot}
   </div></body></html>`;
-  buildPrintFrame(doc);
+}
+/* 取可互换件后成文（打印 / 预览共用） */
+async function mcardDocFor(p,P){
+  let alts=[];
+  if(P.alts&&p&&p.id){
+    try{const d=await get('/api/products/interchangeables?product_id='+p.id);
+      if(d&&Array.isArray(d.alternates))alts=d.alternates.filter(a=>a);}catch(e){}
+  }
+  return mcardDoc(p,P,alts);
+}
+
+/* ---------- 打印入口：printMaterialCard(id[, sizeId]) ---------- */
+async function printMaterialCard(id,sizeId){
+  let p;
+  try{p=await get('/api/products/'+id);}catch(e){toastErr(e);return}
+  if(sizeId)mcardSet(sizeId);
+  const P=mcardPlan();
+  const doc=await mcardDocFor(p,P);
+  buildPrintFrame(doc,{w:P.w,h:P.h});
+  return doc;
+}
+
+/* ---------- 尺寸选择 + 真实预览弹窗 ---------- */
+let _mcP=null,_mcDocCache='',_mcSize=null,_mcRet='modal';
+function mcardSample(){
+  return {id:0,name:'液压泵总成',material_code:'WX-2024-0187',sku:'WX-2024-0187',model:'PC200-8',
+    spec:'HP-220 · 铸铁',unit:'件',big_unit:'箱',big_ratio:12,cost_price:860,sale_price:1280,
+    safety_stock:20,barcode:'6971234567890',category_id:0,track_batch:1,shelf_life_days:730,
+    expire_warn_days:60,note:'用于 PC200-8 / PC210 行走马达液压回路',image_key:'',
+    stock:[{warehouse_id:1,warehouse_name:'渭南主仓',qty:36},
+           {warehouse_id:2,warehouse_name:'西安中转仓',qty:8},
+           {warehouse_id:3,warehouse_name:'渭南备件库',qty:0}]};
+}
+async function openMcardPrint(id){
+  if(!id)return openMcardPrintSample();
+  let p;
+  try{p=await get('/api/products/'+id);}catch(e){toastErr(e);return}
+  _mcP=p;_mcSize=null;renderMcardPrintModal();
+}
+function openMcardPrintSample(){_mcP=mcardSample();_mcSize=null;renderMcardPrintModal()}
+function mcardPickUI(id){
+  if(id==='_custom')return mcardCustomDialog();
+  mcardSet(id);_mcSize=null;renderMcardPrintModal();
+}
+function mcardSizeCard(s,cur,curPlan,fn){
+  const on=cur===s.id, pp=mcardPlan({size:s.id});
+  return `<div class="sz-i${on?' on':''}" onclick="${fn||'mcardPickUI'}('${s.id}')">
+    <b>${esc(s.name)}</b><i>${s.w}×${s.h} mm${s.tags?(' · '+esc(s.tags[0])):''}</i>
+    <em>${pp.tname}${pp.split?' · 分栏':''}</em>
+    <u>${esc(s.use||'')}</u></div>`;
+}
+function renderMcardPrintModal(){
+  const o=mcardOpt(),P=mcardPlan(o),cur=o.size;
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🖨 打印物料卡</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body mcsz-wrap">
+    <div class="mcsz-left">
+      <div class="mcsz-hd">出纸尺寸 <span class="tag">${esc(mcardPlanText(P))}</span></div>
+      ${MCARD_GRPS.map(g=>`<div class="sz-grp">
+        <div class="sz-grp-h">${esc(g.name)}<span class="tag">${esc(g.tip)}</span></div>
+        <div class="sz-row">${MCARD_SIZES.filter(s=>s.grp===g.id).map(s=>mcardSizeCard(s,cur,P)).join('')}</div>
+      </div>`).join('')}
+      <div class="sz-grp">
+        <div class="sz-grp-h">自定义<span class="tag">60~297 × 40~420 mm</span></div>
+        <div class="sz-row">
+          <div class="sz-i${cur==='_custom'?' on':''}" onclick="mcardCustomDialog()">
+            <b>自定义尺寸</b><i>宽 × 高 × 边距</i><em>${cur==='_custom'?P.tname:'手工指定'}</em><u>特殊纸 / 异形货架牌</u></div>
+        </div>
+      </div>
+      <div class="mcsz-blocks"><b>本档版式：</b>${mcardBlocks(P).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+      <div class="mcsz-tip">纸面小到 112mm 以下会切「精简版」：单列字段、库存改横排、省去二维码与互换件表；
+        横版宽纸（A4 横 / A5 横）自动左右分栏，避免右半页留白。</div>
+    </div>
+    <div class="mcsz-right">
+      <div class="mcsz-hd">真实预览 <span class="tag">所见即所打 · 同版式源</span></div>
+      <div class="mcsz-pv" id="mcPvBox"><div class="mcsz-pv-in" id="mcPvIn">
+        <iframe id="mcPvFrame" scrolling="no" title="物料卡预览"></iframe></div></div>
+      <div class="out-cap" id="mcPvCap"></div>
+    </div>
+  </div>
+  <div class="modal-foot">
+    <span style="align-self:center;font-size:11.5px;color:var(--txt3)">尺寸随本机记忆，下次直接沿用</span>
+    <span style="display:flex;gap:10px">
+      <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="mcardPrintNow()">🖨 打印这张</button>
+    </span>
+  </div>`;
+  openModal();
+  mcardPreviewDraw();
+}
+/* 预览缩放：把纸面(mm→px)等比缩进可用区，永不放大（>1 只会让预览发虚） */
+function mcardFitScale(natW,natH,availW,availH){
+  const w=Math.max(1,+natW||1),h=Math.max(1,+natH||1);
+  const aw=Math.max(80,+availW||80),ah=Math.max(120,+availH||120);
+  return Math.max(0.08,Math.min(1,aw/w,ah/h));
+}
+async function mcardPreviewDraw(){
+  const f=$('#mcPvFrame'),box=$('#mcPvBox'),cap=$('#mcPvCap');
+  if(!_mcP){if(box)box.innerHTML='<div class="empty"><div class="e-t">未选择物料</div></div>';return}
+  const P=mcardPlan();
+  let doc='';
+  try{doc=await mcardDocFor(_mcP,P)}catch(e){doc='<!doctype html><html><body style="font:12px sans-serif;padding:10px">预览生成失败</body></html>'}
+  if(!$('#mcPvFrame'))return;                       // 弹窗已被关闭/重绘
+  const natW=P.w*3.7795,natH=P.h*3.7795;            // 96dpi: 1mm ≈ 3.7795px
+  const availW=Math.max(160,((box&&box.clientWidth)||420)-34);
+  const availH=Math.max(200,(window.innerHeight||800)-340);
+  const s=mcardFitScale(natW,natH,availW,availH);
+  const f2=$('#mcPvFrame'),in_=$('#mcPvIn');
+  if(!f2)return;
+  f2.srcdoc=doc;
+  f2.style.width=natW+'px';f2.style.height=natH+'px';
+  f2.style.transform='scale('+s.toFixed(4)+')';f2.style.transformOrigin='top left';
+  if(in_){in_.style.width=(natW*s).toFixed(1)+'px';in_.style.height=(natH*s).toFixed(1)+'px'}
+  const c2=$('#mcPvCap');
+  if(c2)c2.innerHTML=`${P.w}×${P.h} mm · ${P.tname} · 缩放 ${(s*100).toFixed(0)}%`
+    +`<br>${P.split?'横版左右分栏':(P.kvCols===1?'单列字段':'双列字段')} · 字号基准 ${P.baseFont}px`;
+  _mcDocCache=doc;
+}
+function mcardPrintNow(){
+  if(!_mcDocCache)return toast('预览尚未就绪，请稍候','warn');
+  const P=mcardPlan();
+  buildPrintFrame(_mcDocCache,{w:P.w,h:P.h});
+  toast('已发送到打印（'+mcardLabel()+'）','ok');
+}
+function mcardCustomDialog(ret){
+  _mcRet=ret||(_mcP?'modal':'output');
+  const o=mcardOpt(),S=mcardSize(o);
+  openModal(`<div class="modal-head"><div class="modal-title">📐 自定义物料卡尺寸</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div class="out-field" style="grid-template-columns:96px minmax(0,1fr)">
+        <span>宽度</span><input id="mcz_w" type="number" min="60" max="297" value="${o.size==='_custom'?S.w:''}" placeholder="mm（60~297）">
+        <span>高度</span><input id="mcz_h" type="number" min="40" max="420" value="${o.size==='_custom'?S.h:''}" placeholder="mm（40~420）">
+        <span>页边距</span><input id="mcz_pd" type="number" min="0" max="20" value="${o.size==='_custom'?S.pd:8}" placeholder="mm（0~20）">
+      </div>
+      <div class="mcsz-tip" style="margin-top:12px">热敏机请与实际纸宽一致，否则会截断或留白；
+        内容区宽度 = 宽度 − 2×页边距，档位按内容区宽度自动判定（≥170 完整版 / ≥112 紧凑版 / 其余精简版）。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="mcardCustomBack()">返回</button>
+      <button class="btn btn-primary" onclick="mcardCustomSave()">应用并预览</button>
+    </div>`);
+}
+function mcardCustomBack(){
+  if(_mcRet==='modal'&&_mcP)return renderMcardPrintModal();
+  closeModal();
+  if(_mcRet==='page')renderMcard();else renderOutput();
+}
+function mcardCustomSave(){
+  const w=+((($('#mcz_w')||{}).value)||0),h=+((($('#mcz_h')||{}).value)||0),pd=+((($('#mcz_pd')||{}).value)||0);
+  if(!(w>=60&&w<=297))return toast('宽度需在 60~297mm 之间','err');
+  if(!(h>=40&&h<=420))return toast('高度需在 40~420mm 之间','err');
+  mcardSet('_custom',{cw:w,ch:h,pd:Math.max(0,Math.min(20,pd))});
+  if(_mcRet==='modal'&&_mcP)renderMcardPrintModal();
+  else{closeModal();if(_mcRet==='page')renderMcard();else renderOutput();}
 }
 
 /* ---------- v3.26 标签尺寸体系（适配市面蓝牙热敏打印机） ----------
@@ -9272,6 +9621,31 @@ function outFieldPanel(kind){
 }
 function outFieldSet(kind,k,on){const o=labelOpt(kind);o.fields[k]=on?1:0;labelSaveOpt(kind,o);outPreview()}
 function outAutoSet(kind,on){const o=labelOpt(kind);o.auto=on?1:0;labelSaveOpt(kind,o);outPreview()}
+/* ---------- v3.39 物料卡尺寸面板（与标签尺寸同风格，走语义变量） ---------- */
+function mcszPick(id){
+  if(id==='_custom')return mcardCustomDialog('output');
+  mcardSet(id);toast('物料卡尺寸 → '+mcardLabel(),'ok');renderOutput();
+}
+function outCardMcard(){
+  const o=mcardOpt(),P=mcardPlan(o),cur=o.size;
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">📇 物料卡尺寸</div>
+      <span class="tag">${esc(mcardPlanText(P))}</span></div>
+    <div class="panel-body">
+      ${MCARD_GRPS.map(g=>`<div class="sz-grp">
+        <div class="sz-grp-h">${esc(g.name)}<span class="tag">${esc(g.tip)}</span></div>
+        <div class="sz-row">${MCARD_SIZES.filter(s=>s.grp===g.id).map(s=>mcardSizeCard(s,cur,P,'mcszPick')).join('')}</div>
+      </div>`).join('')}
+      <div class="sz-row" style="margin-top:4px">
+        <div class="sz-i${cur==='_custom'?' on':''}" onclick="mcszPick('_custom')">
+          <b>自定义</b><i>60~297 × 40~420 mm</i><em>${cur==='_custom'?P.tname:'手工指定'}</em><u>特殊纸 / 异形货架牌</u></div>
+        <div class="sz-i" onclick="openMcardPrintSample()">
+          <b>预览物料卡</b><i>示例数据 · 不打印</i><em>所见即所打</em><u>看真实版式与排版</u></div>
+      </div>
+      <div class="mcsz-blocks"><b>本档版式：</b>${mcardBlocks(P).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+      <div class="mcsz-tip">物料卡与标签各自记忆尺寸：标签走蓝牙热敏小纸，物料卡走 A4~A6 归档纸与货架大卡；
+        横版宽纸（A4 横 / A5 横）自动左右分栏，窄纸（A6 / 100×150）自动切精简版。</div>
+    </div></div>`;
+}
 function outCardBT(){
   const st=btInfo(), sup=btSupported();
   return `<div class="panel"><div class="panel-head"><div class="panel-title">📶 蓝牙热敏打印机</div>
@@ -9356,7 +9730,7 @@ async function renderOutput(){
   await outCfgInit();
   await outLogoDataURL();
   $('#content').innerHTML=`<div class="out-grid">
-    <div>${outCardBrand()}${outCardSize()}${outCardBT()}</div>
+    <div>${outCardBrand()}${outCardSize()}${outCardMcard()}${outCardBT()}</div>
     <div><div class="panel" style="position:sticky;top:14px">
       <div class="panel-head"><div class="panel-title">👁 实时预览</div>
         <select id="outPrevKind" onchange="outSetPK(this.value)" style="font-size:12.5px">
@@ -9491,17 +9865,36 @@ function mcPick(id,el){
 }
 async function mcPrint(){
   if(!_mcPick)return toast('请先选择一件物料','err');
-  return printMaterialCard(_mcPick);
+  return openMcardPrint(_mcPick);
+}
+/* 物料卡页的尺寸切换（页面内直选，不必进弹窗） */
+function mcSizeSet(id){
+  if(id==='_custom')return mcardCustomDialog('page');
+  mcardSet(id);renderMcard();
 }
 async function renderMcard(){
-  await ensureBase();await outCfgInit();
+  await ensureBase();await outCfgInit();await outLogoDataURL();
   const d=await get('/api/products?pageSize=500');
   const list=(d.rows||[]);
   state.cache.products=list;
+  const P=mcardPlan();
+  const chips=MCARD_SIZES.map(s=>{
+    const on=s.id===mcardOpt().size, pp=mcardPlan({size:s.id});
+    return `<div class="sz-i${on?' on':''}" onclick="mcSizeSet('${s.id}')" title="${esc(s.use||'')} · ${pp.tname}">
+      <b>${esc(s.name)}</b><i>${s.w}×${s.h}</i><em>${pp.tname}</em></div>`}).join('');
   $('#content').innerHTML=`
+    <div class="panel"><div class="panel-head"><div class="panel-title">📐 出纸尺寸</div>
+      <span class="tag">${esc(mcardPlanText(P))}</span></div>
+      <div class="panel-body">
+        <div class="sz-row">${chips}
+          <div class="sz-i${mcardOpt().size==='_custom'?' on':''}" onclick="mcSizeSet('_custom')">
+            <b>自定义</b><i>宽 × 高</i><em>${mcardOpt().size==='_custom'?P.tname:'手工指定'}</em></div>
+        </div>
+        <div class="mcsz-blocks"><b>本档版式：</b>${mcardBlocks(P).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+      </div></div>
     <div class="panel"><div class="panel-body" style="padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <input id="mcQ" placeholder="搜索品名 / 编码 / 机型" oninput="mcFilter(this.value)" style="width:250px;font-size:13px">
-      <span style="font-size:12.5px;color:var(--txt3)">共 ${list.length} 项 · A4 物料卡按单件出证，含价格核算与签字栏</span>
+      <span style="font-size:12.5px;color:var(--txt3)">共 ${list.length} 项 · 物料卡按单件出证，含价格核算与签字栏</span>
       <span style="margin-left:auto;display:flex;gap:8px">
         <button class="btn btn-ghost" onclick="showPage('output')">⚙ 输出设置</button>
         <button class="btn btn-primary" id="mcPrint" disabled onclick="mcPrint()">🖨 打印所选物料卡</button>

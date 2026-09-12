@@ -1,0 +1,284 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="950" viewBox="0 0 1320 950">
+<rect width="1320" height="950" fill="#FFFFFF"/>
+<text x="40.0" y="56.0" font-family="PingFang SC" font-size="29.0" font-weight="800" fill="#0F172A" text-anchor="start">物料卡尺寸体系 · v3.39</text>
+<text x="40.0" y="84.0" font-family="PingFang SC" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">9 档标准纸 + 货架卡 + 自定义 · 按纸面自动切换「完整 / 紧凑 / 精简」三档版式 · 全部尺寸随档位等比缩放</text>
+<text x="40.0" y="106.0" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#64748B" text-anchor="start">数据源：web/index.html 的 MCARD_SIZES 注册表（单一数据源，改一处全站生效）· 像素级真图见同目录 card-*.html</text>
+<rect x="804" y="44" width="14" height="14" rx="3" fill="#1D4ED8"/>
+<text x="824.0" y="56.0" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">完整版  内容区 ≥170mm</text>
+<rect x="966" y="44" width="14" height="14" rx="3" fill="#0F766E"/>
+<text x="986.0" y="56.0" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">紧凑版  ≥112mm</text>
+<rect x="1128" y="44" width="14" height="14" rx="3" fill="#C2410C"/>
+<text x="1148.0" y="56.0" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">精简版  &lt;112mm</text>
+<line x1="40" y1="126" x2="1280" y2="126" stroke="#E2E8F0"/>
+<text x="40.0" y="148.0" font-family="PingFang SC" font-size="15.0" font-weight="700" fill="#0F172A" text-anchor="start">A · 同比例缩略（同一比例 0.70 px/mm，真实大小关系）</text>
+<rect x="40.0" y="152.0" width="147.4" height="208.4" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="48.4" y="160.4" width="130.5" height="191.6" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="40.0" y="152.0" width="147.4" height="3.2" fill="#1D4ED8"/>
+<rect x="48.4" y="160.4" width="130.5" height="8.5" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="168.9" width="130.5" height="20.2" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="189.1" width="130.5" height="8.4" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="197.5" width="130.5" height="10.8" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="208.2" width="130.5" height="32.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="240.5" width="130.5" height="26.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="267.4" width="130.5" height="16.1" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="48.4" y="283.5" width="130.5" height="10.0" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="113.7" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">A4 纵向</text>
+<text x="113.7" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">210×297</text>
+<rect x="202.4" y="213.1" width="208.4" height="147.4" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="210.8" y="221.5" width="191.6" height="130.5" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="202.4" y="213.1" width="208.4" height="3.2" fill="#1D4ED8"/>
+<rect x="210.8" y="221.5" width="191.6" height="8.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="229.7" width="191.6" height="19.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="249.7" width="191.6" height="8.1" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="257.8" width="191.6" height="10.6" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="268.3" width="191.6" height="31.8" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="300.1" width="191.6" height="26.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="326.6" width="191.6" height="15.9" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="210.8" y="342.5" width="191.6" height="9.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<line x1="306.6" y1="221.5" x2="306.6" y2="352.0" stroke="#1D4ED8" stroke-width="0.9" stroke-dasharray="4 2"/>
+<text x="306.6" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">A4 横向</text>
+<text x="306.6" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">297×210</text>
+<rect x="425.8" y="185.0" width="123.5" height="175.4" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="433.5" y="192.7" width="108.1" height="160.0" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="425.8" y="185.0" width="123.5" height="3.2" fill="#0F766E"/>
+<rect x="433.5" y="192.7" width="108.1" height="7.2" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="199.9" width="108.1" height="12.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="212.4" width="108.1" height="7.4" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="219.8" width="108.1" height="8.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="228.7" width="108.1" height="26.7" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="255.4" width="108.1" height="22.3" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="277.7" width="108.1" height="13.4" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="433.5" y="291.0" width="108.1" height="9.4" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="487.5" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">B5 纵向</text>
+<text x="487.5" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">176×250</text>
+<rect x="564.3" y="213.1" width="103.9" height="147.4" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="571.3" y="220.1" width="89.8" height="133.3" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="564.3" y="213.1" width="103.9" height="3.2" fill="#0F766E"/>
+<rect x="571.3" y="220.1" width="89.8" height="6.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="226.3" width="89.8" height="10.3" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="236.7" width="89.8" height="6.6" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="243.3" width="89.8" height="7.4" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="250.7" width="89.8" height="22.2" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="272.9" width="89.8" height="18.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="291.4" width="89.8" height="11.1" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="571.3" y="302.5" width="89.8" height="8.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="616.2" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">A5 纵向</text>
+<text x="616.2" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">148×210</text>
+<rect x="683.2" y="256.6" width="147.4" height="103.9" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="690.2" y="263.6" width="133.3" height="89.8" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="683.2" y="256.6" width="147.4" height="3.2" fill="#1D4ED8"/>
+<rect x="690.2" y="263.6" width="133.3" height="5.7" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="269.3" width="133.3" height="13.6" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="282.9" width="133.3" height="5.7" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="288.6" width="133.3" height="7.2" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="295.9" width="133.3" height="21.7" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="317.6" width="133.3" height="18.1" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="335.6" width="133.3" height="10.8" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="690.2" y="346.5" width="133.3" height="6.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<line x1="756.8" y1="263.6" x2="756.8" y2="353.4" stroke="#1D4ED8" stroke-width="0.9" stroke-dasharray="4 2"/>
+<text x="756.8" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">A5 横向</text>
+<text x="756.8" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">210×148</text>
+<rect x="845.5" y="256.6" width="73.7" height="103.9" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="850.4" y="261.5" width="63.9" height="94.0" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="845.5" y="256.6" width="73.7" height="3.2" fill="#C2410C"/>
+<rect x="850.4" y="261.5" width="63.9" height="5.6" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="850.4" y="267.1" width="63.9" height="5.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="850.4" y="272.6" width="63.9" height="12.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="850.4" y="284.9" width="63.9" height="22.6" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="850.4" y="307.4" width="63.9" height="9.5" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="850.4" y="317.0" width="63.9" height="6.3" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="882.4" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">A6 纵向</text>
+<text x="882.4" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">105×148</text>
+<rect x="934.2" y="255.2" width="70.2" height="105.3" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="938.4" y="259.4" width="61.8" height="96.8" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="934.2" y="255.2" width="70.2" height="3.2" fill="#C2410C"/>
+<rect x="938.4" y="259.4" width="61.8" height="5.6" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="938.4" y="265.0" width="61.8" height="5.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="938.4" y="270.5" width="61.8" height="12.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="938.4" y="282.8" width="61.8" height="22.6" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="938.4" y="305.3" width="61.8" height="9.5" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="938.4" y="314.9" width="61.8" height="6.3" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="969.3" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">100×150</text>
+<text x="969.3" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">100×150</text>
+<rect x="1019.4" y="290.2" width="105.3" height="70.2" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="1023.6" y="294.5" width="96.8" height="61.8" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="1019.4" y="290.2" width="105.3" height="3.2" fill="#0F766E"/>
+<rect x="1023.6" y="294.5" width="96.8" height="4.8" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="299.3" width="96.8" height="8.0" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="307.3" width="96.8" height="5.1" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="312.3" width="96.8" height="5.7" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="318.1" width="96.8" height="17.1" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="335.2" width="96.8" height="14.3" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1023.6" y="349.4" width="96.8" height="6.8" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<text x="1072.0" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">150×100</text>
+<text x="1072.0" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">150×100</text>
+<rect x="1139.6" y="255.2" width="140.4" height="105.3" fill="#F8FBFF" stroke="#94A3B8"/>
+<rect x="1145.3" y="260.8" width="129.1" height="94.0" fill="none" stroke="#2563EB" stroke-dasharray="3 2.5" stroke-width="0.8"/>
+<rect x="1139.6" y="255.2" width="140.4" height="3.2" fill="#1D4ED8"/>
+<rect x="1145.3" y="260.8" width="129.1" height="6.0" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="266.8" width="129.1" height="14.2" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="281.0" width="129.1" height="6.0" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="287.0" width="129.1" height="7.5" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="294.6" width="129.1" height="22.6" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="317.2" width="129.1" height="18.9" fill="#F8FBFF" stroke="#C7DBF7" stroke-width="0.5"/>
+<rect x="1145.3" y="336.1" width="129.1" height="11.3" fill="#EFF6FF" stroke="#C7DBF7" stroke-width="0.5"/>
+<line x1="1209.8" y1="260.8" x2="1209.8" y2="354.8" stroke="#1D4ED8" stroke-width="0.9" stroke-dasharray="4 2"/>
+<text x="1209.8" y="377.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="middle">200×150</text>
+<text x="1209.8" y="392.4" font-family="PingFang SC" font-size="11.0" font-weight="400" fill="#64748B" text-anchor="middle">200×150</text>
+<line x1="40" y1="428" x2="1280" y2="428" stroke="#E2E8F0"/>
+<text x="40.0" y="450.4" font-family="PingFang SC" font-size="15.0" font-weight="700" fill="#0F172A" text-anchor="start">B · 档位与区块对照（同一份版式源，按纸面自动取舍）</text>
+<rect x="40" y="480.4" width="1042" height="33" fill="#F1F5F9"/>
+<text x="50.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">尺寸</text>
+<text x="200.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">档位</text>
+<text x="292.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">内容区 mm</text>
+<text x="408.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">字号</text>
+<text x="474.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">商品图</text>
+<text x="540.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">二维码</text>
+<text x="606.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">统计条</text>
+<text x="694.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">基本字段</text>
+<text x="790.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">库存分布</text>
+<text x="894.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">互换件</text>
+<text x="960.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">签字栏</text>
+<text x="1036.0" y="501.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#334155" text-anchor="start">分栏</text>
+<rect x="40" y="513.4" width="1042" height="33" fill="#FFFFFF"/>
+<rect x="40" y="513.4" width="4" height="33" fill="#1D4ED8"/>
+<text x="50.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">A4 纵向  210×297</text>
+<text x="200.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">完整版</text>
+<text x="292.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">186×273</text>
+<text x="408.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">13.0px</text>
+<text x="474.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">88px</text>
+<text x="540.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">62px</text>
+<text x="606.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">5 列</text>
+<text x="694.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">4 列表</text>
+<text x="894.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="534.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="546.4" x2="1082" y2="546.4" stroke="#EEF2F6"/>
+<rect x="40" y="546.4" width="1042" height="33" fill="#FAFBFC"/>
+<rect x="40" y="546.4" width="4" height="33" fill="#1D4ED8"/>
+<text x="50.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">A4 横向  297×210</text>
+<text x="200.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">完整版</text>
+<text x="292.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">273×186</text>
+<text x="408.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">13.8px</text>
+<text x="474.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">88px</text>
+<text x="540.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">62px</text>
+<text x="606.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">5 列</text>
+<text x="694.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">4 列表</text>
+<text x="894.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="567.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">分栏</text>
+<line x1="40" y1="579.4" x2="1082" y2="579.4" stroke="#EEF2F6"/>
+<rect x="40" y="579.4" width="1042" height="33" fill="#FFFFFF"/>
+<rect x="40" y="579.4" width="4" height="33" fill="#0F766E"/>
+<text x="50.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">B5 纵向  176×250</text>
+<text x="200.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F766E" text-anchor="start">紧凑版</text>
+<text x="292.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">154×228</text>
+<text x="408.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">10.8px</text>
+<text x="474.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">60px</text>
+<text x="540.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">46px</text>
+<text x="606.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列</text>
+<text x="694.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列表</text>
+<text x="894.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="600.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="612.4" x2="1082" y2="612.4" stroke="#EEF2F6"/>
+<rect x="40" y="612.4" width="1042" height="33" fill="#FAFBFC"/>
+<rect x="40" y="612.4" width="4" height="33" fill="#0F766E"/>
+<text x="50.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">A5 纵向  148×210</text>
+<text x="200.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F766E" text-anchor="start">紧凑版</text>
+<text x="292.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">128×190</text>
+<text x="408.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">8.9px</text>
+<text x="474.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">60px</text>
+<text x="540.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">46px</text>
+<text x="606.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列</text>
+<text x="694.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列表</text>
+<text x="894.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="633.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="645.4" x2="1082" y2="645.4" stroke="#EEF2F6"/>
+<rect x="40" y="645.4" width="1042" height="33" fill="#FFFFFF"/>
+<rect x="40" y="645.4" width="4" height="33" fill="#1D4ED8"/>
+<text x="50.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">A5 横向  210×148</text>
+<text x="200.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">完整版</text>
+<text x="292.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">190×128</text>
+<text x="408.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">12.5px</text>
+<text x="474.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">88px</text>
+<text x="540.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">62px</text>
+<text x="606.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">5 列</text>
+<text x="694.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">4 列表</text>
+<text x="894.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="666.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">分栏</text>
+<line x1="40" y1="678.4" x2="1082" y2="678.4" stroke="#EEF2F6"/>
+<rect x="40" y="678.4" width="1042" height="33" fill="#FAFBFC"/>
+<rect x="40" y="678.4" width="4" height="33" fill="#C2410C"/>
+<text x="50.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">A6 纵向  105×148</text>
+<text x="200.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#C2410C" text-anchor="start">精简版</text>
+<text x="292.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">91×134</text>
+<text x="408.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">7.8px</text>
+<text x="474.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">不出</text>
+<text x="540.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">不出</text>
+<text x="606.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">2 列·含价</text>
+<text x="694.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">单列 7 项</text>
+<text x="790.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">横排 chips</text>
+<text x="894.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">省</text>
+<text x="960.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">单行</text>
+<text x="1036.0" y="699.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="711.4" x2="1082" y2="711.4" stroke="#EEF2F6"/>
+<rect x="40" y="711.4" width="1042" height="33" fill="#FFFFFF"/>
+<rect x="40" y="711.4" width="4" height="33" fill="#C2410C"/>
+<text x="50.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">货架卡 100×150</text>
+<text x="200.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#C2410C" text-anchor="start">精简版</text>
+<text x="292.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">88×138</text>
+<text x="408.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">7.8px</text>
+<text x="474.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">不出</text>
+<text x="540.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">不出</text>
+<text x="606.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">2 列·含价</text>
+<text x="694.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">单列 7 项</text>
+<text x="790.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">横排 chips</text>
+<text x="894.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">省</text>
+<text x="960.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">单行</text>
+<text x="1036.0" y="732.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="744.4" x2="1082" y2="744.4" stroke="#EEF2F6"/>
+<rect x="40" y="744.4" width="1042" height="33" fill="#FAFBFC"/>
+<rect x="40" y="744.4" width="4" height="33" fill="#0F766E"/>
+<text x="50.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">货架卡 150×100</text>
+<text x="200.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F766E" text-anchor="start">紧凑版</text>
+<text x="292.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">138×88</text>
+<text x="408.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">9.1px</text>
+<text x="474.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">60px</text>
+<text x="540.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">46px</text>
+<text x="606.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列</text>
+<text x="694.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">3 列表</text>
+<text x="894.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">省</text>
+<text x="960.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="765.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">单列</text>
+<line x1="40" y1="777.4" x2="1082" y2="777.4" stroke="#EEF2F6"/>
+<rect x="40" y="777.4" width="1042" height="33" fill="#FFFFFF"/>
+<rect x="40" y="777.4" width="4" height="33" fill="#1D4ED8"/>
+<text x="50.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="start">货架卡 200×150</text>
+<text x="200.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">完整版</text>
+<text x="292.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">184×134</text>
+<text x="408.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">12.1px</text>
+<text x="474.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">88px</text>
+<text x="540.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">62px</text>
+<text x="606.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">5 列</text>
+<text x="694.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">双列 12 项</text>
+<text x="790.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">4 列表</text>
+<text x="894.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">有</text>
+<text x="960.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">三栏</text>
+<text x="1036.0" y="798.4" font-family="PingFang SC" font-size="12.5" font-weight="700" fill="#1D4ED8" text-anchor="start">分栏</text>
+<line x1="40" y1="810.4" x2="1082" y2="810.4" stroke="#EEF2F6"/>
+<text x="40.0" y="858.4" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#475569" text-anchor="start">档位规则：内容区宽度 = 纸宽 − 2×页边距；≥170mm 完整版 / ≥112mm 紧凑版 / &lt;112mm 精简版。</text>
+<text x="40.0" y="881.4" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#475569" text-anchor="start">缩放口径：所有字号与间距统一乘以 u = clamp(内容区宽 ÷ 186, 0.60~1.06)，矮纸（内容高 &lt;150mm）再收 6% —— 小纸不溢出、大纸不空旷。</text>
+<text x="40.0" y="904.4" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#475569" text-anchor="start">横版分栏：纸宽 &gt; 纸高 且 内容区 ≥170mm（A4 横 / A5 横 / 200×150）自动左右分栏；150×100 内容区仅 138mm 仍走单列。</text>
+<text x="40.0" y="927.4" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#475569" text-anchor="start">打印口径：@page 与 .card 版心同步（版心 = 纸宽 − 2×页边距），不会截断、不会缩放出白边；命名纸用 A4/A5/A6/B5 供打印对话框预选。</text>
+<text x="40.0" y="950.4" font-family="PingFang SC" font-size="13.0" font-weight="400" fill="#475569" text-anchor="start">预览口径：弹窗内预览与打印共用同一份文档（iframe 等比缩放），所见即所打；9 档真实文档见 card-*.html。</text>
+<text x="40.0" y="989.4" font-family="PingFang SC" font-size="12.5" font-weight="400" fill="#94A3B8" text-anchor="start">小莓ERP · v3.39 物料卡尺寸体系 · 由 web/index.html 单一数据源生成</text>
+</svg>

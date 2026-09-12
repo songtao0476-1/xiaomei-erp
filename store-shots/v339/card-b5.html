@@ -1,0 +1,129 @@
+<!doctype html><html><head><meta charset="utf-8"><title>物料卡 · 液压泵总成</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:10.76px;line-height:1.42;background:#fff}
+    @page{size:B5;margin:11mm}
+    .card{width:100%;max-width:154mm;margin:0 auto}
+    /* —— 页面抬头 —— */
+    .masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:4mm;
+      border-bottom:1.66px solid #2563EB;padding-bottom:4.97px}
+    .masthead .brand{font-size:12.42px;font-weight:800;color:#1D4ED8;letter-spacing:.5px}
+    .masthead .mlogo{height:26.49px;max-width:49.28mm;object-fit:contain;flex:none}
+    .masthead .sub{font-size:8.69px;color:#777;margin-top:1.66px}
+    .masthead .rr{text-align:right;flex:none}
+    /* —— 卡头 —— */
+    .hd{display:flex;gap:3.4mm;align-items:flex-start;padding:9.11px 0 8.28px;break-inside:avoid}
+    .hd .img{width:49.68px;height:49.68px;object-fit:contain;border-radius:8.28px;
+      border:1px solid #DBEAFE;background:#F8FBFF;flex:none}
+    .hd .ph{display:flex;align-items:center;justify-content:center;font-size:24.84px;font-weight:800;color:#2563EB}
+    .hd .mid{flex:1;min-width:0}
+    .hd .t1{font-size:10.35px;font-weight:700;color:#2563EB;letter-spacing:2px}
+    .hd .t2{font-size:16.56px;font-weight:800;margin-top:2.48px;word-break:break-word;line-height:1.24}
+    .hd .mcode{display:inline-block;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;
+      border-radius:4.97px;padding:1.66px 6.62px;font-size:10.35px;font-weight:700;margin-top:4.97px}
+    .hd .co{font-size:8.69px;color:#888;margin-top:4.14px;word-break:break-word}
+    .hd .rt{display:flex;gap:2.6mm;align-items:flex-start;flex:none;text-align:center}
+    .hd .rt .cap{font-size:7.45px;color:#666;margin-top:0.83px;word-break:break-all}
+    .hd .rt .bcw{display:flex;flex-direction:column;align-items:center;max-width:64.68mm}
+    .hd .rt img{display:block}
+    .hdr-rule{height:0.83px;background:#DBEAFE;margin-bottom:0}
+    /* —— 统计条 —— */
+    .stats{display:flex;flex-wrap:wrap;border:1px solid #BFDBFE;background:#F8FBFF}
+    .stats>div{flex:1 1 0;padding:5.8px 7.45px;border-left:1px solid #BFDBFE;min-width:0}
+    .stats>div:first-child{border-left:0}
+    .stats .k{font-size:8.28px;color:#5B7BA8}
+    .stats .v{font-size:13.25px;font-weight:800;color:#111;margin-top:0.83px;font-variant-numeric:tabular-nums}
+    .stats .v .u{font-size:8.69px;font-weight:600;color:#888;margin-left:2.48px}
+    .stats .v.low{color:#C2410C}
+    .stats .v .s{display:block;font-size:7.87px;font-weight:600;color:#777;margin-top:0.83px}
+    /* —— 表 —— */
+    table{width:100%;border-collapse:collapse;font-size:10.35px}
+    .kv th,.kv td{border:1px solid #BFDBFE;padding:4.64px 6.62px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}
+    .kv th{background:#EFF6FF;color:#1D4ED8;font-weight:700;width:86px;white-space:nowrap;text-align:left}
+    .kv td{font-weight:600}
+    .kv td.acc{color:#1D4ED8}
+    .kv td.low{color:#C2410C}
+    .kv tr{break-inside:avoid}
+    .dt th,.dt td{border:1px solid #9DB8E8;padding:4.64px 6.62px;text-align:left}
+    .dt th{background:#EFF6FF;color:#1D4ED8;font-weight:700;white-space:nowrap}
+    .dt .r{text-align:right;font-variant-numeric:tabular-nums}
+    tr{page-break-inside:avoid}
+    /* —— 库存横排（窄纸） —— */
+    .wh-chips{display:flex;flex-wrap:wrap;gap:1.6mm}
+    .wh-chips .w{border:1px solid #BFDBFE;background:#F8FBFF;border-radius:4.97px;
+      padding:3.31px 5.8px;font-size:9.52px;display:flex;align-items:baseline;gap:4.14px}
+    .wh-chips .w .n{color:#5B7BA8}
+    .wh-chips .w .q{font-weight:800;color:#111;font-variant-numeric:tabular-nums}
+    .wh-chips .w.zero .q{color:#999}
+    .wh-chips .w.hi{background:#FFF7ED;border-color:#C2410C}
+    /* —— 分区标题 —— */
+    .sec{font-size:10.76px;font-weight:800;color:#1D4ED8;margin:4.2mm 0 1.6mm;padding-left:5.8px;
+      border-left:3.31px solid #2563EB;display:flex;align-items:baseline;gap:6.62px;break-after:avoid}
+    .sec .note{font-size:8.69px;font-weight:600;color:#777}
+    .alert{margin-top:2.4mm;border:1px dashed #C2410C;background:#FFF7ED;color:#9A3412;
+      border-radius:6.62px;padding:4.97px 8.28px;font-size:9.94px;break-inside:avoid}
+    /* —— 页脚 —— */
+    .sign{margin-top:6mm;display:flex;gap:4mm;font-size:9.52px;color:#333;break-inside:avoid}
+    .sign>div{flex:1;border-bottom:1px solid #999;padding-bottom:16.56px}
+    .sign.inline{margin-top:4mm;border-top:1px solid #E2E8F0;padding-top:1.6mm;font-size:8.69px;color:#555}
+    .foot{margin-top:2.6mm;display:flex;justify-content:space-between;gap:4mm;
+      font-size:8.69px;color:#666;border-top:1px solid #E2E8F0;padding-top:4.97px}
+    /* —— 横版分栏 —— */
+    .body2{display:grid;grid-template-columns:1fr 1fr;gap:0 5mm;align-items:start}
+    .body2>.col{min-width:0}
+    @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
+    @media screen{ body{padding:0} }</style></head><body><div class="card">
+    <div class="masthead">
+      <div style="display:flex;align-items:center;gap:2.6mm;min-width:0">
+        
+        <div style="min-width:0"><div class="brand">宏远机械配件</div>
+          <div class="sub">物料卡 / MATERIAL CARD · 工程机械进销存档案</div></div>
+      </div>
+      <div class="rr">
+        <div class="sub">打印时间：2026/9/12 13:18:46</div>
+        <div class="sub">物料编码：WX-2024-0187</div>
+        <div class="sub">电话：029-88888888　地址：陕西渭南</div>
+      </div>
+    </div><div class="hd">
+      <div class="img ph">液</div>
+      <div class="mid">
+        <div class="t1">物 料 卡</div>
+        <div class="t2">液压泵总成</div>
+        <div class="mcode">🔖 WX-2024-0187　·　PC200-8</div>
+        <div class="co">宏远机械配件　电话：029-88888888　地址：陕西渭南</div>
+      </div>
+      <div class="rt">
+        <div class="bcw"><img style="height:38.09px;width:38.09px" src="data:image/png;base64,QRSTUB"><div class="cap">物料编码</div></div>
+        <div class="bcw"><img data-stub="bc">
+          <div class="cap">6971234567890</div></div>
+      </div>
+    </div>
+    <div class="hdr-rule"></div><div class="stats">
+        <div><div class="k">在库合计</div><div class="v">44<span class="u">件</span></div></div>
+        <div><div class="k">安全库存</div><div class="v">20<span class="u">件</span></div></div>
+        <div><div class="k">计量单位</div><div class="v" style="font-size:11.18px;padding-top:2.48px">件</div></div>
+        <div><div class="k">分类</div><div class="v" style="font-size:11.18px;padding-top:2.48px">液压件</div></div>
+        <div><div class="k">仓库数</div><div class="v">3</div></div>
+      </div>
+    
+    <div class="sec">基本信息<span class="note">Basic Information</span></div>
+    <table class="kv"><tr><th>物料编码</th><td class="acc">WX-2024-0187</td><th>商品名称</th><td>液压泵总成</td></tr><tr><th>规格</th><td>HP-220 · 铸铁</td><th>机型 / 型号</th><td>PC200-8</td></tr><tr><th>SKU</th><td>WX-2024-0187</td><th>条形码</th><td>6971234567890</td></tr><tr><th>分类</th><td>液压件</td><th>计量单位</th><td>件</td></tr><tr><th>多单位换算</th><td>1 箱 = 12 件</td><th>批次管理</th><td>启用</td></tr><tr><th>保质期</th><td>730 天（提前 60 天预警）</td><th>安全库存</th><td>20 件</td></tr><tr><th>备注</th><td>用于 PC200-8 / PC210 行走马达液压回路</td><th></th><td></td></tr></table><div class="sec">价格与核算<span class="note">Price</span></div>
+    <table class="kv"><tr><th>进价（成本）</th><td>¥860.00</td><th>售价</th><td class="acc">¥1280.00</td></tr><tr><th>单位毛利</th><td class="acc">¥420.00</td><th>毛利率</th><td>32.8%</td></tr></table><div class="sec">库存分布<span class="note">Stock by Warehouse</span></div><table class="dt">
+      <tr><th style="width:46%">仓库</th><th class="r">在库数量</th>
+        <th style="width:22%">状态</th></tr>
+      <tr><td>渭南主仓</td><td class="r">36 件</td><td>正常</td></tr><tr><td>西安中转仓</td><td class="r">8 件</td><td>低于安全库存</td></tr><tr><td>渭南备件库</td><td class="r">0 件</td><td>无库存</td></tr>
+      <tr><th>合计</th><th class="r">44 件</th><th>正常</th></tr>
+    </table><div class="sec">可互换替代件<span class="note">Interchangeable</span></div>
+    <table class="dt">
+      <tr><th>替代件名称</th><th style="width:21%">物料编码</th><th style="width:22%">可适配机型</th><th class="r" style="width:13%">在库</th><th class="r" style="width:16%">售价</th></tr>
+      <tr><td>液压泵总成（副厂）</td><td>WX-2024-0188</td><td>PC200-8</td>
+          <td class="r">12 件</td>
+          <td class="r">¥980.00</td></tr><tr><td>液压泵修理包</td><td>WX-2024-0190</td><td>—</td>
+          <td class="r" style="color:#C2410C">缺货</td>
+          <td class="r">¥160.00</td></tr>
+    </table>
+    <div class="sign"><div>制单：</div><div>仓管员：</div><div>领用人：</div></div><div class="foot">
+      <span>经手人：＿＿＿＿　客户签收：＿＿＿＿</span>
+      <span>小莓ERP · 纸面 176×250 mm · 内容区 154×228 mm · 紧凑版 · 字号基准 10.76px</span>
+    </div>
+  </div></body></html>
