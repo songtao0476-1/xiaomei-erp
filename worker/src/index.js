@@ -61,6 +61,8 @@ import {
   serviceCommissionSetting, setServiceCommissionSetting, calcServiceCommission, listServiceCommissions, payServiceCommission,
   addExpense, updateExpense, voidExpense, listExpenses, expensesByCategory,
   financeTransactions, financeOverview, financePnl,
+  // v3.37 标签与打印：输出设置走通用账套 KV（workspace_settings），零 schema 迁移
+  getWorkspaceSetting, setWorkspaceSetting,
 } from './store.js';
 import {
   seedAccounts, listAccounts, createAccount, updateAccount,
@@ -1173,6 +1175,23 @@ export default {
       const rule = await setRackRule(db, wsid, await body(request));
       notify(env, wsid, 'products');
       return json({ rule, sample: formatRackCode(rule, 'A', 1, 2, 3) });
+    }
+    // ---- 输出设置（v3.37 标签与打印）：企业标识 / 常用尺寸 / 蓝牙热敏打印机参数 ----
+    // 存 workspace_settings 通用 KV（key='print_output'），账套级、多端共享，无需迁移。
+    if (p === '/api/settings/print' && method === 'GET') {
+      const value = await getWorkspaceSetting(db, wsid, 'print_output', null);
+      return json({ value });
+    }
+    if (p === '/api/settings/print' && method === 'PUT') {
+      // 打印设置属「日常使用偏好」而非权限管理动作，普通成员可改（与 rack-rule 的 edit 权限不同）
+      const b = await body(request);
+      const v = (b && typeof b.value === 'object' && b.value) ? b.value : null;
+      if (!v) return fail('invalid_value', 400);
+      // 体积守卫：只允许扁平小对象，防止被塞大字段把 KV 撑爆
+      const j = JSON.stringify(v);
+      if (j.length > 8192) return fail('too_large', 400);
+      await setWorkspaceSetting(db, wsid, 'print_output', v);
+      return json({ ok: true, value: v });
     }
     // 全量移动加权平均成本重算（修复历史毛利漂移）。仅 owner/admin。
     if (p === '/api/costs/recompute' && method === 'POST') {

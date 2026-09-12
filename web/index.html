@@ -243,6 +243,13 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .nav-ai{margin:6px 0 10px;padding:12px 14px;background:linear-gradient(120deg,rgba(91,124,250,.14),rgba(91,124,250,.05));border:1px solid rgba(91,124,250,.25);border-radius:12px;font-weight:700}
 .nav-ai .nav-hint{margin-left:auto;font-size:10.5px;color:var(--blue,#5B7CFA);font-weight:600;background:rgba(91,124,250,.12);padding:2px 7px;border-radius:9px}
 .nav-ai.active{background:linear-gradient(120deg,var(--red-soft),transparent);border-color:var(--red-soft)}
+/* v3.37 一二级菜单：组内条目数角标 + 顶部常驻二级菜单条 */
+.nav-group-h .grp-n{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--txt4);background:var(--panel2);border-radius:8px;padding:0 6px;line-height:16px;flex-shrink:0}
+.modsub{display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.modsub-h{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--txt3);margin-right:6px;white-space:nowrap}
+.modsub-i{cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:500;color:var(--txt2);border:1px solid transparent;transition:.15s;white-space:nowrap}
+.modsub-i:hover{background:var(--panel2);color:var(--txt)}
+.modsub-i.on{color:var(--txt);font-weight:700;background:var(--red-soft);border-color:var(--red-line)}
 .side-foot{padding:14px 16px;border-top:1px solid var(--line)}
 .user-box{display:flex;align-items:center;gap:10px;padding:8px}
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--line2),var(--line));display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--red-hi);font-size:14px;flex-shrink:0}
@@ -549,6 +556,50 @@ tbody tr:last-child td{border-bottom:none}
 .todo-empty{font-size:13px;color:var(--green);display:flex;align-items:center;gap:6px}
 .todo-row{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
 .todo-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+/* ============================================================
+   v3.37 标签与打印 / 输出设置
+   —— 全部走语义变量，dark / ocean 双主题零硬编码色
+   ============================================================ */
+.out-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,.85fr);gap:20px;align-items:start}
+@media(max-width:1080px){.out-grid{grid-template-columns:1fr}}
+.out-prev{display:flex;align-items:center;justify-content:center;padding:18px;background:var(--inset);border:1px dashed var(--line2);border-radius:12px;min-height:300px;overflow:auto}
+.out-prev svg,.out-prev img{max-width:100%;height:auto;background:#fff;box-shadow:0 8px 26px rgba(0,0,0,.18)}
+.out-cap{text-align:center;font-size:12px;color:var(--txt3);margin-top:12px;line-height:1.7}
+.sz-grp{margin-bottom:16px}
+.sz-grp-h{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--txt2);margin-bottom:9px}
+.sz-grp-h .tag{font-weight:600}
+.sz-row{display:flex;flex-wrap:wrap;gap:8px}
+.sz-i{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 10px;cursor:pointer;transition:.15s;min-width:92px;text-align:center}
+.sz-i:hover{border-color:var(--red-line)}
+.sz-i.on{border-color:var(--red);background:var(--red-soft)}
+.sz-i b{display:block;font-size:13.5px;font-weight:700;color:var(--txt);margin-bottom:2px}
+.sz-i.on b{color:var(--red-hi)}
+.sz-i i{font-style:normal;font-size:11px;color:var(--txt3)}
+.out-field{display:grid;grid-template-columns:104px minmax(0,1fr);gap:11px 12px;align-items:center}
+.out-field>span{font-size:12.5px;color:var(--txt2)}
+.bt-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line2);color:var(--txt2);white-space:nowrap}
+.bt-badge.on{border-color:var(--ok);color:var(--ok);background:rgba(34,197,94,.10)}
+.bt-badge.off{border-color:var(--danger);color:var(--danger);background:rgba(239,68,68,.10)}
+.logo-box{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.logo-thumb{width:132px;height:70px;border:1px solid var(--line);border-radius:10px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:0 0 auto}
+.logo-thumb img{max-width:100%;max-height:100%;object-fit:contain}
+.lp-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.lp-row:last-child{border-bottom:0}
+.lp-row:hover{background:var(--panel2)}
+.lp-row .lp-nm{font-weight:600;color:var(--txt);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-row .lp-sku{font-size:11.5px;color:var(--txt3);margin-left:auto;white-space:nowrap}
+.lp-row .lp-pr{font-size:12.5px;font-weight:700;color:var(--txt2);white-space:nowrap;min-width:72px;text-align:right}
+.pick-list{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.mc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:14px}
+.mc-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px;cursor:pointer;transition:.15s}
+.mc-card:hover{border-color:var(--red-line);transform:translateY(-1px)}
+.mc-card.on{border-color:var(--red);background:var(--red-soft)}
+.mc-card .t{font-weight:700;font-size:13.5px;color:var(--txt);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc-card .s{font-size:11.5px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc-card .k{margin-top:9px;display:flex;justify-content:space-between;align-items:baseline}
+.mc-card .k b{font-size:15px;color:var(--txt)}
+.mc-card .k i{font-style:normal;font-size:11.5px;color:var(--txt3)}
+@media(max-width:640px){.out-field{grid-template-columns:1fr}.mc-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body data-page-node-id="0gF1FltcnY8XRGfviGJAsX">
@@ -817,10 +868,10 @@ function rgIndHint(){
   const ind=sel.value||'';
   const det=(state.industriesDetail||[]).find(x=>x.name===ind);
   const off=(det&&det.disabled)||[];
-  if(!off.length){ box.innerHTML='✅ 将启用<b>全部功能模块</b>（'+Object.keys(MOD_LABEL_CN).length+' 个），注册后可在「系统工具 → 功能模块」调整。'; return; }
+  if(!off.length){ box.innerHTML='✅ 将启用<b>全部功能模块</b>（'+Object.keys(MOD_LABEL_CN).length+' 个），注册后可在「系统 → 功能模块」调整。'; return; }
   box.innerHTML='将启用 <b>'+(Object.keys(MOD_LABEL_CN).length-off.length)+'</b> 个模块，默认关闭：'
     +off.map(x=>'<span class="tag" style="margin:0 3px">'+esc(MOD_LABEL_CN[x]||x)+'</span>').join('')
-    +'<br>注册后可在「系统工具 → 功能模块」随时开启。';
+    +'<br>注册后可在「系统 → 功能模块」随时开启。';
 }
 
 /* ================= 登录 / 认证 ================= */
@@ -953,7 +1004,7 @@ async function setupNext0(){
     // v3.26：改行业 → 后端按新行业重置功能模块，前端即时应用
     if(r&&r.features!==undefined)await applyFeatures(r.features);
     if(indChanged&&r&&r.features_disabled&&r.features_disabled.length)
-      toast(`已按「${newInd}」匹配功能模块，关闭 ${r.features_disabled.length} 项（可在系统工具调整）`);
+      toast(`已按「${newInd}」匹配功能模块，关闭 ${r.features_disabled.length} 项（可在系统 → 功能模块调整）`);
   }
   catch(e){toastErr(e);return;}
   state.regIndustry=newInd;state.wsName=$('#sName').value.trim();setupStep++;setupRender();
@@ -1157,19 +1208,46 @@ const PAGE_MOD={
   wreport:'reports',reports:'reports',export:'reports',
   vouchers:'finance',accounts:'finance',ledger:'finance',balances:'finance',bsheet:'finance',fpq:'finance',
   racks:'inventory',modules:'rbac',
+  // v3.37 标签与打印：物料卡/物料标签随商品模块；货位标签随库存；输出设置全员可见（纯设置页，无业务数据）
+  mcard:'products',label:'products',racklabel:'inventory',output:'',
 };
+/* v3.37 一二级菜单结构（按功能归属重新归集）
+   ------------------------------------------------------------
+   一级菜单 = NAV_GROUPS 的组（侧栏可折叠分组，配 desc 副标题）
+   二级菜单 = 组内 pages；进入任一组即在顶部渲染常驻二级菜单条（drawModuleNav）
+   直达页   = top:true 的组，无二级，侧栏直接呈现（AI 助手 / 工作台）
+   归集口径 = 经营分析 · 销售与服务 · 采购与库存 · 财务 · 标签与打印 · 系统 */
 const NAV_GROUPS=[
-  // AI 助手：置顶独立位
-  {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[]},
-  {id:'oper',label:'经营决策',icon:'📊',pages:[['dash','工作台',ICONS.dash],['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['finance','财务管理',ICONS.finance],['fpq','在线收款','📲']]},
-  {id:'acct',label:'会计总账',icon:'🧾',pages:[['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
-  {id:'biz',label:'进销存',icon:'📦',pages:[['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],['sale','销售开单',ICONS.sale],['inventory','库存管理',ICONS.inventory],['racks','货位管理','🧊']]},
-  {id:'cust',label:'客户与服务',icon:'🤝',pages:[['crm','客户关系',ICONS.crm],['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['models','机型/适配',ICONS.models],['parties','往来单位',ICONS.suppliers]]},
-  {id:'hr',label:'人事·权限',icon:'👥',pages:[['employees','员工管理','👤'],['rbac','角色与权限','🔐']]},
-  {id:'sys',label:'系统工具',icon:'⚙️',pages:[['modules','功能模块','🧩'],['backup','数据备份',ICONS.backup],['export','数据导出',ICONS.export]]},
+  // —— 直达页（top，无二级菜单）——
+  {id:'ai',label:'AI 助手',icon:ICONS.ai,top:true,big:true,pages:[['ai','AI 助手',ICONS.ai]]},
+  {id:'home',label:'工作台',icon:ICONS.dash,top:true,pages:[['dash','工作台',ICONS.dash]]},
+
+  // —— 6 组一级菜单 ——
+  {id:'oper',label:'经营分析',icon:'📊',desc:'经营看板 · 报表 · 数据出口',pages:[
+    ['reports','报表分析',ICONS.reports],['wreport','网点报表','🏭'],['export','数据导出',ICONS.export]]},
+
+  {id:'cust',label:'销售与服务',icon:'🤝',desc:'开单 · 客户 · 售后 · 收款',pages:[
+    ['sale','销售开单',ICONS.sale],['crm','客户关系',ICONS.crm],['parties','往来单位',ICONS.suppliers],
+    ['service','售后工单',ICONS.service],['machines','整机档案',ICONS.machines],['fpq','在线收款','📲']]},
+
+  {id:'biz',label:'采购与库存',icon:'📦',desc:'进出存 · 仓库 · 货位 · 机型适配',pages:[
+    ['products','商品管理',ICONS.products],['purchase','采购进货',ICONS.purchase],
+    ['inventory','实时库存',ICONS.inventory],['transfer','库存调拨','🔁'],['stocktake','库存盘点','🔍'],
+    ['batches','批次效期','🏷️'],['warehouse','网点仓库','🏭'],['racks','货位管理','🧊'],
+    ['models','机型适配',ICONS.models]]},
+
+  {id:'acct',label:'财务',icon:'🧾',desc:'总账 · 凭证 · 报表',pages:[
+    ['finance','财务管理',ICONS.finance],['vouchers','记账凭证','🧾'],['accounts','会计科目','📑'],
+    ['ledger','明细账','📒'],['balances','试算平衡','⚖️'],['bsheet','资产负债表','📊']]},
+
+  {id:'print',label:'标签与打印',icon:'🖨️',desc:'物料卡 · 标签 · 货位牌 · 输出设置',pages:[
+    ['mcard','物料卡','📋'],['label','物料标签','🏷️'],['racklabel','货位标签','🧊'],['output','输出设置','⚙️']]},
+
+  {id:'sys',label:'系统',icon:'⚙️',desc:'组织 · 权限 · 模块 · 备份',pages:[
+    ['employees','员工管理','👤'],['rbac','角色与权限','🔐'],['modules','功能模块','🧩'],['backup','数据备份',ICONS.backup]]},
 ];
 // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
-const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon}))).concat([{id:'ai',label:'AI 助手',icon:ICONS.ai}]);
+const NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon})));
 // 页面在哪个组
 function groupOfPage(id){
   if(id==='ai')return'ai';
@@ -1178,12 +1256,14 @@ function groupOfPage(id){
 }
 /* v3.26 功能模块开关：state.features = 启用模块 id 数组；null/空 = 全开（向后兼容老账套） */
 const INV_SUBPAGES=['warehouse','transfer','stocktake','batches']; // 库存模块子页（跟随 inventory 开关）
+const PRINT_PAGES=['mcard','label','racklabel','output'];           // v3.37 标签与打印子页（跟随 products 开关）
 function pageEnabled(id){
   const f=state.features;
   if(!f||!f.length)return true;      // 未配置 = 全开
   if(id==='ai'||id==='dash')return true; // AI 与工作台恒可用（否则关多了没落地页）
+  if(id==='modules')return true;         // v3.37 功能模块页恒可用：否则关多了无法自助开回（原先会被开关隐藏）
   if(INV_SUBPAGES.indexOf(id)>=0)return f.indexOf('inventory')>=0;
-  if(id==='warehouses')return f.indexOf('warehouse')>=0;
+  if(PRINT_PAGES.indexOf(id)>=0)return f.indexOf('products')>=0;  // v3.37 打印类随商品模块
   if(id==='fpq')return f.indexOf('finance')>=0;   // 在线收款随财务模块开关（v3.29）
   return f.indexOf(id)>=0;
 }
@@ -1253,22 +1333,35 @@ const PAGE_META={
   rbac:['角色与权限','角色 · 模块动作权限矩阵 · 成员授权'],
   backup:['数据备份','一键备份到云端 R2'],
   export:['数据导出','全模块 CSV 导出 · Excel 兼容'],
+  // —— v3.37 标签与打印 ——
+  mcard:['物料卡','A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏'],
+  label:['物料标签','热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印'],
+  racklabel:['货位标签','库位贴纸 · 大号货位码 · 二维码定位'],
+  output:['输出设置','企业标识 · 常用尺寸 · 蓝牙热敏打印机'],
 };
+/* v3.37：state.act = 用户真实点击的页（含库存/打印子页）；state.page 仍是用于渲染的页 id。
+   此前子页会被归一化成模块根页，导致侧栏无法高亮到具体二级项，故引入 act。 */
+function curPage(){return state.act||state.page}
 function renderNav(){
-  const active=state.page;
+  const active=curPage();
   const html=[];
   for(const g of NAV_GROUPS){
     if(!groupVisible(g))continue;
     if(g.top){
-      const on=active==='ai';
-      html.push(`<div class="nav-item nav-ai${on?' active':''}" onclick="showPage('ai')"><span class="ico">${ICONS.ai}</span><span>AI 助手</span><span class="nav-hint">问经营</span></div>`);
+      // 直达页（AI 助手 / 工作台）：无二级菜单，侧栏直接呈现
+      for(const [id,label,icon] of g.pages){
+        if(!pageEnabled(id)||!can(PAGE_MOD[id]||'','view'))continue;
+        const b=navBadge(id);
+        html.push(`<div class="nav-item${id==='ai'?' nav-ai':''}${id===active?' active':''}" onclick="showPage('${id}')" title="${esc(label)}">
+          <span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:(id==='ai'?'<span class="nav-hint">问经营</span>':'')}</div>`);
+      }
       continue;
     }
     const items=groupItemsVisible(g);
     if(!items.length)continue;
     const effOpen=!!state.openGroups[g.id]||items.some(([id])=>id===active);
     html.push(`<div class="nav-group${effOpen?' open':''}">
-      <div class="nav-group-h" onclick="toggleGroup('${g.id}')"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span></div>
+      <div class="nav-group-h" onclick="toggleGroup('${g.id}')" title="${esc(g.desc||g.label)}"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span><span class="grp-n">${items.length}</span></div>
       ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
         const b=navBadge(id);
         return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
@@ -1287,7 +1380,7 @@ function renderUser(){
 function setTitle(id){const m=PAGE_META[id]||['',''];$('#pageTitle').textContent=m[0];$('#pageSub').textContent=m[1];document.title='小莓ERP系统 · '+m[0];}
 
 /* ================= 视图分发 ================= */
-const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',fpq:'renderFpq',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet',racks:'renderRacks',modules:'renderModules',};
+const RENDER_MAP={dash:'renderDash',products:'renderProducts',inventory:'renderInventory',warehouse:'renderWarehouses',purchase:'renderPurchase',sale:'renderSale',transfer:'renderTransfer',stocktake:'renderStockTake',batches:'renderBatches',service:'renderService',machines:'renderMachines',models:'renderModels',crm:'renderCrm',finance:'renderFinance',fpq:'renderFpq',parties:'renderParties',wreport:'renderWhReport',reports:'renderReports',ai:'renderAI',employees:'renderEmployees',rbac:'renderRbac',backup:'renderBackup',export:'renderExport',vouchers:'renderVouchers',accounts:'renderAccounts',ledger:'renderLedger',balances:'renderBalances',bsheet:'renderBsheet',racks:'renderRacks',modules:'renderModules',mcard:'renderMcard',label:'renderLabel',racklabel:'renderRackLabel',output:'renderOutput',};
 
 /* ================= 库存管理模块（归集库存类业务） =================
    把 实时库存/网点仓库/调拨/库存盘点/批次效期 收进一个「库存管理」顶级模块。
@@ -1304,34 +1397,47 @@ const INV_MODULE={
 };
 const INV_PAGE_IDS=INV_MODULE.pages.map(x=>x[0]);
 function isInvPage(id){return INV_PAGE_IDS.indexOf(id)>=0}
-function drawInvModuleNav(){
+/* v3.37 通用二级菜单条：一级菜单（组）内的二级项常驻顶部，随一级菜单切换。
+   取代原先只服务库存模块的 drawInvModuleNav；库存子页沿用 INV_MODULE 的徽标口径。 */
+function drawModuleNav(){
   const strip=$('#moduleSubNav');
-  if(!isInvPage(state.invSub)&&!isInvPage(state.page)){strip.style.display='none';strip.innerHTML='';return;}
-  const act=isInvPage(state.invSub)?state.invSub:state.page;
+  if(!strip)return;
+  const act=curPage();
+  const gid=groupOfPage(act);
+  const g=NAV_GROUPS.find(x=>x.id===gid);
+  // 直达页（AI/工作台）、单页组、找不到组 → 不显示二级条
+  if(!g||g.top){strip.style.display='none';strip.innerHTML='';return;}
+  const items=groupItemsVisible(g);
+  if(items.length<2){strip.style.display='none';strip.innerHTML='';return;}
   strip.style.display='flex';
-  strip.innerHTML=`<div style="display:flex;gap:4px;padding:5px 26px;align-items:center;flex-wrap:wrap">
-    <span style="font-size:12.5px;color:var(--txt3);margin-right:4px">库存管理</span>
-    ${INV_MODULE.pages.map(([id,ic,lb,sub,bd])=>`<div onclick="showPage('${id}')" title="${sub}"
-        style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:600;
-        color:${act===id?'var(--txt)':'var(--txt2)'};background:${act===id?'var(--red-soft)':'transparent'};transition:.15s">
-      <span>${ic}</span><span>${lb}</span>${bd&&bd()?`<span class="nav-badge">${bd()}</span>`:''}</div>`).join('')}
+  strip.innerHTML=`<div class="modsub">
+    <span class="modsub-h">${g.icon}${esc(g.label)}</span>
+    ${items.map(([id,ic,lb])=>{
+      const inv=INV_MODULE.pages.find(x=>x[0]===id);
+      const b=inv&&inv[4]?inv[4]():null;
+      const sub=(PAGE_META[id]||['',''])[1]||lb;
+      return `<div class="modsub-i${act===id?' on':''}" onclick="showPage('${id}')" title="${esc(sub)}"><span>${ic}</span><span>${lb}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+    }).join('')}
   </div>`;
 }
+// 兼容旧调用名（历史代码多处引用）
+function drawInvModuleNav(){return drawModuleNav()}
 async function showPage(id){
-  state.page=id;closeSidebar();
+  state.act=id;state.page=id;closeSidebar();
   // v3.18 页面级 view 权限守卫：即便菜单被折叠/深链接，无 view 权限也退回工作台（员工/权限页自身亦有同款守卫）
   const _mod=PAGE_MOD[id]||PAGE_MOD[isInvPage(id)?'inventory':''];
   if(_mod&&!can(_mod,'view')){toast('你没有查看该模块的权限','err');return showPage('dash');}
   // v3.26 模块开关守卫：该模块被行业模板关闭（且用户未手动开启）时，深链也退回工作台
-  if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统工具 → 功能模块」中开启','err');return showPage('dash');}
-  // 库存管理模块子页：左侧高亮「库存管理」，顶部主标题统一、常驻子导航亮当前子页
+  if(!pageEnabled(id)){toast('该功能模块未启用，可在「系统 → 功能模块」中开启','err');return showPage('dash');}
+  // v3.37 库存子页：主标题统一为「库存管理」，顶部二级菜单条高亮当前子页并显示其说明
   if(isInvPage(id)){
     state.invSub=id;state.page='inventory';
-    setTitle('inventory');
     const sub=INV_MODULE.pages.find(x=>x[0]===id);
-    $('#pageSub').textContent=(sub?sub[3]:'');document.title='小莓ERP系统 · 库存管理 · '+(sub?sub[2]:'');
-    drawInvModuleNav();
-  }else{state.invSub=null;drawInvModuleNav();setTitle(id);}
+    setTitle('inventory');
+    if(sub)$('#pageSub').textContent=sub[3];
+    document.title='小莓ERP系统 · 库存管理 · '+(sub?sub[2]:'');
+  }else{state.invSub=null;setTitle(id);}
+  drawModuleNav();
   renderNav();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   if(id==='products'||id==='parties'||id==='crm')$('#topSearchWrap').style.display='block';else $('#topSearchWrap').style.display='none';
@@ -5544,6 +5650,15 @@ function code128Modules(text){
   return mods;
 }
 function c128ModuleCount(text){const m=code128Modules(text);return m?m.reduce((a,b)=>a+b,0):0;}
+/* 条码位图高度按「标签内宽 : 条码高」反算。
+   ⚠ 位图天生「窄高」（宽高比≈3），若只给固定显示高度，渲染宽度就由这个天生比例决定，
+   条码会被压成中间一小条、两侧留大片空白（flex 居中时尤其明显）。按目标框宽高比生成位图，
+   缩放比即为 1:1，条码自然铺满标签宽度 —— 矢量通道与 HTML 打印通道共用本口径。 */
+function barcodePxH(text,boxWmm,boxHmm,modulePx){
+  const q=10,mw=Math.max(1,modulePx||2),n=c128ModuleCount(text);
+  if(!(n>0)||!(boxWmm>0)||!(boxHmm>0))return Math.max(60,Math.round((boxHmm||8)*6));
+  return Math.max(30,Math.round((n+q*2)*mw*boxHmm/boxWmm));
+}
 // Canvas 渲染 → PNG dataURL（两侧留 Quiet Zone）
 function renderBarcodeDataURL(text,opt){
   const mods=code128Modules(text);if(!mods)return '';
@@ -5770,6 +5885,7 @@ async function printMaterialCard(id){
     .masthead{display:flex;align-items:center;justify-content:space-between;
       border-bottom:2px solid #2563EB;padding-bottom:6px;margin-bottom:0}
     .masthead .brand{font-size:15px;font-weight:800;color:#1D4ED8;letter-spacing:.5px}
+    .masthead .mlogo{height:34px;max-width:150px;object-fit:contain;flex:none}
     .masthead .sub{font-size:10.5px;color:#777;margin-top:2px}
     /* —— 卡头 —— */
     .hd{display:flex;gap:14px;align-items:flex-start;padding:12px 0 12px;border-bottom:1px solid #DBEAFE}
@@ -5819,8 +5935,11 @@ async function printMaterialCard(id){
   </style></head><body><div class="card">
 
     <div class="masthead">
-      <div><div class="brand">${esc(cfg.co||'物料卡')}</div>
-        <div class="sub">物料卡 / MATERIAL CARD · 工程机械进销存档案</div></div>
+      <div style="display:flex;align-items:center;gap:10px">
+        ${(OUT_CFG.logo_on!=0&&OUT_CFG.logo_key)?`<img class="mlogo" src="${esc(outLogoAbs())}">`:''}
+        <div><div class="brand">${esc(outBrand()||cfg.co||'物料卡')}</div>
+          <div class="sub">物料卡 / MATERIAL CARD · 工程机械进销存档案</div></div>
+      </div>
       <div style="text-align:right"><div class="sub">打印时间：${new Date().toLocaleString('zh-CN')}</div>
         <div class="sub">物料编码：${esc(mc||'—')}</div></div>
     </div>
@@ -5911,8 +6030,10 @@ const LABEL_SIZES=[
   {id:'40x30',w:40,h:30},{id:'50x30',w:50,h:30},{id:'50x40',w:50,h:40},
   {id:'60x30',w:60,h:30},{id:'60x40',w:60,h:40},{id:'70x50',w:70,h:50},
   {id:'80x50',w:80,h:50},{id:'80x60',w:80,h:60},
-  // —— 大型面单 / 仓储货位牌档 ——
+  // —— 大型面单 / 仓储货位牌档（v3.37 补 90×60 / 120×80 / 150×100 三档常用大尺寸）——
+  {id:'90x60',w:90,h:60},
   {id:'100x70',w:100,h:70},{id:'100x80',w:100,h:80},{id:'100x100',w:100,h:100},{id:'100x150',w:100,h:150},
+  {id:'120x80',w:120,h:80},{id:'150x100',w:150,h:100},
 ];
 const LABEL_FIELDS={
   product:[
@@ -6076,6 +6197,8 @@ function buildProductLabelDoc(items,opt){
      适配 20×10 ~ 100×150mm 蓝牙热敏机。 */
   const o=opt||labelOpt('product');
   const {w,h}=labelDims(o);const S=Math.min(w,h);const F=labelFields('product',o,S);
+  /* v3.37 企业标识抬头：占用 top 段高度，纵向预算须先扣除，否则二维码/条码会溢出 */
+  const headMM=labelHeadMM(S,h), headHTML=labelHeadHTML(S,h), hBody=h-headMM;
   const _mm=v=>(+v).toFixed(2)+'mm';
   const pad=+(S*0.05).toFixed(2), gap=+(S*0.05).toFixed(2), vgap=+(S*0.014).toFixed(2);
   const innerW=+Math.max(8,w-pad*2).toFixed(2);
@@ -6090,7 +6213,7 @@ function buildProductLabelDoc(items,opt){
     const price='¥'+Number(p.sale_price||0).toFixed(2);
     const qrTxt=mc||p.barcode||nm||'';
     const bcTxt=String(p.barcode||mc||'').trim();
-    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
+    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:barcodePxH(bcTxt,innerW,bcMM,2),modulePx:2}):'';
     const showMc=!!(F.code&&mc), showMd=!!(F.model&&md), showNm=!!(F.name&&nm);
     const hasTop=showMc||showMd, bothTop=showMc&&showMd;
     /* ① 按可用宽度拟合字号 */
@@ -6101,7 +6224,7 @@ function buildProductLabelDoc(items,opt){
     const hTop=hasTop?Math.max(fMc,fMd)*1.30:0;
     const hName=showNm?fNm*1.22:0;
     const hBc=bcData?(bcMM+vgap):0;
-    const availH=Math.max(4,h-pad*2-hTop-hName-hBc-vgap*2);
+    const availH=Math.max(4,hBody-pad*2-hTop-hName-hBc-vgap*2);
     /* ③ 二维码受高度约束；信息列按行数做统一竖向收敛 */
     const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
     const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
@@ -6113,6 +6236,7 @@ function buildProductLabelDoc(items,opt){
     const rowCap=info.length?availH/info.length:99;
     const showInfo=info.length>0;
     return `<div class="label">
+      ${headHTML}
       ${hasTop?`<div class="top">
         ${showMc?`<span class="mc" style="font-size:${_mm(fMc)}">${esc(mc)}</span>`:''}
         ${showMd?`<span class="md" style="font-size:${_mm(fMd)}">${esc(md)}</span>`:''}
@@ -6132,6 +6256,7 @@ function buildProductLabelDoc(items,opt){
     html,body{margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;border-bottom:1px dashed #ccc}
+    ${labelHeadCSS()}
     .label:last-child{page-break-after:auto;border-bottom:0}
     .top{display:flex;justify-content:space-between;align-items:baseline;gap:1mm;flex:none;overflow:hidden}
     .top .mc{font-weight:800;color:#1d5fd0;letter-spacing:.2px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
@@ -6146,7 +6271,7 @@ function buildProductLabelDoc(items,opt){
     .rcol .price{font-weight:800;color:#c1121f;white-space:nowrap;overflow:hidden}
     .fill{flex:1}
     .bc{flex:none;display:flex;align-items:center;justify-content:center}
-    .bc img{max-width:100%;object-fit:contain}
+    .bc img{width:100%;object-fit:fill}
   </style></head><body>${items.map(one).join('')}</body></html>`;
 }
 function printLabelSelected(){
@@ -6218,6 +6343,8 @@ function buildRackLabelDoc(rows,opt){
   /* v3.26b：货位码大号主视觉，按宽度拟合保证绝不截断；右侧信息按可用高度收敛；短边过小时自动精简次字段。 */
   const o=opt||labelOpt('rack');
   const {w,h}=labelDims(o);const S=Math.min(w,h);const F=labelFields('rack',o,S);
+  /* v3.37 企业标识抬头：占用 top 段高度，纵向预算须先扣除 */
+  const headMM=labelHeadMM(S,h), headHTML=labelHeadHTML(S,h), hBody=h-headMM;
   const _mm=v=>(+v).toFixed(2)+'mm';
   const pad=+(S*0.05).toFixed(2), gap=+(S*0.045).toFixed(2), vgap=+(S*0.014).toFixed(2);
   const innerW=+Math.max(8,w-pad*2).toFixed(2);
@@ -6231,7 +6358,7 @@ function buildRackLabelDoc(rows,opt){
     const nm=String(r.name||'').trim();
     const sku=String(r.material_code||r.sku||'').trim();
     const bcTxt=sku||code;
-    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:Math.max(60,Math.round(S*6)),modulePx:2}):'';
+    const bcData=(F.barcode&&bcTxt)?renderBarcodeDataURL(bcTxt,{height:barcodePxH(bcTxt,innerW,bcMM,2),modulePx:2}):'';
     const showCode=!!(F.code&&code), showAlias=!!(F.alias&&alias), showNm=!!(F.name&&nm);
     /* ① 主视觉货位码按宽度拟合（绝不截断） */
     const fRc=fitMM(code,innerW,fRC,1.8,0.60);
@@ -6240,7 +6367,7 @@ function buildRackLabelDoc(rows,opt){
     const hRC=showCode?fRc*1.10:0;
     const hAl=showAlias?(fAl*1.25+vgap):0;
     const hBc=bcData?(bcMM+vgap):0;
-    const availH=Math.max(4,h-pad*2-hRC-hAl-hBc-vgap*2);
+    const availH=Math.max(4,hBody-pad*2-hRC-hAl-hBc-vgap*2);
     const qrMM=+Math.max(0,Math.min(showQr?qrMax:0,availH)).toFixed(2);
     const colW=+Math.max(6,innerW-(qrMM>0?(qrMM+gap):0)).toFixed(2);
     const meta=[];
@@ -6253,6 +6380,7 @@ function buildRackLabelDoc(rows,opt){
     const metaLine=meta.join(' · ');
     const hasSide=qrMM>0&&(showNm||meta.length);
     return `<div class="label">
+      ${headHTML}
       ${showCode?`<div class="rc" style="font-size:${_mm(fRc)}">${esc(code)}</div>`:''}
       ${showAlias?`<div class="al" style="font-size:${_mm(fAl)};margin-top:${_mm(vgap)}">${esc(alias)}</div>`:''}
       ${hasSide?`<div class="body" style="gap:${_mm(gap)};margin-top:${_mm(vgap)}">
@@ -6273,6 +6401,7 @@ function buildRackLabelDoc(rows,opt){
     html,body{margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .label{width:${w}mm;height:${h}mm;padding:${pad}mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;text-align:center}
+    ${labelHeadCSS()}
     .label:last-child{page-break-after:auto}
     .rc{font-weight:800;letter-spacing:.5px;line-height:1.05;flex:none;white-space:nowrap;overflow:hidden}
     .al{font-weight:700;color:#1d5fd0;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -6285,7 +6414,7 @@ function buildRackLabelDoc(rows,opt){
     .nm{font-weight:700;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .meta{color:#555;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .bc{flex:none;display:flex;align-items:center;justify-content:center}
-    .bc img{max-width:100%;object-fit:contain}
+    .bc img{width:100%;object-fit:fill}
   </style></head><body>${rows.map(one).join('')}</body></html>`;
 }
 function printRackLabels(mode){
@@ -7597,7 +7726,7 @@ async function saveRackRule(){
 }
 
 /* ================= 功能模块开关（v3.26）：按行业自动匹配 + 手动调整 ================= */
-const MOD_GROUP_LABEL={oper:'经营决策',acct:'会计总账',biz:'进销存',cust:'客户与服务',hr:'人事·权限',sys:'系统工具'};
+const MOD_GROUP_LABEL={oper:'经营分析',acct:'财务',biz:'采购与库存',cust:'销售与服务',hr:'人事',sys:'系统'};
 async function renderModules(){
   await ensureBase();renderNav();
   const $c=$('#content');
@@ -8610,5 +8739,779 @@ function fpqExport(){
       o.order_id?((o.order_kind==='service'?'工单#':'销售单#')+o.order_id):'',
       o.created_at?new Date(o.created_at).toLocaleString('zh-CN'):'']));
   toast('已导出');
+}
+</script>
+<script>
+/* ============================================================================
+   v3.37 标签与打印 —— 输出设置 / 物料卡 / 物料标签 / 货位标签
+   ----------------------------------------------------------------------------
+   设计要点
+   ① 设置持久化：workspace_settings 账套级 KV（/api/settings/print，零 schema 迁移）
+      + localStorage 缓存；断网/未登录也能用。
+   ② 企业 Logo：复用既有 /api/upload → R2。渲染时取为 dataURL **内联**进 SVG——
+      因为 SVG 被当作 <img> 加载时浏览器禁止其引用任何外部资源，只有 data: 可用。
+   ③ 版式唯一源：labelSVG() 产出 mm 精确矢量标签 → 屏幕预览 / 蓝牙光栅共用一套版式，
+      避免「预览好看、打出来不一样」。
+   ④ 蓝牙直连：Web Bluetooth + ESC/POS(GS v 0) / TSPL(BITMAP) 光栅指令；
+      浏览器不支持或设备无写特征时，自动回退系统打印对话框。
+   ============================================================================ */
+
+const TH_FONT='PingFang SC,Microsoft YaHei,Heiti SC,sans-serif';
+const OUT_LS='erpOutCfg';
+const OUT_DEF={
+  brand_text:'', brand_slogan:'',
+  logo_key:'', logo_on:1, logo_w:26, logo_mono:1, head_rule:1,
+  channel:'auto',                                  // auto | bt | system
+  bt_dpi:203, bt_cmd:'auto', bt_density:8, bt_copies:1, bt_feed:2,
+  bt_name:'', bt_service:'', gap:2,
+};
+let OUT_CFG=Object.assign({},OUT_DEF);
+let _outReady=false, _logoDU='', _logoDUKey=null, _logoAR=1, _outPatchTimer=null, _outZoom=6.4, _outPK='product';
+
+/* ---------- 设置读写 ---------- */
+function outCfgLoadLocal(){
+  try{OUT_CFG=Object.assign({},OUT_DEF,JSON.parse(localStorage.getItem(OUT_LS)||'{}'))}
+  catch(e){OUT_CFG=Object.assign({},OUT_DEF)}
+}
+function outCfgSaveLocal(){try{localStorage.setItem(OUT_LS,JSON.stringify(OUT_CFG))}catch(e){}}
+async function outCfgInit(){
+  if(_outReady)return OUT_CFG;
+  outCfgLoadLocal();
+  try{
+    const d=await get('/api/settings/print');
+    const v=d&&d.value;
+    if(v&&typeof v==='object'&&Object.keys(v).length){OUT_CFG=Object.assign({},OUT_DEF,v);outCfgSaveLocal()}
+  }catch(e){}
+  _outReady=true;
+  return OUT_CFG;
+}
+async function outCfgSet(patch){
+  Object.assign(OUT_CFG,patch||{});outCfgSaveLocal();
+  try{await put('/api/settings/print',{value:OUT_CFG})}
+  catch(e){toast('设置已存本机，云端同步失败','warn')}
+  return OUT_CFG;
+}
+/* 高频输入（滑杆/输入框）走防抖，避免每次 keypress 都打服务端 */
+function outPatch(p,redraw){
+  Object.assign(OUT_CFG,p||{});outCfgSaveLocal();
+  clearTimeout(_outPatchTimer);
+  _outPatchTimer=setTimeout(async()=>{try{await put('/api/settings/print',{value:OUT_CFG})}catch(e){}},900);
+  if(redraw!==false)outPreview();
+}
+function outSetNum(id,v){const e=$('#'+id);if(e)e.textContent=v}
+
+/* ---------- 企业标识 ---------- */
+function outBrand(){
+  const t=String(OUT_CFG.brand_text||'').trim();if(t)return t;
+  try{const c=printCfg();if(c&&c.co)return String(c.co)}catch(e){}
+  return (state&&state.wsName)||(state&&state.user&&state.user.biz_name)||'';
+}
+function outLogoAbs(){
+  const k=String(OUT_CFG.logo_key||'');if(!k)return '';
+  const t=(state&&state.token)?('?token='+encodeURIComponent(state.token)):'';
+  return location.origin+'/api/image/'+encodeURIComponent(k)+t;
+}
+function outLogoClear(){_logoDU='';_logoDUKey=null;_logoAR=1}
+/* 取 Logo 为 dataURL + 记录宽高比（SVG 的 <image> 必须同时给宽高，故需比例） */
+async function outLogoDataURL(){
+  const k=String(OUT_CFG.logo_key||'');if(!k){outLogoClear();return ''}
+  if(_logoDU&&_logoDUKey===k)return _logoDU;
+  try{
+    const r=await fetch(outLogoAbs());
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const b=await r.blob();
+    const du=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result||''));fr.onerror=()=>res('');fr.readAsDataURL(b)});
+    if(!du)throw new Error('读取失败');
+    _logoDU=du;_logoDUKey=k;
+    _logoAR=await new Promise(res=>{const im=new Image();im.onload=()=>res(im.naturalWidth/Math.max(1,im.naturalHeight));im.onerror=()=>res(1);im.src=du});
+  }catch(e){outLogoClear()}
+  return _logoDU;
+}
+
+/* ---------- 文本宽度估算（SVG 无 measureText；与既有 fitMM 同口径：中文 1.0em / 西文 0.56em） ---------- */
+function _wide(ch){return /[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]/.test(ch)?1.0:0.56}
+function _tw(t,px){let w=0;for(const ch of String(t==null?'':t))w+=_wide(ch);return w*px}
+function _fitSvg(t,availMm,preferMm,minMm,weight){
+  /* ⚠ 0.56em 是**常规体**字宽口径；700/800 粗体实际约宽 10%，不折算会让主码/价格
+     这类粗体大字贴边甚至溢出（150×100 效果图实测踩到）。weight 默认 400=不折算。 */
+  const w=_tw(t,1)*(weight>=700?1.10:1);if(w<=0)return preferMm;
+  return Math.max(minMm==null?1.3:minMm,Math.min(preferMm,availMm/w));
+}
+function _esx(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function _svT(t,x,y,px,weight,anchor){
+  return `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" font-size="${px.toFixed(2)}" font-weight="${weight||400}"`
+    +` text-anchor="${anchor||'start'}" font-family="${TH_FONT}" fill="#111">${_esx(t)}</text>`;
+}
+
+/* ---------- 系统打印（HTML）通道的抬头：与矢量版式共用同一套尺寸口径，
+   保证「预览 / 蓝牙直连 / 系统打印」三条路径的标签长相一致 ---------- */
+function labelHeadMM(S,H){
+  if(!(OUT_CFG.logo_on!=0&&OUT_CFG.logo_key)&&!outBrand())return 0;
+  if(S<28)return 0;
+  /* 小标签给的抬头份额更小，避免挤掉主码/条码；大尺寸才让抬头舒展 */
+  const mid=S<55;
+  return Math.min(H*(mid?0.22:0.26),Math.max(5,S*(mid?0.16:0.19)));
+}
+function labelHeadHTML(S,H){
+  const mm=labelHeadMM(S,H);
+  if(!(mm>0))return '';
+  const brand=outBrand(),sl=String(OUT_CFG.brand_slogan||'').trim();
+  const lgOn=!!OUT_CFG.logo_on&&!!OUT_CFG.logo_key;
+  if(!lgOn&&!brand)return '';
+  const mono=OUT_CFG.logo_mono!=0?'filter:grayscale(1) contrast(1.8) brightness(1.06);':'';
+  const rule=OUT_CFG.head_rule!=0?'border-bottom:.35mm solid #111;padding-bottom:.6mm;margin-bottom:.8mm;':'';
+  return `<div class="lhead" style="height:${mm.toFixed(2)}mm;${rule}">`
+    +(lgOn?`<img src="${esc(outLogoAbs())}" style="height:100%;max-width:42%;object-fit:contain;${mono}">`:'')
+    +(brand||sl?`<div class="lb">`
+      +(brand?`<b style="font-size:${(mm*0.46).toFixed(2)}mm">${esc(brand)}</b>`:'')
+      +(sl?`<i style="font-size:${(mm*0.26).toFixed(2)}mm">${esc(sl)}</i>`:'')
+      +`</div>`:'')
+    +`</div>`;
+}
+function labelHeadCSS(){
+  return `.lhead{flex:none;display:flex;align-items:center;gap:1.4mm;overflow:hidden;background:#fff}
+    .lhead img{display:block}
+    .lhead .lb{display:flex;flex-direction:column;justify-content:center;min-width:0;flex:1}
+    .lhead .lb b{font-weight:800;color:#111;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lhead .lb i{font-style:normal;color:#333;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`;
+}
+
+/* ---------- 常用尺寸分组（覆盖便携蓝牙标签机 → 仓储货位牌/面单） ---------- */
+const LB_SIZE_GROUPS=[
+  {id:'small',name:'小标签 · 便携蓝牙标签机',tip:'20×10 ~ 50×40mm',items:['20x10','30x20','40x20','40x30','50x30','50x40']},
+  {id:'mid',  name:'中标签 · 桌面条码机',    tip:'60×30 ~ 80×60mm',items:['60x30','60x40','70x50','80x50','80x60']},
+  {id:'large',name:'常用大尺寸 · 货位牌 / 面单',tip:'热敏机主力档 · 字大清晰 · 远距可读',items:['90x60','100x70','100x80','100x100','100x150','120x80','150x100']},
+];
+const LB_BIG_SIZES=['90x60','100x70','100x80','100x100','100x150','120x80','150x100'];
+
+/* ---------- 标签矢量版式（唯一版式源） ----------
+   tier：tiny(<30mm) 极简 / mid(<55mm) 双列 / poster(>=55mm) 大尺寸海报式
+   大尺寸版式 = Logo 抬头 + 超大主码 + 品名规格 + 大二维码 + 大字价格 + 横贯条码；
+   刻意克制元素数量，靠字号与留白撑气势，避免热敏小字糊成一片。 */
+function labelSVG(kind,row,opt,pxPerMm){
+  const o=opt||labelOpt(kind);
+  const D=labelDims(o), S=Math.min(D.w,D.h);
+  const F=labelFields(kind,o,S);
+  const pad=Math.max(1.1,Math.min(4.5,S*0.042));
+  const iw=Math.max(4,D.w-pad*2);
+  const isRack=kind==='rack';
+  const main=isRack?String(row.rack_code||row.code||'').trim():String(row.material_code||row.sku||'').trim();
+  const name=isRack?String(row.alias||row.label||'').trim():String(row.name||'').trim();
+  const spec=isRack?String(row.name||'').trim():String(row.model||'').trim();
+  const sku=isRack?String(row.material_code||row.sku||'').trim():String(row.sku||'').trim();
+  const unitTxt=String(row.unit||'').trim();
+  const qrTxt=isRack?String(row.rack_code||''):(main||String(row.barcode||'')||name);
+  const bcTxt=(isRack?String(row.rack_code||''):String(row.barcode||main||'')).trim();
+  const qrOn=!!F.qr, bcOn=!!F.barcode&&!!bcTxt;
+  const tier=S<30?'tiny':(S<55?'mid':'poster');
+  const el=[];let y=pad;
+
+  /* ① 抬头（Logo + 企业名 + 细线）——小标签空间不足时自动不出 */
+  const brand=outBrand(), sl=String(OUT_CFG.brand_slogan||'').trim();
+  const lgOn=!!OUT_CFG.logo_on&&!!_logoDU;
+  if((lgOn||brand)&&S>=28){
+    const band=Math.min(D.h*0.26,Math.max(5.5,S*0.19));
+    let used=0;
+    if(lgOn){
+      const ww=Math.min(band*(_logoAR||1),iw*0.55);
+      el.push(`<image x="${pad.toFixed(2)}" y="${y.toFixed(2)}" width="${ww.toFixed(2)}" height="${(ww/(_logoAR||1)).toFixed(2)}" href="${_esx(_logoDU)}" preserveAspectRatio="xMinYMid meet"/>`);
+      used=ww+1.8;
+    }
+    if(brand){
+      const avail=iw-used;
+      if(avail>5){
+        const px=_fitSvg(brand,avail,Math.min(band*0.58,S*0.145),1.6,700);
+        el.push(_svT(brand,pad+used,y+band*0.68,px,700,'start'));
+        if(sl&&band>=9.5){
+          const p2=_fitSvg(sl,avail,band*0.30,1.25);
+          el.push(_svT(sl,pad+used,y+band*0.68+band*0.36,p2,400,'start'));
+        }
+      }
+    }
+    y+=band;
+    if(OUT_CFG.head_rule!=0){
+      el.push(`<rect x="${pad.toFixed(2)}" y="${y.toFixed(2)}" width="${iw.toFixed(2)}" height="0.35" fill="#111"/>`);
+      y+=0.9;
+    }
+    y+=0.7;
+  }
+
+  const bh=Math.max(2,D.h-pad-y);
+  /* ② 先给条码占位（扫码最实用，优先级高于装饰性信息） */
+  const bcH=(bcOn&&S>=22)?Math.min(bh*0.34,Math.max(5,S*0.19)):0;
+  const bcOn2=bcH>0;
+  const avail=Math.max(2,bh-bcH-(bcOn2?1.3:0));
+
+  /* ③ 主码：物料码 / 货位码，版式主视觉 */
+  let top=y;
+  if(main){
+    const pref=tier==='poster'?S*0.21:(tier==='mid'?S*0.135:S*0.115);
+    const px=_fitSvg(main,iw,pref,1.8,800);
+    el.push(_svT(main,pad,top+px*0.86,px,800,'start'));
+    top+=px*1.04+0.5;
+  }
+  /* ④ 品名 */
+  if(name){
+    const pref=tier==='poster'?S*0.115:(tier==='mid'?S*0.145:S*0.13);
+    const px=_fitSvg(name,iw,Math.min(pref,avail*0.32),1.5,700);
+    el.push(_svT(name,pad,top+px*0.86,px,700,'start'));
+    top+=px*1.04+0.4;
+  }
+  /* ⑤ 规格 / 机型（小标签不出） */
+  if(spec&&tier!=='tiny'&&F.model){
+    const px=_fitSvg(spec,iw,Math.min(S*0.082,avail*0.17),1.25);
+    el.push(_svT(spec,pad,top+px*0.86,px,400,'start'));
+    top+=px*1.04+0.4;
+  }
+
+  /* ⑥ 中段：左二维码 + 右信息列（价格/单位/库存/仓库） */
+  const rest=Math.max(0,(D.h-pad-top)-bcH-(bcOn2?1.3:0));
+  if(rest>=4){
+    const qrSide=qrOn?Math.min(rest,iw*(tier==='poster'?0.36:0.42)):0;
+    let rx=pad;
+    if(qrSide>0){
+      const d=qrDataURL(qrTxt,{cellSize:8,margin:1});
+      el.push(`<image x="${pad.toFixed(2)}" y="${top.toFixed(2)}" width="${qrSide.toFixed(2)}" height="${qrSide.toFixed(2)}" href="${_esx(d)}" preserveAspectRatio="xMidYMid meet"/>`);
+      rx=pad+qrSide+1.8;
+    }
+    const colW=Math.max(4,D.w-pad-rx);
+    const rows=[];
+    if(!isRack&&F.price&&Number(row.sale_price)>0)rows.push({t:'¥'+Number(row.sale_price).toFixed(2),pref:S*(tier==='poster'?0.235:0.175),w:800});
+    if(unitTxt&&F.unit)rows.push({t:unitTxt+(row.big_unit?(' / '+row.big_unit):''),pref:S*0.105,w:600});
+    if(F.qty&&row.qty!=null)rows.push({t:'库存 '+num(row.qty),pref:S*0.10,w:400});
+    if(isRack&&row.warehouse_name&&F.wh)rows.push({t:String(row.warehouse_name),pref:S*0.10,w:400});
+    if(sku&&F.sku&&sku!==main)rows.push({t:'SKU '+sku,pref:S*0.088,w:400});
+    if(rows.length){
+      const each=rest/rows.length;let iy=top;
+      rows.forEach(r=>{
+        const px=_fitSvg(r.t,colW,Math.min(r.pref,each*0.78),1.25,r.w);
+        el.push(_svT(r.t,rx,iy+each*0.5+px*0.36,px,r.w,'start'));
+        iy+=each;
+      });
+    }
+  }
+
+  /* ⑦ 底部条形码（保持比例不拉伸，居中；拉伸会改变条宽导致扫码失败） */
+  if(bcOn2){
+    const bcY=D.h-pad-bcH;
+    /* 位图天生「窄高」，直接 meet 落进大标签的宽扁框里会被压成中间一小条、两侧留白。
+       按目标框宽高比反算位图高度，缩放比退化为 1:1，条码自然铺满标签宽度。 */
+    const bcQuiet=10,bcMw=3,bcPxH=barcodePxH(bcTxt,iw,bcH*0.76,bcMw);
+    const d=renderBarcodeDataURL(bcTxt,{height:bcPxH,modulePx:bcMw,quiet:bcQuiet});
+    if(d){
+      el.push(`<image x="${pad.toFixed(2)}" y="${bcY.toFixed(2)}" width="${iw.toFixed(2)}" height="${(bcH*0.76).toFixed(2)}" href="${_esx(d)}" preserveAspectRatio="xMidYMid meet"/>`);
+      el.push(_svT(bcTxt,D.w/2,D.h-pad-0.15,Math.min(S*0.062,2.6),400,'middle'));
+    }
+  }
+
+  const W=pxPerMm>0?(D.w*pxPerMm).toFixed(0):D.w+'mm';
+  const H=pxPerMm>0?(D.h*pxPerMm).toFixed(0):D.h+'mm';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${D.w} ${D.h}">`
+    +`<rect x="0" y="0" width="${D.w}" height="${D.h}" fill="#fff"/>${el.join('')}</svg>`;
+}
+
+/* ---------- 位图二值化 + 打印机指令封装 ---------- */
+function _thresh(){const d=Math.max(1,Math.min(15,+OUT_CFG.bt_density||8));return Math.round(212-d*9)}
+function _svgToCanvas(svg,wmm,hmm,dpi){
+  return new Promise((res,rej)=>{
+    const pxmm=dpi/25.4;
+    const W=Math.max(16,Math.round(wmm*pxmm)),H=Math.max(16,Math.round(hmm*pxmm));
+    const im=new Image();
+    im.onload=()=>{
+      const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+      const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);
+      try{g.drawImage(im,0,0,W,H)}catch(e){return rej(e)}
+      res(cv);
+    };
+    im.onerror=()=>rej(new Error('标签位图渲染失败（该浏览器可能限制 SVG 光栅化）'));
+    im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  });
+}
+function _mono(cv,th){
+  const w=cv.width,h=cv.height,bpr=Math.ceil(w/8);
+  const d=cv.getContext('2d').getImageData(0,0,w,h).data;
+  const bits=new Uint8Array(bpr*h);let i=0;
+  for(let yy=0;yy<h;yy++)for(let bx=0;bx<bpr;bx++){
+    let b=0;
+    for(let bit=0;bit<8;bit++){
+      const x=bx*8+bit;if(x>=w)break;
+      const o=(yy*w+x)*4;
+      if(d[o+3]>128&&(0.299*d[o]+0.587*d[o+1]+0.114*d[o+2])<th)b|=0x80>>bit;
+    }
+    bits[i++]=b;
+  }
+  return {bits,bpr,h};
+}
+/* ESC/POS：ESC @ 初始化 → GS v 0 光栅位图 → ESC d n 走纸 */
+function escposBytes(cv){
+  const {bits,bpr,h}=_mono(cv,_thresh());
+  const head=new Uint8Array([0x1B,0x40,0x1D,0x76,0x30,0x00,bpr&255,(bpr>>8)&255,h&255,(h>>8)&255]);
+  const f=Math.max(0,Math.min(255,Math.round(+OUT_CFG.bt_feed||0)));
+  const tail=f?new Uint8Array([0x1B,0x64,f]):new Uint8Array(0);
+  const buf=new Uint8Array(head.length+bits.length+tail.length);
+  buf.set(head,0);buf.set(bits,head.length);buf.set(tail,head.length+bits.length);
+  return buf;
+}
+/* TSPL/TSC：SIZE/GAP/DIRECTION → CLS → BITMAP → PRINT 1,1（份数由外层循环控制） */
+function tsplBytes(cv,wmm,hmm){
+  const {bits,bpr,h}=_mono(cv,_thresh());
+  const enc=new TextEncoder();
+  const a=enc.encode(`SIZE ${wmm} mm,${hmm} mm\r\nGAP ${Math.max(0,+OUT_CFG.gap||2)} mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 0,0,${bpr},${h},0,`);
+  const t=enc.encode('\r\nPRINT 1,1\r\n');
+  const buf=new Uint8Array(a.length+bits.length+t.length);
+  buf.set(a,0);buf.set(bits,a.length);buf.set(t,a.length+bits.length);
+  return buf;
+}
+
+/* ---------- 蓝牙热敏直连（Web Bluetooth） ---------- */
+const BT_SVCS=[
+  '0000ff00-0000-1000-8000-00805f9b34fb','0000ff01-0000-1000-8000-00805f9b34fb',
+  '0000ff02-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000fff0-0000-1000-8000-00805f9b34fb','0000ff10-0000-1000-8000-00805f9b34fb',
+  '000018f0-0000-1000-8000-00805f9b34fb','00001101-0000-1000-8000-00805f9b34fb',
+  '0000ae30-0000-1000-8000-00805f9b34fb','0000fee7-0000-1000-8000-00805f9b34fb',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+];
+let _bt=null;
+function btSupported(){return !!(navigator.bluetooth&&navigator.bluetooth.requestDevice)}
+function btReady(){return !!(_bt&&_bt.ch&&_bt.dev&&_bt.dev.gatt&&_bt.dev.gatt.connected)}
+function btInfo(){return btReady()?{name:_bt.name,svc:_bt.svc}:null}
+async function btConnect(){
+  if(!btSupported())throw new Error('此浏览器不支持蓝牙直连：请用桌面版 Chrome / Edge，且页面须为 https');
+  const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:BT_SVCS});
+  const server=await dev.gatt.connect();
+  const svcs=await server.getPrimaryServices();
+  let ch=null,svc='';
+  for(const s of svcs){
+    let chs=[];try{chs=await s.getCharacteristics()}catch(e){continue}
+    const w=chs.find(c=>c.properties&&(c.properties.write||c.properties.writeWithoutResponse));
+    if(w){ch=w;svc=s.uuid;break}
+  }
+  if(!ch)throw new Error('该设备未暴露可写特征，多为 App 专属机型；请把「打印通道」改为系统打印');
+  _bt={dev,server,ch,svc:String(svc||'').toLowerCase(),name:dev.name||'(未命名设备)'};
+  try{dev.addEventListener('gattserverdisconnected',()=>{_bt=null})}catch(e){}
+  await outCfgSet({bt_name:_bt.name,bt_service:_bt.svc});
+  return _bt;
+}
+function btDrop(){
+  try{if(_bt&&_bt.dev&&_bt.dev.gatt&&_bt.dev.gatt.connected)_bt.dev.gatt.disconnect()}catch(e){}
+  _bt=null;
+}
+async function _btPush(buf){
+  if(!btReady())throw new Error('蓝牙打印机未连接');
+  const ch=_bt.ch;
+  const CHUNK=180;                              // 保守分块，兼容常见 BLE MTU
+  for(let i=0;i<buf.length;i+=CHUNK){
+    const part=buf.slice(i,i+CHUNK);
+    if(ch.properties.writeWithoutResponse&&ch.writeValueWithoutResponse)await ch.writeValueWithoutResponse(part);
+    else await ch.writeValue(part);
+    await new Promise(r=>setTimeout(r,14));      // 打印机缓冲有限，必须留节流
+  }
+}
+function _pickCmd(){
+  const c=String(OUT_CFG.bt_cmd||'auto');
+  if(c==='escpos'||c==='tspl')return c;
+  const n=String((_bt&&_bt.name)||OUT_CFG.bt_name||'').toUpperCase();
+  const s=String((_bt&&_bt.svc)||OUT_CFG.bt_service||'').toLowerCase();
+  if(/TSPL|TSC|ZEBRA|GPRINTER|HPRT|XP-|LABEL|BARCODE/.test(n))return 'tspl';
+  if(/18f0|ae30|1101/.test(s))return 'tspl';
+  return 'escpos';
+}
+
+/* ---------- 打印编排：蓝牙直连优先，不可用/失败自动回退系统打印 ---------- */
+async function printLabels(kind,items,opt,force){
+  if(!items||!items.length)return toast('请先选择要打印的项','err');
+  await outCfgInit();
+  await outLogoDataURL();
+  const ch=String(force||OUT_CFG.channel||'auto');
+  const o=opt||labelOpt(kind);
+  if((ch==='bt'||ch==='auto')&&btReady()){
+    try{
+      const D=labelDims(o);
+      const copies=Math.max(1,Math.min(50,Math.round(+OUT_CFG.bt_copies||1)));
+      const total=items.length*copies;
+      const cmd=_pickCmd();
+      let n=0;
+      toast(`蓝牙打印中… 0/${total}`);
+      for(const it of items){
+        const cv=await _svgToCanvas(labelSVG(kind,it,o),D.w,D.h,Math.max(150,Math.min(600,+OUT_CFG.bt_dpi||203)));
+        const buf=cmd==='tspl'?tsplBytes(cv,D.w,D.h):escposBytes(cv);
+        for(let c=0;c<copies;c++){
+          await _btPush(buf);n++;
+          if(n%2===0||n===total)toast(`蓝牙打印中… ${n}/${total}`);
+        }
+      }
+      return toast(`已发送 ${total} 张到「${_bt.name}」（${cmd==='tspl'?'TSPL':'ESC/POS'}）`,'ok');
+    }catch(e){
+      toast('蓝牙打印失败：'+(e.message||e)+'，已回退系统打印','warn');
+    }
+  }else if(ch==='bt'){
+    toast('未连接蓝牙打印机，已回退系统打印','warn');
+  }
+  if(kind==='rack')return buildPrintFrame(buildRackLabelDoc(items,o));
+  return buildPrintFrame(buildProductLabelDoc(items,o));
+}
+
+/* ---------- 预览 ---------- */
+function outPrevKind(){return _outPK||'product'}
+function outSetPK(v){_outPK=(v==='rack'?'rack':'product');renderOutput()}
+function outSampleRow(kind){
+  if(kind==='rack')return {rack_code:'A-03-02-1',alias:'A区 3排2列',name:'液压泵总成',material_code:'WX-2024-0187',qty:36,warehouse_name:'渭南主仓',unit:'件'};
+  const p=(state.cache.products||[])[0]||_labelCache[0]||{};
+  const r=Object.assign({},p);
+  if(!r.name)r.name='液压泵总成';
+  if(!r.material_code&&!r.sku)r.material_code='WX-2024-0187';
+  if(r.sale_price==null)r.sale_price=1280;
+  if(r.qty==null)r.qty=44;
+  if(!r.unit)r.unit='件';
+  if(!r.model)r.model='PC200-8';
+  return r;
+}
+function outPreview(){
+  const box=$('#outPrev');if(!box)return;
+  const kind=outPrevKind();
+  const o=labelOpt(kind),D=labelDims(o);
+  /* _outZoom 即「预览像素/毫米」，直接作为 pxPerMm 传入（不是再乘一次宽度，否则宽高会变 O(W²)） */
+  box.innerHTML=labelSVG(kind,outSampleRow(kind),o,_outZoom);
+  const cap=$('#outCap');
+  if(cap){
+    const dpi=Math.max(150,+OUT_CFG.bt_dpi||203);
+    cap.innerHTML=`出纸 <b>${D.w}×${D.h} mm</b> · ${o.orient==='l'?'横向':'纵向'} · 光栅 ${Math.round(D.w*dpi/25.4)}×${Math.round(D.h*dpi/25.4)} px @${dpi}dpi`
+      +`<br>版式档位：${Math.min(D.w,D.h)<30?'极简':(Math.min(D.w,D.h)<55?'双列':'大尺寸海报')}`
+      +(OUT_CFG.logo_key&&OUT_CFG.logo_on!=0?' · 已含 Logo 抬头':' · 无 Logo 抬头')
+      +`（预览 ${_outZoom.toFixed(1)} px/mm）`;
+  }
+}
+function outPrevZoom(d){_outZoom=Math.max(2,Math.min(24,Math.round(_outZoom*(d>0?1.25:0.8)*100)/100));outPreview()}
+function outPrevReal(){_outZoom=3.78;outPreview()}   // 96dpi ÷ 25.4 ≈ 3.78 px/mm = 屏幕 1:1 实尺
+function outPrevPrint(){const k=outPrevKind();return printLabels(k,[outSampleRow(k)],labelOpt(k))}
+
+/* ---------- 输出设置页 ---------- */
+function outCardBrand(){
+  const has=!!OUT_CFG.logo_key;
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">🏢 企业标识</div>
+      <span class="bt-badge ${has?'on':''}">${has?'已上传 Logo':'未上传 · 仅文字抬头'}</span></div>
+    <div class="panel-body">
+      <div class="logo-box" style="margin-bottom:16px">
+        <div class="logo-thumb">${has?`<img src="${esc(outLogoAbs())}" alt="">`:'<span style="font-size:11.5px;color:var(--txt3)">暂无 Logo</span>'}</div>
+        <div style="flex:1;min-width:190px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:9px">
+            <label class="btn btn-ghost btn-sm" style="cursor:pointer">上传 Logo<input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" style="display:none" onchange="outLogoUpload(this)"></label>
+            ${has?'<button class="btn btn-ghost btn-sm" onclick="outLogoRemove()">移除</button>':''}
+          </div>
+          <div style="font-size:11.5px;color:var(--txt3);line-height:1.7">建议 PNG 透明底、深色单色字，宽高比 3:1 以内。<br>热敏机为单色，彩色图会自动二值化。</div>
+        </div>
+      </div>
+      <div class="out-field">
+        <span>企业名称</span><input value="${esc(OUT_CFG.brand_text||'')}" placeholder="${esc(outBrand()||'留空则取账套名称')}" oninput="outPatch({brand_text:this.value})">
+        <span>副标题 / 口号</span><input value="${esc(OUT_CFG.brand_slogan||'')}" placeholder="如：工程机械配件 · 正品保障" oninput="outPatch({brand_slogan:this.value})">
+        <span>Logo 宽度</span><span style="display:flex;align-items:center;gap:9px"><input type="range" min="8" max="60" value="${+OUT_CFG.logo_w||26}" style="flex:1;min-width:80px" oninput="outPatch({logo_w:+this.value});outSetNum('oc_lw',this.value)"><b id="oc_lw" style="font-size:12.5px;color:var(--txt)">${+OUT_CFG.logo_w||26}</b><span style="font-size:12px;color:var(--txt3)">mm</span></span>
+        <span>显示选项</span><span style="display:flex;gap:16px;flex-wrap:wrap">
+          <label style="font-size:12.5px;color:var(--txt2);display:flex;align-items:center;gap:5px"><input type="checkbox" ${OUT_CFG.logo_on!=0?'checked':''} onchange="outPatch({logo_on:this.checked?1:0})">标签出 Logo</label>
+          <label style="font-size:12.5px;color:var(--txt2);display:flex;align-items:center;gap:5px"><input type="checkbox" ${OUT_CFG.logo_mono!=0?'checked':''} onchange="outPatch({logo_mono:this.checked?1:0})">单色二值化</label>
+          <label style="font-size:12.5px;color:var(--txt2);display:flex;align-items:center;gap:5px"><input type="checkbox" ${OUT_CFG.head_rule!=0?'checked':''} onchange="outPatch({head_rule:this.checked?1:0})">抬头下分隔线</label>
+        </span>
+      </div>
+    </div></div>`;
+}
+function outCardSize(){
+  const kind=outPrevKind(), cur=labelOpt(kind).size;
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">📐 常用尺寸</div>
+      <span style="font-size:11.5px;color:var(--txt3)">当前作用于「${kind==='rack'?'货位标签':'物料标签'}」</span></div>
+    <div class="panel-body">
+      ${LB_SIZE_GROUPS.map(g=>`<div class="sz-grp">
+        <div class="sz-grp-h">${esc(g.name)}<span class="tag">${esc(g.tip)}</span></div>
+        <div class="sz-row">${g.items.map(id=>{
+          const s=LABEL_SIZES.find(x=>x.id===id);if(!s)return '';
+          const on=cur===id, big=LB_BIG_SIZES.indexOf(id)>=0;
+          return `<div class="sz-i${on?' on':''}" onclick="outPickSize('${id}')"><b>${s.w}×${s.h}</b><i>mm${big?' · 大尺寸':''}</i></div>`;
+        }).join('')}</div></div>`).join('')}
+      <div class="sz-row" style="margin-top:4px">
+        <div class="sz-i" onclick="outCustomSize()"><b>自定义</b><i>10~200mm</i></div>
+        <div class="sz-i" onclick="outFieldPanel('product')"><b>物料字段</b><i>勾选显示项</i></div>
+        <div class="sz-i" onclick="outFieldPanel('rack')"><b>货位字段</b><i>勾选显示项</i></div>
+      </div>
+      <div style="font-size:11.5px;color:var(--txt3);margin-top:13px;line-height:1.7">
+        短边 &lt; 30mm 时自动精简次字段（可在字段面板关闭）；<br>
+        大尺寸档（90×60 以上）自动切换到「Logo 抬头 + 超大主码」海报式版式。
+      </div>
+    </div></div>`;
+}
+function outPickSize(id){
+  const kind=outPrevKind();
+  const o=labelOpt(kind);o.size=id;o.cw=0;o.ch=0;labelSaveOpt(kind,o);
+  toast((kind==='rack'?'货位标签':'物料标签')+'尺寸 → '+id.replace('x','×')+' mm','ok');
+  renderOutput();
+}
+function outCustomSize(){
+  const kind=outPrevKind(),o=labelOpt(kind);
+  openModal(`<div class="modal-head"><div class="modal-title">📐 自定义出纸尺寸</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div class="out-field" style="grid-template-columns:92px minmax(0,1fr)">
+      <span>宽度</span><input id="oc_cw" type="number" min="10" max="200" value="${o.cw||''}" placeholder="mm">
+      <span>高度</span><input id="oc_ch" type="number" min="10" max="200" value="${o.ch||''}" placeholder="mm">
+      <span>方向</span><select id="oc_or"><option value="p" ${o.orient!=='l'?'selected':''}>纵向</option><option value="l" ${o.orient==='l'?'selected':''}>横向</option></select>
+    </div>
+    <div style="font-size:12px;color:var(--txt3);margin-top:12px">范围 10~200mm。热敏机须与实际纸宽一致，否则打印会截断或留白。</div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="outCustomSave()">保存</button></div>`);
+}
+function outCustomSave(){
+  const kind=outPrevKind(),o=labelOpt(kind);
+  const w=+($('#oc_cw')||{}).value||0,h=+($('#oc_ch')||{}).value||0;
+  if(!(w>=10&&w<=200&&h>=10&&h<=200))return toast('宽高需在 10~200mm 之间','err');
+  o.cw=w;o.ch=h;o.orient=($('#oc_or')||{}).value==='l'?'l':'p';o.size='_custom';
+  labelSaveOpt(kind,o);closeModal();toast('已保存自定义尺寸','ok');renderOutput();
+}
+function outFieldPanel(kind){
+  const o=labelOpt(kind);
+  openModal(`<div class="modal-head"><div class="modal-title">🧩 ${kind==='rack'?'货位':'物料'}标签字段</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--txt3);margin-bottom:12px">勾选要出现在标签上的字段；自动精简开启时，尺寸不足的字段会被临时隐藏。</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        ${LABEL_FIELDS[kind].map(([k,l])=>`<label style="font-size:13px;color:var(--txt2);display:flex;align-items:center;gap:6px"><input type="checkbox" ${o.fields[k]?'checked':''} onchange="outFieldSet('${kind}','${k}',this.checked)">${l}</label>`).join('')}
+      </div>
+      <label style="font-size:13px;color:var(--txt2);display:flex;align-items:center;gap:6px;margin-top:16px;border-top:1px dashed var(--line);padding-top:14px">
+        <input type="checkbox" ${o.auto===0?'':'checked'} onchange="outAutoSet('${kind}',this.checked)">按尺寸自动精简字段（避免小标签拥挤重叠）</label>
+    </div>
+    <div class="modal-foot"><button class="btn btn-primary" onclick="closeModal();renderOutput()">完成</button></div>`);
+}
+function outFieldSet(kind,k,on){const o=labelOpt(kind);o.fields[k]=on?1:0;labelSaveOpt(kind,o);outPreview()}
+function outAutoSet(kind,on){const o=labelOpt(kind);o.auto=on?1:0;labelSaveOpt(kind,o);outPreview()}
+function outCardBT(){
+  const st=btInfo(), sup=btSupported();
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">📶 蓝牙热敏打印机</div>
+      <span class="bt-badge ${st?'on':(sup?'':'off')}">${st?('已连接 · '+esc(st.name)):(sup?'未连接':'本浏览器不支持蓝牙')}</span></div>
+    <div class="panel-body">
+      ${sup?'':`<div class="mc-alert" style="margin-bottom:14px">⚠ 当前浏览器不支持 Web Bluetooth 直连。请改用 <b>桌面版 Chrome / Edge</b> 并确保 https 访问；也可把下方「打印通道」设为系统打印（在系统对话框里选蓝牙打印机）。</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <button class="btn btn-primary btn-sm" ${sup?'':'disabled'} onclick="outBtConnect()">${st?'重新配对':'搜索并配对打印机'}</button>
+        ${st?'<button class="btn btn-ghost btn-sm" onclick="outBtDrop()">断开</button><button class="btn btn-ghost btn-sm" onclick="outBtTest()">测试出纸</button>':''}
+      </div>
+      <div class="out-field">
+        <span>打印通道</span><span><select onchange="outPatch({channel:this.value},false)">
+          <option value="auto" ${OUT_CFG.channel==='auto'?'selected':''}>自动（已连蓝牙则直连，否则系统打印）</option>
+          <option value="bt" ${OUT_CFG.channel==='bt'?'selected':''}>仅蓝牙直连</option>
+          <option value="system" ${OUT_CFG.channel==='system'?'selected':''}>仅系统打印对话框</option>
+        </select></span>
+        <span>指令集</span><span><select onchange="outPatch({bt_cmd:this.value},false)">
+          <option value="auto" ${OUT_CFG.bt_cmd==='auto'?'selected':''}>自动识别（按机型名/服务推定）</option>
+          <option value="escpos" ${OUT_CFG.bt_cmd==='escpos'?'selected':''}>ESC/POS（票据机、多数便携标签机）</option>
+          <option value="tspl" ${OUT_CFG.bt_cmd==='tspl'?'selected':''}>TSPL / TSC（桌面标签机）</option>
+        </select></span>
+        <span>打印浓度</span><span style="display:flex;align-items:center;gap:9px"><input type="range" min="1" max="15" value="${+OUT_CFG.bt_density||8}" style="flex:1;min-width:80px" oninput="outPatch({bt_density:+this.value},false);outSetNum('oc_dn',this.value)"><b id="oc_dn" style="font-size:12.5px;color:var(--txt)">${+OUT_CFG.bt_density||8}</b></span>
+        <span>份数</span><input type="number" min="1" max="50" value="${+OUT_CFG.bt_copies||1}" style="width:82px" onchange="outPatch({bt_copies:+this.value||1},false)">
+        <span>走纸</span><span style="display:flex;align-items:center;gap:9px"><input type="number" min="0" max="20" value="${+OUT_CFG.bt_feed||0}" style="width:82px" onchange="outPatch({bt_feed:+this.value||0},false)"><span style="font-size:12px;color:var(--txt3)">行</span></span>
+        <span>纸间隙</span><span style="display:flex;align-items:center;gap:9px"><input type="number" min="0" max="10" step="0.5" value="${+OUT_CFG.gap||2}" style="width:82px" onchange="outPatch({gap:+this.value||0},false)"><span style="font-size:12px;color:var(--txt3)">mm</span></span>
+        <span>光栅精度</span><span><select onchange="outPatch({bt_dpi:+this.value},false)">
+          ${[203,300].map(d=>`<option value="${d}" ${+OUT_CFG.bt_dpi===d?'selected':''}>${d} dpi（${d===203?'8':'11.8'} 点/mm）</option>`).join('')}
+        </select></span>
+      </div>
+      <div style="font-size:11.5px;color:var(--txt3);margin-top:14px;line-height:1.8">
+        · 首次配对需在弹出的系统对话框里选打印机，Chrome 会记住设备，下次可一键直连。<br>
+        · 浓度是**软件二值化阈值**，任何机型都生效；走纸/纸间隙仅 TSPL 与 ESC/POS 支持部分机型。<br>
+        · 大尺寸光栅数据量大（100×150mm ≈ 120KB），传输需数秒，请保持页面在前台。
+      </div>
+    </div></div>`;
+}
+async function outBtConnect(){
+  if(!btSupported())return toast('此浏览器不支持蓝牙直连','err');
+  try{
+    toast('请在系统弹窗中选择打印机…');
+    const b=await btConnect();
+    toast('已连接「'+b.name+'」','ok');
+    renderOutput();
+  }catch(e){
+    const nm=String((e&&e.name)||'');
+    toast(nm==='NotFoundError'||nm==='AbortError'?'已取消配对':'连接失败：'+((e&&e.message)||e),'err');
+  }
+}
+function outBtDrop(){btDrop();toast('已断开蓝牙打印机');renderOutput()}
+async function outBtTest(){
+  if(!btReady())return toast('请先连接蓝牙打印机','err');
+  try{
+    const o=labelOpt('product'),D=labelDims(o);
+    const svg=labelSVG('product',{name:'蓝牙出纸测试',material_code:'TEST-0001',model:'小莓ERP',unit:'件',sale_price:0,qty:0},o);
+    toast('测试出纸中…');
+    const cv=await _svgToCanvas(svg,D.w,D.h,Math.max(150,Math.min(600,+OUT_CFG.bt_dpi||203)));
+    await _btPush(_pickCmd()==='tspl'?tsplBytes(cv,D.w,D.h):escposBytes(cv));
+    toast('测试指令已发送','ok');
+  }catch(e){toast('测试失败：'+((e&&e.message)||e),'err')}
+}
+async function outLogoUpload(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  if(f.size>2*1024*1024){toast('Logo 请控制在 2MB 以内','err');inp.value='';return}
+  const fd=new FormData();fd.append('file',f);
+  toast('上传中…');
+  try{
+    const r=await fetch(API+'/api/upload',{method:'POST',headers:{Authorization:'Bearer '+state.token},body:fd});
+    const d=await r.json();
+    if(!r.ok||!d.key)throw new Error(d.error||('HTTP '+r.status));
+    outLogoClear();
+    await outCfgSet({logo_key:d.key});
+    await outLogoDataURL();
+    toast('Logo 已上传','ok');
+  }catch(e){toast('上传失败：'+((e&&e.message)||e),'err')}
+  inp.value='';
+  renderOutput();
+}
+async function outLogoRemove(){outLogoClear();await outCfgSet({logo_key:''});toast('已移除 Logo');renderOutput()}
+
+async function renderOutput(){
+  await ensureBase();
+  await outCfgInit();
+  await outLogoDataURL();
+  $('#content').innerHTML=`<div class="out-grid">
+    <div>${outCardBrand()}${outCardSize()}${outCardBT()}</div>
+    <div><div class="panel" style="position:sticky;top:14px">
+      <div class="panel-head"><div class="panel-title">👁 实时预览</div>
+        <select id="outPrevKind" onchange="outSetPK(this.value)" style="font-size:12.5px">
+          <option value="product" ${_outPK!=='rack'?'selected':''}>物料标签</option><option value="rack" ${_outPK==='rack'?'selected':''}>货位标签</option>
+        </select></div>
+      <div class="panel-body">
+        <div class="out-prev" id="outPrev"></div>
+        <div class="out-cap" id="outCap"></div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(-1)">缩小</button>
+          <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(1)">放大</button>
+          <button class="btn btn-ghost btn-sm" onclick="outPrevReal()">1:1 实尺</button>
+          <button class="btn btn-primary btn-sm" onclick="outPrevPrint()">🖨 打印这张</button>
+        </div>
+        <div style="font-size:11.5px;color:var(--txt3);margin-top:12px;line-height:1.7;text-align:center">
+          预览与蓝牙直连共用同一套 mm 精确矢量版式，所见即所打。
+        </div>
+      </div></div></div>
+  </div>`;
+  outPreview();
+}
+
+/* ---------- 物料标签页 ---------- */
+function labelRowsHTML(list){
+  return list.map(p=>`<label class="lp-row"><input type="checkbox" class="lpck" data-id="${p.id}" ${_labelSel.has(Number(p.id))?'checked':''} onchange="labelSelOne(this)">
+    <span class="lp-nm">${esc(p.name)}</span>
+    <span class="lp-sku">${esc(p.material_code||p.sku||'')}${p.model?(' · '+esc(p.model)):''}</span>
+    <span class="lp-pr">¥${Number(p.sale_price||0).toFixed(2)}</span></label>`).join('')
+    ||'<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">暂无商品</div></div>';
+}
+function labelFilter(q){
+  q=String(q||'').trim().toLowerCase();
+  const list=!q?_labelCache:_labelCache.filter(p=>String(p.name||'').toLowerCase().includes(q)||String(p.material_code||p.sku||'').toLowerCase().includes(q));
+  const el=$('#lbList');if(el)el.innerHTML=labelRowsHTML(list);
+}
+async function renderLabel(){
+  await ensureBase();await outCfgInit();await outLogoDataURL();
+  const d=await get('/api/products?pageSize=500');
+  _labelCache=d.rows||[];
+  if(!(_labelSel instanceof Set)||!_labelSel.size)_labelSel=new Set(_labelCache.map(p=>Number(p.id)));
+  const o=labelOpt('product'),D=labelDims(o);
+  $('#content').innerHTML=`
+    <div class="panel"><div class="panel-body" style="padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" onclick="labelSelAll(true)">全选</button>
+      <button class="btn btn-ghost btn-sm" onclick="labelSelAll(false)">清空</button>
+      <span style="font-size:12.5px;color:var(--txt3)">已选 <b id="labelSelN">${_labelSel.size}</b> / ${_labelCache.length} 项</span>
+      <span class="bt-badge ${btReady()?'on':''}" style="margin-left:auto">${btReady()?('蓝牙已连 · '+esc((btInfo()||{}).name||'')):'系统打印'}</span>
+      <span style="font-size:12.5px;color:var(--txt3)">出纸 <b>${D.w}×${D.h} mm</b></span>
+      <span style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="showPage('output')">⚙ 输出设置</button>
+        <button class="btn btn-primary" onclick="printSelfProduct()">🖨 打印选中</button>
+      </span>
+    </div></div>
+    <div class="out-grid">
+      <div class="panel" style="margin-bottom:0"><div class="panel-head"><div class="panel-title">🏷️ 选择物料</div>
+          <input id="lbQ" placeholder="搜索品名 / 编码 / 机型" oninput="labelFilter(this.value)" style="width:220px;font-size:12.5px"></div>
+        <div class="pick-list" id="lbList">${labelRowsHTML(_labelCache)}</div></div>
+      <div class="panel" style="margin-bottom:0"><div class="panel-head"><div class="panel-title">👁 版式预览</div>
+          <span class="tag">${o.size==='_custom'?(D.w+'×'+D.h+' 自定义'):o.size.replace('x','×')+' mm'}</span></div>
+        <div class="panel-body"><div class="out-prev" id="outPrev"></div><div class="out-cap" id="outCap"></div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
+            <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(-1)">缩小</button>
+            <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(1)">放大</button>
+            <button class="btn btn-ghost btn-sm" onclick="outPrevPrint()">打印这张</button>
+          </div>
+        </div></div>
+    </div>`;
+  outPreview();
+}
+function printSelfProduct(){
+  const items=_labelCache.filter(p=>_labelSel.has(Number(p.id)));
+  return printLabels('product',items,labelOpt('product'));
+}
+
+/* ---------- 货位标签页 ---------- */
+async function renderRackLabel(){
+  await ensureBase();await outCfgInit();await outLogoDataURL();
+  const whs=state.cache.warehouses||[];
+  const o=labelOpt('rack'),D=labelDims(o);
+  $('#content').innerHTML=`
+    <div class="panel"><div class="panel-body" style="padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <select id="rackWh" onchange="rackLabelLoad()" style="min-width:180px">
+        <option value="">全部仓库</option>${whs.map(w=>`<option value="${w.id}" ${String(_rackWh)===String(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select>
+      <span id="rackCnt" style="font-size:12.5px;color:var(--txt3)"></span>
+      <span class="bt-badge ${btReady()?'on':''}" style="margin-left:auto">${btReady()?('蓝牙已连 · '+esc((btInfo()||{}).name||'')):'系统打印'}</span>
+      <span style="font-size:12.5px;color:var(--txt3)">出纸 <b>${D.w}×${D.h} mm</b></span>
+      <span style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="showPage('output')">⚙ 输出设置</button>
+        <button class="btn btn-ghost" onclick="printRackLabels('all')">打印全部</button>
+        <button class="btn btn-primary" onclick="printRackLabels('sel')">🖨 打印选中</button>
+      </span>
+    </div></div>
+    <div class="out-grid">
+      <div class="panel" style="margin-bottom:0"><div class="panel-head"><div class="panel-title">🧊 已排布货位</div>
+          <span style="font-size:11.5px;color:var(--txt3)">未排布 / 停用货位不参与打印</span></div>
+        <div id="rackList"></div></div>
+      <div class="panel" style="margin-bottom:0"><div class="panel-head"><div class="panel-title">👁 版式预览</div>
+          <span class="tag">${o.size==='_custom'?(D.w+'×'+D.h+' 自定义'):o.size.replace('x','×')+' mm'}</span></div>
+        <div class="panel-body"><div class="out-prev" id="outPrev"></div><div class="out-cap" id="outCap"></div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
+            <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(-1)">缩小</button>
+            <button class="btn btn-ghost btn-sm" onclick="outPrevZoom(1)">放大</button>
+            <button class="btn btn-ghost btn-sm" onclick="outPrevPrint()">打印这张</button>
+          </div>
+        </div></div>
+    </div>`;
+  await rackLabelLoad();
+  outPreview();
+}
+
+/* ---------- 物料卡页 ---------- */
+let _mcPick=null;
+function mcCardsHTML(list){
+  if(!list.length)return '<div class="empty" style="grid-column:1/-1"><div class="e-ico">📋</div><div class="e-t">暂无物料</div></div>';
+  return list.map(p=>`<div class="mc-card${_mcPick===Number(p.id)?' on':''}" onclick="mcPick(${p.id},this)">
+    <div class="t">${esc(p.name)}</div>
+    <div class="s">${esc(p.material_code||p.sku||'—')}${p.model?(' · '+esc(p.model)):''}</div>
+    <div class="k"><b>¥${Number(p.sale_price||0).toFixed(2)}</b><i>${esc(p.unit||'')}</i></div></div>`).join('');
+}
+function mcFilter(q){
+  q=String(q||'').trim().toLowerCase();
+  const el=$('#mcGrid');if(!el)return;
+  const all=(state.cache.products||[]);
+  const list=!q?all:all.filter(p=>String(p.name||'').toLowerCase().includes(q)||String(p.material_code||p.sku||'').toLowerCase().includes(q)||String(p.model||'').toLowerCase().includes(q));
+  el.innerHTML=mcCardsHTML(list);
+}
+function mcPick(id,el){
+  _mcPick=id;
+  $$('.mc-card').forEach(c=>c.classList.remove('on'));
+  if(el)el.classList.add('on');
+  const b=$('#mcPrint');if(b)b.disabled=false;
+}
+async function mcPrint(){
+  if(!_mcPick)return toast('请先选择一件物料','err');
+  return printMaterialCard(_mcPick);
+}
+async function renderMcard(){
+  await ensureBase();await outCfgInit();
+  const d=await get('/api/products?pageSize=500');
+  const list=(d.rows||[]);
+  state.cache.products=list;
+  $('#content').innerHTML=`
+    <div class="panel"><div class="panel-body" style="padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <input id="mcQ" placeholder="搜索品名 / 编码 / 机型" oninput="mcFilter(this.value)" style="width:250px;font-size:13px">
+      <span style="font-size:12.5px;color:var(--txt3)">共 ${list.length} 项 · A4 物料卡按单件出证，含价格核算与签字栏</span>
+      <span style="margin-left:auto;display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="showPage('output')">⚙ 输出设置</button>
+        <button class="btn btn-primary" id="mcPrint" disabled onclick="mcPrint()">🖨 打印所选物料卡</button>
+      </span>
+    </div></div>
+    <div class="mc-grid" id="mcGrid">${mcCardsHTML(list)}</div>`;
 }
 </script>

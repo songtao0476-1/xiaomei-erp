@@ -1,0 +1,109 @@
+{
+  "jobs": [
+    {
+      "tag": "A-大尺寸-150x100",
+      "kind": "product",
+      "size": "150x100",
+      "orient": "p",
+      "px": 10,
+      "note": "热敏主力大档 · 海报式版式",
+      "mm": "150x100",
+      "pxw": 1500,
+      "pxh": 1000,
+      "nImg": 3,
+      "nText": 9
+    },
+    {
+      "tag": "B-大尺寸-120x80",
+      "kind": "product",
+      "size": "120x80",
+      "orient": "p",
+      "px": 12,
+      "note": "大面单 · Logo 抬头舒展",
+      "mm": "120x80",
+      "pxw": 1440,
+      "pxh": 960,
+      "nImg": 3,
+      "nText": 9
+    },
+    {
+      "tag": "C-大尺寸-90x60",
+      "kind": "product",
+      "size": "90x60",
+      "orient": "p",
+      "px": 14,
+      "note": "货位牌 / 面单常用档",
+      "mm": "90x60",
+      "pxw": 1260,
+      "pxh": 840,
+      "nImg": 2,
+      "nText": 6
+    },
+    {
+      "tag": "D-方版-100x100",
+      "kind": "product",
+      "size": "100x100",
+      "orient": "p",
+      "px": 12,
+      "note": "二维码 + 条码 + 价格全上",
+      "mm": "100x100",
+      "pxw": 1200,
+      "pxh": 1200,
+      "nImg": 3,
+      "nText": 9
+    },
+    {
+      "tag": "E-中标签-60x40",
+      "kind": "product",
+      "size": "60x40",
+      "orient": "p",
+      "px": 18,
+      "note": "对照：中档双列 · 抬头收窄",
+      "mm": "60x40",
+      "pxw": 1080,
+      "pxh": 720,
+      "nImg": 2,
+      "nText": 5
+    },
+    {
+      "tag": "F-小标签-40x30",
+      "kind": "product",
+      "size": "40x30",
+      "orient": "p",
+      "px": 22,
+      "note": "对照：极简档 · 无抬头",
+      "mm": "40x30",
+      "pxw": 880,
+      "pxh": 660,
+      "nImg": 2,
+      "nText": 5
+    },
+    {
+      "tag": "G-货位标签-100x80",
+      "kind": "rack",
+      "size": "100x80",
+      "orient": "p",
+      "px": 12,
+      "note": "货位牌 · 仓储远距可读",
+      "mm": "100x80",
+      "pxw": 1200,
+      "pxh": 960,
+      "nImg": 3,
+      "nText": 8
+    },
+    {
+      "tag": "H-货位标签-90x60",
+      "kind": "rack",
+      "size": "90x60",
+      "orient": "p",
+      "px": 14,
+      "note": "货位牌 · 标准档",
+      "mm": "90x60",
+      "pxw": 1260,
+      "pxh": 840,
+      "nImg": 3,
+      "nText": 8
+    }
+  ],
+  "jserrs": []
+}
