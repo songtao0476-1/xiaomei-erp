@@ -6,7 +6,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" data-page-node-id="NxJgxRKTYDdJ9hG5J1lKml">
 <meta name="theme-color" content="#0A0B0E" data-page-node-id="QjDjghh5LR94N5F1ADp2iL">
 <title>小莓ERP系统</title>
-<script src="/qrcode.js"></script>
+<script src="/qrcode.js?v=3.34"></script>
 <script>
 /* 主题预置：必须在首帧渲染前落地，避免刷新时深色↔浅色闪屏 */
 (function(){
@@ -841,7 +841,7 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
+const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
 function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
@@ -960,11 +960,18 @@ async function enterApp(d){
   renderUser();
   loadThemeCloud();   // 登录后拉取云端外观偏好（多端一致）
   // boot also calls this; safe to call twice
-  await loadPerms();       // RBAC：拉取当前用户模块权限
-  if(d.features)await applyFeatures(d.features);  // v3.26：注册响应已带行业匹配的模块清单，先用上
-  await loadFeatures();    // v3.26：再与服务端核对（切账套/多端一致）
-  await refreshWs();
-  await ensureBase();
+  // v3.34 性能：启动链路并行化 —— 原为 perms→features→ws→base 共 6 次串行往返，
+  // 现改为「权限链（perms→features，需保序，保证导航按权限渲染）」与「账套列表 / 基础缓存 / 工作台数据」并发，
+  // 首屏串行批次数由 6+ 降至 3（其中基础缓存内部 3 请求亦并行）。
+  const pFeat=(async()=>{
+    await loadPerms();                             // RBAC：拉取当前用户模块权限
+    if(d.features)await applyFeatures(d.features); // v3.26：注册响应已带行业匹配的模块清单，先用上
+    await loadFeatures();                          // v3.26：再与服务端核对（切账套/多端一致）
+  })();
+  const pWs=refreshWs();
+  const pBase=ensureBase();
+  dashPrefetch();                                  // 预取工作台数据，与基础缓存并行（进入 dash 时直接消费）
+  await Promise.all([pFeat,pWs,pBase]);
   if(d.need_setup){ openSetup(); return; }   // 未开账 → 期初建账向导
   showPage('dash');connectStream();
 }
@@ -1502,15 +1509,42 @@ let searchMode=null;
 function onGlobalSearch(v){v=v.trim();if(!v){const fn=window[RENDER_MAP[state.page]||'renderDash'];if(fn)fn();return;}renderSearch(v);}
 
 /* ================= 缓存加载 ================= */
+// v3.34 性能：三类基础缓存相互独立，改为并行拉取（原为 3 次串行往返）
 async function ensureBase(){
-  if(state.cache.categories.length===0)state.cache.categories=(await get('/api/categories')).rows;
-  if(state.cache.warehouses.length===0)state.cache.warehouses=(await get('/api/warehouses')).rows;
-  if(state.cache.products.length===0){const d=await get('/api/products?pageSize=200');state.cache.products=d.rows||d.results||[];}
+  const jobs=[];
+  if(state.cache.categories.length===0)jobs.push(get('/api/categories').then(d=>{state.cache.categories=(d&&d.rows)||[]}));
+  if(state.cache.warehouses.length===0)jobs.push(get('/api/warehouses').then(d=>{state.cache.warehouses=(d&&d.rows)||[]}));
+  if(state.cache.products.length===0)jobs.push(get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[]}));
+  if(jobs.length)await Promise.all(jobs);
 }
 function catName(id){if(!id&&id!==0)return '—';const c=(state.cache.categories||[]).find(x=>x&&x.id===Number(id));return c?c.name:'—'}
 function whName(id){const w=state.cache.warehouses.find(x=>x.id===Number(id));return w?w.name:'—'}
 function prodName(id){const p=state.cache.products.find(x=>x.id===Number(id));return p?p.name:'#'+id}
-async function refreshCache(){state.cache.categories=[];state.cache.warehouses=[];state.cache.products=[];await ensureBase()}
+// v3.34 性能：同一时刻只允许一批缓存刷新在跑，重复触发合并（避免 SSE 风暴下的重复拉取）
+let _refreshBusy=null,_refreshPending=false;
+function refreshCache(){
+  if(_refreshBusy){_refreshPending=true;return _refreshBusy;}
+  state.cache.categories=[];state.cache.warehouses=[];state.cache.products=[];
+  _refreshBusy=ensureBase().catch(e=>{console.warn('refreshCache fail',e)}).then(()=>{
+    _refreshBusy=null;
+    if(_refreshPending){_refreshPending=false;return refreshCache();}
+  });
+  return _refreshBusy;
+}
+/* 工作台首屏数据预取（cockpit/todos 两请求并行；10s 内有效，供 renderDash 直接消费） */
+let _dashPrefetchP=null,_dashPrefetchAt=0;
+function dashPrefetch(){
+  _dashPrefetchAt=Date.now();
+  _dashPrefetchP=Promise.all([
+    get('/api/reports/cockpit').catch(()=>({})),
+    get('/api/reports/todos').catch(()=>({})),
+  ]).then(([d,td])=>({d,td}));
+  return _dashPrefetchP;
+}
+function takeDashPrefetch(){
+  if(_dashPrefetchP&&Date.now()-_dashPrefetchAt<10000){const p=_dashPrefetchP;_dashPrefetchP=null;return p;}
+  _dashPrefetchP=null;return null;
+}
 </script>
 <script>
 /* ============================================================
@@ -1610,10 +1644,10 @@ function showTodos(){
   openDrawer();
 }
 async function renderDash(){
-  const d=await get('/api/reports/cockpit').catch(()=>({}));
+  // v3.34 性能：cockpit 与 todos 原为两次串行往返，改为并行；启动链路已预取则直接消费，首屏零等待
+  const {d,td}=await (takeDashPrefetch()||dashPrefetch());
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
   state.lowCount=ov.low_stock||0;
-  const td=await get('/api/reports/todos').catch(()=>({}));
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
   const kpis=[
@@ -2208,6 +2242,35 @@ async function onPartyChange(sel){
     renderOrderItems();
   }
 }
+/* v3.31 采购开单进阶：选供应商后拉取其全部商品历史采购价映射（最近价/均价/次数），
+   已存在明细中「价为空或=成本价」的行自动刷新为该商品最近采购价，手动改过的价保留；
+   行内再显示「上次¥/均价」提示，点击可回填，减少采购日制单手工填价。 */
+async function onPurPartyChange(sel){
+  const v=Number(sel.value);
+  curOrderExtras.supplier_id = v || '';
+  curOrderExtras.purPriceMap = null;
+  if(!v){ renderOrderItems(); return; }
+  try{
+    const r = await get('/api/purchase-price-map?supplier_id='+v);
+    const map = (r&&r.map)||{};
+    curOrderExtras.purPriceMap = map;
+    if(!Object.keys(map).length){ toast('该供应商暂无已确认采购记录，按成本价带出'); }
+    if(orderItems && orderItems.length){
+      let changed=false;
+      orderItems=orderItems.map(it=>{
+        if(!it.product_id) return it;
+        const p=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
+        const def=Number(p?(p.cost_price||0):0);
+        const cur=Number(it.price||0);
+        if((!cur||Math.abs(cur-def)<0.001) && map[it.product_id]!=null){
+          changed=true; return {...it, price: map[it.product_id].last};
+        }
+        return it;
+      });
+      if(changed) renderOrderItems();
+    }
+  }catch(e){ curOrderExtras.purPriceMap=null; toastErr(e); }
+}
 
 async function loadParties(){
   const [s,c]=await Promise.all([get('/api/suppliers'),get('/api/customers')]);
@@ -2265,6 +2328,9 @@ async function renderOrderItems(){
   const prodOptList = headMmid ? (state.cache.products||[]).filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : (state.cache.products||[]);
   h+=orderItems.map((it,i)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
+    // v3.31 采购开单进阶：该供应商历史最近采购价/均价提示（点击回填）
+    const pm=(curOrderType==='purchase'&&it.product_id&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap[it.product_id]:null;
+    const purHint=pm?`<div class="pur-price-hint" onclick="usePurPrice(${i},${pm.last})" title="点击填入最近采购价" style="font-size:11px;color:#3572b0;margin-top:2px;cursor:pointer">上次¥${num(pm.last)}${pm.count>1?(' · 均价¥'+num(pm.avg)+'（'+pm.count+'次）'):''}</div>`:'';
     const bu=!!(mu&&pp&&pp.big_unit&&Number(pp.big_ratio||0)>0);
     const curUnit=(it.unit||(pp?(pp.unit||''):''));
     const baseQty=lineBaseQty(pp,it);
@@ -2290,7 +2356,7 @@ async function renderOrderItems(){
       ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
-      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价"></div>
+      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">${purHint}</div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
       ${batchLineHtml(pp,it,i)}</div>`;
@@ -2423,6 +2489,12 @@ function oiRow(i){
   if(b&&b.querySelector('.oi-prod'))return b;
   return a||b||null;
 }
+/* v3.31 采购开单进阶：点击行内「上次¥/均价」提示，把最近采购价回填到该行 */
+function usePurPrice(i,price){
+  if(!orderItems[i]) return;
+  orderItems[i]={...(orderItems[i]||{}),price:Number(price||0)};
+  renderOrderItems();
+}
 function oiUnitChange(i){
   const box=oiRow(i);if(!box)return;
   const u=box.querySelector('.oi-unit')?box.querySelector('.oi-unit').value:'';
@@ -2436,8 +2508,10 @@ function oiChange(i){
   const sel=sel0.selectedOptions[0];
   let price=Number(box.querySelector('.oi-price').value||0);
   if(prod&&!price&&sel){
-    // 客户价格带优先，其次默认售价/成本
-    price=(orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0);
+    // v3.31 采购单：该供应商历史最近采购价优先；否则客户价格带，最后默认售价/成本
+    const purM=(curOrderType==='purchase'&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap:null;
+    price=(purM&&purM[prod]!=null)?Number(purM[prod].last)
+         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0));
   }
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
@@ -2508,9 +2582,12 @@ async function renderSale(){
 let curOrderType='sale'; // 当前新建弹窗类型（决定是否启用扫码条）
 // v3.19 单头扩展字段（机型/机号/领料人/制单人）；saveOrder 时整 body 传给后端
 let curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:'' };
+let curEditOrderId=null; // v3.33 草稿再编辑：当前正在编辑的草稿单 id（null=新建）
 
-async function openOrderModal(type){
+async function openOrderModal(type,orderId){
   curOrderType=type||'sale';
+  curEditOrderId=orderId?Number(orderId):null; // v3.33：传入 orderId 即进入「编辑草稿」模式
+  const editing=!!curEditOrderId;
   orderItems=[{product_id:'',qty:'',price:''}];
   orderPriceMap=null;
   curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:(state&&state.user&&state.user.id)||'' };
@@ -2527,10 +2604,10 @@ async function openOrderModal(type){
   const me = (state&&state.user)||{};
   const makerHint = `${esc(me.name||me.username||'当前用户')}${me.id?' (uid='+me.id+')':''}`;
   $('#modalBox').innerHTML=`
-  <div class="modal-head"><div class="modal-title">${isP?'新增采购单':'销售开单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-head"><div class="modal-title">${editing?'✏ 编辑草稿':(isP?'新增采购单':'销售开单')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body">
     <div class="form-grid" style="margin-bottom:12px">
-      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
+      <div><label>${isP?'供应商':'客户'}</label><select id="o_party" ${isP?'onchange="onPurPartyChange(this)"':'onchange="onPartyChange(this)"'}><option value="">${isP?'选择供应商':'选择客户'}…</option>${partyOpts}</select></div>
       <div><label>入库/出库仓库</label><select id="o_wh" onchange="if(curOrderType==='sale')fillMachSelects()">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
     </div>
     <div class="form-grid" style="margin-bottom:14px">
@@ -2547,9 +2624,41 @@ async function openOrderModal(type){
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-  <button class="btn btn-primary" onclick="saveOrder('${type}')">${isP?'创建草稿':'创建草稿'}</button></div>`;
+  <button class="btn btn-primary" onclick="saveOrder('${type}')">${editing?'保存草稿':'创建草稿'}</button></div>`;
   openModal();
   if(!isP){const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}}
+  renderOrderItems();
+  if(editing) await loadOrderIntoForm(type,curEditOrderId); // v3.33 草稿回填
+}
+// v3.33 草稿再编辑：拉取草稿单回填单头与明细（整机行保留 machine_id，采购行保留批次字段）
+async function loadOrderIntoForm(type,id){
+  const isP=isPurchaseType(type);
+  let d;
+  try{ d=await get('/api/'+(isP?'purchases':'sales')+'/'+id); }
+  catch(e){ toastErr(e); return; }
+  if(!d||d.error){ toast('草稿读取失败，请稍后重试','err'); curEditOrderId=null; return; }
+  if(d.status!=='draft'){ toast('仅草稿单可编辑，当前单据已不可修改','err'); curEditOrderId=null; return; }
+  const setV=(sel,val)=>{const el=$(sel);if(el)el.value=(val===null||val===undefined?'':String(val));};
+  setV('#o_party', isP?(d.supplier_id||''):(d.customer_id||''));
+  setV('#o_wh', d.warehouse_id||'');
+  setV('#o_machine_model', d.machine_model_id||'');
+  setV('#o_machine_no', d.machine_no||'');
+  setV('#o_receiver', d.receiver_emp_id||'');
+  curOrderExtras.machine_model_id = d.machine_model_id?Number(d.machine_model_id):'';
+  const mo=$('#o_machine_model'); if(mo&&mo.selectedOptions&&mo.selectedOptions[0]) curOrderExtras._machine_model_name=mo.selectedOptions[0].getAttribute('data-name')||'';
+  curOrderExtras.receiver_emp_id = d.receiver_emp_id?Number(d.receiver_emp_id):'';
+  curOrderExtras.receiver_name = d.receiver_name||'';
+  // v3.31 采购开单进阶：编辑采购草稿时同步该供应商历史价映射，空价行兜底用最近采购价
+  if(isP&&d.supplier_id){
+    try{ const r=await get('/api/purchase-price-map?supplier_id='+Number(d.supplier_id)); curOrderExtras.purPriceMap=(r&&r.map)||{}; }
+    catch(e){ curOrderExtras.purPriceMap=null; }
+  }
+  // 明细回填：销售保留整机 machine_id（这是草稿再编辑的关键）；采购保留批次字段
+  orderItems=((d.items)||[]).map(it=>isP
+    ?{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}
+    :{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',machine_id:it.machine_id||null});
+  if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:'',unit:''}];
+  orderPriceMap=null;
   renderOrderItems();
 }
 // v3.19：头部机型变更后，把现有物料行限定为该机型的商品；保留已选的整机行
@@ -2616,17 +2725,37 @@ async function saveOrder(type){
     maker_user_id:muid,
   };
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
-  try{await post('/api/'+(isPurchaseType(type)?'purchases':'sales'),body);
-    toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty()}
+  const ep=isPurchaseType(type)?'purchases':'sales';
+  try{
+    if(curEditOrderId){
+      // v3.33 编辑草稿 → 走更新接口（仅 draft 可改，保留原单 id 与单号 code）
+      await post('/api/'+ep+'/'+curEditOrderId,body);
+      toast('草稿已更新');
+      curEditOrderId=null;closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
+    }else{
+      await post('/api/'+ep,body);
+      toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));
+      closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
+    }
+  }
   catch(e){toastErr(e)}
 }
 function isPurchaseType(t){return t==='purchase'}
 
 /* ---------- 确认（入库/出库） ---------- */
-async function confirmOrder(type,id){
-  if(!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
-  try{await post(`/api/${type==='purchase'?'purchases':'sales'}/${id}/confirm`);toast('已'+(type==='purchase'?'入库':'出库'));await (type==='purchase'?renderPurchase():renderSale());dirty()}
-  catch(e){toastErr(e)}
+async function confirmOrder(type,id,force){
+  if(!force&&!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
+  const ep=type==='purchase'?'purchases':'sales';
+  try{await post(`/api/${ep}/${id}/confirm`,{force:!!force});toast('已'+(type==='purchase'?'入库':'出库'));await (type==='purchase'?renderPurchase():renderSale());dirty()}
+  catch(e){
+    const key=(e&&e.error)||'';
+    // v3.33 允许负库存出库：销售出库遇库存不足时，二次确认后带 force 重试（采购入库不受影响）
+    if(type==='sale'&&!force&&['insufficient','insufficient_expired','insufficient_expiring'].includes(key)){
+      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖'))return confirmOrder(type,id,true);
+      return;
+    }
+    toastErr(e);
+  }
 }
 
 // 作废单据：confirm 后调用，回滚库存并刷新当前页
@@ -2918,10 +3047,13 @@ async function openOrderDetail(type,id){
         <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
       </div></div>
       <div id="batchTraceBox"></div>
+      <div id="printLogBox"></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
-    <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings()">⚙ 模板</button></span>`:''}
+    <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings('${type}')">⚙ 模板</button></span>`:''}
     ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
+    ${type==='sale'||type==='purchase'?`<button class="btn btn-ghost btn-sm" title="复制本单信息，改数量即可再开" onclick="closeDrawer();copyOpenOrder('${type}',${id})">📋 复制本单</button>`:''}
+    ${d.status==='draft'?`<button class="btn btn-primary btn-sm" title="继续编辑该草稿（保留原单号与明细）" onclick="closeDrawer();openOrderModal('${type}',${id})">✏ 编辑草稿</button>`:''}
     ${d.status==='confirmed'&&type==='sale'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openSaleReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${d.status==='confirmed'&&type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openPurchaseReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货给供应商</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
@@ -2929,7 +3061,47 @@ async function openOrderDetail(type,id){
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
     loadBatchTrace(type,id);
+    loadPrintLogs(type,id);
   }catch(e){toastErr(e)}
+}
+// v3.29: 复制本单再开——把当前销售/采购单的客户(供应商)/仓库/机型/机号/领料人/明细一键带入开单弹窗。
+// 明细只带商品行(qty/price/unit)，剥离已售/已入库整机的 machine_id（=再开时重新选机，避免误用旧机号）；
+// 用户改数量/单价后保存即生成新草稿，避免重复选品填数，提升日制单效率。
+async function copyOpenOrder(type,id){
+  let d;
+  try{ d = await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}`); }
+  catch(e){ toastErr(e); return; }
+  if(!d) return toast('取单失败，稍后再试','err');
+  await openOrderModal(type); // 初始化开单弹窗（机型/员工下拉、重置全局 orderItems/curOrderExtras）
+  // —— 单头预填：客户(供应商)/仓库/机型/机号/领料人 ——
+  const party = type==='purchase' ? (d.supplier_id||'') : (d.customer_id||'');
+  const poP = $('#o_party'); if(poP && party) poP.value = String(party);
+  const poW = $('#o_wh');    if(poW && d.warehouse_id) poW.value = String(d.warehouse_id);
+  const poM = $('#o_machine_model'); if(poM && d.machine_model_id) poM.value = String(d.machine_model_id);
+  const poN = $('#o_machine_no');    if(poN) poN.value = d.machine_no||'';
+  const poR = $('#o_receiver');      if(poR && d.receiver_emp_id) poR.value = String(d.receiver_emp_id);
+  if(d.machine_model_id){ curOrderExtras.machine_model_id = Number(d.machine_model_id);
+    const mo = poM && poM.selectedOptions && poM.selectedOptions[0];
+    curOrderExtras._machine_model_name = mo ? (mo.getAttribute('data-name')||'') : ''; }
+  if(d.receiver_emp_id){ curOrderExtras.receiver_emp_id = Number(d.receiver_emp_id);
+    const ro = poR && poR.selectedOptions && poR.selectedOptions[0];
+    curOrderExtras.receiver_name = ro ? (ro.getAttribute('data-name')||'') : ''; }
+  // —— 明细：复制商品行（qty/price/unit），剥离已售/已入库整机的 machine_id ——
+  orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'' }));
+  if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:''}];
+  orderPriceMap = null;
+  // v3.31 采购开单进阶：复制采购单同步该供应商历史价映射，空价行兜底用最近采购价
+  if(type==='purchase' && party){
+    try{
+      const r=await get('/api/purchase-price-map?supplier_id='+Number(party));
+      curOrderExtras.purPriceMap=(r&&r.map)||{};
+      if(curOrderExtras.purPriceMap&&orderItems.length){
+        orderItems=orderItems.map(it=>{ if(it.product_id&&!Number(it.price||0)&&curOrderExtras.purPriceMap[it.product_id]!=null)return{...it,price:curOrderExtras.purPriceMap[it.product_id].last}; return it; });
+      }
+    }catch(e){ curOrderExtras.purPriceMap=null; }
+  }
+  renderOrderItems();
+  toast('已复制 '+ (d.code||('#'+id)) +' — 客户/明细已带入，改数量/单价后保存即可');
 }
 /* 批次追溯（v3.0）：该单据入库/出库动用了哪些批号，可反向定位「这批货卖给了谁」 */
 async function loadBatchTrace(type,id){
@@ -2945,6 +3117,20 @@ async function loadBatchTrace(type,id){
         <td>${esc(m.produced_at||'—')}</td><td>${esc(m.expire_at||'—')}</td>
         <td class="num" style="text-align:right;color:${Number(m.qty_change)<0?'var(--red)':'#2fbf71'}">${Number(m.qty_change)>0?'+':''}${num(m.qty_change)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }catch(e){box.innerHTML=''}
+}
+
+/* v3.32 打印审计流水：详情抽屉「打印记录」——谁在何时打印过这张单，供对账留痕谨慎追溯 */
+async function loadPrintLogs(type,id){
+  const box=$('#printLogBox');if(!box)return;
+  let logs=[];
+  try{ const r=await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}/print-logs`); logs=(r&&r.logs)||[]; }
+  catch(e){ box.innerHTML=''; return; }
+  if(!logs.length){ box.innerHTML=''; return; }
+  box.innerHTML=`<div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">🖨 打印记录（共 ${logs.length} 次）</div>
+    <span style="font-size:12px;color:var(--txt3)">每次打印留痕，时间+操作人可追溯；打印版式右上角显示「第 N 次打印」</span></div>
+    <div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th style="text-align:right">次数</th></tr></thead>
+    <tbody>${logs.map((l,i)=>`<tr><td style="font-size:12px">${esc(l.printed_at||'—')}</td><td>${esc(l.operator||'—')}</td>
+      <td class="num" style="text-align:right">第 ${logs.length-i} 次</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 /* ---------- 调拨 ---------- */
@@ -3504,10 +3690,17 @@ async function showStatementQR(kind,id){
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-ghost" onclick="copyPpQrUrl()">🔗 复制链接</button>
       <button class="btn btn-primary" onclick="printStatementQr()">🖨 打印二维码</button>
     </div>`;
     openModal();
   }catch(e){toastErr(e)}
+}
+function copyPpQrUrl(){
+  const q=state._ppQR||{};
+  if(!q.url)return toast('暂无链接','err');
+  try{ navigator.clipboard.writeText(q.url).then(()=>toast('对账链接已复制，可发微信给客户')); }
+  catch(_){ document.execCommand('copy'); toast('对账链接已复制，可发微信给客户'); }
 }
 function printStatementQr(){
   const q=state._ppQR||{};
@@ -4265,14 +4458,26 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeD
 /* ================= 实时同步（SSE） ================= */
 let es=null;
 function syncBadgeDirty(){/* 跨端提示 */const d=$('.sync-dot');if(d)d.title='其他设备有更新，点击刷新'} 
-function dirty(){refreshCache();if(state.page==='dash')renderDash();}
+/* v3.34 性能：刷新合并 —— 同一窗口内多次触发（SSE 更新风暴 / 连续写操作）只刷一次。
+   SSE 事件用 400ms 去抖；本地写操作用 0ms（同 tick 合并，实际表现与原来一致，但不再重复发请求）。 */
+let _syncTimer=null;
+function syncNow(){
+  refreshCache();
+  if(state.page==='dash')renderDash();
+  else if(state.page==='products'||state.page==='inventory')showPage(state.page);
+}
+function scheduleSync(delay){
+  if(_syncTimer)return;                    // 窗口内已有待执行刷新 → 合并，不叠加
+  _syncTimer=setTimeout(()=>{_syncTimer=null;syncNow();},delay||0);
+}
+function dirty(){scheduleSync(0);}
 function connectStream(){
   if(!state.token)return;
   try{
     if(typeof EventSource==='undefined')return;
     es=new EventSource('/api/stream?token='+encodeURIComponent(state.token));
     es.onopen=()=>{const d=$('.sync-dot');if(d)d.innerHTML='<span class="dot"></span><span>实时同步</span>';};
-    es.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m&&m.type==='update'){refreshCache();if(state.page==='dash')renderDash();else if(state.page==='products'||state.page==='inventory')showPage(state.page);}}catch(e){}};
+    es.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m&&m.type==='update')scheduleSync(400);}catch(e){}};
     es.onerror=()=>{/* 自动重连由 EventSource 内建 */}
   }catch(e){}
 }
@@ -4627,7 +4832,7 @@ async function printStockTakeReport(takeId){
   let t;
   try{ t=await get('/api/stocktakes/'+takeId); }catch(e){toastErr(e);return}
   const rep=t.report;
-  const cfg=printCfg();
+  const cfg=printCfg('stocktake');
   const items=(t.items||[]).filter(it=>it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs((it.counted_qty||0)-(it.expected_qty||0))>0.0001);
   const rows=items.map((it,i)=>{const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
     return `<tr><td class="c">${i+1}</td><td class="l">${esc(it.sku||'')}</td><td class="l">${esc(it.product_name||'')}</td>
@@ -4685,7 +4890,7 @@ async function printStockTakeSheet(id){
   catch(e){toastErr(e);return}
   const items=t.items||[];
   const counting=t.status==='counting';
-  const cfg=printCfg();
+  const cfg=printCfg('stocktake');
   const rows=items.map((it,i)=>{
     const exp=Number(it.expected_qty||0);
     const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
@@ -4748,9 +4953,38 @@ async function printStockTakeSheet(id){
 }
 
 /* ================= 单据打印引擎（iframe 独立打印，不干扰主 UI） ================= */
-// 自定义模板设置：localStorage erpPrintCfg = { co, tel, addr, foot, size:'A4'|'58', showPrice:1 }
-function printCfg(){try{return Object.assign({co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1},JSON.parse(localStorage.getItem('erpPrintCfg')||'{}'))}catch(e){return {co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1}}}
-function printCfgSave(c){localStorage.setItem('erpPrintCfg',JSON.stringify(c))}
+// v3.33 打印模板按模块独立：localStorage erpPrintCfgModules={ sale:{...}, purchase:{...}, ... }
+// 旧的平铺 erpPrintCfg 保留为「公共默认」：模块未单独设置时回退该默认（兼容老数据）
+const PRINT_MODULES=[
+  {id:'',        label:'公共默认（全部模块）'},
+  {id:'sale',    label:'销售出库单'},
+  {id:'purchase',label:'采购入库单'},
+  {id:'material',label:'物料卡'},
+  {id:'label',   label:'物料/商品标签'},
+  {id:'rack',    label:'货位标签'},
+  {id:'stocktake',label:'盘点表/盘点报告'},
+  {id:'statement',label:'对账单'},
+];
+const PRINT_MODULE_ALIAS={product:'material',stock:'stocktake'};
+function pcModLabel(k){const m=PRINT_MODULES.find(x=>x.id===(k||''));return m?m.label:'公共默认';}
+function printCfg(type){
+  const def={co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1};
+  let base={},mod={};
+  try{ base=JSON.parse(localStorage.getItem('erpPrintCfg')||'{}')||{}; }catch(e){ base={}; }
+  const key=PRINT_MODULE_ALIAS[type]||type||'';
+  if(key){
+    try{ const mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; mod=(mods&&mods[key])||{}; }catch(e){ mod={}; }
+  }
+  return Object.assign({},def,base,mod);
+}
+function printCfgSave(type,c){
+  const key=PRINT_MODULE_ALIAS[type]||type||'';
+  if(!key){ localStorage.setItem('erpPrintCfg',JSON.stringify(c)); return; }
+  let mods={};
+  try{ mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; }catch(e){ mods={}; }
+  mods[key]=c;
+  localStorage.setItem('erpPrintCfgModules',JSON.stringify(mods));
+}
 function num2chn(n){
   n=Math.round((Number(n)||0)*100)/100;
   if(n<0)return '负'+num2chn(-n);
@@ -4808,7 +5042,11 @@ async function openPrintOrder(type,id){
   try{ d=await get((isSale?'/api/sales/':'/api/purchases/')+id+'/print'); }
   catch(e){toastErr(e);return}
   if(!d){toast('无单据打印数据','err');return}
-  const cfg=printCfg();
+  const cfg=printCfg(type);
+  // v3.29 打印次数标记：每次发起打印自增一次，版式回显「第 N 次打印」；接口异常不阻塞打印（回退用已存次数）
+  let printCount = Number(d.print_count||0);
+  try{ const pc=await post((isSale?'/api/sales/':'/api/purchases/')+id+'/print-count',{}); if(pc&&Number.isFinite(pc.print_count)) printCount=Number(pc.print_count); }
+  catch(e){}
   // 销售出库单打印：附带客户电子对账单二维码（扫码免登录核对往来/应收）。对账链每次生成即刷新，行为与对账弹窗二维码一致。
   let stmtQrImg='';
   if(isSale && d.customer_id){
@@ -4824,12 +5062,13 @@ async function openPrintOrder(type,id){
   // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
   // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
   const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
+  const showPrice=cfg.showPrice!==false; // v3.30：模板「隐藏单价」对表体生效
   const rows=(d.items||[]).map((it,i)=>`<tr>
     <td class="c">${i+1}</td>
     <td class="c">${cellCode(it)}</td>
     <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(it.model||'')}</td>
-    <td class="c">${Number(it.price).toFixed(2)}</td>
+    <td class="c">${esc(isSale?(it.unit||it.base_unit||''):(it.spec||it.model||''))}</td>
+    ${showPrice?`<td class="c">${Number(it.price).toFixed(2)}</td>`:''}
     <td class="c">${printQtyCell(it)}</td>
     <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
@@ -4882,11 +5121,11 @@ async function openPrintOrder(type,id){
       ${whLoc?`<span>仓库地址：${esc(whLoc)}</span>`:''}
     </div>
     ${(d.machine_model_name||d.machine_no)?`<div class="kv mach">
-      ${d.machine_model_name?`<span>规格：<b>${esc(d.machine_model_name)}</b></span>`:''}
+      ${d.machine_model_name?`<span>机型：<b>${esc(d.machine_model_name)}</b></span>`:''}
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">规格</th><th class="c" style="width:72px">单价</th><th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th>${showPrice?`<th class="c" style="width:72px">单价</th>`:''}<th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -4930,7 +5169,7 @@ function openDocPrintPreview(doc, title, type, id){
   </div>
   <div class="modal-foot">
     <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
-    <button class="btn btn-ghost" onclick="openPrintSettings()">⚙ 模板设置</button>
+    <button class="btn btn-ghost" onclick="openPrintSettings('${type}')">⚙ 模板设置</button>
     <button class="btn btn-primary" onclick="doPrintFromPreview('${type}',${id})">🖨 打印</button>
   </div>`;
   openModal();
@@ -4958,11 +5197,30 @@ function buildPrintFrame(doc,size){
   f.srcdoc=doc;
   f.onload=function(){ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ alert('打印失败，请稍后再试或直接打印本页'); } };
 }
-function openPrintSettings(){// 打印模板自定义面板
-  const c=printCfg();
+let _pcMod='';
+function openPrintSettings(type){// 打印模板自定义面板（v3.33：按模块独立配置）
+  _pcMod=PRINT_MODULE_ALIAS[type]||type||'';
+  if(!PRINT_MODULES.some(m=>m.id===_pcMod))_pcMod='';
   $('#modalBox').innerHTML=`<div class="modal-head"><div class="modal-title">🖨 打印模板自定义</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-    <div class="form-row"><label>单据抬头（公司/门店名）</label><input id="pc_co" value="${esc(c.co)}" placeholder="不填则用账套名"></div>
+    <div class="form-row"><label>打印模块</label>
+      <select id="pc_mod" onchange="pcSwitchMod(this.value)">${PRINT_MODULES.map(m=>`<option value="${m.id}" ${m.id===_pcMod?'selected':''}>${m.label}</option>`).join('')}</select></div>
+    <div id="pc_modtip" style="font-size:12px;color:var(--txt3)"></div>
+    <div id="pc_fields" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div style="font-size:12px;color:var(--txt3)">各模块模板相互独立；未单独设置的模块自动回退「公共默认」。改动保存在本机浏览器。</div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="printSaveCfg()">保存模板</button></div>`;
+  openModal();
+  pcSwitchMod(_pcMod);
+}
+function pcSwitchMod(k){
+  _pcMod=(k===undefined||k===null)?'':k;
+  const sel=$('#pc_mod');if(sel)sel.value=_pcMod;
+  const c=printCfg(_pcMod||null);
+  const box=$('#pc_fields');if(!box)return;
+  box.innerHTML=`
+    <div class="form-row"><label>单据抬头（公司/门店名）</label><input id="pc_co" value="${esc(c.co||'')}" placeholder="不填则用账套名"></div>
     <div class="form-row"><label>电话</label><input id="pc_tel" value="${esc(c.tel||'')}" placeholder="选填"></div>
     <div class="form-row"><label>地址</label><input id="pc_addr" value="${esc(c.addr||'')}" placeholder="选填"></div>
     <div class="form-row"><label>页脚 / 落款</label><input id="pc_foot" value="${esc(c.foot||'')}" placeholder="自定义落款文字"></div>
@@ -4971,17 +5229,14 @@ function openPrintSettings(){// 打印模板自定义面板
     <div class="form-row"><label>打印单价与条码列</label>
       <select id="pc_price"><option value="1" ${c.showPrice?'selected':''}>显示</option><option value="0" ${!c.showPrice?'selected':''}>隐藏</option></select></div>
     <div class="form-row"><label>显示页脚（签字栏）</label>
-      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>
-    <div style="font-size:12px;color:var(--txt3)">改动后对后续打印生效，模板信息保存在本机浏览器。</div>
-  </div>
-  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-  <button class="btn btn-primary" onclick="printSaveCfg()">保存模板</button></div>`;
-  openModal();
+      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>`;
+  const EXTRA={label:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',rack:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',statement:'（对账单为在线门户版式）'};
+  const tip=$('#pc_modtip');if(tip)tip.textContent=_pcMod?('当前为「'+pcModLabel(_pcMod)+'」独立模板，仅影响该模块。'+(EXTRA[_pcMod]||'')):'当前为「公共默认」：未单独配置的模块都使用这份模板。';
 }
 function printSaveCfg(){
   const c={co:$('#pc_co').value.trim(),tel:$('#pc_tel').value.trim(),addr:$('#pc_addr').value.trim(),foot:$('#pc_foot').value.trim(),size:$('#pc_size').value,showPrice:$('#pc_price').value==='1',showFoot:$('#pc_foot_show').value==='1'};
   if(!c.co)c.co=state.wsName||'';
-  printCfgSave(c);toast('打印模板已保存');closeModal();
+  printCfgSave(_pcMod||null,c);toast('打印模板已保存（'+pcModLabel(_pcMod)+'）');closeModal();
 }
 
 /* ================= 电子单据分享（在线签字） ================= */
@@ -5083,6 +5338,7 @@ function renderShareModalHtml(sh, type, id, isNew){
       <div style="text-align:center">
         <div id="qrBox" class="qr-box"></div>
         <div style="font-size:12px;color:var(--txt3);margin-top:6px">微信/浏览器扫一扫即可签字</div>
+        <div style="margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="downloadShareQr()">⬇ 下载二维码图片</button></div>
       </div>
     </div>
     <div style="margin-top:18px">
@@ -5111,6 +5367,25 @@ function bindShareModalEvents(type,id,freshUrl){
   } else {
     $('#qrBox').innerHTML='<div style="font-size:12px;color:var(--txt3);padding:18px">重新生成后生成二维码</div>';
   }
+}
+// v3.30：把分享二维码 SVG 转 PNG 下载，便于打印贴单/发给客户
+function downloadShareQr(){
+  const svg=document.querySelector('#qrBox svg');
+  const url=$('#shareUrl').value;
+  if(!svg||!url||!url.startsWith('http'))return toast('暂无可用二维码，请先生成/重新生成分享','err');
+  const xml=new XMLSerializer().serializeToString(svg);
+  const svg64='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml);
+  const img=new Image();
+  img.onload=function(){
+    const cs=200;const cv=document.createElement('canvas');cv.width=cs;cv.height=cs;
+    const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cs,cs);
+    const pad=cs*0.06;cx.drawImage(img,pad,pad,cs-pad*2,cs-pad*2);
+    const a=document.createElement('a');a.download='分享二维码.png';
+    a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove();
+    toast('二维码图片已下载');
+  };
+  img.onerror=function(){toast('二维码下载失败','err')};
+  img.src=svg64;
 }
 function copyShareUrl(){
   const el=$('#shareUrl');el.select();el.setSelectionRange(0,99999);
@@ -6664,13 +6939,13 @@ function printLabelSelected(){
   const sel=[..._labelSel].map(Number);const items=_labelCache.filter(p=>sel.includes(Number(p.id)));
   if(!items.length){toast('请先勾选商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
+  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
 }
 function printLabelAll(){
   const items=_labelCache;
   if(!items.length){toast('暂无商品','err');return}
   if(items.length>100&&!confirm(`将打印 ${items.length} 张标签，数量较多可能较慢，继续？`))return;
-  buildPrintFrame(buildProductLabelDoc(items,labelOpt('product')));closeModal();
+  closeModal();openDocPrintPreview(buildProductLabelDoc(items,labelOpt('product')),'物料标签','label',0);
 }
 
 /* ---------- 货位标签打印（库位贴纸 · 尺寸可变，适配蓝牙热敏机） ---------- */
@@ -6807,7 +7082,7 @@ function printRackLabels(mode){
   let rows=mode==='all'?_rackCache:_rackCache.filter(r=>_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id)));
   if(!rows.length){toast(mode==='all'?'没有可打印的货位（请先在货位管理排布）':'请先勾选货位','err');return}
   if(rows.length>100&&!confirm(`将打印 ${rows.length} 张货位标签，继续？`))return;
-  buildPrintFrame(buildRackLabelDoc(rows,labelOpt('rack')));closeModal();
+  closeModal();openDocPrintPreview(buildRackLabelDoc(rows,labelOpt('rack')),'货位标签','rack',0);
 }
 </script>
 

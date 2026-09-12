@@ -5601,7 +5601,7 @@ export async function createInvoice(db, owner, { order_kind = 'service', order_i
       db.prepare(`INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(owner, code, 'service', order_id, so.code, party, custName || '', invoice_type, amount, Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', Date.now()),
-      db.prepare(`UPDATE service_orders SET invoiced_amt = COALESCE(invoiced_amt,0) + ? WHERE id=?`).bind(amount, order_id),
+      db.prepare(`UPDATE service_orders SET invoiced_amt = COALESCE(invoiced_amt,0) + ? WHERE id=? AND owner=?`).bind(amount, order_id, owner),
     ]);
     await bumpRevision(db, owner);
     return { ok: true, code, id: 0 };
@@ -5627,10 +5627,10 @@ export async function voidInvoice(db, owner, invId) {
   if (inv.status === 'void') return { error: 'already_void' };
   const amt = Number(inv.amount || 0);
   await db.batch([
-    db.prepare(`UPDATE invoices SET status='void', void_at=? WHERE id=?`).bind(Date.now(), invId),
+    db.prepare(`UPDATE invoices SET status='void', void_at=? WHERE id=? AND owner=?`).bind(Date.now(), invId, owner),
     // 回滚原单已开票累计(仅 service 单做 invoiced_amt 累计)
     (inv.order_kind === 'service'
-      ? db.prepare(`UPDATE service_orders SET invoiced_amt = MAX(0, COALESCE(invoiced_amt,0) - ?) WHERE id=?`).bind(amt, inv.order_id)
+      ? db.prepare(`UPDATE service_orders SET invoiced_amt = MAX(0, COALESCE(invoiced_amt,0) - ?) WHERE id=? AND owner=?`).bind(amt, inv.order_id, owner)
       : db.prepare(`SELECT 1`).bind()),
   ]);
   await bumpRevision(db, owner);

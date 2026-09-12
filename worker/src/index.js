@@ -20,15 +20,16 @@ import {
   getModuleCustomization, setModuleCustomization, applyModuleCustomization,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
-  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, confirmPurchase, cancelPurchase,
-  listSales, getSale, getSaleItems, salePrintData, createSale, confirmSale, cancelSale,
+  listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
+  listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
+  bumpSalePrintCount, bumpPurchasePrintCount, listPrintLogs,
   returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
   getShareRoles, setShareRoles,
   createStatementLink, statementForParty, getStatementByToken, listStatementLinks, revokeStatementLink,
   listTransfers, getTransfer, getTransferItems, createTransfer, confirmTransfer, cancelTransfer,
-  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
+  reportOverview, reportSalesByDay, reportTopProducts, reportLowStock, reportProfit, reportProfitByDay, reportReorderSuggestions, reportReorderSuggestionsAll, productLastSuppliers, supplierPriceMap, createReorderPurchaseOrders, listStockLogs, reportCashFlow, getRevision,
   createSession, getSession, deleteSession, updateSessionWorkspace,
   systemHasWorkspaces, createWorkspaceOfType, getWorkspaceStatus, ensureOpened, openWorkspace, updateWorkspaceProfile,
   seedWorkspaceByIndustry, normIndustry, listIndustries, listIndustriesDetail, industryTerms, industryNote,
@@ -1229,6 +1230,12 @@ export default {
       const map = await productLastSuppliers(db, wsid, ids);
       return json({ map });
     }
+    // 供应商历史采购价映射（v3.31 采购开单进阶）：采购开单选品自动带出最近价/均价提示
+    if (p === '/api/purchase-price-map' && method === 'GET') {
+      const sid = Number(url.searchParams.get('supplier_id')) || 0;
+      const map = sid ? await supplierPriceMap(db, wsid, sid) : {};
+      return json({ map });
+    }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
       if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'purchases'); return json({ ok: true }); }
@@ -1242,12 +1249,32 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getPurchase(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseItems(db, id); return json(o); }
+        // v3.33 草稿再编辑：POST 更新采购草稿（仅 draft，保留原 id/单号）
+        if (method === 'POST') {
+          if (!(await may('purchase','create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updatePurchase(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'purchases'); return json({ ok: true, id: r.id, code: r.code });
+        }
       }
     }
     // 采购入库单打印数据
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await purchasePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
+    }
+    // 采购入库单打印次数自增（打印版式回显「第 N 次」）；同落打印审计流水（v3.32）
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/print-count$/);
+      if (m && method === 'POST') { const c = await bumpPurchasePrintCount(db, wsid, +m[1], String(auth.user.id||''), auth.user.name||''); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
+    }
+    // 采购入库单打印审计流水（v3.32）：详情抽屉「打印记录」
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/print-logs$/);
+      if (m && method === 'GET') { const logs = await listPrintLogs(db, wsid, 'purchase', +m[1]); return json({ ok: true, logs }); }
     }
 
     // ---- 销售单（开单）----
@@ -1264,7 +1291,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmSale(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
@@ -1275,6 +1302,16 @@ export default {
       if (m) {
         const id = +m[1];
         if (method === 'GET') { const o = await getSale(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getSaleItems(db, id); return json(o); }
+        // v3.33 草稿再编辑：POST 更新销售草稿（仅 draft，保留原 id/单号）
+        if (method === 'POST') {
+          if (!(await may('sale','create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updateSale(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'sales'); return json({ ok: true, id: r.id, code: r.code });
+        }
       }
     }
     // 已确认销售单的可退明细（限量退货：统计已退数量，返回仍可退量）
@@ -1405,6 +1442,16 @@ export default {
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
       if (m && method === 'GET') { const d = await salePrintData(db, wsid, +m[1]); if (!d) return fail('not found', 404); return json(d); }
+    }
+    // 销售出库单打印次数自增（打印版式回显「第 N 次」）；同落打印审计流水（v3.32）
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/print-count$/);
+      if (m && method === 'POST') { const c = await bumpSalePrintCount(db, wsid, +m[1], String(auth.user.id||''), auth.user.name||''); if (c === null) return fail('not found', 404); return json({ ok: true, print_count: c }); }
+    }
+    // 销售出库单打印审计流水（v3.32）：详情抽屉「打印记录」
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/print-logs$/);
+      if (m && method === 'GET') { const logs = await listPrintLogs(db, wsid, 'sale', +m[1]); return json({ ok: true, logs }); }
     }
     // 销售单分享与签字状态：生成短链、查状态、撤销（仅 owner/admin 可操作）
     {

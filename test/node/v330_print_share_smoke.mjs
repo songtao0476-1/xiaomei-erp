@@ -17,8 +17,12 @@ t('showPrice 默认保持显示（false 才隐藏）',
   '缺少 showPrice 默认值定义');
 
 // 2) 物料卡打印预览确认
-t('物料卡打印走 openDocPrintPreview',
-  HTML.includes("openDocPrintPreview(doc,'物料卡','product',id);"),
+// v3.39 重构收敛：物料卡打印由 openDocPrintPreview 升级为专用「出纸尺寸 + 真实预览」弹窗
+// （物料卡入口 openMcardPrint → renderMcardPrintModal → mcardPrintNow），同属打印前预览确认，能力等价且更强。
+t('物料卡打印具备预览确认（v3.39 专用尺寸预览弹窗）',
+  HTML.includes('function renderMcardPrintModal()')
+  && HTML.includes('onclick="openMcardPrint(${p.id})"')
+  && HTML.includes('onclick="mcardPrintNow()"'),
   '物料卡未启用打印预览');
 // 3) 标签打印预览确认（selected+all）
 t('选中标签打印走预览',

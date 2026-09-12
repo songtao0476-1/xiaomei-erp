@@ -62,8 +62,10 @@ t('index.js 引入 supplierPriceMap',
 t('v3.30 打印预览回归：showPrice 条件仍生效',
   HTML.includes('const showPrice=cfg.showPrice!==false;'),
   'showPrice 回归被破坏');
-t('v3.30 物料卡打印预览回归',
-  HTML.includes("openDocPrintPreview(doc,'物料卡','product',id);"),
+t('v3.30 物料卡打印预览回归（v3.39 专用弹窗等价实现）',
+  HTML.includes('function renderMcardPrintModal()')
+  && HTML.includes('onclick="openMcardPrint(${p.id})"')
+  && HTML.includes('onclick="mcardPrintNow()"'),
   '物料卡打印回归被破坏');
 
 console.log(`\nresult: ${pass} passed, ${fail} failed`);
