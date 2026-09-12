@@ -4,6 +4,8 @@ import {
   json, fail, corsPreflight, bearer,
   hashPassword, verifyPassword,
 } from './util.js';
+// v3.42 一句话开单：自然语言 → 草稿单（规则解析优先，Workers AI 兜底）
+import { draftFromText, commitAiOrder } from './aiorder.js';
 import {
   getUserById, getUserByEmail, getUserByIdentifier, createUser, createWarehouse,
   getUserPrefs, putUserPrefs,
@@ -1877,6 +1879,27 @@ export default {
     if (p === '/api/ai/reorder/all' && method === 'GET') {
       const rows = await reportReorderSuggestionsAll(db, wsid);
       return json({ rows, ts: Date.now() });
+    }
+    // v3.42 一句话开单：自然语言 → 草稿预览（只解析匹配，不落库）
+    if (p === '/api/ai/order-draft' && method === 'POST') {
+      const b = await body(request);
+      const text = String(b.text || '').trim();
+      if (!text) return fail('请输入开单内容');
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await draftFromText(db, wsid, text, b.type || '', env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      if (r.error) return fail(r.error, 400);
+      return json(r);
+    }
+    // v3.42 一句话开单：确认草稿 → 落库（复用 createSale / createPurchase，生成 draft 单）
+    if (p === '/api/ai/order-draft/commit' && method === 'POST') {
+      const b = await body(request);
+      const kind = b.type === 'purchase' ? 'purchase' : 'sale';
+      if (!(await may(kind, 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await commitAiOrder(db, wsid, { ...b, type: kind, created_by: uid });
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, kind === 'purchase' ? 'purchases' : 'sales');
+      return json(r);
     }
     if (p === '/api/logs/stock' && method === 'GET') {
       const r = await listStockLogs(db, wsid, {

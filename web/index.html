@@ -4088,7 +4088,8 @@ async function renderAI(){
     <div style="display:flex;gap:6px;align-items:center">
       <select id="reoWh" style="min-width:130px"><option value="">选择仓库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}<option value="all">全部仓库（汇总）</option></select>
       <button class="btn btn-primary btn-sm" onclick="runReorder()">🔄 生成建议</button></div></div>
-    <div class="panel-body" id="reoBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">选择仓库后点击「生成建议」——按「安全库存 与 近30天日均销量×14天」取目标库存，缺多少补多少，可勾选后一键生成采购单。</div></div></div>`;
+    <div class="panel-body" id="reoBody"><div style="color:var(--txt3);font-size:13px;padding:6px 2px">选择仓库后点击「生成建议」——按「安全库存 与 近30天日均销量×14天」取目标库存，缺多少补多少，可勾选后一键生成采购单。</div></div></div>
+  ${aiOrderCardHTML()}`;
   state.reoRows=[];state.reoWh=0;state.reoMode='single';state.reoGroups=null;state.reoDone=false;
 }
 async function askAI(){
@@ -4098,6 +4099,82 @@ async function askAI(){
   catch(e){load.style.display='none';toastErr(e)}
 }
 function quickAI(q){$('#aiQ').value=q;askAI()}
+
+/* ================= v3.42 一句话开单：自然语言 → 草稿单 ================= */
+function aiOrderCardHTML(){
+  return `<div class="panel" style="margin-top:14px">
+    <div class="panel-head"><div class="panel-title">⚡ 一句话开单 · AI 智能识别</div></div>
+    <div class="panel-body">
+      <div style="font-size:13px;color:var(--txt3);margin-bottom:12px;line-height:1.8">
+        像跟同事说话一样下单：小莓自动认出客户与商品、带出价格，先生成草稿单给你确认，确认后才动库存。<br>
+        <span style="color:var(--txt2)">试试：</span>「给张三机械厂开一单：2个液压滤芯 单价50，4件轴承6204」·「向华兴液压采购 十箱 液压油46# 每箱380元」
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="aiOrType" style="min-width:118px"><option value="">自动识别</option><option value="sale">销售出库</option><option value="purchase">采购入库</option></select>
+        <input id="aiOrText" style="flex:1;min-width:260px" placeholder="例如：给张三机械厂开一单：2个液压滤芯 单价50；4件轴承6204" onkeydown="if(event.key==='Enter')aiOrderParse()">
+        <button class="btn btn-primary" onclick="aiOrderParse()">🧠 解析</button>
+      </div>
+      <div id="aiOrBox" style="margin-top:12px"></div>
+    </div></div>`;
+}
+async function aiOrderParse(){
+  const box=$('#aiOrBox');if(!box)return;
+  const text=$('#aiOrText').value.trim();if(!text)return toast('请先描述要开的单','err');
+  box.innerHTML='<div class="loading-wrap"><span class="spinner"></span>小莓正在识别客户与商品…</div>';
+  try{
+    const r=await post('/api/ai/order-draft',{text,type:$('#aiOrType').value});
+    state.aiDraft=r;aiOrderRenderDraft();
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">解析失败：'+esc(e.error||e)+'</div>';}
+}
+function aiOrderRenderDraft(){
+  const d=state.aiDraft,box=$('#aiOrBox');if(!d||!box)return;
+  const isPur=d.type==='purchase',bar=isPur?'采购入库':'销售出库',pName=isPur?'供应商':'客户';
+  const partyOpts=(d.party_candidates||[]).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',cost_price:'进货价'};
+  const rows=d.items.map((it,i)=>{
+    let nameCell;
+    if(it.status==='matched')nameCell=`<b>${esc(it.product_name)}</b>${it.product_spec?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.product_spec)}</span>`:''}${it.sku?`<span style="color:var(--txt3);font-size:11px;margin-left:4px">${esc(it.sku)}</span>`:''}`;
+    else if(it.status==='ambiguous')nameCell=`<span style="color:var(--amber,#f59e0b)">${esc(it.name)}</span>（有 ${it.candidates.length} 个相似商品，请选）<select onchange="aiOrderPick(${i},this.value)" style="margin-left:4px"><option value="">选择商品</option>${it.candidates.map(c=>`<option value="${c.id}">${esc(c.name)}${c.sku?' · '+esc(c.sku):''}</option>`).join('')}</select>`;
+    else nameCell=`<span style="color:var(--danger)">${esc(it.name)}</span><span style="font-size:11px;color:var(--txt3);margin-left:4px">未找到该商品，可先去「商品」新建再解析</span>`;
+    return `<tr><td>${nameCell}</td>
+      <td style="text-align:right"><input type="number" min="0" step="1" value="${it.qty}" onchange="aiOrderSet(${i},'qty',this.value)" style="width:76px;text-align:right;padding:4px 6px"></td>
+      <td style="text-align:right"><input type="number" min="0" step="0.01" value="${it.price==null?'':it.price}" onchange="aiOrderSet(${i},'price',this.value)" style="width:92px;text-align:right;padding:4px 6px"></td>
+      <td style="font-size:11px;color:var(--txt3)">${srcName[it.price_source]||''}</td>
+      <td class="num money" style="text-align:right">${money((Number(it.qty)||0)*(Number(it.price)||0))}</td></tr>`;
+  }).join('');
+  const total=d.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0),0);
+  const matchedN=d.items.filter(x=>x.status==='matched').length;
+  const warns=[...(d.warnings||[])].map(w=>`<div style="color:var(--amber,#f59e0b);font-size:12px">· ${esc(w)}</div>`).join('');
+  box.innerHTML=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <span class="btn btn-ghost btn-sm" style="cursor:default">${bar}</span>
+      <span style="font-size:13px">${pName}：</span>
+      <select id="aiOrParty" style="min-width:170px"><option value="">（未指定）</option>${d.party?`<option value="${d.party.id}" selected>${esc(d.party.name)}</option>`:''}${partyOpts}</select>
+      <span style="font-size:13px">仓库：</span>
+      <select id="aiOrWh" style="min-width:150px">${(d.warehouses||[]).map(w=>`<option value="${w.id}"${d.warehouse&&d.warehouse.id===w.id?' selected':''}>${esc(w.name)}</option>`).join('')}</select>
+      <span style="font-size:12px;color:var(--txt3);margin-left:auto">识别引擎：${d.engine==='ai'?'🤖 AI':'⚙️ 规则'}${d.party_query?(d.party?'':'（原文「'+esc(d.party_query)+'」未匹配到档案）'):''}</span>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th>价格来源</th><th style="text-align:right">小计</th></tr></thead>
+    <tbody>${rows||'<tr><td colspan="5" style="color:var(--txt3);padding:12px">没有解析出明细</td></tr>'}</tbody></table></div>
+    ${warns?`<div style="margin-top:8px">${warns}</div>`:''}
+    <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap">
+      <b>合计 ${money(total)}</b>
+      <span style="font-size:12px;color:var(--txt3)">${matchedN}/${d.items.length} 行已匹配商品；生成的是草稿单，到单据页确认后才影响库存</span>
+      <button class="btn btn-primary" style="margin-left:auto" onclick="aiOrderCommit()">✅ 生成草稿单</button>
+    </div>`;
+}
+function aiOrderSet(i,field,val){const d=state.aiDraft;if(!d||!d.items[i])return;d.items[i][field]=Number(val)||0;aiOrderRenderDraft();}
+function aiOrderPick(i,pid){const d=state.aiDraft;if(!d||!d.items[i])return;const it=d.items[i],c=(it.candidates||[]).find(x=>String(x.id)===String(pid));if(!c)return;it.product_id=c.id;it.product_name=c.name;it.sku=c.sku||'';it.status='matched';aiOrderRenderDraft();}
+async function aiOrderCommit(){
+  const d=state.aiDraft;if(!d)return;
+  const items=d.items.filter(x=>x.status==='matched'&&x.product_id).map(x=>({product_id:x.product_id,qty:Number(x.qty)||0,price:Number(x.price)||0,unit:x.unit||''}));
+  if(!items.length)return toast('没有可提交的明细：请先为商品选择匹配项','err');
+  try{
+    const r=await post('/api/ai/order-draft/commit',{type:d.type,warehouse_id:$('#aiOrWh').value,party_id:$('#aiOrParty').value||null,items,note:d.note||'AI 一句话开单'});
+    state.aiDraft=null;
+    $('#aiOrBox').innerHTML='<div style="font-size:13px;color:var(--txt2);padding:8px 2px">✅ 已生成草稿单 <b>'+esc(r.code||'')+'</b>，合计 '+money(r.total||0)+'。到「'+(r.type==='purchase'?'采购':'销售')+'」页确认后即影响库存。</div>';
+    toast('草稿单 '+(r.code||'')+' 已生成');
+  }catch(e){toastErr(e);}
+}
 /* ---------- AI：销售预测面板（修复断链：直连 /api/ai/forecast） ---------- */
 async function runForecast(){
   const box=$('#fcBody');if(!box)return;
