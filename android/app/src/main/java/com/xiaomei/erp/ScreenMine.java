@@ -29,45 +29,53 @@ public class ScreenMine {
     };
 
     /* ============================================================
-     *  一二级菜单 · 单一数据源（v1.9.0）
+     *  一二级菜单 · 单一数据源（v1.9.1）
      *  ------------------------------------------------------------
      *  一级菜单 = 功能域 DOMAINS（按 order 自动排序）
      *  二级菜单 = 域内页面 PAGES（按 order 自动排序，受账套模块开关过滤）
      *  新增一个功能只要在 PAGES 登记一行（域 / 模块开关 / 路由 / 标题），
      *  菜单自动归集到对应一级域，与网页端 PAGES/DOMAINS 同口径，杜绝两端漂移。
+     *  一级菜单固定 5 个：进销存管理 / 财务管理 / 人员管理 / 报表管理 / 系统管理；
+     *  声明了 pin 的功能会额外在功能菜单最顶部渲染「快捷入口」（快速开单）。
      * ============================================================ */
 
     /** 功能域（一级菜单）：{id, 标签, 图标, 副标题, order} */
     private static final Object[][] DOMAINS = {
-        {"oper", "经营分析",   Ico.CHART,   "经营看板 · 报表 · 数据出口",      1},
-        {"cust", "销售与服务", Ico.CART,    "开单 · 客户 · 售后 · 收款",        2},
-        {"biz",  "采购与库存", Ico.BOX,     "进出存 · 仓库 · 货位 · 机型适配",   3},
-        {"acct", "财务",       Ico.WALLET,  "总账 · 凭证 · 报表",              4},
-        {"sys",  "系统",       Ico.SLIDERS, "组织 · 权限 · 模块 · 备份",        5},
+        {"isc", "进销存管理", Ico.BOX,     "开单 · 采购 · 库存 · 货品 · 客户",  1},
+        {"fin", "财务管理",   Ico.WALLET,  "资金 · 损益 · 费用 · 在线收款",      2},
+        {"hr",  "人员管理",   Ico.USERS,   "售后工单 · 整机档案 · 组织权限",     3},
+        {"rpt", "报表管理",   Ico.CHART,   "经营分析 · 趋势排行 · 网点毛利",     4},
+        {"sys", "系统管理",   Ico.SLIDERS, "功能模块 · 账套设置 · 数据备份",     5},
     };
 
-    /** 页面（二级菜单）：{域, 模块开关id, 路由, 图标, 标题, 副标题, order} */
+    /** 页面（二级菜单）：{域, 模块开关id, 路由, 图标, 标题, 副标题, order, pin 置顶标签(空串=不置顶)} */
     private static final Object[][] PAGES = {
-        {"oper", "reports",   "reports",   Ico.CHART,     "报表分析", "销售趋势 · 排行 · 毛利 · 网点",       1},
-        {"cust", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     1},
-        {"cust", "machines",  "machines",  Ico.TAG,       "整机档案", "机号状态 · 去向追踪 · 服务历史",      2},
-        {"cust", "service",   "service",   Ico.JOB,       "售后工单", "进厂维修 · 保养 · 领料出库",          3},
-        {"cust", "finance",   "fpq",       Ico.RECEIPT,   "在线收款", "富掌柜扫码支付 · 主扫 / 被扫",        4},
-        {"biz",  "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   1},
-        {"biz",  "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        2},
-        {"biz",  "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     3},
-        {"acct", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1},
-        {"sys",  "rbac",      "mine",      Ico.SLIDERS,   "功能模块", "按行业启用 · 可随时手动调整",         1},
+        // —— 进销存管理 ——
+        {"isc", "sale",      "order",     Ico.CART,      "销售开单", "开单 · 出库 · 收款",                 1, "快速开单"},
+        {"isc", "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     2, ""},
+        {"isc", "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        3, ""},
+        {"isc", "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   4, ""},
+        {"isc", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     5, ""},
+        // —— 财务管理 ——
+        {"fin", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1, ""},
+        {"fin", "finance",   "fpq",       Ico.RECEIPT,   "在线收款", "富掌柜扫码支付 · 主扫 / 被扫",        2, ""},
+        // —— 人员管理 ——
+        {"hr",  "service",   "service",   Ico.JOB,       "售后工单", "进厂维修 · 保养 · 领料出库",          1, ""},
+        {"hr",  "machines",  "machines",  Ico.TAG,       "整机档案", "机号状态 · 去向追踪 · 服务历史",      2, ""},
+        // —— 报表管理 ——
+        {"rpt", "reports",   "reports",   Ico.CHART,     "报表分析", "销售趋势 · 排行 · 毛利 · 网点",       1, ""},
+        // —— 系统管理 ——
+        {"sys", "rbac",      "mine",      Ico.SLIDERS,   "功能模块", "按行业启用 · 可随时手动调整",         1, ""},
     };
 
     /** 功能域配色（避免注册表里写死主题色，跟随主题切换） */
     private static int domainColor(String domain, XTheme th) {
         switch (domain) {
-            case "oper": return th.ACC_HI;
-            case "cust": return th.GREEN;
-            case "biz":  return th.BLUE;
-            case "acct": return th.OK;
-            default:     return th.WARN;
+            case "isc": return th.BLUE;
+            case "fin": return th.OK;
+            case "hr":  return th.GREEN;
+            case "rpt": return th.ACC_HI;
+            default:    return th.WARN;
         }
     }
 
@@ -80,6 +88,25 @@ public class ScreenMine {
             @Override public int compare(Object[] a, Object[] b) { return ((Integer) a[4]) - ((Integer) b[4]); }
         });
         LinearLayout holder = k.col();
+
+        // —— 置顶快捷入口（PAGES 中声明了 pin 的功能，恒在功能菜单最顶部）——
+        int pinsShown = 0;
+        LinearLayout pinCard = k.card();
+        pinCard.setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6));
+        for (Object[] p : PAGES) {
+            final String pin = (String) p[7];
+            if (pin.isEmpty() || !h.moduleOn((String) p[1])) continue;
+            final String pro = (String) p[2];
+            if (pinsShown > 0) pinCard.addView(k.divider());
+            pinCard.addView(k.listRow((String) p[3], th.ACC, pin, (String) p[5], null,
+                new Runnable() { @Override public void run() { h.push(pro, null); } }));
+            pinsShown++;
+        }
+        if (pinsShown > 0) {
+            holder.addView(k.sectionHeader("快捷入口", "常用功能置顶", null));
+            holder.addView(pinCard);
+        }
+
         int domainsShown = 0;
         for (Object[] d : ds) {
             final String did = (String) d[0];
@@ -202,7 +229,7 @@ public class ScreenMine {
         });
 
         // ==================== 功能菜单（v1.9.0：一二级菜单 · 按功能域自动归集） ====================
-        // 页面入口不再逐条手写：由 DOMAINS / PAGES 注册表自动归集（与网页端 PAGES 同口径）
+        // 页面入口不再逐条手写：由 DOMAINS / PAGES 注册表自动归集（与网页端 PAGES 同口径，v1.9.1 固定 5 个一级菜单）
         addFunctionMenu(h, k, th, col);
 
         // ==================== 设置 ====================

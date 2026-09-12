@@ -237,6 +237,12 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .nav-group-h .grp-caret{width:14px;font-size:11px;color:var(--txt4);flex-shrink:0;text-align:center}
 .nav-group-h .grp-ico{font-size:13px}
 .nav-group.open .nav-group-h{color:var(--txt2)}
+.nav-quick{margin:0 0 10px}
+.nav-quick-i{cursor:pointer;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:11px;font-size:14px;font-weight:700;color:#fff;background:linear-gradient(120deg,var(--red),var(--red-deep));box-shadow:0 4px 14px var(--red-glow);transition:.15s}
+.nav-quick-i:hover{filter:brightness(1.07)}
+.nav-quick-i.on{outline:2px solid var(--red-hi);outline-offset:1px}
+.nav-quick-i .ico{font-size:15px;line-height:1}
+.nav-quick-go{margin-left:auto;font-size:17px;line-height:1;opacity:.8}
 .nav-ai{margin:6px 0 10px;padding:12px 14px;background:linear-gradient(120deg,rgba(91,124,250,.14),rgba(91,124,250,.05));border:1px solid rgba(91,124,250,.25);border-radius:12px;font-weight:700}
 .nav-ai .nav-hint{margin-left:auto;font-size:10.5px;color:var(--blue,#5B7CFA);font-weight:600;background:rgba(91,124,250,.12);padding:2px 7px;border-radius:9px}
 .nav-ai.active{background:linear-gradient(120deg,var(--red-soft),transparent);border-color:var(--red-soft)}
@@ -1224,96 +1230,110 @@ async function boot(){
    一级菜单 NAV_GROUPS、页面元信息 PAGE_META、视图分发 RENDER_MAP、权限模块 PAGE_MOD、
    页→组映射 groupOfPage、模块开关守卫 pageEnabled 全部由 PAGES 自动聚合；
    新增页面只需在 PAGES 加一行，菜单/分发/守卫同步生成，杜绝手工维护漂移。 */
-/* 功能域注册表 DOMAINS —— 一级菜单的唯一锚点（order 决定一级菜单顺序，自动排序）
+/* v3.41 一级菜单（固定 5 个业务域，按功能性自动归集）
    ------------------------------------------------------------
-   一级菜单 = 功能域；二级菜单 = 域内页面。页面归集完全自动，四层兜底：
-     ① PAGES[id].domain 显式声明（推荐）
-     ② 未声明 → 按功能模块 feature 自动映射（FEATURE_DOMAIN）
-     ③ 再未命中 → 按 RBAC 模块 mod 映射（MOD_DOMAIN）
-     ④ 仍无归属 → misc「其它功能」兜底（保证新页不会从菜单消失）
-   新增一页只要声明它属于哪个功能（domain 或 feature），上下级菜单自动归集。 */
+   一级菜单 = DOMAINS 的 5 个业务域：进销存管理 · 财务管理 · 人员管理 · 报表管理 · 系统管理
+   二级菜单 = 域内页面（PAGES[id].domain 显式声明，或由 feature/mod/关键词自动归集）
+   直达页   = top:true 的域（AI 助手 / 工作台），无二级菜单
+   置顶区   = PAGES 中声明 pin 的页面（快速开单），在侧栏最顶部渲染快捷入口
+   兜底策略 = 显式 domain → FEATURE_DOMAIN[feature] → MOD_DOMAIN[mod] → 标题关键词 → 系统管理
+              （不再存在独立的「其它功能」域：未归类的功能自动落进这 5 个之一） */
 const DOMAINS={
   ai:   {order:0, top:true, label:'AI 助手',     icon:ICONS.ai,   desc:'自然语言问经营 · 智能问答'},
   home: {order:1, top:true, label:'工作台',      icon:ICONS.dash, desc:'经营概况一览'},
-  oper: {order:2, label:'经营分析',   icon:'📊',  desc:'经营看板 · 报表 · 数据出口'},
-  cust: {order:3, label:'销售与服务', icon:'🤝',  desc:'开单 · 客户 · 售后 · 收款'},
-  biz:  {order:4, label:'采购与库存', icon:'📦',  desc:'进出存 · 仓库 · 货位 · 机型适配'},
-  acct: {order:5, label:'财务',       icon:'🧾',  desc:'总账 · 凭证 · 报表'},
-  print:{order:6, label:'标签与打印', icon:'🖨️',  desc:'物料卡 · 标签 · 货位牌 · 输出设置'},
-  sys:  {order:7, label:'系统',       icon:'⚙️',  desc:'组织 · 权限 · 模块 · 备份'},
-  misc: {order:9, label:'其它功能',   icon:'🧩',  desc:'未显式归类的页面（自动兜底）'},
+  isc:  {order:2, label:'进销存管理', icon:'📦',  desc:'开单 · 商品 · 采购 · 库存 · 货位 · 标签'},
+  fin:  {order:3, label:'财务管理',   icon:'🧾',  desc:'资金 · 凭证 · 科目 · 账簿 · 收款'},
+  hr:   {order:4, label:'人员管理',   icon:'👥',  desc:'员工 · 权限 · 售后工单 · 整机档案'},
+  rpt:  {order:5, label:'报表管理',   icon:'📊',  desc:'经营分析 · 网点报表 · 数据出口'},
+  sys:  {order:6, label:'系统管理',   icon:'⚙️',  desc:'功能模块 · 数据备份 · 输出设置'},
 };
-/* 功能模块 → 功能域（页面未声明 domain 时按功能自动归集，与后端 MODULES 对应） */
+/* 功能模块 → 功能域（页面未显式声明 domain 时按 feature 自动归集，与后端 MODULES 对应） */
 const FEATURE_DOMAIN={
-  reports:'oper', wreport:'oper', export:'oper',
-  sale:'cust', crm:'cust', parties:'cust', service:'cust', machines:'cust',
-  products:'biz', purchase:'biz', inventory:'biz', racks:'biz', models:'biz',
-  finance:'acct', vouchers:'acct', accounts:'acct', ledger:'acct', balances:'acct', bsheet:'acct',
-  employees:'sys', rbac:'sys', backup:'sys',
+  sale:'isc', products:'isc', purchase:'isc', inventory:'isc', racks:'isc', models:'isc',
+  crm:'isc', parties:'isc',
+  service:'hr', machines:'hr', employees:'hr', rbac:'hr',
+  finance:'fin', vouchers:'fin', accounts:'fin', ledger:'fin', balances:'fin', bsheet:'fin',
+  reports:'rpt', wreport:'rpt', export:'rpt',
+  backup:'sys',
 };
 /* RBAC 模块 → 功能域（feature 也缺省时的第二层兜底） */
 const MOD_DOMAIN={
-  products:'biz', purchase:'biz', inventory:'biz', warehouse:'biz', racks:'biz', models:'biz',
-  sale:'cust', crm:'cust', parties:'cust', service:'cust', machines:'cust',
-  finance:'acct', reports:'oper', employees:'sys', rbac:'sys', backup:'sys',
+  products:'isc', purchase:'isc', inventory:'isc', warehouse:'isc', racks:'isc', models:'isc',
+  sale:'isc', crm:'isc', parties:'isc',
+  service:'hr', machines:'hr', employees:'hr', rbac:'hr',
+  finance:'fin',
+  reports:'rpt',
+  backup:'sys',
 };
+/* 标题关键词 → 功能域（前两层均未命中时的启发式归集，保证任何新页都能落进 5 个一级菜单） */
+const DOMAIN_KEYWORDS=[
+  ['isc',['库存','采购','销售','商品','物料','标签','货位','仓库','机型','配件','批次','调拨','盘点','往来','客户','领料','出库','入库','条码','序列号']],
+  ['fin',['财务','凭证','科目','账簿','明细账','资产','负债','收款','付款','费用','资金','损益','税务','发票','结算']],
+  ['hr', ['员工','人员','角色','权限','工单','售后','服务','档案','考勤','部门','花名册','排班','整机']],
+  ['rpt',['报表','统计','分析','导出','看板','趋势','排行','大盘','数据']],
+  ['sys',['系统','设置','备份','模块','配置','参数','日志','账号']],
+];
 const GROUPS=DOMAINS;   // 兼容旧引用名
+
 const PAGES={
-  // —— 直达页（top）——
+  // —— 直达页（top，无二级菜单）——
   ai:   {top:true, domain:'ai',   title:'AI 助手',  sub:'自然语言查经营 · 智能问答 · 经营洞察', icon:ICONS.ai,     render:'renderAI',     order:1},
   dash: {top:true, domain:'home', title:'工作台',   sub:'经营概况一览',                     icon:ICONS.dash,   render:'renderDash',    order:1, badge:()=>state.todoBadge||null},
-  // —— 经营分析 ——
-  reports:  {domain:'oper', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
-  wreport:  {domain:'oper', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
-  export:   {domain:'oper', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
-  // —— 销售与服务 ——
-  sale:     {domain:'cust', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale'},
-  crm:      {domain:'cust', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:2, feature:'crm', search:true},
-  parties:   {domain:'cust', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:3, feature:'parties', search:true},
-  service:  {domain:'cust', title:'售后工单', sub:'进厂维修 · 保养 · 领料出库 · 工时费', icon:ICONS.service, render:'renderService', order:4, feature:'service', badge:()=>state.svcOpenCount||null},
-  machines: {domain:'cust', title:'整机档案', sub:'机号 · 底盘号 · 去向追踪 · 服务历史', icon:ICONS.machines, render:'renderMachines', order:5, feature:'machines'},
-  fpq:      {domain:'cust', title:'在线收款', sub:'富掌柜扫码收款 · 主扫/被扫 · 支付成功自动核销', icon:'📲', render:'renderFpq', order:6, feature:'finance'},
-  // —— 采购与库存 ——
-  products: {domain:'biz', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:1, feature:'products', mod:'products', search:true},
-  purchase: {domain:'biz', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:2, feature:'purchase', mod:'purchase'},
-  inventory:{domain:'biz', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:3, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
-  transfer: {domain:'biz', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:4, feature:'inventory', mod:'inventory', inv:true},
-  stocktake:{domain:'biz', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:5, feature:'inventory', mod:'inventory', inv:true},
-  batches:  {domain:'biz', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:6, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
-  warehouse:{domain:'biz', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:7, feature:'inventory', mod:'warehouse', inv:true},
-  racks:    {domain:'biz', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:8, feature:'racks', mod:'inventory'},
-  models:   {domain:'biz', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:9, feature:'models', mod:'models'},
-  // —— 财务 ——
-  finance:  {domain:'acct', title:'财务管理', sub:'资金流水 · 经营损益 · 应收应付 · 费用', icon:ICONS.finance, render:'renderFinance', order:1, feature:'finance', mod:'finance'},
-  vouchers: {domain:'acct', title:'记账凭证', sub:'借贷分录 · 过账 · 作废 · 单据自动生凭证', icon:'🧾', render:'renderVouchers', order:2, feature:'vouchers', mod:'finance'},
-  accounts: {domain:'acct', title:'会计科目', sub:'科目表 · 类别 · 余额方向',        icon:'📑', render:'renderAccounts', order:3, feature:'accounts', mod:'finance'},
-  ledger:   {domain:'acct', title:'明细账', sub:'按科目展开 · 逐行余额',            icon:'📒', render:'renderLedger', order:4, feature:'ledger', mod:'finance'},
-  balances: {domain:'acct', title:'试算平衡', sub:'Σ借方 = Σ贷方 · 会计恒等式校验',   icon:'⚖️', render:'renderBalances', order:5, feature:'balances', mod:'finance'},
-  bsheet:   {domain:'acct', title:'资产负债表', sub:'资产 = 负债 + 所有者权益',       icon:'📊', render:'renderBsheet', order:6, feature:'bsheet', mod:'finance'},
-  // —— 标签与打印 ——
-  mcard:    {domain:'print', title:'物料卡', sub:'A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:1, feature:'products', mod:'products'},
-  label:    {domain:'print', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:2, feature:'products', mod:'products'},
-  racklabel:{domain:'print', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:3, feature:'products', mod:'inventory'},
-  output:   {domain:'print', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:4, feature:'products', mod:''},
-  // —— 系统 ——
-  employees:{domain:'sys', title:'员工管理', sub:'组织架构 · 花名册 · 部门岗位 · 账号绑定', icon:'👤', render:'renderEmployees', order:1, feature:'employees', mod:'employees'},
-  rbac:     {domain:'sys', title:'角色与权限', sub:'角色 · 模块动作权限矩阵 · 成员授权', icon:'🔐', render:'renderRbac', order:2, feature:'rbac', mod:'rbac'},
-  modules:  {domain:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:3, mod:'rbac'},
-  backup:   {domain:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:4, feature:'backup', mod:'backup'},
+  // —— 进销存管理（15 项）——
+  sale:     {domain:'isc', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale', pin:'快速开单'},
+  products: {domain:'isc', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:2, feature:'products', mod:'products', search:true},
+  purchase: {domain:'isc', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:3, feature:'purchase', mod:'purchase'},
+  inventory:{domain:'isc', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:4, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
+  transfer: {domain:'isc', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:5, feature:'inventory', mod:'inventory', inv:true},
+  stocktake:{domain:'isc', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:6, feature:'inventory', mod:'inventory', inv:true},
+  batches:  {domain:'isc', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:7, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
+  warehouse:{domain:'isc', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:8, feature:'inventory', mod:'warehouse', inv:true},
+  racks:    {domain:'isc', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:9, feature:'racks', mod:'inventory'},
+  models:   {domain:'isc', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:10, feature:'models', mod:'models'},
+  crm:      {domain:'isc', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:11, feature:'crm', search:true},
+  parties:  {domain:'isc', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:12, feature:'parties', search:true},
+  mcard:    {domain:'isc', title:'物料卡', sub:'A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:13, feature:'products', mod:'products'},
+  label:    {domain:'isc', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:14, feature:'products', mod:'products'},
+  racklabel:{domain:'isc', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:15, feature:'products', mod:'inventory'},
+  // —— 财务管理（7 项）——
+  finance:  {domain:'fin', title:'财务管理', sub:'资金流水 · 经营损益 · 应收应付 · 费用', icon:ICONS.finance, render:'renderFinance', order:1, feature:'finance', mod:'finance'},
+  vouchers: {domain:'fin', title:'记账凭证', sub:'借贷分录 · 过账 · 作废 · 单据自动生凭证', icon:'🧾', render:'renderVouchers', order:2, feature:'vouchers', mod:'finance'},
+  accounts: {domain:'fin', title:'会计科目', sub:'科目表 · 类别 · 余额方向',        icon:'📑', render:'renderAccounts', order:3, feature:'accounts', mod:'finance'},
+  ledger:   {domain:'fin', title:'明细账', sub:'按科目展开 · 逐行余额',            icon:'📒', render:'renderLedger', order:4, feature:'ledger', mod:'finance'},
+  balances: {domain:'fin', title:'试算平衡', sub:'Σ借方 = Σ贷方 · 会计恒等式校验',   icon:'⚖️', render:'renderBalances', order:5, feature:'balances', mod:'finance'},
+  bsheet:   {domain:'fin', title:'资产负债表', sub:'资产 = 负债 + 所有者权益',       icon:'📊', render:'renderBsheet', order:6, feature:'bsheet', mod:'finance'},
+  fpq:      {domain:'fin', title:'在线收款', sub:'富掌柜扫码收款 · 主扫/被扫 · 支付成功自动核销', icon:'📲', render:'renderFpq', order:7, feature:'finance', mod:'finance'},
+  // —— 人员管理（4 项）——
+  employees:{domain:'hr', title:'员工管理', sub:'组织架构 · 花名册 · 部门岗位 · 账号绑定', icon:'👤', render:'renderEmployees', order:1, feature:'employees', mod:'employees'},
+  rbac:     {domain:'hr', title:'角色与权限', sub:'角色 · 模块动作权限矩阵 · 成员授权', icon:'🔐', render:'renderRbac', order:2, feature:'rbac', mod:'rbac'},
+  service:  {domain:'hr', title:'售后工单', sub:'进厂维修 · 保养 · 领料出库 · 工时费', icon:ICONS.service, render:'renderService', order:3, feature:'service', badge:()=>state.svcOpenCount||null},
+  machines: {domain:'hr', title:'整机档案', sub:'机号 · 底盘号 · 去向追踪 · 服务历史', icon:ICONS.machines, render:'renderMachines', order:4, feature:'machines'},
+  // —— 报表管理（3 项）——
+  reports:  {domain:'rpt', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
+  wreport:  {domain:'rpt', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
+  export:   {domain:'rpt', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
+  // —— 系统管理（3 项）——
+  modules:  {domain:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:1, mod:'rbac'},
+  backup:   {domain:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:2, feature:'backup', mod:'backup'},
+  output:   {domain:'sys', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:3, feature:'products', mod:''},
 };
 /* —— 由 PAGES 自动聚合（单一数据源 → 菜单结构 / 元信息 / 分发 / 权限 / 守卫）——
    v3.38 把「加载时一次性派生」升级为「可重跑派生器 syncDerived()」：
    新增页面只需在 PAGES 加一行（或运行时调 registerPage），
    菜单结构 / 页面元信息 / 视图分发 / RBAC 模块 / 库存子页 五张表即时同步，杜绝手工漂移。 */
-let NAV_GROUPS=[],NAV=[],PAGE_META={},RENDER_MAP={},PAGE_MOD={},INV_PAGE_IDS=[],PAGE_DOMAIN={};
-/** 页面 → 功能域（自动归集）：显式 domain 优先 → feature 映射 → mod 映射 → misc 兜底 */
+let NAV_GROUPS=[],NAV=[],PAGE_META={},RENDER_MAP={},PAGE_MOD={},INV_PAGE_IDS=[],PAGE_DOMAIN={},PINNED_PAGES=[];
+/** 页面 → 一级菜单（自动归集，四层）：
+    显式 domain → FEATURE_DOMAIN[feature] → MOD_DOMAIN[mod] → 标题关键词 → 系统管理兜底
+    任何新页即使什么都不声明，也会落进固定的 5 个一级菜单之一，菜单不会漏项。 */
 function domainOfPage(id){
   const p=PAGES[id];
   if(!p)return null;
-  if(p.domain)return p.domain;
+  if(p.domain&&DOMAINS[p.domain])return p.domain;
   if(p.feature&&FEATURE_DOMAIN[p.feature])return FEATURE_DOMAIN[p.feature];
   if(p.mod&&MOD_DOMAIN[p.mod])return MOD_DOMAIN[p.mod];
-  return 'misc';
+  const t=(p.title||'')+' '+(p.sub||'');
+  for(const [d,ks] of DOMAIN_KEYWORDS){ if(ks.some(k=>t.indexOf(k)>=0))return d; }
+  return 'sys';
 }
 function syncDerived(){
   NAV_GROUPS=[];
@@ -1334,6 +1354,9 @@ function syncDerived(){
   RENDER_MAP=Object.fromEntries(Object.keys(PAGES).map(id=>[id,PAGES[id].render]));
   PAGE_MOD=Object.fromEntries(Object.keys(PAGES).map(id=>[id,PAGES[id].mod||'']));
   INV_PAGE_IDS=Object.keys(PAGES).filter(id=>PAGES[id].inv)
+    .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order));
+  // v3.41 置顶快捷入口：PAGES 中声明 pin 的页（「快速开单」），位于侧栏最顶部
+  PINNED_PAGES=Object.keys(PAGES).filter(id=>PAGES[id].pin)
     .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order));
 }
 syncDerived();
@@ -1400,6 +1423,14 @@ function curPage(){return state.act||state.page}
 function renderNav(){
   const active=curPage();
   const html=[];
+  // v3.41 置顶快捷入口（快速开单）：始终位于侧栏最顶部，同样受模块开关与 view 权限约束
+  const pins=PINNED_PAGES.filter(id=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  if(pins.length){
+    html.push('<div class="nav-quick">'+pins.map(id=>{
+      const pg=PAGES[id],lb=pg.pin===true?pg.title:pg.pin;
+      return `<div class="nav-quick-i${id===active?' on':''}" onclick="showPage('${id}')" title="${esc(pg.sub||pg.title)}"><span class="ico">${pg.icon}</span><span>${esc(lb)}</span><span class="nav-quick-go">›</span></div>`;
+    }).join('')+'</div>');
+  }
   for(const g of NAV_GROUPS){
     if(!groupVisible(g))continue;
     if(g.top){
