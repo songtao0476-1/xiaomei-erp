@@ -843,7 +843,14 @@ export async function listPurchases(db, owner, { status, page = 1, pageSize = 30
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
 }
-export const getPurchase = (db, id, owner) => first(db, `SELECT * FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
+// 单头详情需带往来单位/仓库/机型名（列表页同样依赖），否则前端详情弹窗只能显示「—」
+export const getPurchase = (db, id, owner) => first(db,
+  `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name, mm.name AS machine_model_name
+   FROM purchase_orders po
+   LEFT JOIN suppliers s ON s.id=po.supplier_id
+   LEFT JOIN warehouses w ON w.id=po.warehouse_id
+   LEFT JOIN machine_models mm ON mm.id=po.machine_model_id
+   WHERE po.id=? AND po.owner=?`, [id, owner]);
 export const getPurchaseItems = (db, orderId) => all(db, `SELECT pi.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio FROM purchase_items pi LEFT JOIN products p ON p.id=pi.product_id WHERE pi.order_id=?`, [orderId]);
 
 // 采购入库单打印数据（供应商 + 仓库 + 明细含条码）。owner 隔离。
@@ -1124,7 +1131,14 @@ export async function listSales(db, owner, { status, page = 1, pageSize = 30 } =
     [...params, pageSize, (page - 1) * pageSize]);
   return { rows, page, pageSize };
 }
-export const getSale = (db, id, owner) => first(db, `SELECT * FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
+// 单头详情需带客户/仓库/机型名（详情弹窗、复制本单、退货入口都依赖），否则前端只能显示「—」
+export const getSale = (db, id, owner) => first(db,
+  `SELECT so.*, c.name AS customer_name, w.name AS warehouse_name, mm.name AS machine_model_name
+   FROM sales_orders so
+   LEFT JOIN customers c ON c.id=so.customer_id
+   LEFT JOIN warehouses w ON w.id=so.warehouse_id
+   LEFT JOIN machine_models mm ON mm.id=so.machine_model_id
+   WHERE so.id=? AND so.owner=?`, [id, owner]);
 export const getSaleItems = (db, orderId) => all(db, `SELECT si.*, p.name AS product_name, p.unit AS base_unit, p.big_unit, p.big_ratio,
   m.machine_no AS machine_no FROM sales_items si
   LEFT JOIN products p ON p.id=si.product_id

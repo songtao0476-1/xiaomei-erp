@@ -3359,10 +3359,10 @@ function crmRenderLeads(){
 function crmRenderOpps(){
   const l=crmData.opps;
   const byStage={};l.forEach(o=>{byStage[o.stage]=byStage[o.stage]||[];byStage[o.stage].push(o)});
-  $('#crmPanel').innerHTML=`<div style="display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:8px">
-    ${CRM_STAGE_DEF.map(s=>{const arr=byStage[s.k]||[];const amt=arr.reduce((a,o)=>a+Number(o.amount||0),0);
-      return `<div style="flex:1;min-width:200px;background:var(--panel,var(--bg));border:1px solid var(--line);border-radius:12px;padding:12px">
-        <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600"><span style="width:8px;height:8px;border-radius:50%;background:${s.c}"></span>${s.t}<span style="color:var(--txt3);font-weight:400">${arr.length}</span></div>
+  // 单列渲染（阶段定义列 + 未分阶段兜底列共用），避免未知/未来新增 stage 的商机在漏斗中静默消失
+  const col=(t,c,arr,dashed)=>{const amt=arr.reduce((a,o)=>a+Number(o.amount||0),0);
+    return `<div style="flex:1;min-width:200px;background:var(--panel,var(--bg));border:${dashed?'1px dashed':'1px solid'} var(--line);border-radius:12px;padding:12px">
+        <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600"><span style="width:8px;height:8px;border-radius:50%;background:${c}"></span>${t}<span style="color:var(--txt3);font-weight:400">${arr.length}</span></div>
         <div style="font-size:12px;color:var(--txt2);margin:4px 0 10px">${money(amt)}</div>
         ${arr.map(o=>`<div style="border:1px solid var(--line2);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--bg)" onclick="openOppModal(${o.id})">
           <div style="font-weight:600;font-size:13px">${esc(o.name)}</div>
@@ -3370,7 +3370,12 @@ function crmRenderOpps(){
           <div style="font-size:12px;margin-top:4px;color:var(--txt2)">${money(o.amount)} · 赢率${Math.round(Number(o.win_rate||0)*100)}%</div>
           ${o.expect_close_at?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">预计${esc(o.expect_close_at)}成交</div>`:''}
         </div>`).join('')||'<div style="font-size:12px;color:var(--txt3);text-align:center;padding:10px 0">空</div>'}
-      </div>`}).join('')}
+      </div>`;};
+  const known=new Set(CRM_STAGE_DEF.map(s=>s.k));
+  const other=l.filter(o=>!known.has(o.stage));
+  $('#crmPanel').innerHTML=`<div style="display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:8px">
+    ${CRM_STAGE_DEF.map(s=>col(s.t,s.c,byStage[s.k]||[])).join('')}
+    ${other.length?col('未分阶段','#8c8c8c',other,true):''}
   </div>`;
 }
 function openOppModal(id){
@@ -6264,12 +6269,6 @@ async function openMaterialCard(id){
       <div class="mc-kpi">
         <div class="k">售价</div>
         <div class="v acc">${money(sale)}</div>
-        <div class="s">进价 ${money(cost)}</div>
-      </div>
-      <div class="mc-kpi">
-        <div class="k">单位毛利</div>
-        <div class="v ${gp>=0?'ok':'bad'}">${money(gp)}</div>
-        <div class="s">毛利率 ${gpr.toFixed(1)}%</div>
       </div>
     </div>
     <div class="mc-sec">库存分布<span class="n">按仓库</span>
@@ -6294,10 +6293,7 @@ async function openMaterialCard(id){
     </div>
     <div class="mc-sec">价格与核算</div>
     <div class="mc-kv">
-      ${mcCell('进价（成本）',money(cost))}
       ${mcCell('售价',money(sale),'acc')}
-      ${mcCell('单位毛利',money(gp),gp>=0?'':'bad')}
-      ${mcCell('毛利率',gpr.toFixed(1)+'%')}
     </div>
     <div id="ieZone"></div>
   </div>
@@ -6331,7 +6327,6 @@ async function fillInterchangeBadge(id){
           <div class="r">
             <span class="q ${q>0?'ok':'bad'}">${q>0?('在库 '+num(q)+' '+esc(unit)):'缺货'}</span>
             <span class="money">${money(a.sale_price)}</span>
-            <span class="money" style="color:var(--txt3)">${money(a.cost_price)}</span>
           </div></div>`}).join('')
       +'</div>';
   }catch(e){z.innerHTML=''}
@@ -6582,8 +6577,7 @@ function mcardDoc(p,P,alts){
     ? `<div class="stats">
         <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
         <div><div class="k">安全库存</div><div class="v${low?' low':''}">${num(safe)}<span class="u">${esc(unit)}</span></div></div>
-        <div><div class="k">售价</div><div class="v">${money(sale)}<span class="s">进价 ${money(cost)}</span></div></div>
-        <div><div class="k">单位毛利</div><div class="v">${money(gp)}<span class="s">毛利率 ${gpr.toFixed(1)}%</span></div></div>
+        <div><div class="k">售价</div><div class="v">${money(sale)}</div></div>
       </div>`
     : `<div class="stats">
         <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
@@ -6611,8 +6605,7 @@ function mcardDoc(p,P,alts){
   const secPrice=narrow?'':
     `<div class="sec">价格与核算<span class="note">Price</span></div>
     <table class="kv">${kvBody([
-      ['进价（成本）',money(cost)],['售价',money(sale),'acc'],
-      ['单位毛利',money(gp),gp>=0?'acc':'low'],['毛利率',gpr.toFixed(1)+'%'],
+      ['售价',money(sale),'acc'],
     ])}</table>`;
 
   /* —— ⑤ 库存分布 —— */

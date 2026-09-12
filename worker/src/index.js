@@ -1724,9 +1724,9 @@ export default {
     {
       const m = p.match(/^\/api\/stocktakes\/(\d+)$/);
       if (m && method === 'GET') {
-        const t = await getStockTake(db, wsid, +m[1]);
+        const t = await getStockTake(db, +m[1], wsid);
         if (!t) return fail('not found', 404);
-        t.items = await getStockTakeItems(db, wsid, +m[1]);
+        t.items = await getStockTakeItems(db, +m[1], wsid);
         // 同组单（多仓盘点）附带其它仓单据便于切换
         if (t.batch_no) t.batch_mates = await listStockTakes(db, wsid, { batch_no: t.batch_no, pageSize: 50 }).then(x => x.rows);
         if (t.status === 'completed') t.report = await getStockTakeReport(db, wsid, +m[1]);
