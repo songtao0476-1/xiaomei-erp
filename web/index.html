@@ -8198,6 +8198,20 @@ function fpqWaitModal(r){
   openModal();
   fpqPollStart(r.id);
 }
+function fpqPaidModal(o){
+  const amt=money(o.settle_amount!=null&&o.settle_amount!==''?o.settle_amount:o.amount);
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">收款成功</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="text-align:center;padding:26px 20px">
+      <div style="width:64px;height:64px;margin:0 auto 14px;border-radius:50%;background:rgba(24,160,88,.12);display:flex;align-items:center;justify-content:center;font-size:34px;color:#18a058;font-weight:700">✓</div>
+      <div style="font-size:28px;font-weight:700;color:var(--txt)">${amt}</div>
+      <div style="font-size:13px;color:var(--txt3);margin-top:6px">款项已到账，已自动核销入账</div>
+      <div style="font-size:12px;color:var(--txt3);margin-top:10px">商户单号：${esc(o.out_order_no||'')}</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" onclick="closeModal();fpqDetail(${o.id})">查看收款单</button></div>`;
+  openModal();
+}
 function fpqPollStart(id){
   fpqStopTimer();
   fpqCache.timer=setInterval(()=>{
@@ -8211,8 +8225,8 @@ async function fpqQuery(id,manual,silent){
     const r=await post(`/api/fpq/orders/${id}/query`,{});
     const o=(r&&r.order)||{};
     if(o.status==='paid'){
-      fpqStopTimer();toast('收款成功 '+money(o.settle_amount||o.amount));
-      closeModal();fpqCache.sales=null;renderFpq();return;
+      fpqStopTimer();fpqCache.sales=null;renderFpq();
+      fpqPaidModal(o);return;
     }
     if(o.status==='closed'){fpqStopTimer();const el=$('#fpqQrState');if(el)el.textContent='该收款单已关闭';if(!silent)toast('该收款单已关闭');return;}
     const el=$('#fpqQrState');
