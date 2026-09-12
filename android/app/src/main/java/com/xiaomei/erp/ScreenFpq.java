@@ -1,29 +1,53 @@
 package com.xiaomei.erp;
 
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.net.Uri;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
- * 在线收款屏（v3.29 · 富掌柜扫码支付 · 手机端预留入口）
+ * 在线收款屏（v3.29 · 富掌柜扫码支付 · 手机端入口）
  *
- * 数据源为 Worker 端独立模块 /api/fpq（配置状态 / 收款统计），与网页端「经营决策 → 在线收款」同源：
+ * 与网页端「经营决策 → 在线收款」同源：
  *   通道开关与凭据状态 → 收款概览（成功/待支付/已关闭笔数 + 累计收款与退款）→ 收款能力 → 接入指引。
+ *
+ * 本次（v1.8.2）补齐与网页端一致的「发起收款（远程收款链接）」能力，做到手机端与原生收银台闭环：
+ *   ① 录入金额/备注/通道 → POST /api/fpq/native 生成主扫收款单（source=android）；
+ *   ② 拿到收款单 id 后拼出公开收款链接 https://erp.mbbm.asia/pay.html?o=<id>，
+ *      提供「复制收款链接 / 系统分享 / 浏览器打开」三种方式发给客户（与网页端「复制收款链接」同源）；
+ *   ③ 客户端每 4 秒轮询 GET /api/fpq/share/:id（公开接口，与网页 pay.html 同一数据源），
+ *      付款成功后整卡切换为「收款成功」并提示已自动核销——对齐网页端 fpqPaidModal。
  *
  * 安全约定：支付凭据（机构号 / 商户号 / RSA 密钥）只存在于 Worker 环境变量，App 端不持有任何密钥；
  * 未配置或未开启时接口返回明确提示，本屏按提示引导，不做任何静默降级。
- * 主扫（出收款码）与被扫（扫码枪）收款先在网页端收款台完成，手机端原生收银台在后续版本接入。
  */
 public class ScreenFpq {
 
     private final MainActivity h;
     private final Kit k;
     private final XTheme th;
+
+    /** 当前页面内容容器（实例级，便于收款态与创建态互相替换） */
+    private LinearLayout body;
+
+    /** 发起收款所选通道（默认微信，与网页端默认一致） */
+    private String orderType = "WECHAT";
+
+    /** 轮询停止开关（关闭收款态 / 退出本屏时置 true） */
+    private final AtomicBoolean pollStop = new AtomicBoolean(false);
 
     public static View build(MainActivity h, Object arg) {
         return new ScreenFpq(h).assemble();
@@ -39,22 +63,22 @@ public class ScreenFpq {
         LinearLayout page = k.page();
         page.setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(96));
 
-        final LinearLayout body = k.col();
+        body = k.col();
         page.addView(body);
         body.addView(k.skeletonCard());
         body.addView(k.skeletonCard(), k.fullTop(12));
 
-        load(body);
+        load();
 
         h.setRefresh(() -> {
             body.removeAllViews();
             body.addView(k.skeletonCard());
-            load(body);
+            load();
         });
         return k.scroll(page);
     }
 
-    private void load(final LinearLayout body) {
+    private void load() {
         h.bg(() -> {
             JSONObject cfg = null;
             JSONObject stats = null;
@@ -86,9 +110,246 @@ public class ScreenFpq {
                 }
                 body.addView(statsCard(s), k.fullTop(14));
                 body.addView(capCard(), k.fullTop(14));
+                // —— 与网页端对齐：手机端也可发起远程收款 ——
+                body.addView(createCard(), k.fullTop(14));
                 body.addView(howtoCard(c), k.fullTop(14));
             });
         });
+    }
+
+    // ==================== 发起收款（远程收款链接） ====================
+
+    private LinearLayout createCard() {
+        LinearLayout card = k.card();
+        card.setTag("create");
+        card.addView(k.strong("发起收款", Kit.T_H3, th.TXT));
+        card.addView(k.txt("生成收款链接，发给客户扫码支付；客户付款后自动核销。", Kit.T_SM, th.SUB), k.fullTop(6));
+
+        EditText amountEt = k.field("收款金额");
+        amountEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        card.addView(amountEt, k.fullTop(12));
+
+        EditText noteEt = k.field("备注（选填）");
+        card.addView(noteEt, k.fullTop(10));
+
+        card.addView(k.txt("收款通道", Kit.T_MICRO, th.DIM), k.fullTop(12));
+        card.addView(channelRow(), k.fullTop(6));
+
+        TextView btn = k.primaryBtn("生成收款链接", () -> genOrder(amountEt, noteEt));
+        card.addView(btn, k.fullTop(14));
+        return card;
+    }
+
+    private LinearLayout channelRow() {
+        final String[][] opts = {
+            {"微信", "WECHAT"}, {"支付宝", "ALIPAY"}, {"银联", "UNIONPAY"}, {"翼支付", "BESTPAY"}
+        };
+        LinearLayout row = k.row();
+        refreshChannelRow(row, opts);
+        return row;
+    }
+
+    private void refreshChannelRow(LinearLayout row, String[][] opts) {
+        row.removeAllViews();
+        for (String[] op : opts) {
+            boolean sel = op[1].equals(orderType);
+            TextView chip = k.chip(op[0], sel, () -> { orderType = op[1]; refreshChannelRow(row, opts); });
+            row.addView(chip, k.weightGap(8));
+        }
+    }
+
+    private void genOrder(EditText amountEt, EditText noteEt) {
+        String a = amountEt.getText().toString().trim();
+        double amt;
+        try { amt = Double.parseDouble(a); } catch (Exception e) { amt = 0; }
+        if (!(amt > 0)) { h.toast("请输入大于 0 的收款金额"); return; }
+        k.hideKb(amountEt);
+        final double amount = amt;
+        final String note = noteEt.getText().toString().trim();
+        h.toast("正在生成收款链接…");
+        h.bg(() -> {
+            try {
+                JSONObject b = new JSONObject();
+                b.put("amount", amount);
+                b.put("order_type", orderType);
+                b.put("note", note);
+                b.put("goods_des", "小莓ERP收款");
+                b.put("source", "android");
+                JSONObject r = Api.post(h, "/api/fpq/native", b);
+                if (r != null && r.optBoolean("ok", false)) {
+                    final long id = r.optLong("id", 0);
+                    h.ui(() -> showShare(id, amount));
+                } else {
+                    final String err = r == null ? "生成失败，请重试" : r.optString("error", "生成失败");
+                    h.ui(() -> h.toast(err));
+                }
+            } catch (Api.ApiException e) {
+                h.ui(() -> h.toast(e.getMessage()));
+            } catch (Exception e) {
+                h.ui(() -> h.toastErr(e));
+            }
+        });
+    }
+
+    private void showShare(long id, double amount) {
+        String link = Api.BASE + "/pay.html?o=" + id;
+        // 定位并移除「发起收款」卡片，在同位置插入「收款链接已生成」卡片
+        int idx = body.getChildCount();
+        for (int i = 0; i < body.getChildCount(); i++) {
+            if ("create".equals(body.getChildAt(i).getTag())) { idx = i; break; }
+        }
+        if (idx < body.getChildCount()) body.removeViewAt(idx);
+        LinearLayout sv = shareCard(id, amount, link);
+        body.addView(sv, idx);
+        startPoll(sv, id, amount);
+    }
+
+    /** 按 tag 移除某张卡片（用于关闭收款态） */
+    private void removeCardByTag(String tag) {
+        for (int i = body.getChildCount() - 1; i >= 0; i--) {
+            Object t = body.getChildAt(i).getTag();
+            if (tag.equals(t)) { body.removeViewAt(i); break; }
+        }
+    }
+
+    private LinearLayout shareCard(long id, double amount, String link) {
+        LinearLayout card = k.card();
+        card.setTag("share");
+        card.addView(k.strong("收款链接已生成", Kit.T_H3, th.TXT));
+
+        TextView amtV = k.num("¥" + k.yuan(amount), 28f, th.TXT, true);
+        amtV.setPadding(0, k.dp(6), 0, 0);
+        card.addView(amtV);
+        card.addView(k.txt("通过 " + chLabel(orderType) + " 收款 · 客户扫码或长按识别二维码付款", Kit.T_MICRO, th.DIM), k.fullTop(4));
+
+        TextView linkV = k.txt(link, Kit.T_SM, th.SUB);
+        linkV.setTextIsSelectable(true);
+        card.addView(linkV, k.fullTop(10));
+
+        TextView copyBtn = k.primaryBtn("复制收款链接", () -> copyLink(link));
+        card.addView(copyBtn, k.fullTop(12));
+
+        LinearLayout row2 = k.row();
+        row2.addView(k.ghostBtn("系统分享", () -> shareLink(link)), k.weight());
+        row2.addView(k.ghostBtn("浏览器打开", () -> openLink(link)), k.weightGap(0));
+        card.addView(row2, k.fullTop(10));
+
+        TextView status = k.txt("等待支付…", Kit.T_BODY, th.SUB);
+        status.setTag("status");
+        card.addView(status, k.fullTop(14));
+
+        TextView closeBtn = k.textBtn("关闭", th.DIM, () -> {
+            pollStop.set(true);
+            removeCardByTag("share");
+            body.addView(createCard(), body.getChildCount());
+        });
+        LinearLayout closeWrap = k.row();
+        closeWrap.setGravity(Gravity.END);
+        closeWrap.addView(closeBtn);
+        card.addView(closeWrap, k.fullTop(6));
+        return card;
+    }
+
+    private void startPoll(final LinearLayout sv, final long id, final double amount) {
+        pollStop.set(false);
+        h.bg(() -> {
+            long start = System.currentTimeMillis();
+            while (!pollStop.get() && System.currentTimeMillis() - start < 15L * 60 * 1000) {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { break; }
+                if (pollStop.get()) break;
+                try {
+                    JSONObject d = Api.get(h, "/api/fpq/share/" + id);
+                    if (d == null || !d.optBoolean("ok", false)) continue;
+                    JSONObject o = d.optJSONObject("order");
+                    if (o == null) continue;
+                    String st = o.optString("status", "");
+                    double amt = o.optDouble("amount", amount);
+                    long exp = o.optLong("expire_at", 0);
+                    if ("paid".equals(st)) {
+                        h.ui(() -> { swapCard(sv, paidCard(amt)); h.toast("收款成功 ¥" + k.yuan(amt)); });
+                        break;
+                    } else if ("closed".equals(st) || "failed".equals(st)) {
+                        h.ui(() -> swapCard(sv, closedCard(amt, "该收款单已关闭，请联系商家重新发起。")));
+                        break;
+                    } else if (exp > 0 && System.currentTimeMillis() > exp) {
+                        h.ui(() -> swapCard(sv, closedCard(amt, "收款码已失效，请联系商家重新发起。")));
+                        break;
+                    }
+                } catch (Exception ignore) { /* 网络抖动：继续轮询 */ }
+            }
+            pollStop.set(true);
+        });
+    }
+
+    private void swapCard(View oldCard, View newCard) {
+        int idx = body.indexOfChild(oldCard);
+        if (idx < 0) { body.addView(newCard); return; }
+        body.removeViewAt(idx);
+        body.addView(newCard, idx);
+    }
+
+    private LinearLayout paidCard(double amount) {
+        LinearLayout card = k.card();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        IconView ok = new IconView(h.act(), Ico.CHECK_C, th.OK, k.dp(48), 1.1f);
+        LinearLayout okWrap = k.row();
+        okWrap.setGravity(Gravity.CENTER);
+        okWrap.addView(ok);
+        card.addView(okWrap, k.fullTop(6));
+        card.addView(k.strong("收款成功", Kit.T_H2, th.TXT));
+        TextView amtV = k.num("¥" + k.yuan(amount), 30f, th.TXT, true);
+        amtV.setPadding(0, k.dp(6), 0, 0);
+        card.addView(amtV);
+        card.addView(k.txt("本笔收款已到账并自动核销，您可关闭此页面。", Kit.T_SM, th.SUB), k.fullTop(8));
+        return card;
+    }
+
+    private LinearLayout closedCard(double amount, String msg) {
+        LinearLayout card = k.card();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.addView(k.strong("收款未成功", Kit.T_H2, th.DANGER));
+        TextView amtV = k.num("¥" + k.yuan(amount), 24f, th.SUB, true);
+        amtV.setPadding(0, k.dp(6), 0, 0);
+        card.addView(amtV);
+        card.addView(k.txt(msg, Kit.T_SM, th.SUB), k.fullTop(8));
+        return card;
+    }
+
+    // ==================== 链接操作 ====================
+
+    private void copyLink(String link) {
+        try {
+            ClipboardManager cm = (ClipboardManager) h.act().getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("小莓ERP收款链接", link));
+            h.toast("收款链接已复制");
+        } catch (Exception e) { h.toastErr(e); }
+    }
+
+    private void shareLink(String link) {
+        try {
+            Intent it = new Intent(Intent.ACTION_SEND);
+            it.setType("text/plain");
+            it.putExtra(Intent.EXTRA_TITLE, "小莓ERP收款");
+            it.putExtra(Intent.EXTRA_TEXT, link);
+            h.act().startActivity(Intent.createChooser(it, "分享收款链接"));
+        } catch (Exception e) { h.toastErr(e); }
+    }
+
+    private void openLink(String link) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            h.act().startActivity(it);
+        } catch (Exception e) { h.toastErr(e); }
+    }
+
+    private static String chLabel(String t) {
+        t = t == null ? "" : t.toUpperCase();
+        if (t.equals("WECHAT") || t.equals("WXAPP") || t.equals("WXH5") || t.equals("WXXS")) return "微信";
+        if (t.equals("ALIPAY")) return "支付宝";
+        if (t.equals("UNIONPAY")) return "银联";
+        if (t.equals("BESTPAY")) return "翼支付";
+        return "在线收款";
     }
 
     // ==================== 状态卡 ====================
@@ -98,7 +359,7 @@ public class ScreenFpq {
         card.addView(k.strong("在线收款未启用", Kit.T_H3, th.TXT));
         card.addView(k.txt("服务端环境变量 FPQ_ENABLED 尚未置为 1，收款接口整体停用。",
             Kit.T_SM, th.SUB), k.fullTop(6));
-        card.addView(k.txt("开启并配置凭据后，本入口即可查看收款概览；网页端「经营决策 → 在线收款」提供完整收银台。",
+        card.addView(k.txt("开启并配置凭据后，本入口即可查看收款概览与发起收款；网页端「经营决策 → 在线收款」提供完整收银台。",
             Kit.T_MICRO, th.DIM), k.fullTop(8));
         return card;
     }
@@ -172,7 +433,7 @@ public class ScreenFpq {
         if (mch.length() > 0) card.addView(k.kvRow("商户号", mch), k.fullTop(6));
         if (notify.length() > 0) card.addView(k.kvRow("异步通知", notify), k.fullTop(6));
 
-        card.addView(k.txt("主扫与被扫收款请先在网页端收款台完成；手机端原生收银台（扫码枪 / 相机识码）在后续版本接入。",
+        card.addView(k.txt("主扫与被扫收款请先在网页端收款台完成；手机端现已支持「发起收款」生成远程收款链接，发给客户扫码即可。",
             Kit.T_MICRO, th.DIM), k.fullTop(10));
 
         TextView btn = k.primaryBtn("打开网页端收款台", this::openWeb);

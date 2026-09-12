@@ -138,6 +138,20 @@ public class MainActivity extends AppCompatActivity {
         toast(m);
     }
 
+    /** 触觉反馈：ok=true 单短振（成功），false 双短振（失败）。供扫码/提交等关键动作提示。 */
+    public void vibrate(boolean ok) {
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            long[] pattern = ok ? new long[]{0, 30} : new long[]{0, 40, 70, 40};
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                v.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1));
+            } else {
+                v.vibrate(pattern, -1);
+            }
+        } catch (Exception ignore) { }
+    }
+
     // ==================== 账号 ====================
 
     public void loadMe() {
