@@ -1,6 +1,18 @@
 -- 小莓进销存 D1 schema（通用零售/批发 · SaaS 多账套）
 -- 建表：wrangler d1 execute xiaomei-erp-d1 --remote --file=schema.sql
 --
+-- 🔴 【安装路径 = 本文件 + schema_migrations/ 全部迁移（按文件名排序）】
+--   两者合起来才等于线上真实结构，**本文件单独跑不等于完整库**（有若干表只存在于迁移里）。
+--   本文件单跑会缺表 → 该功能一调即 500（no such table）。
+--   这条路径已由 `python3 tools/schema_drift_check.py`（离线模式）守护，并纳入 acceptance.sh：
+--   它会「空库重放 schema.sql + 全部迁移」，断言**代码引用到的每张表都能被建出来**，
+--   以及**线上与重放逐表逐列一致**。改动本文件或新增迁移后务必重跑。
+--
+-- ⚠ 历史教训（v3.51）：`module_customizations` 表当时只存在于迁移里、且该迁移从未在线上执行，
+--   而 store.js 的 getModuleCustomization 又在首屏接口上读它 → 每次加载 /api/settings/modules 必 500，
+--   前端 catch 把它吞掉 → 界面照常、模块开关与行业术语静默失效，**潜伏多个版本无人发现**。
+--   因此：新增表/列必须**同时**确认「迁移已真正在线上执行」，不能只提交文件。
+--
 -- 【SaaS 兼容策略】所有业务表 owner 列现表示 workspace_id（账套 ID）。
 -- v1.0 单租户期间 owner = user.id；v1.1 注册自动建 workspace(id=user.id) 平滑过渡，无需数据迁移。
 -- 未来多账套时，user.id 与 workspace_id 解耦，owner 列保持 workspace_id 语义不变。
@@ -65,6 +77,8 @@ CREATE TABLE IF NOT EXISTS warehouses (
   owner INTEGER NOT NULL,
   name TEXT NOT NULL,
   location TEXT,
+  -- v3.51 回写：同上，线上有 created_at 但无任何安装路径创建它（同为线上直接 ALTER 的遗留）。
+  created_at INTEGER,
   UNIQUE(owner, name)
 );
 CREATE INDEX IF NOT EXISTS idx_wh_owner ON warehouses(owner);
@@ -141,6 +155,9 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   product_id INTEGER NOT NULL,
   qty REAL NOT NULL,
   price REAL DEFAULT 0,
+  -- v3.51 回写：线上存在 unit 列，但 schema.sql 与全部迁移都造不出它（当初是直接对线上
+  -- 执行 ALTER 加的，未落成迁移文件）→ 新装库缺列，建采购单必 no such column。
+  unit TEXT DEFAULT '',
   batch_no TEXT NOT NULL DEFAULT '',   -- 批次号（商品启用批次时有效）
   produced_at TEXT,                    -- 生产日期 YYYY-MM-DD
   expire_at TEXT,                      -- 到期日期 YYYY-MM-DD

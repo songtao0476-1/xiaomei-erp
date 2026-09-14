@@ -2401,17 +2401,48 @@ export function applyModuleCustomization(modules, cust) {
   return [...inOrder, ...rest];
 }
 
-/** 读取账套模块定制；无记录返回默认空定制 */
+/** 读取账套模块定制；无记录返回默认空定制
+ *
+ * 🔴 读失败（典型：`module_customizations` 表缺失）**不抛异常**。
+ * 本函数是 `/api/settings/modules` 首屏引导链路上的一环，一次缺表曾让整个 ERP 首页
+ * 每次加载都 500（error code 1101），而前端 `loadFeatures()` 的 catch 又把它吞了 →
+ * 界面照常显示、模块开关与行业术语静默失效、且在别的设备改了开关这台永远同步不过来。
+ * 「缺表」不该升级成「整个应用打不开」，故此处降级为默认值。
+ *
+ * ⚠ 返回值是**数据契约**（前端定制编辑器直接消费），故只含定制本身三个字段；
+ *   降级与否由 `moduleCustomHealth()` 单独探测，不污染契约、也不与既有断言冲突。
+ */
 export async function getModuleCustomization(db, wsid) {
-  const row = await db.prepare(
-    `SELECT rename, module_order, group_rename FROM module_customizations WHERE workspace_id=?`
-  ).bind(wsid).first();
-  if (!row) return { rename: {}, order: null, group_rename: {} };
-  let rename = {}, order = null, group_rename = {};
-  try { rename = row.rename ? JSON.parse(row.rename) : {}; } catch (e) { rename = {}; }
-  try { order = row.module_order ? JSON.parse(row.module_order) : null; } catch (e) { order = null; }
-  try { group_rename = row.group_rename ? JSON.parse(row.group_rename) : {}; } catch (e) { group_rename = {}; }
-  return { rename: rename || {}, order, group_rename: group_rename || {} };
+  try {
+    const row = await db.prepare(
+      `SELECT rename, module_order, group_rename FROM module_customizations WHERE workspace_id=?`
+    ).bind(wsid).first();
+    if (!row) return { rename: {}, order: null, group_rename: {} };
+    let rename = {}, order = null, group_rename = {};
+    try { rename = row.rename ? JSON.parse(row.rename) : {}; } catch (e) { rename = {}; }
+    try { order = row.module_order ? JSON.parse(row.module_order) : null; } catch (e) { order = null; }
+    try { group_rename = row.group_rename ? JSON.parse(row.group_rename) : {}; } catch (e) { group_rename = {}; }
+    return { rename: rename || {}, order, group_rename: group_rename || {} };
+  } catch (e) {
+    console.error('[schema] getModuleCustomization 降级（疑似缺表，功能将不可用）:',
+      String((e && e.message) || e));
+    return { rename: {}, order: null, group_rename: {} };
+  }
+}
+
+/** 库结构哨兵：探测模块定制表是否真的可用
+ *
+ * 与上面那个「降级不抛」配套 —— 允许降级，但**不允许静默**。首屏接口把结果作为
+ * `schema_ok` 回传，让「缺表」在接口层就可观测，而不是又一次变成界面上看不见的错。
+ * 配套离线防线：`tools/schema_drift_check.py`（已纳入 acceptance.sh 第 7 段）。
+ */
+export async function moduleCustomHealth(db) {
+  try {
+    await db.prepare(`SELECT 1 FROM module_customizations LIMIT 1`).first();
+    return { ok: true, err: '' };
+  } catch (e) {
+    return { ok: false, err: String((e && e.message) || e) };
+  }
 }
 
 /** 写入账套模块定制；非法 key（非模块 id / 非合法分组）静默剔除，不报错 */

@@ -20,7 +20,7 @@ import {
   loadAliases, setAlias, clearAlias, normAlias,
   listCustomFieldDefs, listAllCustomFieldDefs, upsertCustomFieldDef, deleteCustomFieldDef,
   getEntityAttrsBulk, setEntityAttrs, attachExtraFields,
-  getModuleCustomization, setModuleCustomization, applyModuleCustomization,
+  getModuleCustomization, setModuleCustomization, applyModuleCustomization, moduleCustomHealth,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
@@ -1184,6 +1184,7 @@ export default {
       const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first().catch(() => null);
       const ind = (row && row.industry) || null;
       const modulesCustom = await getModuleCustomization(db, wsid);
+      const schemaHealth = await moduleCustomHealth(db);
       return json({
         modules: applyModuleCustomization(MODULES, modulesCustom),  // v3.29：叠加账套定制（重命名/排序/分组）
         hard_gate: true,                                     // v3.28：标注门禁已下沉到 API 层
@@ -1193,6 +1194,10 @@ export default {
         industry_note: industryNote(ind),
         industry_default_disabled: disabledForIndustry(ind),
         modules_custom: modulesCustom,                       // v3.29：定制原文，供前端编辑器
+        // v3.51：库结构降级哨兵。正常恒为 true；为 false 说明模块定制表缺失、功能已降级
+        // （v3.51 线上事故即此）—— 让「静默降级」在接口层面即可观测。
+        schema_ok: schemaHealth.ok,
+        schema_err: schemaHealth.err || undefined,
       });
     }
     // v3.29：账套模块定制（rename / order / group_rename）
