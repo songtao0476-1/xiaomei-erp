@@ -738,7 +738,9 @@ const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   cache:{categories:[],warehouses:[],products:[]},editing:null,skuEdited:false,
   industries:null, regIndustry:'',
   // v3.26 功能模块开关：先取本地缓存避免刷新闪烁，登录/切账套后由服务端覆盖
-  features:(()=>{try{return JSON.parse(localStorage.getItem('erpFeatures')||'null')}catch(e){return null}})()};
+  features:(()=>{try{return JSON.parse(localStorage.getItem('erpFeatures')||'null')}catch(e){return null}})(),
+  // v3.50 库存策略 { neg:0|1 }：同样先吃本地缓存，避免库存页开关闪跳；随后由服务端覆盖
+  stockPolicy:(()=>{try{return JSON.parse(localStorage.getItem('erpStockPolicy')||'null')}catch(e){return null}})()};
 
 // RBAC 权限判定（017）：module 域 × action(view/create/edit/audit/delete)
 // state.perms = { sale:['view','create'], ... }，来自 /api/me.perms 或 /api/rbac/summary
@@ -841,7 +843,7 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足，无法出库',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
+const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
 function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
@@ -1537,6 +1539,13 @@ async function loadFeatures(){
   try{
     const d=await get('/api/settings/modules');
     await applyFeatures(d.all?null:(d.enabled||[]));
+    // v3.50：库存策略是账套级的，切账套后必须同批刷新 ——
+    //   否则会把上一账套的「允许负库存」带过来，在另一个账套里静默放行。
+    try{
+      const sp=await get('/api/settings/stock-policy');
+      state.stockPolicy=(sp&&sp.policy)||{neg:0};
+      try{localStorage.setItem('erpStockPolicy',JSON.stringify(state.stockPolicy))}catch(e){}
+    }catch(e){ state.stockPolicy={neg:0}; }
     return d;
   }catch(e){
     try{const c=JSON.parse(localStorage.getItem('erpFeatures')||'null');state.features=c}catch(e2){}
@@ -1653,8 +1662,15 @@ async function ensureBase(){
   if(state.cache.categories.length===0)jobs.push(get('/api/categories').then(d=>{state.cache.categories=(d&&d.rows)||[]}));
   if(state.cache.warehouses.length===0)jobs.push(get('/api/warehouses').then(d=>{state.cache.warehouses=(d&&d.rows)||[]}));
   if(state.cache.products.length===0)jobs.push(get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[]}));
+  // v3.50 库存策略：全站只拉一次（库存页开关、单据确认提示都依赖它）。
+  // 拉取失败回落「不放行」—— 与后端 negAllowed 的失败口径一致，宁可多问一次也不要静默扣成负数。
+  if(!state.stockPolicy)jobs.push(get('/api/settings/stock-policy')
+    .then(d=>{state.stockPolicy=(d&&d.policy)||{neg:0};try{localStorage.setItem('erpStockPolicy',JSON.stringify(state.stockPolicy))}catch(e){}})
+    .catch(()=>{state.stockPolicy={neg:0}}));
   if(jobs.length)await Promise.all(jobs);
 }
+/** 是否允许负库存（账套级长期策略）。任何「库存不足要不要拦」的判断都走这里，不要各写各的。 */
+function negStockOn(){return !!(state.stockPolicy&&Number(state.stockPolicy.neg)===1)}
 function catName(id){if(!id&&id!==0)return '—';const c=(state.cache.categories||[]).find(x=>x&&x.id===Number(id));return c?c.name:'—'}
 function whName(id){const w=state.cache.warehouses.find(x=>x.id===Number(id));return w?w.name:'—'}
 function prodName(id){const p=state.cache.products.find(x=>x.id===Number(id));return p?p.name:'#'+id}
@@ -2371,6 +2387,22 @@ const invQInput=debounce(v=>{const f=invFilter();f.q=v;f.page=1;renderInventory(
 function invSet(k,v){const f=invFilter();f[k]=v;if(k!=='page')f.page=1;state.curWh=(f.wh||'');renderInventory();}
 function invToggleLow(){const f=invFilter();f.low=!f.low;f.page=1;renderInventory();}
 function invPage(d){const f=invFilter();f.page=Math.max(1,(Number(f.page)||1)+d);renderInventory();}
+/* v3.50 允许负库存（账套级）开关。
+   设计取舍：做成「一次设定、长期生效」的策略，而不是每单弹一次「是否强制出库」——
+   配件行业「先发货后补进货」是常态，逐单弹窗的结果一定是弹窗疲劳后一路点确定，
+   于是拦截形同虚设、真该拦的提示也被连坐。要么拦死、要么放行，别让人条件反射跳过。 */
+async function toggleNegStock(){
+  if(!can('inventory','edit')){toast('需要「库存管理 · 编辑」权限','err');return}
+  const on=negStockOn();
+  if(!on&&!confirm('开启「允许负库存」？\n\n· 销售出库 / 调拨出仓 / 工单领料在库存不足时不再拦截，库存直接扣为负数\n· 适合「先发货、后补进货」的经营方式\n· 整机与序列号商品不受影响（仍必须是已建档的在库实体）\n· 出库后若产生负数，系统会提示并可在本页红色标注查看\n\n可随时关闭，关闭后恢复拦截。'))return;
+  try{
+    const r=await put('/api/settings/stock-policy',{policy:{neg:on?0:1}});
+    state.stockPolicy=(r&&r.policy)||{neg:on?0:1};
+    try{localStorage.setItem('erpStockPolicy',JSON.stringify(state.stockPolicy))}catch(e){}
+    toast(negStockOn()?'已开启允许负库存（出库不再拦截）':'已关闭允许负库存（恢复库存拦截）',negStockOn()?'warn':'ok');
+    renderInventory();
+  }catch(e){toastErr(e)}
+}
 async function renderInventory(){
   await ensureBase();
   const f=invFilter();
@@ -2389,25 +2421,27 @@ async function renderInventory(){
   const html=`<div class="toolbar"><div class="toolbar-left">
     <select id="invWh" onchange="invSet('wh',this.value)" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}" ${String(f.wh)===String(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select>
     <input value="${esc(f.q)}" placeholder="搜品名 / 编码" style="width:170px" oninput="invQInput(this.value)">
-    <button class="btn btn-ghost ${f.low?'active':''}" onclick="invToggleLow()">⚠ 仅看低库存</button></div>
+    <button class="btn btn-ghost ${f.low?'active':''}" onclick="invToggleLow()">⚠ 仅看低库存</button>
+    <button class="btn btn-ghost ${negStockOn()?'active':''}" onclick="toggleNegStock()" title="开启后出库不再因库存不足被拦，库存可直接扣为负数（整机与序列号商品除外）">📉 允许负库存${negStockOn()?'：已开':''}</button></div>
     <div class="toolbar-right"><button class="btn btn-ghost" onclick="openStockLedger()">📜 流水台账</button><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-ghost" onclick="Rack3D.open()">🧊 3D货架定位</button><button class="btn btn-ghost" onclick="openRackLabel()">🏷️ 库位标签</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const sums=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
     ${stat('在库品类',num(S.kinds||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',curWhName)}
     ${stat('在库数量',num(S.qty||0)+' <span style="font-size:11px;color:var(--txt3)">件</span>')}
     ${stat('库存成本金额',money(S.value||0))}
     ${stat('偏低预警',num(S.low_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.low_cnt>0?'需补货':'库存健康'),S.low_cnt>0?'#d9822b':'var(--txt)')}
-    ${stat('缺货',num(S.out_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.out_cnt>0?'需采购':'无缺货'),S.out_cnt>0?'#e53935':'var(--txt)')}</div>`;
+    ${stat('缺货',num(S.out_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.out_cnt>0?'需采购':'无缺货'),S.out_cnt>0?'#e53935':'var(--txt)')}
+    ${Number(S.neg_cnt||0)>0?stat('负库存',num(S.neg_cnt)+' <span style="font-size:11px;color:var(--txt3)">类</span>','已放行出库，待补货','#e53935'):''}</div>`;
   const body=rows.length?`<div class="panel"><div class="table-wrap"><table>
   <thead><tr><th>商品</th><th>仓库</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>状态</th><th style="text-align:right">库存金额</th><th style="text-align:right">操作</th></tr></thead>
   <tbody>${rows.map(r=>{
     const st=Number(r.total_qty||0);
     const ss=Number(r.safety_stock||0);
-    const out=st<=0, low=!out&&st<=ss;
-    return `<tr><td><b>${esc(r.name||prodName(r.id))}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
+    const neg=st<0, out=st===0, low=st>0&&st<=ss;
+    return `<tr${neg?' style="background:rgba(229,57,53,.07)"':''}><td><b>${esc(r.name||prodName(r.id))}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
     <td>${esc(f.wh?whName(Number(f.wh)):'全部仓合计')}</td>
-    <td class="num" style="text-align:right"><b>${num(st)}</b><span style="font-size:11px;color:var(--txt3)"> ${esc(r.unit||'')}</span></td>
+    <td class="num" style="text-align:right"><b${neg?' style="color:#e53935"':''}>${num(st)}</b><span style="font-size:11px;color:var(--txt3)"> ${esc(r.unit||'')}</span></td>
     <td class="num" style="text-align:right">${num(ss)}</td>
-    <td>${out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>'}</td>
+    <td>${neg?'<span class="tag tag-danger">负库存</span>':out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>'}</td>
     <td class="money" style="text-align:right">${money(st*Number(r.cost_price||0))}</td>
     <td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="openStockLedger(${r.id})">📜 流水</button><button class="btn btn-ghost btn-sm" onclick="openAdjustModal(${r.id})">± 调整</button></td></tr>`}).join('')}
   </tbody></table></div>
@@ -3543,14 +3577,23 @@ function isPurchaseType(t){return t==='purchase'}
 
 /* ---------- 确认（入库/出库） ---------- */
 async function confirmOrder(type,id,force){
+  // 基本确认保留（防误触）。注意：账套开了「允许负库存」时后端根本不会回 insufficient，
+  // 下面的二次确认分支自然不触发 —— 前端不需要再判策略，判了反而多一处可能与后端不一致的口径。
   if(!force&&!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
   const ep=type==='purchase'?'purchases':'sales';
-  try{await post(`/api/${ep}/${id}/confirm`,{force:!!force});toast('已'+(type==='purchase'?'入库':'出库'));await (type==='purchase'?renderPurchase():renderSale());dirty()}
+  try{
+    const r=await post(`/api/${ep}/${id}/confirm`,{force:!!force});
+    // v3.50：放行负库存后给出明确回执 —— 「已出库」和「已出库，但欠了 3 个商品的货」不是同一件事
+    const ni=(r&&r.neg_items)||[];
+    if(ni.length)toast('已出库 · '+ni.length+' 个商品库存转为负数，请尽快补货','warn');
+    else toast('已'+(type==='purchase'?'入库':'出库'));
+    await (type==='purchase'?renderPurchase():renderSale());dirty();
+  }
   catch(e){
     const key=(e&&e.error)||'';
     // v3.33 允许负库存出库：销售出库遇库存不足时，二次确认后带 force 重试（采购入库不受影响）
     if(type==='sale'&&!force&&['insufficient','insufficient_expired','insufficient_expiring'].includes(key)){
-      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖'))return confirmOrder(type,id,true);
+      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖\n\n💡 若该场景是常态，可在「实时库存」页开启「允许负库存」，此后不再逐单询问'))return confirmOrder(type,id,true);
       return;
     }
     toastErr(e);
@@ -5891,38 +5934,55 @@ async function printStockTakeReport(takeId){
   const rep=t.report;
   const cfg=printCfg('stocktake');
   const items=(t.items||[]).filter(it=>it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs((it.counted_qty||0)-(it.expected_qty||0))>0.0001);
-  const rows=items.map((it,i)=>{const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
-    return `<tr><td class="c">${i+1}</td><td class="l">${esc(it.sku||'')}</td><td class="l">${esc(it.product_name||'')}</td>
-      <td class="c">${esc(it.unit||'')}</td><td class="r">${num(exp)}</td><td class="r">${num(cnt)}</td>
-      <td class="r">${dl>0?'盘盈 +'+num(dl):'盘亏 '+num(dl)}</td><td class="r">${money(Math.abs(dl*Number(it.cost_price||0)))}</td>
-      <td class="c">${esc(it.loss_reason||'')}</td></tr>`;}).join('');
+  // v3.50 列宽自适应：与销售/采购单同一套算法，先落纯文本二维数组再按内容度量
+  const stHeads=['#','编码','商品名称','单位','账面数','实盘数','差异','差异金额','报损原因'];
+  const stData=items.map((it,i)=>{
+    const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
+    return [String(i+1), it.sku||'', it.product_name||'', it.unit||'',
+            num(exp), num(cnt), (dl>0?'盘盈 +'+num(dl):'盘亏 '+num(dl)),
+            money(Math.abs(dl*Number(it.cost_price||0))), it.loss_reason||''];
+  });
+  const stPct=printColWidths(stHeads,stData);
+  const stColgroup=`<colgroup>${stPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
+  const rows=stData.map(r=>`<tr><td class="c">${esc(r[0])}</td><td class="l mono">${esc(r[1])}</td>
+      <td class="l">${esc(r[2])}</td><td class="c">${esc(r[3])}</td>
+      <td class="r">${esc(r[4])}</td><td class="r">${esc(r[5])}</td>
+      <td class="r ${String(r[6]).indexOf('盘盈')===0?'red':'grn'}">${esc(r[6])}</td>
+      <td class="r b">${esc(r[7])}</td><td class="c">${esc(r[8])}</td></tr>`).join('');
   const rb=(rep&&rep.reason_breakdown||[]).map(x=>`${esc(x.reason)}:${num(x.qty)}（${money(x.amount)}）`).join('　');
   const doc=`<!doctype html><html><head><meta charset="utf-8"><style>
-  *{box-sizing:border-box;margin:0;padding:0}body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111}
+  *{box-sizing:border-box;margin:0;padding:0}body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
   @page{size:A4;margin:12mm}.sheet{width:100%;max-width:186mm;margin:0 auto}
-  h1.co{font-size:20px;text-align:center;letter-spacing:2px}.meta-co{text-align:center;font-size:12px;color:#555;margin:4px 0 2px}
-  h2.title{text-align:center;font-size:17px;margin:6px 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
-  .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}.kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
-  table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}th,td{border:1px solid #444;padding:5px 6px}
-  tr{page-break-inside:avoid}th{background:#eee}.c{text-align:center}.r{text-align:right}.l{text-align:left}
-  .sums{margin-top:8px;font-size:13px;line-height:1.8}.red{color:#A3001D;font-weight:700}.grn{color:#0a7a3d;font-weight:700}
-  .foot{margin-top:24px;display:flex;justify-content:space-between;font-size:13px}.foot .bl{width:45%}
-  .foot .underline{display:inline-block;min-width:150px;border-bottom:1px solid #444;height:18px}
+  h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}.meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
+  h2.title{text-align:center;font-size:18px;letter-spacing:6px;margin:8px 0 6px;border-bottom:2px solid #111;padding-bottom:6px}
+  .row{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}.kv{display:flex;gap:20px;font-size:13px;margin:5px 0;flex-wrap:wrap}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;table-layout:fixed}
+  th,td{border:1px solid #555;padding:6px 7px;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+  tr{page-break-inside:avoid}thead{display:table-header-group}
+  th{background:#eef1f5;font-weight:700;border-bottom:1.5px solid #333}
+  .c{text-align:center}.r{text-align:right}.l{text-align:left}.b{font-weight:700}
+  .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
+  .sums{margin-top:10px;font-size:13px;line-height:2}.red{color:#A3001D;font-weight:700}.grn{color:#0a7a3d;font-weight:700}
+  .foot{margin-top:32px;display:flex;justify-content:space-between;gap:14px;font-size:16px;font-weight:700}
+  .foot .bl{width:45%;white-space:nowrap;line-height:2}
+  .foot .underline{display:inline-block;min-width:150px;border-bottom:1.5px solid #222;height:20px;vertical-align:bottom}
+  .signoff{margin-top:20px;font-size:15.5px;font-weight:700;letter-spacing:.5px}
+  .cofoot{margin-top:14px;text-align:center;font-size:11.5px;color:#555;border-top:1px solid #ccc;padding-top:7px;line-height:1.7}
   @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><div class="sheet">
     <h1 class="co">${esc(cfg.co||'')}</h1>
     <h2 class="title">库 存 盘 点 差 异 报 告</h2>
     <div class="row"><span>报告编号：${esc((rep&&rep.report_no)||t.code+'-R')}</span><span>日期：${printFmtDate(rep?rep.created_at:t.created_at)}</span></div>
     <div class="kv"><span>关联盘点单：<b>${esc(t.code||'')}</b></span><span>仓库：<b>${esc(t.warehouse_name||'')}</b></span>
       <span>类型：${t.kind==='partial'?'抽盘/分区':'全盘'}</span><span>过账人：${esc((rep&&rep.generated_by)||t.reviewed_by||'')}</span></div>
-    <table><thead><tr><th style="width:26px">#</th><th>编码</th><th>商品名称</th><th style="width:36px">单位</th>
-      <th class="r">账面数</th><th class="r">实盘数</th><th class="r">差异</th><th class="r">差异金额</th><th>报损原因</th></tr></thead>
+    <table>${stColgroup}<thead><tr>${stHeads.map((h,i)=>`<th class="${(i===0||i===3||i===8)?'c':(i===1||i===2?'l':'r')}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rows||'<tr><td colspan="9" style="text-align:center;color:#888">无差异明细</td></tr>'}</tbody></table>
     <div class="sums">共 ${num((rep&&rep.diff_items)||0)} 项有差异 / ${num((rep&&rep.total_items)||0)} 项参与盘点
       <br>盘盈：<span class="red">+${num(rep?rep.gain_qty:0)}</span>（${money(rep?rep.gain_amount:0)}）　盘亏：<span class="grn">-${num(rep?rep.loss_qty:0)}</span>（${money(rep?rep.loss_amount:0)}）
       <br>报损原因：${rb||'无'}
     </div>
     <div class="foot"><div class="bl">盘点人签字：<span class="underline"></span></div><div class="bl">复核签字：<span class="underline"></span></div></div>
-    <div style="text-align:center;font-size:11px;color:#666;margin-top:12px">${esc(cfg.foot||'')}</div>
+    <div class="signoff">${esc(cfg.foot||PRINT_FOOT_DEFAULT)}</div>
+    ${cfg.addr||cfg.tel?`<div class="cofoot">${[cfg.addr&&('地址：'+esc(cfg.addr)),cfg.tel&&('服务电话：'+esc(cfg.tel))].filter(Boolean).join('　|　')}</div>`:''}
   </div></body></html>`;
   buildPrintFrame(doc);
 }
@@ -5948,19 +6008,34 @@ async function printStockTakeSheet(id){
   const items=t.items||[];
   const counting=t.status==='counting';
   const cfg=printCfg('stocktake');
-  const rows=items.map((it,i)=>{
+  // v3.50 列宽自适应：先把「表头序列 + 每行文本」落成数组（列数随 显示条码/盘点状态 变化，一并算出）
+  const showCode=!!cfg.showPrice, showDiff=t.status==='completed';
+  const shHeads=['#'].concat(showCode?['条码/SKU']:[]).concat(['商品名称','单位','账面数','实盘数']).concat(showDiff?['差异']:[]);
+  const shData=items.map((it,i)=>{
     const exp=Number(it.expected_qty||0);
     const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
     const diff=(cnt===null)?'':((cnt-exp)>0?'盘盈 +'+num(cnt-exp):(cnt-exp)<0?'盘亏 '+num(cnt-exp):'相符');
-    return `<tr>
-      <td class="c">${i+1}</td>
-      ${cfg.showPrice?`<td class="c">${esc(it.sku||it.barcode||'')}</td>`:''}
-      <td class="l">${esc(it.product_name||'商品#'+it.product_id)}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-      <td class="c">${esc(it.unit||'')}</td>
-      <td class="r">${num(exp)}</td>
-      <td class="r">${counting?'':(cnt===null?'—':num(cnt))}</td>
-      ${t.status==='completed'?`<td class="r">${diff}</td>`:''}
-    </tr>`;
+    return [String(i+1)]
+      .concat(showCode?[it.sku||it.barcode||'']:[])
+      .concat([it.product_name||('商品#'+it.product_id), it.unit||'', num(exp),
+               counting?'':(cnt===null?'—':num(cnt))])
+      .concat(showDiff?[diff]:[]);
+  });
+  const shPct=printColWidths(shHeads,shData,3);
+  const shColgroup=`<colgroup>${shPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
+  // 表头对齐与表体保持一致：品名左对齐、编码/单位居中、数字列右对齐
+  const shHeadCls=h=>h==='商品名称'?'l':(h==='#'||h==='单位'||h==='条码/SKU'?'c':'r');
+  const rows=shData.map((r,i)=>{
+    const it=items[i]||{};
+    let k=1;
+    const cells=[`<td class="c">${esc(r[0])}</td>`];
+    if(showCode)cells.push(`<td class="c mono">${esc(r[k++])}</td>`);
+    cells.push(`<td class="l">${esc(r[k++])}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`);
+    cells.push(`<td class="c">${esc(r[k++])}</td>`);
+    cells.push(`<td class="r">${esc(r[k++])}</td>`);
+    cells.push(`<td class="r">${esc(r[k++])}</td>`);
+    if(showDiff)cells.push(`<td class="r">${esc(r[k++])}</td>`);
+    return `<tr>${cells.join('')}</tr>`;
   }).join('');
   // 汇总(已完成时显示盘盈/盘亏)
   let gain=0,loss=0,adj=0;
@@ -5970,25 +6045,29 @@ async function printStockTakeSheet(id){
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
     @page{size:A4;margin:12mm}
     .sheet{width:100%;max-width:186mm;margin:0 auto}
-    h1.co{font-size:20px;text-align:center;letter-spacing:2px}
-    .meta-co{text-align:center;font-size:12px;color:#555;margin:4px 0 2px}
-    h2.title{text-align:center;font-size:17px;margin:6px 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
-    .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}
-    .kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
-    table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
-    th,td{border:1px solid #444;padding:5px 6px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
+    h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}
+    .meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
+    h2.title{text-align:center;font-size:18px;letter-spacing:6px;margin:8px 0 6px;border-bottom:2px solid #111;padding-bottom:6px}
+    .row{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}
+    .kv{display:flex;gap:20px;font-size:13px;margin:5px 0;flex-wrap:wrap}
+    table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;table-layout:fixed}
+    th,td{border:1px solid #555;padding:6px 7px;text-align:left;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
     tr{page-break-inside:avoid}
-    th{background:#eee;font-weight:600}
+    thead{display:table-header-group}
+    th{background:#eef1f5;font-weight:700;border-bottom:1.5px solid #333}
     .c{text-align:center}.r{text-align:right}.l{text-align:left}
+    .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
     .mut{color:#888;font-size:11px;margin-left:4px}
     tr.emptyRow td{height:22px}
-    .sums{margin-top:8px;font-size:13px}
-    .foot{margin-top:24px;display:flex;justify-content:space-between;font-size:13px}
-    .foot .bl{width:45%}
-    .foot .underline{display:inline-block;min-width:150px;border-bottom:1px solid #444;height:18px}
+    .sums{margin-top:10px;font-size:13px}
+    .foot{margin-top:32px;display:flex;justify-content:space-between;gap:14px;font-size:16px;font-weight:700}
+    .foot .bl{width:45%;white-space:nowrap;line-height:2}
+    .foot .underline{display:inline-block;min-width:150px;border-bottom:1.5px solid #222;height:20px;vertical-align:bottom}
+    .signoff{margin-top:20px;font-size:15.5px;font-weight:700;letter-spacing:.5px}
+    .cofoot{margin-top:14px;text-align:center;font-size:11.5px;color:#555;border-top:1px solid #ccc;padding-top:7px;line-height:1.7}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
   </style></head><body><div class="sheet">
     <h1 class="co">${esc(cfg.co||'')}</h1>
@@ -5997,14 +6076,16 @@ async function printStockTakeSheet(id){
     <div class="row"><span>单据编号：${esc(t.code||'')}</span><span>日期：${printFmtDate(t.created_at)}</span></div>
     <div class="kv"><span>仓库：<b>${esc(t.warehouse_name||'')}</b></span><span>盘点人：<span class="mut">＿＿＿＿＿＿</span></span><span>复核：<span class="mut">＿＿＿＿＿＿</span></span></div>
     <table>
-      <thead><tr><th style="width:26px">#</th>${cfg.showPrice?`<th style="width:11%">条码/SKU</th>`:''}<th>商品名称</th><th style="width:36px">单位</th><th class="r" style="width:60px">账面数</th><th class="r" style="width:66px">实盘数</th>${t.status==='completed'?`<th class="r" style="width:80px">差异</th>`:''}</tr></thead>
+      ${shColgroup}
+      <thead><tr>${shHeads.map(h=>`<th class="${shHeadCls(h)}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rows}
       ${counting?'':''}</tbody>
     </table>
     ${!counting?`<div class="sums">共 ${num(items.length)} 项 · 调整 ${num(adj)} 项 · 盘盈 +${num(gain)} · 盘亏 -${num(loss)}</div>`:''}
     ${t.note?`<div class="row" style="margin-top:8px">备注：${esc(t.note)}</div>`:''}
     <div class="foot"><div class="bl">盘点人签字：<span class="underline"></span></div><div class="bl">复核人签字：<span class="underline"></span></div></div>
-    <div style="text-align:center;font-size:11px;color:#666;margin-top:14px">${esc(cfg.foot||'')}</div>
+    <div class="signoff">${esc(cfg.foot||PRINT_FOOT_DEFAULT)}</div>
+    ${cfg.addr||cfg.tel?`<div class="cofoot">${[cfg.addr&&('地址：'+esc(cfg.addr)),cfg.tel&&('服务电话：'+esc(cfg.tel))].filter(Boolean).join('　|　')}</div>`:''}
   </div></body></html>`;
   buildPrintFrame(doc);
 }
@@ -6023,9 +6104,14 @@ const PRINT_MODULES=[
   {id:'statement',label:'对账单'},
 ];
 const PRINT_MODULE_ALIAS={product:'material',stock:'stocktake'};
+/* v3.50 页脚默认落款：经办人 + 日期。
+   此前默认值是「经手人/客户签收/日期」混排，且一旦填了地址电话就被整行吞掉
+   （渲染层用 parts.length 决定显示谁），于是用户设了抬头就再也看不到落款。
+   现在落款独立成行、恒显示，地址电话另起一行小字。 */
+const PRINT_FOOT_DEFAULT='经办人：＿＿＿＿＿＿＿＿　　日期：＿＿＿＿年＿＿月＿＿日';
 function pcModLabel(k){const m=PRINT_MODULES.find(x=>x.id===(k||''));return m?m.label:'公共默认';}
 function printCfg(type){
-  const def={co:(state&&state.wsName)||'',tel:'',addr:'',foot:'经手人：＿＿＿＿　客户签收：＿＿＿＿　日期：＿＿＿＿',size:'A4',showPrice:1,showFoot:1};
+  const def={co:(state&&state.wsName)||'',tel:'',addr:'',foot:PRINT_FOOT_DEFAULT,size:'A4',showPrice:1,showFoot:1};
   let base={},mod={};
   try{ base=JSON.parse(localStorage.getItem('erpPrintCfg')||'{}')||{}; }catch(e){ base={}; }
   const key=PRINT_MODULE_ALIAS[type]||type||'';
@@ -6093,6 +6179,60 @@ function printQtyCell(it){
   }
   return num(it&&it.qty);
 }
+/* 文本显示宽度：全角（汉字/中文标点/全角符号/emoji）按 2 计，ASCII 按 1 计。
+   注意用 [...str] 迭代而非 charCodeAt —— emoji 是代理对，按码元数会数成 2 个字符。 */
+function printTextW(s){
+  let n=0;
+  for(const ch of String(s==null?'':s)){
+    const c=ch.codePointAt(0);
+    n += (c>=0x1100 && (c<=0x115f || (c>=0x2e80&&c<=0xa4cf) || (c>=0xac00&&c<=0xd7a3)
+        || (c>=0xf900&&c<=0xfaff) || (c>=0xfe30&&c<=0xfe4f) || (c>=0xff00&&c<=0xff60)
+        || (c>=0xffe0&&c<=0xffe6) || (c>=0x1f300&&c<=0x1faff))) ? 2 : 1;
+  }
+  return n;
+}
+/* 表体列宽自适应（v3.50）：按「表头 + 全部单元格」的显示宽度算比例，输出百分比数组。
+   分四步，每一步都对应一种会把版式搞坏的真实情况：
+     1. 每列取表头与内容的最大显示宽度（minW 保底，避免空列被算成 0）；
+     2. 用 x^0.8 压缩差距 —— 直接用原始宽度会被一列超长品名垄断；
+     3. 夹到 [floor, cap] 区间并迭代重分配余量：
+        · floor 是下限：序号/单位这类天生短列不能被压成竖排一个字一行；
+        · cap 是上限：光靠 x^0.8 仍挡不住「60 字品名」，必须硬封顶，
+          否则极端长品名会把单价/数量/金额三列一起挤到看不清数。
+     4. 归一化成百分比并补足末列，保证合计正好 100%（否则最后一列会被浏览器自行改写）。
+   返回百分比而不是 px：A4 / 58mm 小票共用同一套版式，百分比才能跟着纸宽自动伸缩。 */
+function printColWidths(heads, cols, minW=4, floor=6, cap=34){
+  const maxw = heads.map((h,i)=>{
+    let m = printTextW(h);
+    for(const r of cols) m = Math.max(m, printTextW(r[i]));
+    return Math.max(minW, m + 1.5);   // +1.5：单元格左右内边距余量
+  });
+  const w = maxw.map(x=>Math.pow(x,0.8));
+  const n = w.length;
+  const sum = w.reduce((a,b)=>a+b,0) || 1;
+  let pct = w.map(x=>x/sum*100);
+  // 夹逼 + 余量重分配：被夹住的列固定，剩下的按权重重新分剩下的百分比。两三轮即收敛。
+  for(let it=0; it<4; it++){
+    const clamped = pct.map(p=>Math.min(cap,Math.max(floor,p)));
+    const fixedFlag = pct.map((p,i)=>p<floor||p>cap);
+    const usedFixed = clamped.reduce((a,b,i)=>a+(fixedFlag[i]?b:0),0);
+    const freeW = w.reduce((a,b,i)=>a+(fixedFlag[i]?0:b),0);
+    if(!freeW) break;
+    const room = 100 - usedFixed;
+    let moved=false;
+    for(let i=0;i<n;i++){
+      if(fixedFlag[i])continue;
+      const np = room * w[i] / freeW;
+      if(Math.abs(np-pct[i])>1e-9) moved=true;
+      pct[i]=np;
+    }
+    if(!moved) break;
+  }
+  const out = pct.map(p=>Math.round(Math.min(cap,Math.max(floor,p))*100)/100);
+  const diff = Math.round((100 - out.reduce((a,b)=>a+b,0))*100)/100;
+  out[out.length-1] = Math.round((out[out.length-1]+diff)*100)/100;
+  return out;
+}
 async function openPrintOrder(type,id){
   const isSale=type==='sale';
   let d;
@@ -6118,54 +6258,93 @@ async function openPrintOrder(type,id){
   const total=Number(d.total||0),due=Number(d.due||0),settle=Number(d.settle||0);
   // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
   // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
-  const cellCode=it=>esc(it.material_code||it.sku||it.barcode||'');
+  const cellCode=it=>(it.material_code||it.sku||it.barcode||'');
   const showPrice=cfg.showPrice!==false; // v3.30：模板「隐藏单价」对表体生效
-  const rows=(d.items||[]).map((it,i)=>`<tr>
-    <td class="c">${i+1}</td>
-    <td class="c">${cellCode(it)}</td>
-    <td class="l">${esc(it.product_name||'')}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>
-    <td class="c">${esc(isSale?(it.unit||it.base_unit||''):(it.spec||it.model||''))}</td>
-    ${showPrice?`<td class="c">${Number(it.price).toFixed(2)}</td>`:''}
-    <td class="c">${printQtyCell(it)}</td>
-    <td class="c">${Number(it.subtotal||it.qty*it.price).toFixed(2)}</td></tr>`).join('');
+  // v3.50 列宽自适应：先把表体落成「纯文本二维数组」再度量 ——
+  //   直接拿拼好的 HTML 去数字符会把 <td class="c"> 这些标签也算成内容宽度，算出来的列宽是错的。
+  const tHeads=['序号','编码','物料名称',isSale?'单位':'规格'];
+  if(showPrice)tHeads.push('单价');
+  tHeads.push('数量','金额');
+  const tData=(d.items||[]).map((it,i)=>{
+    const r=[String(i+1), cellCode(it), it.product_name||'',
+             isSale?(it.unit||it.base_unit||''):(it.spec||it.model||'')];
+    if(showPrice)r.push(Number(it.price).toFixed(2));
+    r.push(String(printQtyCell(it)), Number(it.subtotal||it.qty*it.price).toFixed(2));
+    return r;
+  });
+  const colPct=printColWidths(tHeads,tData);
+  const colgroup=`<colgroup>${colPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
+  // 表头对齐规则：序号/编码/单位为文本 → 居中；物料名称左对齐（长文本）；数字列右对齐
+  const headHtml=tHeads.map((h,i)=>`<th class="${(i===0||i===1||i===3)?'c':(i===2?'l':'r')}">${esc(h)}</th>`).join('');
+  const rows=(d.items||[]).map((it,i)=>{
+    const r=tData[i];
+    // 数字列一律右对齐：单价/数量/金额纵向对齐才看得出量级，居中反而难比。
+    const cells=[`<td class="c">${esc(r[0])}</td>`,
+                 `<td class="c mono">${esc(r[1])}</td>`,
+                 `<td class="l">${esc(r[2])}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`,
+                 `<td class="c">${esc(r[3])}</td>`];
+    let k=4;
+    if(showPrice)cells.push(`<td class="r">${esc(r[k++])}</td>`);
+    cells.push(`<td class="r">${r[k++]}</td>`);          // printQtyCell 内部已转义，此处不再二次转义
+    cells.push(`<td class="r b">${esc(r[k++])}</td>`);
+    return `<tr>${cells.join('')}</tr>`;
+  }).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
     @page{size:A4;margin:12mm}
     .sheet{width:100%;max-width:186mm;margin:0 auto}
-    h1.co{font-size:20px;text-align:center;letter-spacing:2px}
-    .meta-co{text-align:center;font-size:12px;color:#555;margin:4px 0 2px}
-    h2.title{text-align:center;font-size:17px;margin:6px 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
-    .row{display:flex;justify-content:space-between;font-size:13px;margin:3px 0}
-    .kv{display:flex;gap:18px;font-size:13px;margin:4px 0;flex-wrap:wrap}
+    h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}
+    .meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
+    h2.title{text-align:center;font-size:18px;letter-spacing:6px;margin:8px 0 6px;border-bottom:2px solid #111;padding-bottom:6px}
+    .row{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}
+    .kv{display:flex;gap:20px;font-size:13px;margin:5px 0;flex-wrap:wrap}
     .kv b{font-weight:600}
-    .kv.mach{background:#f5f8ff;border:1px solid #d6e2fb;border-radius:4px;padding:5px 10px;margin:6px 0}
+    .kv.mach{background:#f5f8ff;border:1px solid #d6e2fb;border-radius:4px;padding:6px 10px;margin:7px 0}
     .kv.mach b{color:#1d5fd0}
-    .party{font-size:14px;color:#111}
-    .note{margin-top:8px;font-size:13px;color:#333;background:#fafafa;border-left:3px solid #999;padding:6px 10px;border-radius:0 4px 4px 0}
+    .party{font-size:14px;color:#111;font-weight:700}
+    .note{margin-top:9px;font-size:12.5px;color:#333;background:#fafafa;border-left:3px solid #999;padding:7px 10px;border-radius:0 4px 4px 0}
     .note b{color:#111}
-    table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
-    th,td{border:1px solid #444;padding:5px 6px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
+    /* 表体（v3.50）：table-layout:fixed + colgroup 百分比列宽，列宽由 printColWidths() 按
+       「表头 + 内容」实测宽度算出 —— 编码长的账套编码列就宽、品名长的品名列就宽。
+       不写死 px：A4 与 58mm 小票共用同一套版式，百分比才能跟着纸宽自动伸缩。 */
+    table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;table-layout:fixed}
+    th,td{border:1px solid #555;padding:6px 7px;text-align:left;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
     tr{page-break-inside:avoid}
-    th{background:#eee;font-weight:600}
+    thead{display:table-header-group}   /* 明细跨页时续打表头 —— 否则第二页只有一串数字没有列名 */
+    th{background:#eef1f5;font-weight:700;color:#111;border-bottom:1.5px solid #333}
     .c{text-align:center}.r{text-align:right}.l{text-align:left}
-    .mut{color:#888;font-size:11px;margin-left:4px}
-    .sums{margin-top:8px;font-size:13px}
-    .sums .line{display:flex;justify-content:space-between;padding:3px 0}
-    .total{border-top:2px solid #111;margin-top:6px;padding-top:6px;font-weight:700}
-    .cap{font-size:13px;margin-top:10px}
-    .foot{margin-top:26px;display:flex;justify-content:space-between;font-size:13px}
-    .foot .bl{width:45%}
-    .foot .underline{display:inline-block;min-width:120px;border-bottom:1px solid #444;height:18px}
+    .b{font-weight:700}
+    .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
+    .mut{color:#888;font-size:11px;margin-left:4px;font-weight:400}
+    .sums{margin-top:10px;font-size:13px}
+    .sums .line{display:flex;justify-content:space-between;padding:4px 0}
+    .sums .line.total{border-top:2px solid #111;margin-top:6px;padding-top:8px;font-weight:800;font-size:14.5px}
+    .cap{font-size:12px;color:#666;margin-top:12px;line-height:1.7}
+    /* 签字栏与落款（v3.50 加大加粗）：签字是交给客户手写的地方，原 13px 常规体在 A4 上偏小，
+       签完字迹容易压在格线上；故提到 16px/700 并把下划线加长加粗。 */
+    .foot{margin-top:32px;display:flex;justify-content:space-between;gap:14px;font-size:16px;font-weight:700}
+    .foot .bl{width:32%;white-space:nowrap;line-height:2}
+    .foot .underline{display:inline-block;min-width:112px;border-bottom:1.5px solid #222;height:20px;vertical-align:bottom}
+    .signoff{margin-top:20px;font-size:15.5px;font-weight:700;letter-spacing:.5px}
+    .cofoot{margin-top:14px;text-align:center;font-size:11.5px;color:#555;border-top:1px solid #ccc;padding-top:7px;line-height:1.7}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
     /* 58mm 热敏 */
     body._58{width:48mm}
-    body._58 h1.co{font-size:15px}
-    body._58 th,body._58 td{font-size:10px;padding:2px 3px}
-    body._58 h2.title{font-size:13px}
-    body._58 .kv{font-size:10px}
-    body._58 .sums,.cap,.note,.foot{font-size:10px}
+    body._58 h1.co{font-size:15px;letter-spacing:1px}
+    body._58 h2.title{font-size:13px;letter-spacing:2px}
+    body._58 th,body._58 td{font-size:10px;padding:3px 3px}
+    body._58 .mono{font-size:9.5px}
+    body._58 .kv,body._58 .row{font-size:10px;gap:8px}
+    body._58 .sums{font-size:10.5px}
+    body._58 .cap{font-size:9px}
+    body._58 .foot{font-size:11px;margin-top:16px;gap:6px}
+    body._58 .foot .bl{width:auto;line-height:1.9}
+    body._58 .foot .underline{min-width:50px;height:14px;border-bottom-width:1px}
+    body._58 .signoff{font-size:11px;margin-top:12px}
+    body._58 .cofoot{font-size:9px}
+    body._58 .mut{font-size:9px}
   </style></head>
   <body class="${cfg.size==='58'?'_58':''}"><div class="sheet">
     <h1 class="co">${esc(cfg.co||'')}</h1>
@@ -6182,7 +6361,8 @@ async function openPrintOrder(type,id){
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
     </div>`:''}
     <table>
-      <thead><tr><th class="c" style="width:36px">序号</th><th class="c" style="width:14%">编码</th><th class="c">物料名称</th><th class="c" style="width:12%">${isSale?'单位':'规格'}</th>${showPrice?`<th class="c" style="width:72px">单价</th>`:''}<th class="c" style="width:56px">数量</th><th class="c" style="width:80px">金额</th></tr></thead>
+      ${colgroup}
+      <thead><tr>${headHtml}</tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="sums">
@@ -6192,27 +6372,29 @@ async function openPrintOrder(type,id){
       ${!isSale?`<div class="line"><span>已付款：￥${settle.toFixed(2)}</span><span>未付款（应付）：￥${due.toFixed(2)}</span></div>`:''}
     </div>
     ${d.note?`<div class="note"><b>备注：</b>${esc(d.note)}</div>`:''}
-    <div class="cap">本单所列商品经清点无误后签收；如有异议请在 ${new Date().toISOString().slice(0,10)} 前提出。</div>
+    <div class="cap">本单所列商品经当面清点无误后签收；如对数量、规格有异议，请于签收后 <b>7 日</b>内以书面方式提出，逾期视为验收合格。</div>
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
-    ${cfg.showFoot!==false?`<div class="foot">${(()=>{
+    ${cfg.showFoot!==false?`${(()=>{
       // v3.19 三栏签字：销售=制单人/领料人/客户签字；采购=制单人/收货人/仓库验收
       const makerName = esc(d.maker_name||'') || esc((state&&state.user&&state.user.name)||'');
       const receiverName = esc(d.receiver_name||'');
       const makerShown = makerName ? `<b>${makerName}</b>` : '<span class="underline"></span>';
       const recvShown  = receiverName ? `<b>${receiverName}</b>` : '<span class="underline"></span>';
-      return `
-        <div class="bl" style="width:32%">${isSale?'制单人':'制单/采购员'}：${makerShown}</div>
-        <div class="bl" style="width:32%">${isSale?'领料人':'收货人'}：${recvShown}</div>
-        <div class="bl" style="width:32%">${isSale?'客户签字':'仓库验收'}：<span class="underline"></span></div>`;
-    })()}</div>
+      return `<div class="foot">
+        <div class="bl">${isSale?'制单人':'制单/采购员'}：${makerShown}</div>
+        <div class="bl">${isSale?'领料人':'收货人'}：${recvShown}</div>
+        <div class="bl">${isSale?'客户签字':'仓库验收'}：<span class="underline"></span></div>
+      </div>`;
+    })()}
+    <div class="signoff">${esc(cfg.foot||PRINT_FOOT_DEFAULT)}</div>`:''}
     ${(()=>{
-      // 页脚：地址 + 服务电话（来自打印模板设置）。未设置时仅展示自定义落款。
+      // 公司联系信息（v3.50 修正）：原来与落款共用一行且「有地址电话就不显示落款」，
+      //   导致用户一填抬头，页脚默认的经办人/日期就整行消失。现在两者各占一行、互不吞并。
       const parts=[];
       if(cfg.addr) parts.push(`地址：${esc(cfg.addr)}`);
       if(cfg.tel)  parts.push(`服务电话：${esc(cfg.tel)}`);
-      const line = parts.length?parts.join('　|　'):(cfg.foot?esc(cfg.foot):'');
-      return line?`<div style="text-align:center;font-size:12px;color:#444;margin-top:16px;border-top:1px solid #ccc;padding-top:6px">${line}</div>`:'';
-    })()}`:''}
+      return parts.length?`<div class="cofoot">${parts.join('　|　')}</div>`:'';
+    })()}
   </div></body></html>`;
   // v3.16b：销售/采购单打印前先弹「打印预览」确认，再调用系统打印；避免误触直接弹 OS 打印框
   openDocPrintPreview(doc, isSale?'销售出库单':'采购入库单', type, id);
@@ -6280,13 +6462,18 @@ function pcSwitchMod(k){
     <div class="form-row"><label>单据抬头（公司/门店名）</label><input id="pc_co" value="${esc(c.co||'')}" placeholder="不填则用账套名"></div>
     <div class="form-row"><label>电话</label><input id="pc_tel" value="${esc(c.tel||'')}" placeholder="选填"></div>
     <div class="form-row"><label>地址</label><input id="pc_addr" value="${esc(c.addr||'')}" placeholder="选填"></div>
-    <div class="form-row"><label>页脚 / 落款</label><input id="pc_foot" value="${esc(c.foot||'')}" placeholder="自定义落款文字"></div>
+    <div class="form-row"><label>页脚落款（签字栏下方一行）</label>
+      <input id="pc_foot" value="${esc(c.foot||PRINT_FOOT_DEFAULT)}" placeholder="${esc(PRINT_FOOT_DEFAULT)}">
+      <div style="font-size:11.5px;color:var(--txt3);margin-top:4px">默认「经办人 + 日期」。可改成自己的格式，例如「经办人：＿＿＿＿　复核：＿＿＿＿」；清空则回退默认。</div></div>
     <div class="form-row"><label>纸张规格</label>
       <select id="pc_size"><option value="A4" ${c.size!=='58'?'selected':''}>A4</option><option value="58" ${c.size==='58'?'selected':''}>58mm 热敏小票</option></select></div>
     <div class="form-row"><label>打印单价与条码列</label>
       <select id="pc_price"><option value="1" ${c.showPrice?'selected':''}>显示</option><option value="0" ${!c.showPrice?'selected':''}>隐藏</option></select></div>
     <div class="form-row"><label>显示页脚（签字栏）</label>
-      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>`;
+      <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>
+    <div style="font-size:12px;color:var(--txt3);border-top:1px dashed var(--line);padding-top:10px">
+      <b>列宽无需设置</b>：表体列宽按「列名 + 本单实际内容」的宽度自动分配（编码长的编码列就宽、品名长的品名列就宽），A4 与热敏纸都跟随纸宽自适应；数字列自动右对齐，明细跨页时自动续打表头。
+    </div>`;
   const EXTRA={label:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',rack:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',statement:'（对账单为在线门户版式）'};
   const tip=$('#pc_modtip');if(tip)tip.textContent=_pcMod?('当前为「'+pcModLabel(_pcMod)+'」独立模板，仅影响该模块。'+(EXTRA[_pcMod]||'')):'当前为「公共默认」：未单独配置的模块都使用这份模板。';
 }

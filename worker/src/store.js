@@ -557,6 +557,7 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
             COALESCE(SUM(total_qty),0) AS qty,
             COALESCE(SUM(total_qty * cost_price),0) AS value,
             COALESCE(SUM(CASE WHEN total_qty <= 0 THEN 1 ELSE 0 END),0) AS out_cnt,
+            COALESCE(SUM(CASE WHEN total_qty < 0 THEN 1 ELSE 0 END),0) AS neg_cnt,
             COALESCE(SUM(CASE WHEN total_qty > 0 AND total_qty <= safety_stock THEN 1 ELSE 0 END),0) AS low_cnt
        FROM (${baseSql}) t`, allParams) || {};
   const summary = {
@@ -564,6 +565,7 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
     qty: Number(agg.qty || 0),
     value: Number(agg.value || 0),
     out_cnt: Number(agg.out_cnt || 0),
+    neg_cnt: Number(agg.neg_cnt || 0),
     low_cnt: Number(agg.low_cnt || 0),
   };
   return { rows, page, pageSize, total: summary.kinds, summary };
@@ -1419,6 +1421,8 @@ async function recomputeSale(db, orderId) {
 // 整机行仍需在库整机（insufficient_machine / machine_unavailable 不受 force 影响）
 export async function confirmSale(db, owner, orderId, opts = {}) {
   const force = !!(opts && opts.force);
+  // v3.50：账套开了「允许负库存」就不再逐单拦截（与单次 force 同一条放行路径）
+  const neg = await negAllowed(db, owner, force);
   const o = await getSale(db, orderId, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
@@ -1457,18 +1461,20 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
            AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
         [owner, it.product_id, o.warehouse_id]);
       const avail = Number(av?.q || 0);
-      // v3.33 force=true 时跳过批次可售量校验：按可用量出批，不足部分由 consumeBatchesFefo 记 shortage
-      if (!force && avail < Number(it.qty)) {
+      // v3.33/3.50 force 或账套负库存策略：跳过批次可售量校验，按可用量出批，不足部分由 consumeBatchesFefo 记 shortage
+      if (!neg && avail < Number(it.qty)) {
         return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id, avail };
       }
     } else {
       const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.warehouse_id]);
-      // v3.33 force=true 时放行：无库存记录也会被下方 upsert 扣成负数
-      if (!force && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
+      // v3.33/3.50 放行时：无库存记录也会被下方 upsert 扣成负数
+      if (!neg && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
     }
   }
   // v3.49 序列号行：校验必须在扣减之前 —— 否则「SN 不合法」时库存已经扣了，回滚代价远高于前置校验
-  const schk = await checkSaleSerials(db, owner, o, items, force);
+  // v3.50 收紧：force / 负库存策略只放行「数量」，不放行「假序列号」——
+  //   越权点在于「卖了一台不存在的机器」是假数据而非负库存，所以这里恒传 false。
+  const schk = await checkSaleSerials(db, owner, o, items, false);
   if (schk && schk.error) return schk;
   // 执行扣减：普通/批次行扣 inventory；整机行不扣 inventory（由 machines 台账驱动）
   const stmts = [];
@@ -1486,6 +1492,19 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
   }
   stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
+  // v3.50 负库存提醒：放行 ≠ 放任。扣减完成后回读一次，把「本次扣成负数」的商品如实报出，
+  //   让前端能提示「已出库，X 个商品库存为负，请补货」—— 拦是拦不住业务，但可以让人知道欠了多少。
+  let negItems = [];
+  if (neg) {
+    const pids = [...new Set(items
+      .filter((it) => !Number((prodInfo.get(it.product_id) || {}).machine_model_id || 0))
+      .map((it) => Number(it.product_id)))];
+    for (const pid of pids) {
+      const r = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`,
+        [owner, pid, o.warehouse_id]);
+      if (r && Number(r.qty) < 0) negItems.push({ product_id: pid, qty: Number(r.qty) });
+    }
+  }
   // v3.49 序列号行：库存已扣减成功 → 逐件出库（挂客户/整机/单号，写流水）
   const scmt = await commitSaleSerials(db, owner, o, (schk && schk.plan) || [], '');
   if (scmt && scmt.failed && scmt.failed.length && !force) {
@@ -1536,7 +1555,7 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
     if ((r.used && r.used.length) || r.shortage) batchUsed.push({ product_id: it.product_id, used: r.used || [], shortage: r.shortage || 0 });
   }
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchUsed, machinesSold, forced: force, serials: scmt || { shipped: 0, sns: [] } };
+  return { ok: true, batches: batchUsed, machinesSold, forced: force, neg, negItems, serials: scmt || { shipped: 0, sns: [] } };
 }
 
 // ---------- 调拨单 ----------
@@ -1578,6 +1597,8 @@ export async function confirmTransfer(db, owner, tid) {
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
   const items = await all(db, `SELECT * FROM transfer_items WHERE transfer_id=?`, [tid]);
+  // v3.50：账套开启「允许负库存」后，调拨出仓同样不再拦截（源仓可扣成负数，到货后自然回正）
+  const neg = await negAllowed(db, owner, false);
   // 出仓库存预校验：普通商品看 inventory.qty；批次商品看「该仓可搬(未过期)批总量」，任一不足则整体拒绝
   for (const it of items) {
     if (await isBatchProduct(db, owner, it.product_id)) {
@@ -1586,10 +1607,10 @@ export async function confirmTransfer(db, owner, tid) {
          WHERE owner=? AND product_id=? AND warehouse_id=? AND qty>0 AND status=1
            AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
         [owner, it.product_id, o.from_wh]);
-      if (Number(av?.q || 0) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+      if (!neg && Number(av?.q || 0) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
     } else {
       const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, o.from_wh]);
-      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+      if (!neg && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
     }
   }
   const stmts = [];
@@ -1599,8 +1620,11 @@ export async function confirmTransfer(db, owner, tid) {
     if (await isBatchProduct(db, owner, it.product_id)) {
       const tb = await transferBatchPool(db, owner, it.product_id, o.from_wh, o.to_wh, Number(it.qty));
       if (tb.shortage > 0) batchWarn.push(`商品#${it.product_id} 批次搬移不足 ${tb.shortage}`);
-      stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
-        .bind(it.qty, owner, it.product_id, o.from_wh));
+      // v3.50：缺行也要落成负数 —— 原来只 UPDATE，该仓没有此商品行时
+      //   匹配 0 行、静默不动，变成「单据说扣了、账上没动」的账实不符。
+      stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+        ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty - ?`)
+        .bind(owner, it.product_id, o.from_wh, -Number(it.qty), Number(it.qty)));
       stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
         ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
         .bind(owner, it.product_id, o.to_wh, it.qty, it.qty));
@@ -1610,8 +1634,11 @@ export async function confirmTransfer(db, owner, tid) {
         .bind(owner, it.product_id, o.to_wh, 'transfer_in', Number(it.qty), tid, Date.now()));
       continue;
     }
-    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
-      .bind(it.qty, owner, it.product_id, o.from_wh));
+    // v3.50：缺行也要落成负数 —— 原来只 UPDATE，该仓没有此商品行时
+    //   匹配 0 行、静默不动，变成「单据说扣了、账上没动」的账实不符。
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty - ?`)
+      .bind(owner, it.product_id, o.from_wh, -Number(it.qty), Number(it.qty)));
     stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
       .bind(owner, it.product_id, o.to_wh, it.qty, it.qty));
@@ -2188,7 +2215,11 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
   }
   for (const [k, delta] of sum.entries()) {
     const [pid, wid] = k.split('|').map(Number);
-    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`).bind(delta, owner, pid, wid));
+    // v3.50：缺行也要落成负数 —— 原来只 UPDATE，该仓没有此商品行时
+    //   匹配 0 行、静默不动，变成「单据说扣了、账上没动」的账实不符。
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty - ?`)
+      .bind(owner, pid, wid, -Number(delta), Number(delta)));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`).bind(owner, pid, wid, cancelLogType, -delta, orderId, Date.now()));
   }
   // sales_orders / purchase_orders 有 settle 列（已收/已付缓存），作废时清零；transfers 无此列
@@ -4011,6 +4042,42 @@ export async function setWorkspaceSetting(db, owner, key, value) {
     [owner, key, j, Date.now()]);
   return { ok: true };
 }
+/* ================= 库存策略（账套级，v3.50） =================
+ * 存储：workspace_settings(key='stock_policy') = { neg: 0|1 }
+ *   neg=1 → 允许负库存出库：库存不足不再拦截，inventory 直接扣成负数。
+ * 默认 neg=0，与 v3.33 之前的历史行为一致，存量账套零影响。
+ *
+ * 为什么做成「账套级长期策略」而不是继续用单次 force：
+ *   单据确认前销售常常还不知道货到没到（先开单后补货是配件行业的常态），
+ *   每单都弹一次「是否强制出库」——弹窗疲劳之后的肌肉记忆就是一路点确定，
+ *   等于没有拦截。要么拦死、要么放行，二选一，别让人条件反射地跳过。
+ *
+ * 边界（不可放宽）：整机商品(machine_model_id)仍必须是在库实体机；
+ *   序列号商品仍必须逐件指定在库件。这两类是"实物台账"，负数在物理上不成立——
+ *   "卖一台不存在的机器"不叫负库存，叫假数据。
+ */
+const DEFAULT_STOCK_POLICY = { neg: 0 };
+function normStockPolicy(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_STOCK_POLICY };
+  return { neg: raw.neg ? 1 : 0 };
+}
+export async function getStockPolicy(db, owner) {
+  return normStockPolicy(await getWorkspaceSetting(db, owner, 'stock_policy', null));
+}
+export async function setStockPolicy(db, owner, patch) {
+  const cur = await getStockPolicy(db, owner);
+  const next = normStockPolicy({ ...cur, ...(patch && typeof patch === 'object' ? patch : {}) });
+  await setWorkspaceSetting(db, owner, 'stock_policy', next);
+  await bumpRevision(db, owner);
+  return next;
+}
+/** 本次出库是否放行负库存：单次 force（本次授权） 或 账套策略 neg=1（长期授权）。
+ *  取策略失败一律回落到「不放行」—— 宁可拦住让人确认，也不能因为读库异常就悄悄扣成负数。 */
+async function negAllowed(db, owner, force) {
+  if (force) return true;
+  try { return (await getStockPolicy(db, owner)).neg === 1; } catch (_) { return false; }
+}
+
 // 启用的签字角色：默认三方全开；账套可关掉某方（则该角色不再要求签字、不再展示给签署方）
 export async function getShareRoles(db, owner) {
   const enabled = await getWorkspaceSetting(db, owner, 'share_sign_roles', null);
@@ -5600,6 +5667,9 @@ export async function updateServiceOrder(db, owner, id, data, items) {
 // 领料出库：扣库存 + 批次FEFO扣批 + 记录流水（与销售单出库同语义，防账目分裂）
 async function issueServiceParts(db, owner, oid, warehouseId) {
   const items = await all(db, `SELECT * FROM service_items WHERE order_id=?`, [oid]);
+  // v3.50：账套开启「允许负库存」后，工单领料同样不再拦截 ——
+  //   维修现场最常见的场景就是「件先领走装机，仓管事后补录进货」，卡住反而逼人绕开系统。
+  const neg = await negAllowed(db, owner, false);
   const stmts = [];
   for (const it of items) {
     const bp = await first(db, `SELECT track_batch FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
@@ -5610,17 +5680,20 @@ async function issueServiceParts(db, owner, oid, warehouseId) {
            AND (expire_at IS NULL OR expire_at='' OR expire_at >= date('now','+8 hours'))`,
         [owner, it.product_id, warehouseId]);
       const avail = Number(av?.q || 0);
-      if (avail < Number(it.qty)) return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id };
+      if (!neg && avail < Number(it.qty)) return { error: avail > 0 ? 'insufficient_expiring' : 'insufficient_expired', product_id: it.product_id };
     } else {
       const inv = await first(db, `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, warehouseId]);
-      if (!inv || Number(inv.qty) < Number(it.qty)) return { error: 'insufficient', product_id: it.product_id };
+      if (!neg && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
     }
   }
   let partsCost = 0;
   const now = Date.now();
   for (const it of items) {
-    stmts.push(db.prepare(`UPDATE inventory SET qty = qty - ? WHERE owner=? AND product_id=? AND warehouse_id=?`)
-      .bind(it.qty, owner, it.product_id, warehouseId));
+    // v3.50：缺行也要落成负数 —— 原来只 UPDATE，该仓没有此商品行时
+    //   匹配 0 行、静默不动，变成「单据说扣了、账上没动」的账实不符。
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty - ?`)
+      .bind(owner, it.product_id, warehouseId, -Number(it.qty), Number(it.qty)));
     stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, warehouseId, 'service', -Number(it.qty), oid, now));
     // v3.21: 记录实际领出量 + 领料流水(供退库/转销对账)

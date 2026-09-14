@@ -70,6 +70,7 @@ import {
   financeTransactions, financeOverview, financePnl,
   // v3.37 标签与打印：输出设置走通用账套 KV（workspace_settings），零 schema 迁移
   getWorkspaceSetting, setWorkspaceSetting,
+  getStockPolicy, setStockPolicy,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
@@ -141,7 +142,7 @@ const SVC_ERR = {
   sale_confirm_failed: '转销销售单确认失败', amount_required: '金额必须大于0', over_invoice: '开票金额超过可开票余额',
   already_void: '已作废', already_paid: '已发放', tech_required: '请先指定维修技师(领料人)',
   unsettled_first: '工单尚未收齐全款，不能完工', unsettled: '工单尚有未收款', tech_not_found: '技师不存在',
-  no_items: '工单没有领料明细', insufficient: '配件库存不足', insufficient_expired: '含已过期批次不可出库',
+  no_items: '工单没有领料明细', insufficient: '库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）', insufficient_expired: '含已过期批次不可出库',
   insufficient_expiring: '未过期批次可售量不足', order_cancelled: '订单已取消', already: '已完成',
   // v3.46 发票核销
   over_settle: '核销金额超过未核销余额', has_settlement: '该发票已有核销记录，请先反核销再作废',
@@ -1262,6 +1263,19 @@ export default {
       notify(env, wsid, 'rbac');
       return json({ ...r, industry: (row && row.industry) || null });
     }
+    // v3.50 库存策略（账套级）：当前只有「允许负库存」一项；读开放给全体成员
+    // （前端要按策略决定确认弹窗文案），写需库存编辑权限。
+    if (p === '/api/settings/stock-policy' && method === 'GET') {
+      const policy = await getStockPolicy(db, wsid);
+      return json({ policy });
+    }
+    if (p === '/api/settings/stock-policy' && method === 'PUT') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const policy = await setStockPolicy(db, wsid, b && b.policy ? b.policy : b);
+      notify(env, wsid, 'inventory');
+      return json({ policy });
+    }
     if (p === '/api/settings/rack-rule' && method === 'GET') {
       const rule = await getRackRule(db, wsid);
       return json({ rule, sample: formatRackCode(rule, 'A', 1, 2, 3) });
@@ -1386,7 +1400,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches, neg: !!r.neg, neg_items: r.negItems || [] }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
