@@ -46,6 +46,7 @@ import {
   createRegisterCode, redeemRegisterCode, listRegisterCodes, revokeRegisterCode,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   listSerials, serialStats, registerSerials, traceSerial, serialTransit, serialWarranty, SERIAL_STATUS,
+  listAvailableSerials,
   crmOverview, crmCustomerList, crmCustomerDetail, crmUpdateCustomer,
   addCustomerActivity, listCustomerActivities, deleteCustomerActivity,
   listLeads, createLead, updateLead, deleteLead, convertLeadToCustomer,
@@ -1748,6 +1749,16 @@ export default {
         warrantyDueDays: url.searchParams.get('warranty_due_days') || '',
         page: Number(url.searchParams.get('page') || 1),
         pageSize: Math.min(Number(url.searchParams.get('page_size') || 50), 200),
+      }));
+    }
+    // v3.49 开单选件：某商品在某仓的在库件（须排在所有 :sn 通配之前）
+    if (p === '/api/serials/available' && method === 'GET') {
+      if (!(await may('inventory','view'))) return fail('no_permission', 403);
+      return json(await listAvailableSerials(db, wsid, {
+        productId: url.searchParams.get('product_id'),
+        warehouseId: url.searchParams.get('warehouse_id'),
+        q: url.searchParams.get('q') || '',
+        limit: Number(url.searchParams.get('limit') || 200),
       }));
     }
     if (p === '/api/serials/stats' && method === 'GET') {

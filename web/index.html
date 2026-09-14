@@ -2193,6 +2193,10 @@ async function openProductModal(p){
     <div><label>默认保质期（天）</label><input id="p_shelf_life" type="number" min="0" value="${p.shelf_life_days??0}" placeholder="填生产日期时自动推算到期日"></div>
     <div><label>临期预警提前（天）</label><input id="p_expire_warn" type="number" min="0" value="${p.expire_warn_days??30}"></div>
     <div class="full"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)">
+      <input type="checkbox" id="p_serial_tracked" ${Number(p.serial_tracked)||0?'checked':''} style="width:16px;height:16px">
+      启用序列号（一物一码）<span style="color:var(--txt3);font-size:11px">（采购入库逐件登记 SN，销售出库必须指定到件；用于质保索赔 / 防伪验真 / 缺陷召回）</span></label></div>
+    <div><label>默认质保月数</label><input id="p_warranty_months" type="number" min="0" value="${p.warranty_months??0}" placeholder="0=不质保；采购入库自动推算该件质保到期日"></div>
+    <div class="full"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)">
       <input type="checkbox" id="p_is_machine" ${p.machine_model_id?'checked':''} style="width:16px;height:16px" onchange="document.getElementById('p_machine_model').disabled=!this.checked">
       这是「整机商品」（工程机械整机）<span style="color:var(--txt3);font-size:11px">绑定机型后按台销售，不占用配件库存；可售台数=该机型在库机台数，销售确认自动把对应机号置「已售」</span></label></div>
     <div class="full"><label>整机机型</label>
@@ -2239,6 +2243,8 @@ async function saveProduct(e){
     cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),
     big_unit:$('#p_big_unit').value.trim()||'',big_ratio:Number($('#p_big_ratio').value||1),
     track_batch:($('#p_track_batch')&&$('#p_track_batch').checked)?1:0,
+    serial_tracked:($('#p_serial_tracked')&&$('#p_serial_tracked').checked)?1:0,
+    warranty_months:Number(($('#p_warranty_months')&&$('#p_warranty_months').value)||0),
     shelf_life_days:Number(($('#p_shelf_life')&&$('#p_shelf_life').value)||0),
     expire_warn_days:Number(($('#p_expire_warn')&&$('#p_expire_warn').value)||30),
     image_key:state.pendingImgKey||'',note:$('#p_note').value.trim()};
@@ -2444,6 +2450,172 @@ function serialFilter(){return state.serialFilter||(state.serialFilter={page:1,q
 function serialSet(k,v){const f=serialFilter();f[k]=v;f.page=1;renderSerials();}
 function serialQInput(v){const f=serialFilter();f.q=v;f.page=1;clearTimeout(state._snQT);state._snQT=setTimeout(renderSerials,320);}
 function serialGoPage(n){const f=serialFilter();f.page=Math.max(1,n);renderSerials();}
+
+/* ==========================================================================
+ * v3.49 单据行序列号（开单选件 / 采购登记）
+ * --------------------------------------------------------------------------
+ * 只在商品 serial_tracked=1 的行出现，未启用的商品完全不受影响。
+ *   销售开单 → 从「本仓在库件」里勾选（数量必须等于本行数量，否则确认时后端拦截）
+ *   采购开单 → 扫码枪连扫或粘贴批量登记（支持前缀+起止区间一键生成）
+ * ========================================================================== */
+let _snTarget = -1, _snSel = null, _snAll = [], _snView = [];
+
+/** 解析成 SN 数组（与后端 normSerialList 同口径：逗号/分号/空白分隔 + 大写） */
+function snSplit(v) {
+  return String(v == null ? '' : v).split(/[,，;；\s]+/).filter(Boolean).map(x => x.toUpperCase());
+}
+
+/** 单据行下方的序列号条（销售=选件，采购=登记） */
+function serialLineHtml(pp, it, i) {
+  if (!pp || Number(pp.serial_tracked) !== 1) return '';
+  const n = snSplit(it.serial_nos).length;
+  const isP = curOrderType === 'purchase';
+  const need = Number(it.qty || 0);
+  const ok = need > 0 && n === need;
+  const color = n ? (ok ? 'var(--ok)' : 'var(--warn)') : 'var(--txt3)';
+  const tip = n
+    ? `已选 ${n} 件${need ? ' / 需 ' + need + ' 件' : ''}${ok ? ' ✓' : ' ⚠ 数量不符，确认时会被拦截'}`
+    : (isP ? '未登记（入库不落到件）' : '未选择（出库时会被拦截）');
+  return `<div style="grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">
+    <button type="button" class="btn btn-ghost btn-sm" onclick="${isP ? 'oiSerialReg' : 'oiSerialPick'}(${i})" style="padding:2px 8px;font-size:12px">🔢 ${isP ? '登记序列号' : '选择序列号'}</button>
+    <span style="font-size:11.5px;color:${color}">${tip}</span>
+    ${n ? `<span style="font-size:11px;color:var(--txt3);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(String(it.serial_nos || ''))}</span>` : ''}
+  </div>`;
+}
+
+/* ---------------- 销售：从在库件里勾选 ---------------- */
+async function oiSerialPick(i) {
+  const it = orderItems[i] || {};
+  if (!it.product_id) return;
+  _snTarget = i;
+  _snSel = new Set(snSplit(it.serial_nos));
+  const pp = state.cache.products.find(x => Number(x.id) === Number(it.product_id)) || {};
+  const whEl = document.getElementById('o_wh');
+  const wh = whEl ? whEl.value : '';
+  const need = Number(it.qty || 0);
+  $('#modalBox').innerHTML = `
+  <div class="modal-head"><div class="modal-title">🔢 选择序列号 · ${esc(pp.name || '')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;max-height:70vh">
+    <div style="font-size:12px;color:var(--txt3)">本行数量 <b>${need}</b> 件，请勾选对应件（仅列本仓在库件）</div>
+    <input id="sn_q" placeholder="搜索序列号…" autocomplete="off" oninput="renderSnPickList(this.value)" style="font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt)">
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn btn-ghost btn-sm" onclick="snSelAll(true)">全选当前</button>
+      <button class="btn btn-ghost btn-sm" onclick="snSelAll(false)">清空</button>
+      <span id="sn_cnt" style="font-size:12px;color:var(--txt2)"></span>
+    </div>
+    <div id="sn_list" style="overflow:auto;flex:1;border:1px solid var(--line);border-radius:6px;background:var(--bg);max-height:44vh"></div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" onclick="snPickConfirm()">确定（<span id="sn_ok_n">0</span>）</button>
+  </div>`;
+  openModal();
+  _snAll = [];
+  $('#sn_list').innerHTML = '<div style="padding:18px;text-align:center;color:var(--txt3);font-size:12.5px">加载中…</div>';
+  const r = await get(`/api/serials/available?product_id=${it.product_id}&warehouse_id=${wh || ''}&limit=500`).catch(() => ({ rows: [] }));
+  _snAll = (r && r.rows) || [];
+  renderSnPickList('');
+}
+function renderSnPickList(q) {
+  const box = document.getElementById('sn_list');
+  if (!box) return;
+  const kw = String(q || '').trim().toUpperCase();
+  const rows = _snAll.filter(r => !kw || String(r.sn || '').includes(kw) || String(r.sn_raw || '').toUpperCase().includes(kw));
+  _snView = rows;
+  const need = Number((orderItems[_snTarget] || {}).qty || 0);
+  if (!rows.length) {
+    box.innerHTML = `<div style="padding:18px;text-align:center;color:var(--txt3);font-size:12.5px">${_snAll.length ? '无匹配序列号' : '该商品在本仓没有在库序列号（请先在采购入库登记）'}</div>`;
+  } else {
+    box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;padding:8px">` + rows.map((r, idx) => {
+      const on = _snSel.has(r.sn);
+      return `<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 7px;border:1px solid ${on ? 'var(--red)' : 'var(--line)'};border-radius:6px;cursor:pointer;background:${on ? 'var(--inset)' : 'transparent'}">
+        <input type="checkbox" ${on ? 'checked' : ''} onchange="snToggle(${idx},this.checked)" style="width:14px;height:14px">
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(r.sn)}</span>
+        ${r.batch_no ? `<span style="font-size:10px;color:var(--txt3)">${esc(r.batch_no)}</span>` : ''}
+      </label>`;
+    }).join('') + `</div>`;
+  }
+  const n = _snSel.size;
+  const c = document.getElementById('sn_cnt');
+  if (c) c.innerHTML = `已选 <b style="color:${n === need ? 'var(--ok)' : 'var(--warn)'}">${n}</b> / 需 ${need}`;
+  const k = document.getElementById('sn_ok_n');
+  if (k) k.textContent = String(n);
+}
+function snToggle(idx, on) {
+  const r = _snView[idx];
+  if (!r) return;
+  if (on) _snSel.add(r.sn); else _snSel.delete(r.sn);
+  renderSnPickList((document.getElementById('sn_q') || {}).value || '');
+}
+function snSelAll(on) {
+  (_snView || []).forEach(r => { if (on) _snSel.add(r.sn); else _snSel.delete(r.sn); });
+  renderSnPickList((document.getElementById('sn_q') || {}).value || '');
+}
+function snPickConfirm() {
+  const i = _snTarget;
+  if (i < 0) return closeModal();
+  orderItems[i] = { ...(orderItems[i] || {}), serial_nos: [..._snSel].join(',') };
+  closeModal();
+  renderOrderItems();
+}
+
+/* ---------------- 采购：批量登记（扫码 / 粘贴 / 区间生成） ---------------- */
+function oiSerialReg(i) {
+  const it = orderItems[i] || {};
+  _snTarget = i;
+  const need = Number(it.qty || 0);
+  $('#modalBox').innerHTML = `
+  <div class="modal-head"><div class="modal-title">🔢 登记序列号</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;max-height:70vh">
+    <div style="font-size:12px;color:var(--txt3)">本行数量 <b>${need}</b> 件。扫码枪连扫（每件一行）或粘贴，逗号 / 空格 / 换行均可分隔</div>
+    <textarea id="sn_reg" rows="10" placeholder="SN001&#10;SN002&#10;SN003" oninput="snRegCount()" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt)">${esc(it.serial_nos || '')}</textarea>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span style="font-size:12px;color:var(--txt3)">区间生成：</span>
+      <input id="sn_pfx" placeholder="前缀" style="width:90px;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--txt)">
+      <input id="sn_s" type="number" placeholder="起" style="width:80px;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--txt)">
+      <span style="font-size:12px;color:var(--txt3)">→</span>
+      <input id="sn_e" type="number" placeholder="止" style="width:80px;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--txt)">
+      <button class="btn btn-ghost btn-sm" onclick="snGenRange()">生成并追加</button>
+    </div>
+    <div id="sn_reg_cnt" style="font-size:12px;color:var(--txt2)"></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="snRegConfirm()">确定</button></div>`;
+  openModal();
+  const ta = document.getElementById('sn_reg');
+  if (ta) ta.focus();
+  snRegCount();
+}
+function snRegCount() {
+  const ta = document.getElementById('sn_reg');
+  if (!ta) return;
+  const arr = snSplit(ta.value);
+  const uniq = new Set(arr);
+  const need = Number((orderItems[_snTarget] || {}).qty || 0);
+  const el = document.getElementById('sn_reg_cnt');
+  if (el) el.innerHTML = `共 <b>${arr.length}</b> 个（去重后 <b style="color:${uniq.size === arr.length ? 'var(--ok)' : 'var(--danger)'}">${uniq.size}</b>）${need ? '，本行数量 ' + need + ' 件' : ''}${uniq.size !== arr.length ? ' ⚠ 有重复，已自动去重' : ''}`;
+}
+function snGenRange() {
+  const pfx = String((document.getElementById('sn_pfx') || {}).value || '');
+  const s = Number((document.getElementById('sn_s') || {}).value);
+  const e = Number((document.getElementById('sn_e') || {}).value);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return;
+  if (e - s + 1 > 2000) return;
+  const w = String(e).length;
+  const out = [];
+  for (let i = s; i <= e; i++) out.push(pfx + String(i).padStart(w, '0'));
+  const ta = document.getElementById('sn_reg');
+  if (!ta) return;
+  ta.value = (String(ta.value || '').replace(/\s+$/, '') ? ta.value.replace(/\s+$/, '') + '\n' : '') + out.join('\n');
+  snRegCount();
+}
+function snRegConfirm() {
+  const ta = document.getElementById('sn_reg');
+  if (!ta) return closeModal();
+  const arr = snSplit(ta.value);
+  orderItems[_snTarget] = { ...(orderItems[_snTarget] || {}), serial_nos: [...new Set(arr)].join(',') };
+  closeModal();
+  renderOrderItems();
+}
 
 async function renderSerials(){
   await ensureBase();
@@ -2986,7 +3158,7 @@ async function renderOrderItems(){
       <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">${purHint}</div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
-      ${batchLineHtml(pp,it,i)}</div>`;
+      ${batchLineHtml(pp,it,i)}${serialLineHtml(pp,it,i)}</div>`;
   }).join('');
   const estProf = (curOrderType==='sale')?orderItems.reduce((s,it)=>{
     const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;
@@ -3664,7 +3836,7 @@ async function openOrderDetail(type,id){
       ${d.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:14px">备注：${esc(d.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
       <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th>${type==='sale'?'<th style="text-align:right">成本</th><th style="text-align:right">毛利</th>':''}<th style="text-align:right">小计</th></tr></thead>
-      <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}${it.machine_no?`<div style="font-size:11px;color:#1d5fd0;font-weight:600">🚜 机号 ${esc(it.machine_no)}</div>`:''}</td>
+      <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}${it.machine_no?`<div style="font-size:11px;color:#1d5fd0;font-weight:600">🚜 机号 ${esc(it.machine_no)}</div>`:''}${it.serial_nos?`<div style="font-size:11px;color:var(--txt3);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(it.serial_nos)}">🔢 ${esc(it.serial_nos)}</div>`:''}</td>
         <td class="num" style="text-align:right">${qtyCell(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
         ${type==='sale'?`<td class="money down" style="text-align:right">${money(it.cost)}</td><td class="money" style="text-align:right;color:${prof>=0?'var(--red-hi)':'#2fbf71'}">${money(prof)}</td>`:''}

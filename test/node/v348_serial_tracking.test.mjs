@@ -115,8 +115,15 @@ const db = freshDb();
   const ok1 = await serialTransit(db, 101, { sn: 'P20250001', to: 'sold', ref: 'SA-20250915-001', partyId: 1, partyKind: 'customer' });
   t('在库 → 已售 成功', ok1.ok === 1 && ok1.to === 'sold', JSON.stringify(ok1));
 
-  const bad1 = await serialTransit(db, 101, { sn: 'P20250001', to: 'instock' });
-  t('已售 → 在库 被拦截（须走退回）', !!bad1.error, String(bad1.error));
+  // v3.49 起 sold→instock 是**合法**跃迁：销售单作废要把货直接退回自己仓（可再售），
+  // 若强制走「已退回」中间态，每次作废都要再手工归位一次，反而制造脏数据。
+  const back1 = await serialTransit(db, 101, { sn: 'P20250001', to: 'instock', etype: 'return', ref: 'SA-20250915-001' });
+  t('已售 → 在库 放行（销售作废回退）', back1.ok === 1 && back1.to === 'instock', JSON.stringify(back1));
+  // 回到已售，供后续断言继续沿用
+  await serialTransit(db, 101, { sn: 'P20250001', to: 'sold', ref: 'SA-20250915-001', partyId: 1, partyKind: 'customer' });
+
+  const bad1b = await serialTransit(db, 101, { sn: 'P20250001', to: 'nonsense' });
+  t('非法状态被拦截', !!bad1b.error, String(bad1b.error));
 
   const bad2 = await serialTransit(db, 101, { sn: 'NOPE-000', to: 'sold' });
   t('不存在的 SN 被拦截', !!bad2.error, String(bad2.error));

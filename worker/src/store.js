@@ -283,12 +283,13 @@ export async function createProduct(db, owner, data) {
     if (dup) return { error: 'model_dup' };
   }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, ncode.sku, data.name, data.category_id || null, nspec.spec, data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, ncode.barcode, data.safety_stock || 0,
      data.big_unit || '', data.big_ratio || 1, ncode.material_code, nspec.model, data.note || '',
-     data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid, Date.now()]);
+     data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid,
+     data.serial_tracked ? 1 : 0, Number(data.warranty_months || 0), Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -344,7 +345,10 @@ export async function updateProduct(db, owner, id, data) {
     }
     data.machine_model_id = mmid;
   }
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id']) {
+  // v3.49 序列号开关与质保月数：强制数值化，避免前端传 "1"/"" 造成 INTEGER 列类型漂移
+  if ('serial_tracked' in data) data.serial_tracked = data.serial_tracked ? 1 : 0;
+  if ('warranty_months' in data) data.warranty_months = Number(data.warranty_months || 0);
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;
@@ -1078,7 +1082,7 @@ export async function createPurchase(db, owner, data, items) {
      Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
-  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at']);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at', 'serial_nos']);
   await recomputePurchase(db, orderId);
   await bumpRevision(db, owner);
   return orderId;
@@ -1118,7 +1122,7 @@ export async function updatePurchase(db, owner, orderId, data, items) {
      maker_emp_id, maker_name, maker_user_id, orderId, owner]);
   await run(db, `DELETE FROM purchase_items WHERE order_id=?`, [orderId]);
   await normalizeItemsUnit(db, owner, items);
-  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at']);
+  await writeItems(db, 'purchase_items', orderId, items, ['product_id', 'qty', 'price', 'unit', 'batch_no', 'produced_at', 'expire_at', 'serial_nos']);
   await recomputePurchase(db, orderId);
   await bumpRevision(db, owner);
   return { ok: true, id: orderId, code: o.code };
@@ -1179,8 +1183,11 @@ export async function confirmPurchase(db, owner, orderId) {
     const id = await addBatchStock(db, owner, { ...b, refType: 'purchase', refId: orderId });
     if (id) batchIds.push(id);
   }
+  // v3.49 序列号行：按行上 SN 批量入库登记（幂等；带进价与商品质保月数）
+  const pser = await applyPurchaseSerials(db, owner, o, items, '');
+  if (pser && pser.error) return pser;
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchIds.length };
+  return { ok: true, batches: batchIds.length, serials: pser || { registered: 0, sns: [] } };
 }
 
 // 全量成本重算（移动加权平均，v2.0）：按已确认采购单时间顺序回放入库，重建每个商品成本
@@ -1395,8 +1402,11 @@ async function writeSaleItems(db, owner, orderId, items) {
     const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
     const cost = p ? Number(p.cost_price) : 0;
     await run(db,
-      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit,machine_id) VALUES(?,?,?,?,?,?,?)`,
-      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '', it.machine_id ? Number(it.machine_id) : null]);
+      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit,machine_id,serial_nos) VALUES(?,?,?,?,?,?,?,?)`,
+      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '',
+       it.machine_id ? Number(it.machine_id) : null,
+       // v3.49 行上锁定的序列号：入库即规范化（去空白+大写），与 product_serials.sn 同口径
+       normSerialList(it.serial_nos).join(',')]);
   }
 }
 async function recomputeSale(db, orderId) {
@@ -1457,6 +1467,9 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
       if (!force && (!inv || Number(inv.qty) < Number(it.qty))) return { error: 'insufficient', product_id: it.product_id };
     }
   }
+  // v3.49 序列号行：校验必须在扣减之前 —— 否则「SN 不合法」时库存已经扣了，回滚代价远高于前置校验
+  const schk = await checkSaleSerials(db, owner, o, items, force);
+  if (schk && schk.error) return schk;
   // 执行扣减：普通/批次行扣 inventory；整机行不扣 inventory（由 machines 台账驱动）
   const stmts = [];
   const saleDate = cnDateStr(Date.now());
@@ -1473,6 +1486,11 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
   }
   stmts.push(db.prepare(`UPDATE sales_orders SET status='confirmed' WHERE id=?`).bind(orderId));
   await db.batch(stmts);
+  // v3.49 序列号行：库存已扣减成功 → 逐件出库（挂客户/整机/单号，写流水）
+  const scmt = await commitSaleSerials(db, owner, o, (schk && schk.plan) || [], '');
+  if (scmt && scmt.failed && scmt.failed.length && !force) {
+    return { error: 'serial_transit_failed', failed: scmt.failed };
+  }
   // 整机行：落到客户/日期/销售单/成交价，并记流水可追溯。
   // 若行已手动指定机号(machine_id) → 售出该台；否则按该机型在销售仓的 in-stock 机按建档先后自动挑。
   let machinesSold = [];
@@ -1518,7 +1536,7 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
     if ((r.used && r.used.length) || r.shortage) batchUsed.push({ product_id: it.product_id, used: r.used || [], shortage: r.shortage || 0 });
   }
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchUsed, machinesSold, forced: force };
+  return { ok: true, batches: batchUsed, machinesSold, forced: force, serials: scmt || { shipped: 0, sns: [] } };
 }
 
 // ---------- 调拨单 ----------
@@ -1626,7 +1644,8 @@ async function normalizeItemsUnit(db, owner, items) {
 // 通用：写入明细
 async function writeItems(db, table, orderId, items, cols, idCol = 'order_id') {
   for (const it of items) {
-    const vals = [orderId, ...cols.map(c => it[c])];
+    // v3.49 行上序列号：入库即规范化（去空白+大写+去重口径由调用方定，这里只做格式归一）
+    const vals = [orderId, ...cols.map(c => (c === 'serial_nos' ? normSerialList(it[c]).join(',') : it[c]))];
     const ph = vals.map(() => '?').join(',');
     await db.prepare(`INSERT INTO ${table}(${idCol},${cols.join(',')}) VALUES(${ph})`).bind(...vals).run();
   }
@@ -2144,7 +2163,8 @@ export async function reportTodos(db, owner) {
 // 3) 反号 UPDATE inventory（不能简单"删"原 qty，因为之后可能还有 adjust/sale 等，已累计的 qty 是被这些操作叠加后的状态——减净影响 = 还原到下单前）
 // 4) 追加 type='cancel_*' 反向 stock_logs（与正向一一对应，反号）
 export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancelLogType) {
-  const order = await first(db, `SELECT id, status FROM ${orderTable} WHERE id=? AND owner=?`, [orderId, owner]);
+  // v3.49：取全行 —— 序列号回退要按 code(凭证号) 与 supplier_id 定位
+  const order = await first(db, `SELECT * FROM ${orderTable} WHERE id=? AND owner=?`, [orderId, owner]);
   if (!order) return { error: 'not_found' };
   if (order.status === 'cancelled') return { error: 'already_cancelled' };
   if (order.status !== 'confirmed') return { error: 'not_confirmed' };
@@ -2217,8 +2237,18 @@ export async function cancelOrder(db, owner, orderId, orderTable, refCol, cancel
       machinesReverted = mrows.length;
     }
   }
+  // v3.49 序列号：按凭证号反查并回退（销售→回在库；采购→退供应商）。只写反向流水，不物理删。
+  let serialsReverted = 0; const serialFailed = [];
+  if (orderTable === 'sales_orders' || orderTable === 'purchase_orders') {
+    const srb = await rollbackSerialsByRef(db, owner, {
+      table: orderTable, code: order.code,
+      partyId: orderTable === 'purchase_orders' ? (order.supplier_id || null) : null,
+    });
+    serialsReverted = (srb && srb.reverted) || 0;
+    if (srb && srb.failed && srb.failed.length) serialFailed.push(...srb.failed);
+  }
   await bumpRevision(db, owner);
-  return { ok: true, reverted: sum.size, machinesReverted };
+  return { ok: true, reverted: sum.size, machinesReverted, serialsReverted, serialFailed };
 }
 
 export async function cancelPurchase(db, owner, orderId) {
@@ -6634,8 +6664,10 @@ export const SERIAL_STATUS = {
 /** 允许的状态跃迁（from → 可去往的 to 列表）。空数组 = 终态不可再变。 */
 const SERIAL_FLOWS = {
   '':            ['instock'],
-  instock:       ['sold', 'installed', 'service', 'scrap'],
-  sold:          ['returned', 'installed', 'service', 'scrap'],
+  // v3.49 单据作废回退需要两条新跃迁：
+  //   sold→instock 销售作废（货回自己仓，可再售）；instock→returned 采购作废（货退供应商）
+  instock:       ['sold', 'installed', 'service', 'scrap', 'returned'],
+  sold:          ['instock', 'returned', 'installed', 'service', 'scrap'],
   installed:     ['service', 'scrap'],
   service:       ['instock', 'installed', 'scrap'],
   returned:      ['instock', 'scrap'],
@@ -6887,8 +6919,11 @@ export async function serialTransit(db, owner, { sn, to, etype, ref, partyId, pa
     `UPDATE product_serials SET status=?, warehouse_id=?, party_id=?, party_kind=?, machine_id=?,
        out_ref=CASE WHEN ?<>'' THEN ? ELSE out_ref END,
        out_at=CASE WHEN out_at IS NULL THEN ? ELSE out_at END,
-       in_ref=CASE WHEN ?<>'' THEN ? ELSE in_ref END,
-       in_at=?, warranty_until=?, updated_at=?
+       -- v3.49 in_ref 只在「尚未有入库凭证」时写入：它是「这件货从哪张单进来的」，
+       -- 销售作废把件退回在库时若改写它，会把采购来源抹掉 → 采购作废按 in_ref 反查就会漏件。
+       in_ref=CASE WHEN (in_ref IS NULL OR in_ref='') AND ?<>'' THEN ? ELSE in_ref END,
+       in_at=CASE WHEN (in_ref IS NULL OR in_ref='') AND ?<>'' THEN ? ELSE in_at END,
+       warranty_until=?, updated_at=?
      WHERE owner=? AND sn=?`,
     [target,
       warehouseId ? Number(warehouseId) : row.warehouse_id,
@@ -6896,7 +6931,8 @@ export async function serialTransit(db, owner, { sn, to, etype, ref, partyId, pa
       partyKind ? String(partyKind) : row.party_kind,
       machineId !== undefined ? (machineId ? Number(machineId) : null) : row.machine_id,
       isOut ? String(ref || '') : '', isOut ? String(ref || '') : '', now,
-      isIn ? String(ref || '') : '', isIn ? String(ref || '') : '', now,
+      isIn ? String(ref || '') : '', isIn ? String(ref || '') : '',
+      isIn ? String(ref || '') : '', isIn ? String(ref || '') : '',
       wu, now, owner, key]);
 
   await logSerialEvent(db, owner, {
@@ -6932,4 +6968,177 @@ export async function serialWarranty(db, owner, { days = 30, onlyExpired = false
 /** 按序列号反查（供扫码：先按 SN 查，命中即返回含商品信息的完整档案） */
 export async function findSerial(db, owner, sn) {
   return traceSerial(db, owner, sn);
+}
+
+/* --------------------------------------------------------------------------
+ * 单据级序列号（v3.49）——把一物一码接进业务流
+ * --------------------------------------------------------------------------
+ * v3.48 的序列号是个「独立台账」：得人工登记、再人工出库，两张皮，用不起来。
+ * 本段照整机行既有的「行上锁定 machine_id → 确认时售出该台」范式，把序列号接进单据：
+ *   销售确认 → 校验行上 SN 并逐件出库（挂客户 / 挂整机 / 记单号）
+ *   采购确认 → 按行上 SN 批量入库登记（带进价与质保月数）
+ *   单据作废 → 销售回退在库、采购退回供应商（写反向流水，绝不物理删）
+ *
+ * 设计要点：
+ *   1. 只对 products.serial_tracked=1 的行生效 —— 未启用的商品走原路径，零影响；
+ *   2. 校验与执行分离（plan → commit）：**校验必须在库存扣减之前**，
+ *      否则「SN 不合法」时库存已经扣了，回滚成本远高于前置校验；
+ *   3. 数量/重复/不存在/非在库/串仓 五类错误一律返回结构化 error（前端可精确定位到行）；
+ *   4. force（允许负库存出库）沿用同款语义：放行但留痕。
+ * ------------------------------------------------------------------------ */
+
+/** 把「一坨输入」解析成规范化 SN 数组：支持数组、逗号/分号/空白/中文逗号分隔 */
+export function normSerialList(raw) {
+  const arr = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,，;；\s]+/);
+  const out = [];
+  for (const x of arr) { const s = normSn(x); if (s) out.push(s); }
+  return out;
+}
+
+/**
+ * 校验阶段（**必须在扣减库存之前调用**）。
+ * @returns {{error:string,...}|{ok:1, plan:Array<{sn,productId,machineId}>}}
+ */
+export async function checkSaleSerials(db, owner, order, items, force = false) {
+  const plan = [];
+  if (!Array.isArray(items) || !items.length) return { ok: 1, plan };
+  for (const it of items) {
+    const pid = Number(it.product_id) || 0;
+    if (!pid) continue;
+    const p = await first(db, `SELECT serial_tracked FROM products WHERE id=? AND owner=?`, [pid, owner]);
+    if (!p || Number(p.serial_tracked) !== 1) continue; // 未启用序列号 → 原路径，零影响
+    const want = Number(it.qty) || 0;
+    const list = normSerialList(it.serial_nos);
+    const uniq = [...new Set(list)];
+    if (!uniq.length) {
+      if (!force) return { error: 'serial_required', product_id: pid, qty: want };
+      continue;
+    }
+    if (uniq.length !== list.length && !force) {
+      return { error: 'serial_duplicate', product_id: pid, sns: list };
+    }
+    if (want > 0 && uniq.length !== want && !force) {
+      return { error: 'serial_qty_mismatch', product_id: pid, qty: want, got: uniq.length };
+    }
+    for (const sn of uniq) {
+      const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+      if (!row) {
+        if (!force) return { error: 'serial_not_found', product_id: pid, sn };
+        continue;
+      }
+      if (Number(row.product_id) !== pid) {
+        if (!force) return { error: 'serial_wrong_product', product_id: pid, sn };
+        continue;
+      }
+      if (row.status !== 'instock') {
+        if (!force) return { error: 'serial_not_instock', product_id: pid, sn, status: row.status };
+        continue;
+      }
+      // 串仓拦截：件有仓且与销售仓不同 → 不允许（在库件归位后才能出）
+      if (row.warehouse_id && order.warehouse_id && Number(row.warehouse_id) !== Number(order.warehouse_id)) {
+        if (!force) return { error: 'serial_wrong_warehouse', product_id: pid, sn, warehouse_id: row.warehouse_id };
+        continue;
+      }
+      plan.push({ sn, productId: pid, machineId: it.machine_id ? Number(it.machine_id) : undefined });
+    }
+  }
+  return { ok: 1, plan };
+}
+
+/** 执行阶段：逐件出库（写流水 + 置 sold + 挂客户/整机/单号）。仅在库存扣减成功后调用。 */
+export async function commitSaleSerials(db, owner, order, plan, actor = '') {
+  const code = String(order.code || `SO${order.id}`);
+  let shipped = 0; const sns = []; const failed = [];
+  for (const s of plan || []) {
+    const r = await serialTransit(db, owner, {
+      sn: s.sn, to: 'sold', etype: 'outbound', ref: code,
+      partyId: order.customer_id || null,
+      partyKind: order.customer_id ? 'customer' : '',
+      machineId: s.machineId, actor, note: '销售出库',
+    });
+    if (r && r.error) failed.push({ sn: s.sn, msg: r.error });
+    else { shipped++; sns.push(s.sn); }
+  }
+  if (sns.length) await bumpRevision(db, owner);
+  return { shipped, sns, failed };
+}
+
+/** 采购确认后：按行上 SN 批量入库登记（幂等，重复 SN 跳过不报错）。带进价与质保月数。 */
+export async function applyPurchaseSerials(db, owner, order, items, actor = '') {
+  const code = String(order.code || `PO${order.id}`);
+  let registered = 0; const skipped = []; const sns = [];
+  for (const it of items || []) {
+    const list = normSerialList(it.serial_nos);
+    if (!list.length) continue;
+    const pid = Number(it.product_id) || 0;
+    const p = pid
+      ? await first(db, `SELECT warranty_months FROM products WHERE id=? AND owner=?`, [pid, owner])
+      : null;
+    const r = await registerSerials(db, owner, {
+      productId: pid,
+      warehouseId: order.warehouse_id,
+      warrantyMonths: Number(p?.warranty_months || 0),
+      cost: Number(it.price || 0),
+      snList: list,
+      inRef: code,
+      note: '采购入库',
+    }, actor);
+    if (r && r.error) return { error: r.error, product_id: pid };
+    registered += Number(r.created || 0);
+    if (r.skipped && r.skipped.length) skipped.push(...r.skipped);
+    sns.push(...list);
+  }
+  return { registered, skipped, sns };
+}
+
+/**
+ * 单据作废回退：按凭证号反查并逐件退回。
+ *   销售作废 → 回到「在库」（货回到自己仓）
+ *   采购作废 → 置「已退回」（货退给供应商，记 supplier）
+ * 只写反向流水，绝不物理删除。
+ */
+export async function rollbackSerialsByRef(db, owner, { table, code, partyId = null, actor = '', note = '' } = {}) {
+  const key = String(code || '').trim();
+  if (!key) return { ok: 1, reverted: 0, failed: [] };
+  const isSale = table === 'sales_orders';
+  const col = isSale ? 'out_ref' : 'in_ref';
+  const rows = await all(db, `SELECT sn, status FROM product_serials WHERE owner=? AND ${col}=?`, [owner, key]);
+  let reverted = 0; const failed = [];
+  for (const r of rows) {
+    if (r.status === 'scrap') { failed.push({ sn: r.sn, msg: '已报废，不回退' }); continue; }
+    const to = isSale ? 'instock' : 'returned';
+    if (r.status === to) continue;
+    const res = await serialTransit(db, owner, {
+      sn: r.sn, to, etype: 'return', ref: key,
+      partyId: isSale ? null : (partyId || null),
+      partyKind: !isSale && partyId ? 'supplier' : '',
+      actor, note: note || (isSale ? '销售单作废回退' : '采购单作废退回供应商'),
+    });
+    if (res && res.error) failed.push({ sn: r.sn, msg: res.error });
+    else reverted++;
+  }
+  return { ok: 1, reverted, failed };
+}
+
+/** 开单选件：某商品在某仓的在库件（供销售开单勾选 / 扫码选件） */
+export async function listAvailableSerials(db, owner, { productId, warehouseId, q = '', limit = 200 } = {}) {
+  const w = ['s.owner=?', "s.status='instock'"];
+  const p = [owner];
+  if (productId) { w.push('s.product_id=?'); p.push(Number(productId)); }
+  // 无仓的在库件同样可选（历史数据/未归位件），故用 OR IS NULL
+  if (warehouseId) { w.push('(s.warehouse_id=? OR s.warehouse_id IS NULL)'); p.push(Number(warehouseId)); }
+  if (q) {
+    const kw = `%${String(q).trim()}%`;
+    w.push('(s.sn LIKE ? OR s.sn_raw LIKE ?)');
+    p.push(kw, kw);
+  }
+  const rows = await all(db,
+    `SELECT s.id, s.sn, s.sn_raw, s.product_id, s.status, s.warehouse_id, s.batch_id,
+            s.warranty_until, s.in_ref, b.batch_no, wh.name AS warehouse_name
+     FROM product_serials s
+     LEFT JOIN product_batches b ON b.id=s.batch_id
+     LEFT JOIN warehouses wh ON wh.id=s.warehouse_id
+     WHERE ${w.join(' AND ')} ORDER BY s.id ASC LIMIT ?`,
+    [...p, Number(limit) || 200]);
+  return { rows, total: rows.length };
 }

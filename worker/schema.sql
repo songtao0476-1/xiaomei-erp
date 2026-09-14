@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS products (
   model TEXT,                        -- v3.46 兼容镜像（= spec，供存量打印/机型回退复用）
   note TEXT,                         -- 备注
   serial_tracked INTEGER NOT NULL DEFAULT 0,   -- v3.48 1=启用序列号（一物一码）管理
+  warranty_months INTEGER NOT NULL DEFAULT 0,  -- v3.49 默认质保月数（采购入库据此推到期日；0=不质保）
   track_batch INTEGER NOT NULL DEFAULT 0,      -- 1=启用批次/效期管理（v3.0）
   shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
   expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
@@ -143,6 +144,7 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   batch_no TEXT NOT NULL DEFAULT '',   -- 批次号（商品启用批次时有效）
   produced_at TEXT,                    -- 生产日期 YYYY-MM-DD
   expire_at TEXT,                      -- 到期日期 YYYY-MM-DD
+  serial_nos TEXT NOT NULL DEFAULT '', -- v3.49 本行入库登记的序列号（规范化后逗号分隔）
   FOREIGN KEY(order_id) REFERENCES purchase_orders(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
@@ -186,6 +188,7 @@ CREATE TABLE IF NOT EXISTS sales_items (
   cost REAL DEFAULT 0,
   unit TEXT,
   machine_id INTEGER,            -- 整机商品行手动锁定的机号(id)；NULL=确认时自动挑机
+  serial_nos TEXT NOT NULL DEFAULT '',  -- v3.49 本行实际发出的序列号（规范化后逗号分隔）
   FOREIGN KEY(order_id) REFERENCES sales_orders(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
@@ -1135,3 +1138,7 @@ CREATE TABLE IF NOT EXISTS serial_events (
 CREATE INDEX IF NOT EXISTS idx_serev_owner_serial ON serial_events(owner, serial_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_serev_owner_sn ON serial_events(owner, sn);
 CREATE INDEX IF NOT EXISTS idx_serev_owner_time ON serial_events(owner, created_at);
+-- v3.49 单据反查件 / 开单选件
+CREATE INDEX IF NOT EXISTS idx_serials_out_ref ON product_serials(owner, out_ref);
+CREATE INDEX IF NOT EXISTS idx_serials_in_ref  ON product_serials(owner, in_ref);
+CREATE INDEX IF NOT EXISTS idx_serials_pick ON product_serials(owner, product_id, status, warehouse_id);
