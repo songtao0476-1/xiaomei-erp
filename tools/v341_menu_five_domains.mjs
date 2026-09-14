@@ -56,7 +56,7 @@ const ev = e => vm.runInContext(e, ctx);
 const navHTML = () => { ev('renderNav()'); return ctx.$('#sideNav').innerHTML; };
 
 /* ---------------- ③ 结构：固定 5 个一级菜单 ---------------- */
-ok('PAGES 注册表登记 34 页', Object.keys(A.PAGES).length === 34, '实际 ' + Object.keys(A.PAGES).length);
+ok('PAGES 注册表登记 36 页', Object.keys(A.PAGES).length === 36, '实际 ' + Object.keys(A.PAGES).length);
 ok('DOMAINS = 2 直达域 + 5 业务域（共 7）', Object.keys(A.DOMAINS).length === 7, '实际 ' + Object.keys(A.DOMAINS).join(','));
 ok('不存在独立的「其它功能」兜底域（misc）', !('misc' in A.DOMAINS) && !Object.values(A.PAGE_DOMAIN).includes('misc'));
 
@@ -81,27 +81,28 @@ const EXPECT = {
   sale: 'isc', products: 'isc', purchase: 'isc', inventory: 'isc', transfer: 'isc', stocktake: 'isc',
   batches: 'isc', warehouse: 'isc', racks: 'isc', models: 'isc', crm: 'isc', parties: 'isc',
   mcard: 'isc', label: 'isc', racklabel: 'isc',
-  // 财务管理 7
+  // 财务管理 8
   finance: 'fin', vouchers: 'fin', accounts: 'fin', ledger: 'fin', balances: 'fin', bsheet: 'fin', fpq: 'fin',
+  invoices: 'fin',
   // 人员管理 4
   employees: 'hr', rbac: 'hr', service: 'hr', machines: 'hr',
   // 报表管理 3
   reports: 'rpt', wreport: 'rpt', export: 'rpt',
-  // 系统管理 3
-  modules: 'sys', backup: 'sys', output: 'sys',
+  // 系统管理 4
+  modules: 'sys', backup: 'sys', output: 'sys', fields: 'sys',
 };
 const wrong = Object.entries(EXPECT).filter(([id, d]) => A.PAGE_DOMAIN[id] !== d).map(([id, d]) => `${id}:${A.PAGE_DOMAIN[id]}≠${d}`);
-ok(`34 页归集结果与规划表逐页一致`, wrong.length === 0, wrong.join(' '));
+ok(`36 页归集结果与规划表逐页一致`, wrong.length === 0, wrong.join(' '));
 ok('归集期望表覆盖全部注册页（无漏测）', Object.keys(EXPECT).length === Object.keys(A.PAGES).length);
 
 const byDomain = {};
 for (const g of lv1) byDomain[g.id] = g.pages.map(p => p[0]);
 ok('进销存管理 15 项', byDomain.isc.length === 15, byDomain.isc.length + ':' + byDomain.isc.join(','));
-ok('财务管理 7 项', byDomain.fin.length === 7, byDomain.fin.length + ':' + byDomain.fin.join(','));
+ok('财务管理 8 项', byDomain.fin.length === 8, byDomain.fin.length + ':' + byDomain.fin.join(','));
 ok('人员管理 4 项', byDomain.hr.length === 4, byDomain.hr.length + ':' + byDomain.hr.join(','));
 ok('报表管理 3 项', byDomain.rpt.length === 3, byDomain.rpt.length + ':' + byDomain.rpt.join(','));
-ok('系统管理 3 项', byDomain.sys.length === 3, byDomain.sys.length + ':' + byDomain.sys.join(','));
-ok('二级项合计 32（34 − 2 直达）', lv1.reduce((n, g) => n + g.pages.length, 0) === 32);
+ok('系统管理 4 项', byDomain.sys.length === 4, byDomain.sys.length + ':' + byDomain.sys.join(','));
+ok('二级项合计 34（36 − 2 直达）', lv1.reduce((n, g) => n + g.pages.length, 0) === 34);
 
 const flat = A.NAV_GROUPS.flatMap(g => g.pages.map(p => p[0]));
 const allIds = Object.keys(A.PAGES);
@@ -153,9 +154,9 @@ ok('注册一行 → 菜单 + 元信息 + 分发 + 归属 全链自动生成',
   && A.PAGE_DOMAIN.zz_chain === 'isc');
 ok('重复注册同一 id 被拒绝', ev("registerPage('zz_chain',{title:'x'})") === false);
 delete A.PAGES.zz_chain; ev('syncDerived()');
-ok('清理后派生表精确还原（34 页 / 5 一级 / 32 二级）',
-  Object.keys(A.PAGES).length === 34 && A.NAV_GROUPS.filter(g => !g.top).length === 5
-  && A.NAV_GROUPS.filter(g => !g.top).reduce((n, g) => n + g.pages.length, 0) === 32);
+ok('清理后派生表精确还原（36 页 / 5 一级 / 34 二级）',
+  Object.keys(A.PAGES).length === 36 && A.NAV_GROUPS.filter(g => !g.top).length === 5
+  && A.NAV_GROUPS.filter(g => !g.top).reduce((n, g) => n + g.pages.length, 0) === 34);
 
 /* ---------------- ⑥ 置顶：快速开单 ---------------- */
 ok('置顶项 = 销售开单（唯一 pin）', A.PINNED_PAGES.join(',') === 'sale', A.PINNED_PAGES.join(','));
@@ -177,7 +178,7 @@ ev('state.features=null');
 /* ---------------- ⑦ renderNav 真实渲染输出 ---------------- */
 const h3 = navHTML();
 ok('渲染出 5 个一级菜单标签', (h3.match(/class="grp-label"/g) || []).length === 5, String((h3.match(/class="grp-label"/g) || []).length));
-ok('渲染出 32 个二级项', (h3.match(/class="nav-item nav-sub/g) || []).length === 32, String((h3.match(/class="nav-item nav-sub/g) || []).length));
+ok('渲染出 34 个二级项', (h3.match(/class="nav-item nav-sub/g) || []).length === 34, String((h3.match(/class="nav-item nav-sub/g) || []).length));
 ok('5 个一级菜单名称全部出现在侧栏', ['进销存管理', '财务管理', '人员管理', '报表管理', '系统管理'].every(n => h3.includes(n)));
 ok('直达页（AI 助手 / 工作台）仍在侧栏', h3.includes('AI 助手') && h3.includes('工作台'));
 ok('默认展开全部功能域（一二级同屏）', (h3.match(/class="nav-group open"/g) || []).length === 5, String((h3.match(/class="nav-group open"/g) || []).length));
@@ -199,8 +200,8 @@ ok('折叠某一级域后其二级项不再渲染', (() => {
 })());
 
 /* ---------------- ⑦′ 派生链完整性 ---------------- */
-ok('PAGE_META 键集 = PAGES 键集（34）', Object.keys(A.PAGE_META).length === 34, String(Object.keys(A.PAGE_META).length));
-ok('PAGE_MOD 键集 = PAGES 键集（34）', Object.keys(A.PAGE_MOD).length === 34, String(Object.keys(A.PAGE_MOD).length));
+ok('PAGE_META 键集 = PAGES 键集（36）', Object.keys(A.PAGE_META).length === 36, String(Object.keys(A.PAGE_META).length));
+ok('PAGE_MOD 键集 = PAGES 键集（36）', Object.keys(A.PAGE_MOD).length === 36, String(Object.keys(A.PAGE_MOD).length));
 ok('PAGES 内每页都声明了 domain', Object.values(A.PAGES).every(p => p.domain),
   '缺 domain: ' + Object.entries(A.PAGES).filter(([, p]) => !p.domain).map(([id]) => id).join(','));
 

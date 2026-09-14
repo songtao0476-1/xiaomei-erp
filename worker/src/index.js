@@ -62,17 +62,22 @@ import {
   listServiceOrders, getServiceOrder, createServiceOrder, updateServiceOrder, confirmServiceOrder, cancelServiceOrder,
   serviceReturnItem, serviceTransferToSale, finishServiceOrder,
   listInvoices, createInvoice, voidInvoice,
+  getInvoice, settleInvoice, voidInvoiceSettlement, invoiceSettleCandidates, invoiceSummary, settleStatusOf,
   serviceCommissionSetting, setServiceCommissionSetting, calcServiceCommission, listServiceCommissions, payServiceCommission,
   addExpense, updateExpense, voidExpense, listExpenses, expensesByCategory,
   financeTransactions, financeOverview, financePnl,
   // v3.37 标签与打印：输出设置走通用账套 KV（workspace_settings），零 schema 迁移
   getWorkspaceSetting, setWorkspaceSetting,
+  // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
+  FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
 import {
   seedAccounts, listAccounts, createAccount, updateAccount,
   createVoucher, updateVoucher, postVoucher, voidVoucher, getVoucher, listVouchers, deleteVoucher,
-  reportTrialBalance, reportAccountBalance, reportLedger, reportBalanceSheet, autoVoucherFromOrder,
+  reportTrialBalance, reportAccountBalance, reportLedger, reportBalanceSheet, autoVoucherFromOrder, closingVoucher,
   DEFAULT_ACCOUNTS, ACC,
+  // v3.30 期初开账：期初余额录入 / 试算平衡 / 一键平衡
+  OPENING_CORE, saveOpeningBalances, getOpeningBalance, openingCheck, autoBalanceOpening,
 } from './accounting.js';
 import { renderShareHtml, renderShareError } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
@@ -136,10 +141,17 @@ const SVC_ERR = {
   unsettled_first: '工单尚未收齐全款，不能完工', unsettled: '工单尚有未收款', tech_not_found: '技师不存在',
   no_items: '工单没有领料明细', insufficient: '配件库存不足', insufficient_expired: '含已过期批次不可出库',
   insufficient_expiring: '未过期批次可售量不足', order_cancelled: '订单已取消', already: '已完成',
+  // v3.46 发票核销
+  over_settle: '核销金额超过未核销余额', has_settlement: '该发票已有核销记录，请先反核销再作废',
+  payment_not_found: '关联的收付款单不存在', payment_voided: '关联的收付款单已作废',
+  payment_dir_mismatch: '收付款单方向与发票不符（销项配收款 / 进项配付款）', bad_direction: '发票方向参数不合法',
 };
 function svcErrMsg(r) {
   const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
   if (r && r.error === 'over_invoice' && r.max !== undefined) return `${base}（最多 ${r.max}）`;
+  if (r && r.error === 'over_settle' && r.max !== undefined) return `${base}（最多 ${r.max}）`;
+  if (r && r.error === 'has_settlement' && r.settled_amt !== undefined) return `${base}（已核销 ${r.settled_amt}）`;
+  if (r && r.error === 'payment_dir_mismatch' && r.need) return `${base}（需要${r.need === 'pay' ? '付款' : '收款'}单）`;
   if (r && (r.error === 'over_return' || r.error === 'over_transfer') && r.avail !== undefined) return `${base}（可用 ${r.avail}）`;
   if (r && r.error === 'unsettled_first' && r.due !== undefined) return `工单尚欠 ${r.due}，先核销收款再完工`;
   if (r && r.error === 'unsettled' && r.due !== undefined) return `工单尚欠 ${r.due}`;
@@ -603,14 +615,92 @@ export default {
         }
       }
     }
+    // /api/workspaces/:id/opening  期初开账（v3.30，owner）
+    //   GET  → 期初科目余额 / 试算平衡 / 开账配额（每账套免费 10 次）
+    //   POST → 提交期初库存与期初余额 → 试算平衡校验 → 开账（消耗 1 次免费额度）
+    //   余额落 accounts.init_balance（报表口径已计入，不生成期初凭证，避免与凭证发生额重复计账）
+    {
+      const m = p.match(/^\/api\/workspaces\/(\d+)\/opening$/);
+      if (m) {
+        const wid = +m[1];
+        const st = await getWorkspaceStatus(db, wid, uid);
+        if (!st) return fail('not_member', 403);
+        if (method === 'GET') {
+          try { await seedAccounts(db, wid); } catch (e) {} // 首次进入幂等播种默认科目表
+          const quota = await openingQuota(db, wid);
+          const check = await openingCheck(db, wid);
+          const snapshot = await getOpeningSnapshot(db, wid);
+          return json({
+            workspace_id: wid, status: st.status, role: st.role,
+            quota, check, snapshot, core: OPENING_CORE, free_limit: FREE_OPENING_QUOTA,
+          });
+        }
+        if (method === 'POST') {
+          if (st.role !== 'owner') return fail('仅账套所有者可开账', 403);
+          const quota = await openingQuota(db, wid);
+          if (quota.remaining <= 0) {
+            return json({ error: `免费开账次数已用完（每账套 ${quota.limit} 次），请联系服务商续购`, code: 'quota_exceeded', quota }, 403);
+          }
+          const b = await body(request).catch(() => ({}));
+          const wh = await db.prepare(`SELECT COUNT(*) AS c FROM warehouses WHERE owner=?`).bind(wid).first();
+          if (!wh || !wh.c) return json({ error: 'need_warehouse', msg: '请先至少创建一个仓库再开账' }, 400);
+          await seedAccounts(db, wid);
+          // 1) 期初库存数量（商品 × 仓库，覆盖语义，留痕 stock_logs）
+          const stocks = Array.isArray(b.stocks) ? b.stocks : [];
+          const stockRes = stocks.length ? await setOpeningStocks(db, wid, stocks) : { saved: 0, amount: 0, skipped: [] };
+          // 2) 科目期初余额（含前端按成本价折算的 1405 库存商品金额）
+          const balances = Array.isArray(b.balances) ? b.balances : [];
+          const balRes = balances.length ? await saveOpeningBalances(db, wid, balances) : { saved: 0, skipped: [] };
+          // 3) 试算平衡：不平则拒绝开账（除非显式要求差额计入实收资本）
+          let check = await openingCheck(db, wid);
+          if (!check.balanced) {
+            if (b.auto_balance) check = await autoBalanceOpening(db, wid);
+            else {
+              return json({
+                error: `期初借贷不平：差额 ${check.diff} 元，请调整后再开账（或勾选「差额计入实收资本」）`, code: 'unbalanced',
+                check, quota,
+              }, 400);
+            }
+          }
+          // 4) 开账：status → opened（已开账则为重新开账，同样计次）
+          const mode = st.status === 'opened' ? 'reopen' : 'opening';
+          await db.prepare(`UPDATE workspaces SET status='opened', opened_at=COALESCE(opened_at, ?) WHERE id=?`)
+            .bind(Date.now(), wid).run();
+          // 5) 计次 + 期初快照（审计回显）
+          const rec = await recordOpening(db, wid, {
+            user_id: uid, user_name: (auth.user && (auth.user.name || auth.user.email)) || '', mode,
+            total_debit: check.debit_total, total_credit: check.credit_total,
+            stock_items: stockRes.saved, stock_amount: stockRes.amount,
+          });
+          await setOpeningSnapshot(db, wid, {
+            at: Date.now(), mode, balances, stocks,
+            check: { debit_total: check.debit_total, credit_total: check.credit_total, balanced: check.balanced },
+            seq: rec.seq || null,
+          });
+          notify(env, wsid, 'workspaces');
+          return json({
+            ok: true, opened: true, mode,
+            remaining: rec.remaining, limit: rec.limit, used: rec.used,
+            balances: balRes, stocks: stockRes, check,
+          });
+        }
+      }
+    }
     // /api/workspaces/:id/open  开账（owner）：置 status=opened，锁定期初，业务放行
     {
       const m = p.match(/^\/api\/workspaces\/(\d+)\/open$/);
       if (m && method === 'POST') {
-        const r = await openWorkspace(db, +m[1], uid);
+        const wid = +m[1];
+        // v3.30：开账统一纳入「每账套免费 10 次」配额，避免绕过 /opening 无限开账
+        const quota = await openingQuota(db, wid);
+        if (quota.remaining <= 0) {
+          return json({ error: `免费开账次数已用完（每账套 ${quota.limit} 次），请联系服务商续购`, code: 'quota_exceeded', quota }, 403);
+        }
+        const r = await openWorkspace(db, wid, uid);
         if (r.error) return fail(r.error === 'owner_only' ? '仅账套所有者可开账' : (r.error === 'need_warehouse' ? '请先至少创建一个仓库再开账' : (r.error === 'already_opened' ? '账套已开账' : '无权操作')), 400);
+        const rec = await recordOpening(db, wid, { user_id: uid, user_name: (auth.user && (auth.user.name || auth.user.email)) || '', mode: 'plain' });
         notify(env, wsid, 'workspaces');
-        return json({ ok: true, opened: true });
+        return json({ ok: true, opened: true, remaining: rec.remaining, limit: rec.limit, used: rec.used });
       }
     }
     if (p === '/api/stream' && method === 'GET') return openStream(request, env, wsid);
@@ -1526,7 +1616,16 @@ export default {
     }
 
     // ---- 调拨单 ----
-    if (p === '/api/transfers' && method === 'GET') return json(await listTransfers(db, wsid, { page: +(url.searchParams.get('page') || 1) }));
+    // v3.44：调拨列表支持 状态/关键字/分页（total 供前端翻页）
+    if (p === '/api/transfers' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listTransfers(db, wsid, {
+        page: +(q.get('page') || 1),
+        pageSize: +(q.get('pageSize') || 30),
+        status: q.get('status') || '',
+        q: q.get('q') || '',
+      }));
+    }
     if (p === '/api/transfers' && method === 'POST') {
       if (!(await may('inventory','create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
@@ -2064,6 +2163,17 @@ export default {
       notify(env, wsid, 'vouchers');
       return json(r);
     }
+    // 期末结转损益 → 本年利润（生成草稿凭证，同期幂等）
+    if (p === '/api/vouchers/closing' && method === 'POST') {
+      if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return fail('workspace_not_opened', 403);
+      const b = await body(request);
+      const me = auth.user;
+      const r = await closingVoucher(db, wsid, b.period, me);
+      if (r.error) return fail(r.error, 400, r);
+      notify(env, wsid, 'vouchers');
+      return json(r);
+    }
     // 凭证详情 / 修改 / 删除
     if (p.startsWith('/api/vouchers/') && p.endsWith('/post') && method === 'POST') {
       if (!(await may('purchase', 'audit'))) return fail('no_permission', 403);
@@ -2326,33 +2436,95 @@ export default {
         const r = await finishServiceOrder(db, wsid, +m[1]); if (r.error) return fail(svcErrMsg(r), 400);
         notify(env, wsid, 'service_orders'); return json({ ok: true }); } }
 
-    // ---- v3.21 发票台账 + 提成台账 + 提成比例配置 ----
+    // ---- v3.21 发票台账 / v3.46 发票核销（票面信息 + 勾稽收付款 + 反核销）----
     if (p === '/api/invoices' && method === 'GET') {
       return json(await listInvoices(db, wsid, {
         order_kind: url.searchParams.get('order_kind') || '', order_id: Number(url.searchParams.get('order_id') || 0),
         status: url.searchParams.get('status') || '',
+        direction: url.searchParams.get('direction') || '',
+        settle: url.searchParams.get('settle') || '',
+        party_id: Number(url.searchParams.get('party_id') || 0),
+        q: url.searchParams.get('q') || '',
+        from: Number(url.searchParams.get('from') || 0), to: Number(url.searchParams.get('to') || 0),
+        limit: Number(url.searchParams.get('limit') || 500),
+      }));
+    }
+    // 核销看板（须排在 /api/invoices/:id 之前，避免 'summary' 被当作 id）
+    if (p === '/api/invoices/summary' && method === 'GET') {
+      return json(await invoiceSummary(db, wsid, {
+        from: Number(url.searchParams.get('from') || 0), to: Number(url.searchParams.get('to') || 0),
       }));
     }
     if (p === '/api/invoices' && method === 'POST') {
       if (!(await may('finance','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await createInvoice(db, wsid, {
-        order_kind: b.order_kind, order_id: +b.order_id, party_id: b.party_id ? +b.party_id : null,
+        order_kind: b.order_kind, order_id: +b.order_id || 0, party_id: b.party_id ? +b.party_id : null,
         customer_name: b.customer_name || '', invoice_type: b.invoice_type || '普通发票',
         amount: b.amount, parts_amt: b.parts_amt, labor_amt: b.labor_amt, note: b.note || '',
+        direction: b.direction || 'out', party_kind: b.party_kind || '',
+        invoice_no: b.invoice_no || '', invoice_date: b.invoice_date || null, due_date: b.due_date || null,
+        tax_rate: b.tax_rate || 0, tax_amt: (b.tax_amt === undefined ? null : b.tax_amt),
+        source: b.source || '', user_id: auth.user ? auth.user.id : null, user_name: auth.user ? (auth.user.name || '') : '',
       });
       if (r.error) return fail(svcErrMsg(r), 400);
       notify(env, wsid, 'service_orders'); return json(r);
+    }
+    // 反核销流水（须排在 /api/invoices/:id 之前，否则 'settlements' 会被 :id 吞掉）
+    {
+      const stM = p.match(/^\/api\/invoices\/settlements\/(\d+)\/void$/);
+      if (stM && method === 'POST') {
+        if (!(await may('finance','create'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await voidInvoiceSettlement(db, wsid, +stM[1], (b && b.reason) || '');
+        if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); return json(r);
+      }
     }
     {
       const invM = p.match(/^\/api\/invoices\/(\d+)\/void$/);
       if (invM) {
         if (method === 'POST') {
           if (!(await may('finance','create'))) return fail('no_permission', 403);
-          const r = await voidInvoice(db, wsid, +invM[1]);
+          const b = await body(request).catch(() => ({}));
+          const r = await voidInvoice(db, wsid, +invM[1], (b && b.reason) || '');
           if (r.error) return fail(svcErrMsg(r), 400);
           notify(env, wsid, 'service_orders'); return json({ ok: true });
         }
+      }
+    }
+    // 核销发票：POST /api/invoices/:id/settle
+    {
+      const sM = p.match(/^\/api\/invoices\/(\d+)\/settle$/);
+      if (sM && method === 'POST') {
+        if (!(await may('finance','create'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await settleInvoice(db, wsid, +sM[1], {
+          amount: b.amount, method: b.method || '银行转账', kind: b.kind || '',
+          ref_kind: b.ref_kind || '', ref_id: b.ref_id || null, ref_code: b.ref_code || '',
+          payment_id: b.payment_id || null, note: b.note || '',
+          user_id: auth.user ? auth.user.id : null, user_name: auth.user ? (auth.user.name || '') : '',
+        });
+        if (r.error) return fail(svcErrMsg(r), 400);
+        notify(env, wsid, 'service_orders'); return json(r);
+      }
+    }
+    // 可核销的收款/付款单池
+    {
+      const cM = p.match(/^\/api\/invoices\/(\d+)\/candidates$/);
+      if (cM && method === 'GET') {
+        const r = await invoiceSettleCandidates(db, wsid, +cM[1]);
+        if (r.error) return fail(svcErrMsg(r), 400);
+        return json(r);
+      }
+    }
+    // 发票详情（含核销流水）
+    {
+      const gM = p.match(/^\/api\/invoices\/(\d+)$/);
+      if (gM && method === 'GET') {
+        const r = await getInvoice(db, wsid, +gM[1]);
+        if (r.error) return fail(svcErrMsg(r), 404);
+        return json(r);
       }
     }
     if (p === '/api/service-commissions' && method === 'GET') {

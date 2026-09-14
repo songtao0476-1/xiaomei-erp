@@ -25,8 +25,8 @@ export function corsPreflight() {
   });
 }
 
-export function fail(msg, status = 400) {
-  return json({ ok: false, error: msg }, status);
+export function fail(msg, status = 400, extra = {}) {
+  return json({ ok: false, error: msg, ...extra }, status);
 }
 
 // ---- 字节 / 十六进制 / base64url ----

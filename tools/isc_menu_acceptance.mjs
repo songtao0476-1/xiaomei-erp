@@ -1,8 +1,8 @@
-// 进销存管理模块「逐子菜单」验收器
+// 业务域「逐子菜单」验收器（默认进销存 isc；ACCEPT_DOMAIN=fin 时验财务管理 7 页）
 // 原理：把 web/index.html 的全部内联脚本 bundle 进 vm 沙箱（DOM stub），
 //       fetch 直连本地 worker.fetch（mock D1 内存库），实现前端渲染 + 真实后端接口的离线联调，
-//       从而对进销存 15 个子菜单逐个跑「进入页面 → 渲染 → 接口取数」全链路。
-// 用法：node tools/isc_menu_acceptance.mjs [bundlePath] [--shot outDir]
+//       从而逐个子菜单跑「进入页面 → 渲染 → 接口取数 → 弹窗/Tab 交互」全链路。
+// 用法：ACCEPT_DOMAIN=fin node tools/isc_menu_acceptance.mjs [bundlePath] [--shot outDir]
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -124,7 +124,8 @@ try {
 const APP = sandbox.__APP__ || { PAGES: {}, state: {} };
 
 /* ---------------- 前端渲染器 ---------------- */
-const ISC = Object.entries(APP.PAGES).filter(([, p]) => p.domain === 'isc').sort((a, b) => a[1].order - b[1].order);
+const DOMAIN = process.env.ACCEPT_DOMAIN || 'isc';
+const MENU = Object.entries(APP.PAGES).filter(([, p]) => p.domain === DOMAIN).sort((a, b) => a[1].order - b[1].order);
 let pass = 0, fail = 0; const failures = [];
 const t = (name, ok, extra = '') => { if (ok) { pass++; console.log(`  OK   ${name}`); } else { fail++; failures.push(`${name} ${extra}`); console.log(`  FAIL ${name} ${extra}`); } };
 const errLog = [];
@@ -237,7 +238,65 @@ async function seed() {
   await call('POST', '/api/crm/opportunities', { name: '潍坊矿业配件年单', customer_id: cus[0]?.id || null, amount: 120000, stage: 'negotiate', note: '待报价' });
   // 历史/异常 stage（不在 CRM_STAGE_DEF 内）：必须落进漏斗「未分阶段」列，不得静默消失
   await call('POST', '/api/crm/opportunities', { name: '阶段值异常的商机', customer_id: cus[0]?.id || null, amount: 5000, stage: 'negotiation', note: '回归用' });
-  return { uid, whId, wh2Id, prods, cus, sup, ids };
+
+  /* ---- 财务域种子（科目 / 凭证 / 费用，供 ACCEPT_DOMAIN=fin 验收） ---- */
+  await call('GET', '/api/accounts');                        // 幂等播种默认科目表
+  const accs = (await call('GET', '/api/accounts')).data?.rows || [];
+  const accId = (code) => (accs.find((a) => a.code === code) || {}).id || null;
+  const day = (s) => new Date(s + 'T10:00:00').getTime();
+  const vp = await call('POST', '/api/vouchers', {
+    vdate: day('2026-09-02'), summary: '赊销液压滤芯 12 个',
+    entries: [
+      { account_id: accId('1122'), summary: '应收山东机械厂', debit: 600, credit: 0 },
+      { account_id: accId('6001'), summary: '主营收入', debit: 0, credit: 600 },
+    ],
+  });
+  if (vp.data?.id) { ids.voucherPosted = vp.data.id; await call('POST', `/api/vouchers/${vp.data.id}/post`, {}); }
+  const vd = await call('POST', '/api/vouchers', {
+    vdate: day('2026-09-03'), summary: '购办公用品',
+    entries: [
+      { account_id: accId('6402'), summary: '办公费', debit: 300, credit: 0 },
+      { account_id: accId('1001'), summary: '现金支付', debit: 0, credit: 300 },
+    ],
+  });
+  ids.voucherDraft = vd.data?.id || null;
+  const ex = await call('POST', '/api/finance/expenses', { category: '房租水电', amount: 8000, method: '银行', note: '9月车间房租' });
+  ids.expense = ex.data?.id || null;
+  // 单据自动生凭证（sales 单 → 应收/收入 分录）
+  const av = await call('POST', '/api/vouchers/auto', { type: 'sale', ref_id: ids.sale });
+  ids.voucherAuto = av.data?.id || null;
+  // 对账单收付款流水（供「逐笔补凭证」与 receive/pay 闭环验收）
+  const sd = await call('GET', `/api/sales/${ids.sale}`);
+  ids.customer = sd.data?.customer_id || null;
+  const pay = await call('POST', '/api/payments', {
+    dir: 'receive', order_kind: 'sale', order_id: ids.sale, party_id: ids.customer,
+    amount: 100, method: '现金', note: '验收用首款',
+  });
+  if (pay.status >= 400 || pay.data?.error) seedLog.push('POST /api/payments → ' + JSON.stringify(pay.data));
+  const pr = await call('GET', `/api/payments?order_id=${ids.sale}&dir=receive`);
+  ids.payment = (pr.data?.rows || []).slice(-1)[0]?.id || null;
+  // v3.46 发票核销：销项手工登记票 + 进项手工登记票（供台账/核销/看板三链路验收）
+  const ivOut = await call('POST', '/api/invoices', {
+    order_kind: 'manual', direction: 'out', party_id: ids.customer, invoice_type: '增值税专用发票',
+    invoice_no: '044001900111', amount: 1000, tax_rate: 13, note: '验收用销项票',
+  });
+  ids.invoiceOut = ivOut.data?.id || null;
+  if (ivOut.status >= 400 || ivOut.data?.error) seedLog.push('POST /api/invoices(out) → ' + JSON.stringify(ivOut.data));
+  const ivIn = await call('POST', '/api/invoices', {
+    order_kind: 'manual', direction: 'in', party_id: sup, invoice_type: '普通发票',
+    amount: 600, tax_rate: 13, due_date: '2020-01-01', note: '验收用进项票（已过到期日）',
+  });
+  ids.invoiceIn = ivIn.data?.id || null;
+  if (ivIn.status >= 400 || ivIn.data?.error) seedLog.push('POST /api/invoices(in) → ' + JSON.stringify(ivIn.data));
+  // 部分核销：销项票认领 400（关联首款收款单）
+  if (ids.invoiceOut) {
+    const st = await call('POST', `/api/invoices/${ids.invoiceOut}/settle`, {
+      amount: 400, method: '银行转账', payment_id: ids.payment, note: '验收用部分核销',
+    });
+    ids.invoiceSettle = st.data?.settled_amt !== undefined ? 1 : null;
+    if (st.status >= 400) seedLog.push('POST /api/invoices/:id/settle → ' + JSON.stringify(st.data));
+  }
+  return { uid, whId, wh2Id, prods, cus, sup, ids, accs };
 }
 
 const seedInfo = await seed().catch((e) => { console.log('seed 异常:', e.stack || e.message); return {}; });
@@ -259,7 +318,7 @@ async function runInteraction(label, fn, expect = [], expectNot = []) {
   t(label, errors.length === 0 && miss.length === 0 && leaked.length === 0, extra);
   try {
     const safe = label.replace(/[^\u4e00-\u9fa5A-Za-z0-9]+/g, '_').slice(0, 80);
-    writeFileSync(new URL(`isc_html/act_${safe}.html`, new URL('test/node/outputs/', ROOT)), html);
+    writeFileSync(new URL(`${DOMAIN}_html/act_${safe}.html`, new URL('test/node/outputs/', ROOT)), html);
   } catch (e) { /* ignore */ }
   return html;
 }
@@ -283,11 +342,20 @@ const EXPECT = {
   mcard: ['液压滤芯'],
   label: ['液压滤芯'],
   racklabel: ['中心库'],
+  /* ---- 财务域（ACCEPT_DOMAIN=fin） ---- */
+  finance: ['本月收入', '本月净结余'],
+  vouchers: ['记-', '赊销液压滤芯 12 个', '已过账', '导出', '期末结转'],
+  accounts: ['1001', '库存现金', '主营业务收入'],
+  ledger: ['明细账', '本期借方合计'],
+  balances: ['试算平衡表', '平衡'],
+  bsheet: ['资产总计', '负债总计'],
+  fpq: ['在线收款'],
+  invoices: ['销项未核销', '发票台账', 'INV-', '部分核销'],
 };
 // 渲染之后的交互深挖：详情弹窗 / Tab 切换 / 打印，断言关键数据真实落到 DOM
 const AFTER = [
-  ['sale', '订单详情弹窗', ids.sale, () => sandbox.openOrderDetail('sale', ids.sale), ['液压滤芯', '山东机械厂'], []],
-  ['purchase', '采购详情弹窗', ids.purchase, () => sandbox.openOrderDetail('purchase', ids.purchase), ['液压滤芯', '宁波密封件厂'], []],
+  ['sale', '订单详情弹窗', ids.sale, () => sandbox.openOrderDetail('sale', ids.sale), ['液压滤芯', '山东机械厂', '生成凭证'], []],
+  ['purchase', '采购详情弹窗', ids.purchase, () => sandbox.openOrderDetail('purchase', ids.purchase), ['液压滤芯', '宁波密封件厂', '生成凭证'], []],
   ['transfer', '新增调拨弹窗', true, () => sandbox.openTransferModal(), ['调拨'], []],
   ['stocktake', '盘点详情弹窗', ids.stocktake, () => sandbox.openStockTakeDetail(ids.stocktake), ['液压滤芯', '中心库'], []],
   ['mcard', '物料卡弹窗', ids.p1, () => sandbox.openMaterialCard(ids.p1), ['液压滤芯'], ['进价（成本）', '进价 ', '成本价', '毛利']],
@@ -298,6 +366,20 @@ const AFTER = [
   ['crm', 'CRM 跟进日程', true, () => sandbox.crmSwitchTab('follow'), [], []],
   ['crm', 'CRM 客户报表', true, () => sandbox.crmSwitchTab('report'), [], []],
   ['crm', 'CRM 回到客户档案', true, () => sandbox.crmSwitchTab('customers'), ['山东机械厂'], []],
+  /* ---- 财务域交互 ---- */
+  ['finance', '财务子Tab·损益', true, () => sandbox.finSwitchTab('pnl'), ['损益'], []],
+  ['finance', '财务子Tab·费用', true, () => sandbox.finSwitchTab('fee'), ['费用'], []],
+  ['finance', '财务子Tab·账龄', true, () => sandbox.finSwitchTab('aging'), ['账龄'], []],
+  ['vouchers', '凭证详情弹窗', ids.voucherPosted, () => sandbox.openVoucherDetail(ids.voucherPosted), ['赊销液压滤芯 12 个', '借方', '贷方'], []],
+  ['vouchers', '凭证详情·来源单据回链', ids.voucherAuto, () => sandbox.openVoucherDetail(ids.voucherAuto), ['查看来源单据'], []],
+  ['vouchers', '录凭证弹窗', true, () => sandbox.openVoucherModal(), ['科目'], []],
+  ['vouchers', '期末结转弹窗', true, () => sandbox.openClosingModal(), ['期末结转损益', '结转期间', '本年利润'], []],
+  ['accounts', '新增科目弹窗', true, () => sandbox.openAccountModal(), ['科目编码', '余额方向'], []],
+  ['finance', '费用新增弹窗', true, () => sandbox.openExpenseModal(), ['金额'], []],
+  /* ---- v3.46 发票核销 ---- */
+  ['invoices', '手工登记发票弹窗', true, () => sandbox.openInvoiceModal(), ['手工登记发票', '价税合计', '发票方向'], []],
+  ['invoices', '发票详情 + 核销流水', ids.invoiceOut, () => sandbox.openInvoiceDetail(ids.invoiceOut), ['核销流水', '未核销余额', '已核销'], []],
+  ['invoices', '进项票逾期提示', ids.invoiceIn, () => sandbox.openInvoiceDetail(ids.invoiceIn), ['进项', '核销流水'], []],
 ];
 
 if (process.env.ISC_PROBE) {
@@ -315,11 +397,12 @@ if (process.env.ISC_PROBE) {
   process.exit(0);
 }
 
-console.log(`\n进销存管理子菜单共 ${ISC.length} 项 · token=${TOKEN ? 'ok' : 'missing'}\n`);
+const DOMAIN_CN = { isc: '进销存管理', fin: '财务管理' }[DOMAIN] || DOMAIN;
+console.log(`\n${DOMAIN_CN}子菜单共 ${MENU.length} 项 · token=${TOKEN ? 'ok' : 'missing'}\n`);
 const results = [];
 const outDir = new URL('test/node/outputs/', ROOT);
-mkdirSync(new URL('isc_html/', outDir), { recursive: true });
-for (const [key, p] of ISC) {
+mkdirSync(new URL(`${DOMAIN}_html/`, outDir), { recursive: true });
+for (const [key, p] of MENU) {
   const r = await renderPage(key);
   const label = `${String(p.order).padStart(2)}. ${p.title} [${key}]`;
   const htmlLen = (r.html || '').length;
@@ -339,7 +422,7 @@ for (const [key, p] of ISC) {
 }
 
 /* —— 打印稿件同源断言：物料卡打印走 mcardDoc（唯一版式源），不得泄露进货价 —— */
-{
+if (DOMAIN === 'isc') {
   // 临时补 canvas 桩：mcardDoc 内的二维码/条码绘制依赖 canvas 2D 上下文
   const origCreate = document.createElement.bind(document);
   document.createElement = (tag) => {
@@ -367,7 +450,121 @@ for (const [key, p] of ISC) {
     `len=${doc.length}${doc.startsWith('ERR') ? ' ' + doc.slice(0, 160) : ''}`);
 }
 
+/* —— 财务闭环断言：单据/费用→一键生成凭证（幂等 · 分录方向 · 来源回链） —— */
+if (DOMAIN === 'fin') {
+  const again = await call('POST', '/api/vouchers/auto', { type: 'sale', ref_id: ids.sale });
+  t('财务·单据生成凭证幂等防重',
+    again.status === 400 && again.data?.error === 'already_exists'
+      && String(again.data?.voucher_id) === String(ids.voucherAuto),
+    `code=${again.data?.code || '-'} voucher_id=${again.data?.voucher_id || '-'}`);
+
+  const vAuto = await call('GET', '/api/vouchers/' + (ids.voucherAuto || 0));
+  const ents = vAuto.data?.entries || [];
+  const dr = ents.find((e) => e.account_code === '1122');
+  const cr = ents.find((e) => e.account_code === '6001');
+  t('财务·自动凭证分录方向（应收借方/收入贷方）',
+    !!dr && Number(dr.debit) > 0 && !!cr && Number(cr.credit) > 0,
+    `科目=${ents.map((e) => e.account_code).join('+') || '无'}`);
+  t('财务·自动凭证来源回链单据',
+    String(vAuto.data?.ref_kind) === 'sale' && String(vAuto.data?.ref_id) === String(ids.sale),
+    `ref=${vAuto.data?.ref_kind || '-'}/${vAuto.data?.ref_id || '-'}`);
+
+  const exV = await call('POST', '/api/vouchers/auto', { type: 'expense', ref_id: ids.expense });
+  t('财务·费用记录一键生成凭证',
+    exV.status === 200 && exV.data?.ok !== false && !!exV.data?.id && !!exV.data?.code,
+    `code=${exV.data?.code || exV.data?.error || '-'}`);
+
+  t('财务·前端已挂载生成凭证/导出入口',
+    typeof sandbox.genVoucherFromOrder === 'function' && typeof sandbox.vchExport === 'function',
+    `gen=${typeof sandbox.genVoucherFromOrder} export=${typeof sandbox.vchExport}`);
+
+  const stR = await call('GET', `/api/parties/customer/${ids.customer}/statement`);
+  t('财务·对账单收付款流水可查', (stR.data?.payments || []).length >= 1, `笔数=${(stR.data?.payments || []).length}`);
+  await sandbox.openStatement('customer', ids.customer);
+  const stHtml = captured.get('#modalBox') || '';
+  t('财务·对账单逐笔补凭证入口', stHtml.includes('收款记录') && stHtml.includes('生成凭证'), `len=${stHtml.length} 记录=${stHtml.includes('收款记录')} 按钮=${stHtml.includes('生成凭证')}`);
+
+  const rcV = await call('POST', '/api/vouchers/auto', { type: 'receive', ref_id: ids.payment });
+  t('财务·收款流水一键生成凭证',
+    rcV.status === 200 && rcV.data?.ok !== false && !!rcV.data?.code,
+    `code=${rcV.data?.code || rcV.data?.error || '-'}`);
+
+  /* —— 期末结转损益 → 本年利润（草稿凭证 · 同期幂等 · 借贷平衡） —— */
+  const cl1 = await call('POST', '/api/vouchers/closing', { period: '2026-09' });
+  t('财务·期末结转生成草稿凭证',
+    cl1.status === 200 && cl1.data?.ok !== false && !!cl1.data?.code && cl1.data?.draft === true,
+    `code=${cl1.data?.code || cl1.data?.error || '-'} 收入=${cl1.data?.income} 费用=${cl1.data?.expense} 利润=${cl1.data?.profit}`);
+
+  const cl2 = await call('POST', '/api/vouchers/closing', { period: '2026-09' });
+  t('财务·期末结转同期幂等防重',
+    cl2.status === 400 && cl2.data?.error === 'already_exists'
+      && String(cl2.data?.voucher_id) === String(cl1.data?.id),
+    `err=${cl2.data?.error || '-'} vid=${cl2.data?.voucher_id || '-'}`);
+
+  const clV = await call('GET', '/api/vouchers/' + (cl1.data?.id || 0));
+  const cEnts = clV.data?.entries || [];
+  const cDr = cEnts.reduce((s, e) => s + Number(e.debit || 0), 0);
+  const cCr = cEnts.reduce((s, e) => s + Number(e.credit || 0), 0);
+  t('财务·结转凭证借贷平衡',
+    cEnts.length >= 2 && Math.abs(cDr - cCr) < 0.005,
+    `借=${cDr.toFixed(2)} 贷=${cCr.toFixed(2)} 行=${cEnts.length}`);
+  t('财务·结转凭证转至本年利润（借收入/贷4103）',
+    cEnts.some((e) => e.account_code === '6001' && Number(e.debit) > 0)
+      && cEnts.some((e) => e.account_code === '4103' && Number(e.credit) > 0),
+    `科目=${cEnts.map((e) => e.account_code).join('+') || '无'}`);
+
+  const clBad = await call('POST', '/api/vouchers/closing', { period: '2026/09' });
+  t('财务·期末结转期间非法拦截',
+    clBad.status === 400 && clBad.data?.error === 'bad_period', `err=${clBad.data?.error || '-'}`);
+
+  const clEmpty = await call('POST', '/api/vouchers/closing', { period: '2026-01' });
+  t('财务·期末结转空期间提示',
+    clEmpty.status === 400 && clEmpty.data?.error === 'nothing_to_close', `err=${clEmpty.data?.error || '-'}`);
+
+  t('财务·期末结转前端入口已挂载',
+    typeof sandbox.openClosingModal === 'function' && typeof sandbox.doClosing === 'function',
+    `modal=${typeof sandbox.openClosingModal} do=${typeof sandbox.doClosing}`);
+
+  /* —— v3.30 期初开账（期初余额 → 试算平衡 → 开账 · 每账套免费 10 次） —— */
+  const wsid = (await call('GET', '/api/me')).data?.active_workspace_id || APP.state.activeWs || 0;
+  const opGet = await call('GET', `/api/workspaces/${wsid}/opening`);
+  t('财务·期初开账：读取配额与科目清单',
+    opGet.status === 200 && opGet.data?.quota?.limit === 10 && (opGet.data?.core || []).length >= 10,
+    `status=${opGet.status} limit=${opGet.data?.quota?.limit} core=${(opGet.data?.core || []).length} err=${opGet.data?.error || '-'}`);
+
+  const opOk = await call('POST', `/api/workspaces/${wsid}/opening`, {
+    balances: [{ code: '1002', balance: 2000 }, { code: '4001', balance: 2000 }], stocks: [],
+  });
+  t('财务·期初开账：平衡则开账成功并扣 1 次额度',
+    opOk.status === 200 && opOk.data?.opened === true && opOk.data?.remaining === 9 && opOk.data?.check?.balanced === true,
+    `status=${opOk.status} remaining=${opOk.data?.remaining} balanced=${opOk.data?.check?.balanced} err=${opOk.data?.error || '-'}`);
+
+  const opBad = await call('POST', `/api/workspaces/${wsid}/opening`, { balances: [{ code: '1002', balance: 3000 }], stocks: [] });
+  t('财务·期初开账：借贷不平拦截且不扣额度',
+    opBad.status === 400 && opBad.data?.code === 'unbalanced' && opBad.data?.quota?.remaining === 9,
+    `status=${opBad.status} code=${opBad.data?.code || '-'} remaining=${opBad.data?.quota?.remaining}`);
+
+  const opAuto = await call('POST', `/api/workspaces/${wsid}/opening`, {
+    balances: [{ code: '1002', balance: 3000 }], stocks: [], auto_balance: true,
+  });
+  t('财务·期初开账：差额计入实收资本后平衡开账',
+    opAuto.status === 200 && opAuto.data?.check?.balanced === true && opAuto.data?.remaining === 8,
+    `status=${opAuto.status} remaining=${opAuto.data?.remaining} err=${opAuto.data?.error || '-'}`);
+
+  const opBal = await call('GET', '/api/accounts?all=1');
+  const a1002 = (opBal.data?.rows || []).find((a) => a.code === '1002');
+  const a4001 = (opBal.data?.rows || []).find((a) => a.code === '4001');
+  t('财务·期初余额落库到科目 init_balance',
+    Number(a1002?.init_balance) === 3000 && Number(a4001?.init_balance) === 3000,
+    `1002=${a1002?.init_balance} 4001=${a4001?.init_balance}`);
+
+  t('财务·期初开账前端入口已挂载',
+    typeof sandbox.openOpeningWizard === 'function' && typeof sandbox.setupOpen === 'function'
+      && typeof sandbox.fillStockAccount === 'function',
+    `wiz=${typeof sandbox.openOpeningWizard} open=${typeof sandbox.setupOpen} fill=${typeof sandbox.fillStockAccount}`);
+}
+
 console.log(`\n===== 汇总: ${pass} 通过 / ${fail} 失败 =====`);
 if (failures.length) { console.log('失败清单:'); failures.forEach((f) => console.log(' - ' + f)); }
-try { writeFileSync(new URL('isc_menu_acceptance.json', outDir), JSON.stringify(results.map(({ html, ...r }) => r), null, 2)); } catch (e) { /* ignore */ }
+try { writeFileSync(new URL(`${DOMAIN}_menu_acceptance.json`, outDir), JSON.stringify(results.map(({ html, ...r }) => r), null, 2)); } catch (e) { /* ignore */ }
 process.exit(fail ? 1 : 0);

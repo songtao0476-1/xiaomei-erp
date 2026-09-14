@@ -474,3 +474,138 @@ export async function autoVoucherFromOrder(db, owner, type, refId, user) {
   return await createVoucher(db, owner,
     { vdate, summary, source: refKind, ref_kind: refKind, ref_id: refId2, entries }, user);
 }
+
+/** 期末结转损益 → 本年利润（4103）。period: 'YYYY-MM'
+ *  取该期间「已过账且未作废」凭证里损益类(profit)/成本类(cost)科目的净额：
+ *  收入类(dir=credit) 借收入/贷本年利润；成本费用类(dir=debit) 借本年利润/贷该类科目。
+ *  结转结果生成【草稿】凭证（人工核对后再过账），同期幂等只生成一张。 */
+export async function closingVoucher(db, owner, period, user) {
+  await seedAccounts(db, owner);
+  const p = String(period || '').trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(p)) return { error: 'bad_period' };
+  const am = await accMap(db, owner);
+  const profitId = am['4103'] || null;
+  if (!profitId) return { error: 'account_missing', hint: '缺少 4103 本年利润 科目' };
+  const refId2 = Number(p.replace('-', ''));
+
+  const rows = await all(db,
+    `SELECT a.id, a.code, a.name, a.dir,
+            COALESCE(SUM(e.debit),0) AS dr, COALESCE(SUM(e.credit),0) AS cr
+       FROM voucher_entries e
+       JOIN vouchers v ON v.id = e.voucher_id
+       JOIN accounts a ON a.id = e.account_id
+      WHERE v.owner=? AND v.period=? AND v.status='posted' AND a.category IN ('profit','cost')
+      GROUP BY a.id, a.code, a.name, a.dir
+      ORDER BY a.code`, [owner, p]);
+
+  const entries = [];
+  let income = 0, expense = 0;
+  for (const r of rows) {
+    const dr = Number(r.dr || 0), cr = Number(r.cr || 0);
+    if (r.dir === 'credit') {
+      const net = +(cr - dr).toFixed(2);
+      if (net <= 0) continue;
+      income = +(income + net).toFixed(2);
+      entries.push({ account_id: r.id, summary: '结转' + r.name, debit: net, credit: 0 });
+    } else {
+      const net = +(dr - cr).toFixed(2);
+      if (net <= 0) continue;
+      expense = +(expense + net).toFixed(2);
+      entries.push({ account_id: r.id, summary: '结转' + r.name, debit: 0, credit: net });
+    }
+  }
+  if (!entries.length) return { error: 'nothing_to_close', period: p };
+  const pl = +(income - expense).toFixed(2);
+  if (Math.abs(pl) > 0.005) {
+    if (pl > 0) entries.push({ account_id: profitId, summary: '本期利润结转', debit: 0, credit: pl });
+    else entries.push({ account_id: profitId, summary: '本期亏损结转', debit: -pl, credit: 0 });
+  }
+
+  const dup = await first(db,
+    "SELECT id,code FROM vouchers WHERE owner=? AND ref_kind='closing' AND ref_id=? AND status<>'void'",
+    [owner, refId2]);
+  if (dup) return { error: 'already_exists', voucher_id: dup.id, code: dup.code };
+
+  const [yy, mm] = p.split('-').map(Number);
+  const vdate = new Date(yy, mm, 1).getTime() - 1; // 该期间最后一刻
+  const r = await createVoucher(db, owner, {
+    vdate, summary: `${p} 期末结转损益`, source: 'closing',
+    ref_kind: 'closing', ref_id: refId2, entries,
+  }, user);
+  if (r.error) return r;
+  return { ...r, period: p, income, expense, profit: pl, draft: true };
+}
+
+// ==================== 期初开账（v3.30） ====================
+// 设计要点：
+//  1. 期初余额 = 建账时点各科目余额，落 accounts.init_balance（正数，按 dir 方向）。
+//  2. 报表口径：reportTrialBalance/reportAccountBalance 已把 init_balance 计入 balance，
+//     因此期初余额只写 init_balance，不再生成期初凭证，避免与凭证发生额重复计账。
+//  3. 试算平衡：借方方向科目期初合计 == 贷方方向科目期初合计（会计恒等式）。
+//  4. 差额一键平衡：差额计入 4001 实收资本（借贷方的净差额由资本补平/冲减）。
+/** 期初开账常用科目（向导录入清单） */
+export const OPENING_CORE = [
+  { code: '1001', name: '库存现金',   category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '1002', name: '银行存款',   category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '1122', name: '应收账款',   category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '1221', name: '其他应收款', category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '1405', name: '库存商品',   category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '1601', name: '固定资产',   category: 'asset',     dir: 'debit',  group: '资产' },
+  { code: '2001', name: '短期借款',   category: 'liability', dir: 'credit', group: '负债' },
+  { code: '2202', name: '应付账款',   category: 'liability', dir: 'credit', group: '负债' },
+  { code: '2211', name: '应付职工薪酬', category: 'liability', dir: 'credit', group: '负债' },
+  { code: '2221', name: '应交税费',   category: 'liability', dir: 'credit', group: '负债' },
+  { code: '4001', name: '实收资本',   category: 'equity',    dir: 'credit', group: '权益' },
+  { code: '4104', name: '利润分配',   category: 'equity',    dir: 'credit', group: '权益' },
+];
+/** 期初余额批量录入：balances=[{code,balance}]，按科目编码写 init_balance（覆盖语义） */
+export async function saveOpeningBalances(db, owner, balances = []) {
+  let saved = 0; const skipped = [];
+  for (const b of (Array.isArray(balances) ? balances : [])) {
+    const code = String((b && (b.code || b.account_code)) || '').trim();
+    if (!code) continue;
+    const amt = +(Number((b.balance !== undefined ? b.balance : b.amount) || 0)).toFixed(2);
+    const acc = await first(db, 'SELECT id FROM accounts WHERE owner=? AND code=? LIMIT 1', [owner, code]);
+    if (!acc) { skipped.push(code); continue; }
+    await run(db, 'UPDATE accounts SET init_balance=? WHERE id=? AND owner=?', [amt, acc.id, owner]);
+    saved++;
+  }
+  return { ok: true, saved, skipped };
+}
+/** 期初余额单科目读取 */
+export async function getOpeningBalance(db, owner, code) {
+  const r = await first(db, 'SELECT init_balance FROM accounts WHERE owner=? AND code=? LIMIT 1', [owner, String(code)]);
+  return Number(r?.init_balance || 0);
+}
+/** 期初试算平衡（仅 init_balance 口径）：借方向合计 == 贷方向合计 */
+export async function openingCheck(db, owner) {
+  const rows = await all(db,
+    'SELECT code, name, category, dir, init_balance FROM accounts WHERE owner=? AND disabled=0 ORDER BY code',
+    [owner]);
+  let dt = 0, ct = 0; const items = [];
+  for (const r of rows) {
+    const v = +(Number(r.init_balance || 0)).toFixed(2);
+    if (!v) continue;
+    if (r.dir === 'debit') dt += v; else ct += v;
+    items.push({ code: r.code, name: r.name, category: r.category, dir: r.dir, balance: v });
+  }
+  dt = +dt.toFixed(2); ct = +ct.toFixed(2);
+  const diff = +(dt - ct).toFixed(2);
+  return {
+    rows: items, debit_total: dt, credit_total: ct,
+    balanced: Math.abs(diff) < 0.005, diff,
+    asset_total: +items.filter(i => i.category === 'asset').reduce((s, i) => s + i.balance, 0).toFixed(2),
+    liability_total: +items.filter(i => i.category === 'liability').reduce((s, i) => s + i.balance, 0).toFixed(2),
+    equity_total: +items.filter(i => i.category === 'equity').reduce((s, i) => s + i.balance, 0).toFixed(2),
+  };
+}
+/** 一键平衡：把差额计入 4001 实收资本（借贷净差额由资本补平/冲减），返回平衡后的检查结果 */
+export async function autoBalanceOpening(db, owner) {
+  const chk = await openingCheck(db, owner);
+  if (chk.balanced) return chk;
+  const acc = await first(db, "SELECT id, init_balance FROM accounts WHERE owner=? AND code='4001' LIMIT 1", [owner]);
+  if (!acc) return { ...chk, error: 'no_capital_account' };
+  const next = +(Number(acc.init_balance || 0) + chk.diff).toFixed(2);
+  await run(db, 'UPDATE accounts SET init_balance=? WHERE id=? AND owner=?', [next, acc.id, owner]);
+  return { ...(await openingCheck(db, owner)), adjusted: true, capital: next };
+}

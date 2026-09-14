@@ -184,7 +184,7 @@ export async function listProducts(db, owner, opts = {}) {
   const params = [owner];
   if (categoryId) { where.push('p.category_id = ?'); params.push(categoryId); }
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
-  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ? OR p.model LIKE ?)'); const like = `%${q}%`; params.push(like, like, like, like, like, like); }
   // 低库存筛选：无 GROUP BY 时不能使用 HAVING（workerd/SQLite 均报 "HAVING clause on a non-aggregate query"），
   // 改为等价 WHERE 子查询条件
   if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
@@ -198,12 +198,68 @@ export async function listProducts(db, owner, opts = {}) {
   params.push(pageSize, (page - 1) * pageSize);
   const rows = (await all(db, sql, params)).map(r => ({ ...r, convertRatio: multiRatio(r) }));
   const total = (await first(db, `SELECT COUNT(*) c FROM products p WHERE ${where.join(' AND ')}`, params.slice(0, params.length - 2))).c;
+  // v3.45：商品自定义字段注入列表（与 suppliers/customers 同一模式；无定义时不产生额外查询）
+  try {
+    const defs = await listCustomFieldDefs(db, owner, 'product');
+    if (defs.length) {
+      const ex = await getEntityAttrsBulk(db, owner, 'product', rows.map(r => r.id));
+      return { rows: attachExtraFields(rows, defs, ex), total, page, pageSize };
+    }
+  } catch (_) { /* 自定义表未就绪时不影响主路径 */ }
   return { rows, total, page, pageSize };
 }
 // 多单位换算比（v2.7）：未启用大单位（big_unit 为空或 big_ratio<=0）时视为 1
 function multiRatio(r) {
   const ratio = Number(r?.big_ratio || 0);
   return (r?.big_unit && ratio > 0) ? ratio : 1;
+}
+/* ================= v3.46 商品字段统一（商品编码 / 规格） =================
+ * 用户口径：商品编码、SKU、条形码 三合一；规格、机型、型号 三合一。
+ * 物理列名保持不变（零停机、存量 SQL / 安卓端 / 打印模板免改），由本函数统一驱动：
+ *   sku / material_code ← 恒等的「商品编码」（sku 供存量查询，material_code 供打印导出）
+ *   barcode             ← 「扫码别名」串，多值空格分隔（原值全部保留，绝不覆盖）
+ *   spec ← 规格/机型/型号唯一权威列；model ← 兼容镜像（= spec）
+ *
+ * 取值优先级（兼容全部老调用方：批量导入 / AI 开单 / 整机建档 /
+ *                 手机端 PUT 都无需改一行代码）：
+ *   ① data.code（新口径，支持 "编码 条码" 多值一行录入）
+ *   ② data.material_code（旧口径权威值）
+ *   ③ data.sku
+ *   ④ data.barcode（只有条码的商品 → 条码即其商品编码）
+ * 被合并掉的其余 token 一律并入 barcode 别名串，保证扫码一个都不丢。
+ */
+const CODE_SEP = /[\s,，;；/|、]+/;
+function splitTokens(v) {
+  return String(v ?? '').split(CODE_SEP).map(s => s.trim()).filter(Boolean);
+}
+export function normProductCode(data = {}) {
+  // 「编码来源」优先级：新字段 code > 物料编码 > SKU（保持既有口径）
+  const rawCode = String(data.code ?? '').trim()
+    || String(data.material_code ?? '').trim()
+    || String(data.sku ?? '').trim();
+  const explicit = !!rawCode;
+  // 四种来源全空时退回条码：只有条码的商品 → 条码即其商品编码
+  const code = splitTokens(explicit ? rawCode : data.barcode)[0] || '';
+  // barcode 别名串 = 其余来源的全部 token（多值空格分隔）
+  //  · 有显式编码：把落在别处的旧值（旧 sku / 旧物料编码 / 行内额外 token / 旧条码）全部归档为别名
+  //  · 只有条码：条码原样保留（即使等于 code），兼容货位视图与标签打印的既有读法
+  const aliases = [];
+  const add = (v) => { for (const t of splitTokens(v)) if (t !== code && !aliases.includes(t)) aliases.push(t); };
+  if (explicit) { add(data.code); add(data.material_code); add(data.sku); add(data.barcode); }
+  else { for (const t of splitTokens(data.barcode)) if (!aliases.includes(t)) aliases.push(t); }
+  return { code, sku: code, material_code: code, barcode: aliases.join(' ') };
+}
+/** 规格 / 机型 / 型号 合并（幂等）：spec 为权威列，model 恒等镜像 */
+export function normProductSpec(data = {}) {
+  const hasSpec = data.spec !== undefined && data.spec !== null;
+  const hasModel = data.model !== undefined && data.model !== null;
+  if (!hasSpec && !hasModel) return null;
+  const spec = String(hasSpec ? data.spec : '').trim();
+  const model = String(hasModel ? data.model : '').trim();
+  let merged;
+  if (spec && model && spec !== model) merged = `${spec} / ${model}`;
+  else merged = spec || model;
+  return { spec: merged, model: merged };
 }
 export async function getProduct(db, owner, id) {
   const p = await first(db, `SELECT *, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=?) AS total_qty FROM products WHERE id=? AND owner=?`, [id, id, owner]);
@@ -215,10 +271,9 @@ export async function productStockByWarehouse(db, productId) {
                   WHERE w.owner=(SELECT owner FROM products WHERE id=?) ORDER BY w.id`, [productId, productId]);
 }
 export async function createProduct(db, owner, data) {
-  // SKU 规则：物料编码已填 → SKU 强制同值；否则用传入 sku
-  const mc = data.material_code || '';
-  let sku = data.sku || '';
-  if (mc) sku = mc;
+  // v3.46 字段统一：商品编码三合一（sku = material_code = 商品编码），规格机型型号二合一
+  const ncode = normProductCode(data);
+  const nspec = normProductSpec(data) || { spec: '', model: '' };
   // 整机商品(machine_model_id)：校验机型存在且未被其它整机商品占用
   const mmid = data.machine_model_id ? Number(data.machine_model_id) : null;
   if (mmid) {
@@ -230,27 +285,54 @@ export async function createProduct(db, owner, data) {
   const r = await run(db,
     `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [owner, sku, data.name, data.category_id || null, data.spec || '', data.unit || '个',
-     data.cost_price || 0, data.sale_price || 0, data.image_key || null, data.barcode || '', data.safety_stock || 0,
-     data.big_unit || '', data.big_ratio || 1, mc, data.model || '', data.note || '',
+    [owner, ncode.sku, data.name, data.category_id || null, nspec.spec, data.unit || '个',
+     data.cost_price || 0, data.sale_price || 0, data.image_key || null, ncode.barcode, data.safety_stock || 0,
+     data.big_unit || '', data.big_ratio || 1, ncode.material_code, nspec.model, data.note || '',
      data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid, Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
-// 扫码/条码精确查商品：优先 barcode，其次 sku（owner 隔离）。命中返回带全库总库存。
+// 扫码/条码精确查商品（v3.46 统一后覆盖全部编码来源）：商品编码(sku/material_code) /
+// 条码别名（barcode 可能多值空格分隔，故用「两侧补空格 + LIKE」做整词匹配，避免前缀误命中）。
 export async function findProductByCode(db, owner, code) {
   const c = String(code || '').trim();
   if (!c) return null;
+  // 命中优先级阶梯（同一条码可能被多件商品声明为别名时的确定性裁决）：
+  //   ① barcode 列「整体等于」扫码值 —— 该件把此值当唯一主条码，语义最强
+  //   ② material_code/sku 精确等于 —— 扫的正是商品编码本身
+  //   ③ 别名整词命中 —— 再按 barcode 串长度升序（别名越少越专属，避免"别名大户"吸走扫码）
+  //   ④ 同分并列时按 id 升序，保证同一输入永远返回同一件（不随查询计划漂移）
   return first(db,
     `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
-     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=? OR p.material_code=?) ORDER BY (p.barcode=?) DESC LIMIT 1`,
-    [owner, c, c, c, c]);
+     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=? OR p.material_code=?
+       OR (' '||TRIM(COALESCE(p.barcode,''))||' ') LIKE ?)
+     ORDER BY (TRIM(COALESCE(p.barcode,''))=?) DESC, (p.material_code=?) DESC,
+              LENGTH(TRIM(COALESCE(p.barcode,''))) ASC, p.id ASC
+     LIMIT 1`,
+    [owner, c, c, c, `% ${c} %`, c, c]);
 }
 export async function updateProduct(db, owner, id, data) {
   const fields = [];
   const params = [];
-  // SKU 规则：编辑时若带 material_code 且其非空 → SKU 强制同值
-  if (data.material_code) data.sku = data.material_code;
+  // v3.46 字段统一：只要本次改到了编码/条码任一来源，就整体重算三列（保证恒不同步漂移）
+  if ('code' in data || 'sku' in data || 'material_code' in data || 'barcode' in data) {
+    // 编辑态：未显式传编码来源时，用库中现值兜底，避免把编码冲成空
+    const cur = await first(db, `SELECT sku, material_code, barcode FROM products WHERE id=? AND owner=?`, [id, owner]);
+    const src = {};
+    for (const k of ['code', 'sku', 'material_code', 'barcode']) {
+      src[k] = (data[k] === undefined && cur) ? cur[k] : data[k];
+    }
+    Object.assign(data, normProductCode(src));
+  }
+  // v3.46 字段统一：规格 / 机型 / 型号 合并（spec 权威，model 镜像）
+  if ('spec' in data || 'model' in data) {
+    const cur = await first(db, `SELECT spec, model FROM products WHERE id=? AND owner=?`, [id, owner]);
+    const nspec = normProductSpec({
+      spec: data.spec === undefined && cur ? cur.spec : data.spec,
+      model: data.model === undefined && cur ? cur.model : data.model,
+    });
+    if (nspec) Object.assign(data, nspec);
+  }
   // 整机商品绑定机型(machine_model_id)：校验机型存在且未被其它整机商品占用；空/null/0 视为解绑
   if ('machine_model_id' in data) {
     const mmid = data.machine_model_id ? Number(data.machine_model_id) : null;
@@ -427,7 +509,7 @@ export async function batchPriceTier(db, owner, tierId, { mode = 'factor', facto
 export async function priceGrid(db, owner, { page = 1, pageSize = 200, q = '' } = {}) {
   const tiers = await all(db, `SELECT id, name FROM price_tiers WHERE owner=? ORDER BY sort, id`, [owner]);
   const where = ['p.owner = ?']; const params = [owner];
-  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ?)'); const l = `%${q}%`; params.push(l, l); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)'); const l = `%${q}%`; params.push(l, l, l, l, l); }
   const rows = await all(db,
     `SELECT p.id, p.name, p.sku, p.unit, p.sale_price
      FROM products p WHERE ${where.join(' AND ')} ORDER BY p.name LIMIT ? OFFSET ?`,
@@ -451,16 +533,36 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
   const where = ['p.owner = ?'];
   const params = [owner];
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
-  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ?)'); const like = `%${q}%`; params.push(like, like); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)'); const like = `%${q}%`; params.push(like, like, like, like, like); }
+  // v3.44：库存聚合按「owner（+当前仓库）」口径，避免跨账套计数、并让仓库筛选下的低库存判断与所选仓一致
+  const aggSql = warehouseId
+    ? '(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE owner=? AND product_id=p.id AND warehouse_id=?)'
+    : '(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE owner=? AND product_id=p.id)';
+  const aggParams = warehouseId ? [owner, warehouseId] : [owner];
   // 低库存筛选：同 listProducts，cannot HAVING without GROUP BY
-  if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
-  let sql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.safety_stock,
-                    (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
+  if (lowStock) { where.push(`${aggSql} <= p.safety_stock`); params.push(...aggParams); }
+  const baseSql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.cost_price, p.safety_stock,
+                    ${aggSql} AS total_qty
              FROM products p WHERE ${where.join(' AND ')}`;
-  sql += ` ORDER BY p.name LIMIT ? OFFSET ?`;
-  params.push(pageSize, (page - 1) * pageSize);
-  const rows = await all(db, sql, params);
-  return { rows, page, pageSize };
+  const allParams = [...aggParams, ...params];
+  const rows = await all(db, `${baseSql} ORDER BY p.name LIMIT ? OFFSET ?`,
+    [...allParams, pageSize, (page - 1) * pageSize]);
+  // v3.44 汇总条：同筛选口径下的品类/总件数/库存成本金额/缺货/偏低（不受分页影响）
+  const agg = await first(db,
+    `SELECT COUNT(*) AS kinds,
+            COALESCE(SUM(total_qty),0) AS qty,
+            COALESCE(SUM(total_qty * cost_price),0) AS value,
+            COALESCE(SUM(CASE WHEN total_qty <= 0 THEN 1 ELSE 0 END),0) AS out_cnt,
+            COALESCE(SUM(CASE WHEN total_qty > 0 AND total_qty <= safety_stock THEN 1 ELSE 0 END),0) AS low_cnt
+       FROM (${baseSql}) t`, allParams) || {};
+  const summary = {
+    kinds: Number(agg.kinds || 0),
+    qty: Number(agg.qty || 0),
+    value: Number(agg.value || 0),
+    out_cnt: Number(agg.out_cnt || 0),
+    low_cnt: Number(agg.low_cnt || 0),
+  };
+  return { rows, page, pageSize, total: summary.kinds, summary };
 }
 // 库存调整：直接改 inventory.qty。若商品启用批次(track_batch=1)，必须同步维护批次，保持
 //   「该仓 inventory.qty == Σ product_batches.qty(同仓)」自洽，避免批次台账与总库存漂移。
@@ -635,7 +737,7 @@ export async function listBatches(db, owner, { productId, warehouseId, q = '', s
   const params = [owner];
   if (productId) { where.push('b.product_id = ?'); params.push(productId); }
   if (warehouseId) { where.push('b.warehouse_id = ?'); params.push(warehouseId); }
-  if (q) { where.push('(p.name LIKE ? OR b.batch_no LIKE ? OR p.sku LIKE ?)'); const l = `%${q}%`; params.push(l, l, l); }
+  if (q) { where.push('(p.name LIKE ? OR b.batch_no LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ?)'); const l = `%${q}%`; params.push(l, l, l, l, l); }
   if (onlyPositive) where.push('b.qty > 0');
   if (status === 'expired') where.push(`(b.expire_at IS NOT NULL AND b.expire_at<>'' AND b.expire_at < date('now','+8 hours'))`);
   if (status === 'active') where.push(`(b.expire_at IS NULL OR b.expire_at='' OR b.expire_at >= date('now','+8 hours'))`);
@@ -1420,11 +1522,19 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
 }
 
 // ---------- 调拨单 ----------
-export async function listTransfers(db, owner, { page = 1, pageSize = 30 } = {}) {
+export async function listTransfers(db, owner, { page = 1, pageSize = 30, status = '', q = '' } = {}) {
+  // v3.44：状态筛选 + 单号/备注关键字；返回 total 与数量合计，供前端列表/分页展示
+  const where = ['t.owner=?'];
+  const params = [owner];
+  if (status) { where.push('t.status=?'); params.push(status); }
+  if (q) { where.push('(t.code LIKE ? OR t.note LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
+  const cond = where.join(' AND ');
   const rows = await all(db,
-    `SELECT * FROM transfers WHERE owner=? ORDER BY id DESC LIMIT ? OFFSET ?`,
-    [owner, pageSize, (page - 1) * pageSize]);
-  return { rows, page, pageSize };
+    `SELECT t.*, (SELECT COALESCE(SUM(ti.qty),0) FROM transfer_items ti WHERE ti.transfer_id=t.id) AS items_qty
+       FROM transfers t WHERE ${cond} ORDER BY t.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  const c = await first(db, `SELECT COUNT(*) AS n FROM transfers t WHERE ${cond}`, params);
+  return { rows, page, pageSize, total: Number(c && c.n || 0) };
 }
 export const getTransfer = (db, id, owner) => first(db, `SELECT * FROM transfers WHERE id=? AND owner=?`, [id, owner]);
 export const getTransferItems = (db, id) => all(db, `SELECT ti.*, p.name AS product_name, p.unit FROM transfer_items ti LEFT JOIN products p ON p.id=ti.product_id WHERE ti.transfer_id=?`, [id]);
@@ -2298,21 +2408,25 @@ export async function upsertCustomFieldDef(db, owner, entityType, def) {
   const optionsJson = type === 'select' ? JSON.stringify(def.options) : null;
   const required = def.required ? 1 : 0;
   const showInList = def.show_in_list ? 1 : 0;
+  // v3.45：支持显式 sort_order（数字，默认 100）。新增时写入；已存在时仅在显式传入才覆盖。
+  const rawSort = def.sort_order;
+  const hasSort = !(rawSort === undefined || rawSort === null || rawSort === '' || isNaN(Number(rawSort)));
+  const sortOrder = hasSort ? Number(rawSort) : 100;
   const now = new Date().toISOString();
   const existing = await db.prepare(
     `SELECT id FROM custom_field_defs WHERE owner=? AND entity_type=? AND field_key=?`
   ).bind(owner, entityType, key).first();
   if (existing) {
     await db.prepare(
-      `UPDATE custom_field_defs SET label=?, field_type=?, options_json=?, required=?, show_in_list=?, updated_at=?
+      `UPDATE custom_field_defs SET label=?, field_type=?, options_json=?, required=?, show_in_list=?, sort_order=COALESCE(?, sort_order), updated_at=?
        WHERE owner=? AND entity_type=? AND field_key=?`
-    ).bind(label, type, optionsJson, required, showInList, now, owner, entityType, key).run();
+    ).bind(label, type, optionsJson, required, showInList, hasSort ? sortOrder : null, now, owner, entityType, key).run();
     return { ok: true, id: existing.id, updated: true };
   }
   const r = await db.prepare(
     `INSERT INTO custom_field_defs(owner, entity_type, field_key, label, field_type, options_json, required, show_in_list, sort_order, created_at, updated_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?)`
-  ).bind(owner, entityType, key, label, type, optionsJson, required, showInList, 100, now, now).run();
+  ).bind(owner, entityType, key, label, type, optionsJson, required, showInList, sortOrder, now, now).run();
   return { ok: true, id: Number(r.lastRowId || 0) };
 }
 
@@ -2772,6 +2886,72 @@ export async function openWorkspace(db, workspaceId, userId) {
   if (!wh || wh.c === 0) return { error: 'need_warehouse' };
   await run(db, `UPDATE workspaces SET status='opened', opened_at=? WHERE id=?`, [Date.now(), workspaceId]);
   return { ok: true };
+}
+
+// ==================== 期初开账（v3.30） ====================
+// 每账套免费开账 10 次：开账记录存 workspace_settings(key='opening_records')，无需 D1 迁移。
+export const FREE_OPENING_QUOTA = 10;
+const OPENING_KEY = 'opening_records';
+/** 开账历史（时间倒序） */
+export async function listOpenings(db, owner) {
+  const rec = await getWorkspaceSetting(db, owner, OPENING_KEY, []);
+  return Array.isArray(rec) ? rec : [];
+}
+/** 开账配额：{limit, used, remaining, records, last} */
+export async function openingQuota(db, owner) {
+  const records = await listOpenings(db, owner);
+  const used = records.length;
+  return {
+    limit: FREE_OPENING_QUOTA,
+    used,
+    remaining: Math.max(0, FREE_OPENING_QUOTA - used),
+    records,
+    last: records.length ? records[records.length - 1] : null,
+  };
+}
+/** 记一次开账（含配额校验）；超限返回 {error:'quota_exceeded'} */
+export async function recordOpening(db, owner, info = {}) {
+  const q = await openingQuota(db, owner);
+  if (q.remaining <= 0) return { error: 'quota_exceeded', ...q };
+  const records = q.records.slice();
+  records.push({
+    at: Date.now(),
+    seq: q.used + 1,
+    user_id: info.user_id || null,
+    user_name: info.user_name || '',
+    mode: info.mode || 'opening',       // opening=期初开账 | plain=仅开账 | reopen=重新开账
+    total_debit: Number(info.total_debit || 0),
+    total_credit: Number(info.total_credit || 0),
+    stock_items: Number(info.stock_items || 0),
+    stock_amount: Number(info.stock_amount || 0),
+  });
+  await setWorkspaceSetting(db, owner, OPENING_KEY, records);
+  return { ok: true, limit: q.limit, used: records.length, remaining: Math.max(0, q.limit - records.length), seq: records.length };
+}
+/** 期初开账快照：最近一次提交的期初余额与库存，用于审计回显 */
+export async function getOpeningSnapshot(db, owner) {
+  return await getWorkspaceSetting(db, owner, 'opening_snapshot', null);
+}
+export async function setOpeningSnapshot(db, owner, snap) {
+  return setWorkspaceSetting(db, owner, 'opening_snapshot', snap);
+}
+/** 期初库存数量登记（覆盖语义：目标数量 - 现有数量 = 增量，复用 adjustInventory 留痕 stock_logs） */
+export async function setOpeningStocks(db, owner, stocks = []) {
+  let saved = 0, amount = 0; const skipped = [];
+  for (const s of (Array.isArray(stocks) ? stocks : [])) {
+    const pid = Number(s && (s.product_id || s.productId));
+    const wid = Number(s && (s.warehouse_id || s.warehouseId));
+    const qty = Number(s && (s.qty !== undefined ? s.qty : s.quantity));
+    if (!pid || !wid || !Number.isFinite(qty) || qty < 0) { skipped.push({ pid, wid }); continue; }
+    const cur = await first(db,
+      `SELECT qty FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, pid, wid]);
+    const delta = +(qty - Number(cur?.qty || 0)).toFixed(4);
+    if (!delta) { saved++; continue; }
+    const r = await adjustInventory(db, owner, pid, wid, delta, '期初开账');
+    saved++; amount += Number(s.amount || 0);
+    if (r && r.warning) skipped.push({ pid, wid, warning: r.warning });
+  }
+  return { ok: true, saved, amount: +amount.toFixed(2), skipped };
 }
 
 // 更新账套资料（期初建账向导）
@@ -4445,7 +4625,9 @@ export async function revokeStatementLink(db, owner, linkId) {
 }
 
 // ================= 商品 CSV/批量导入（v2.1）=================
-// rows: [{name, sku, spec, unit, cost_price, sale_price, safety_stock, barcode, category, initQty, warehouseId}]
+// v3.46 字段统一后的列顺序（见 web/index.html openBulkImport）：
+//   rows: [{name, code, spec, category, unit, cost_price, sale_price, safety_stock, initQty, warehouseId}]
+// 兼容旧列名：material_code / sku / barcode / model 任一均可作为「商品编码 / 规格」来源。
 // 返回 { ok, created, items:[{name,id}], skipped:[{name,reason}] }
 export async function createBulkProducts(db, owner, rows, catName2Id) {
   const created = [], skipped = [];
@@ -4454,11 +4636,14 @@ export async function createBulkProducts(db, owner, rows, catName2Id) {
   for (const r of rows) {
     const name = String(r.name || '').trim();
     if (!name) { skipped.push({ name: r.raw || '(空行)', reason: '缺少商品名称' }); continue; }
-    const sku = String(r.sku || '').trim();
-    // 去重：同 owner 下同 SKU（或同名）跳过
+    // v3.46 统一：商品编码三合一 + 规格机型型号二合一
+    const ncode = normProductCode(r);
+    const nspec = normProductSpec(r) || { spec: '', model: '' };
+    const sku = ncode.sku;
+    // 去重：同 owner 下同商品编码（或同名）跳过
     if (sku) {
-      const dup = await first(db, `SELECT id,name FROM products WHERE owner=? AND sku=?`, [owner, sku]);
-      if (dup) { skipped.push({ name, reason: `SKU 已存在(${dup.name})` }); continue; }
+      const dup = await first(db, `SELECT id,name FROM products WHERE owner=? AND (sku=? OR material_code=?)`, [owner, sku, sku]);
+      if (dup) { skipped.push({ name, reason: `商品编码已存在(${dup.name})` }); continue; }
     } else {
       const dup = await first(db, `SELECT id,name FROM products WHERE owner=? AND name=?`, [owner, name]);
       if (dup) { skipped.push({ name, reason: `同名商品已存在(${dup.name})` }); continue; }
@@ -4478,10 +4663,10 @@ export async function createBulkProducts(db, owner, rows, catName2Id) {
     const pid = lid(await run(db,
       `INSERT INTO products(owner,sku,name,category_id,spec,model,unit,cost_price,sale_price,image_key,barcode,material_code,safety_stock,created_at)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [owner, sku, name, catId, String(r.spec || '').trim(), String(r.model || '').trim(),
+      [owner, sku, name, catId, nspec.spec, nspec.model,
        String(r.unit || '').trim() || '个',
-       +r.cost_price || 0, +r.sale_price || 0, null, String(r.barcode || '').trim(),
-       String(r.material_code || '').trim(),
+       +r.cost_price || 0, +r.sale_price || 0, null, ncode.barcode,
+       ncode.material_code,
        +r.safety_stock || 0, now]));
     // 期初库存（可选）
     const iq = +r.initQty || 0;
@@ -4615,7 +4800,7 @@ export async function rackView(db, owner, { warehouseId = null, q = '', status =
   const where = ['p.owner=?'];
   const ps = [owner];
   if (warehouseId) { where.push('i.warehouse_id=?'); ps.push(+warehouseId); }
-  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ?)'); const l = `%${q}%`; ps.push(l, l, l, l); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)'); const l = `%${q}%`; ps.push(l, l, l, l, l); }
   const rows = await all(db, `
     SELECT i.warehouse_id, w.name AS warehouse_name,
            p.id AS product_id, p.name, p.sku, p.material_code, p.barcode, p.unit, p.model,
@@ -4824,15 +5009,15 @@ export async function exportModuleCsv(db, owner, type){
     // 商品
     case 'products': {
       const rs=await all(db,
-        `SELECT p.id,p.sku,p.name,p.spec,p.unit,p.cost_price,p.sale_price,p.barcode,p.safety_stock,
+        `SELECT p.id,p.sku,p.material_code,p.name,p.spec,p.model,p.unit,p.cost_price,p.sale_price,p.barcode,p.safety_stock,
                 c.name AS category_name,
                 (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty,
                 ${EX_DT('p')} AS created_at_str
          FROM products p LEFT JOIN categories c ON c.id=p.category_id
          WHERE p.owner=? ORDER BY p.id`,[owner]);
       filename='商品档案.csv';
-      headers=['ID','SKU','商品名称','分类','规格','单位','进价(成本)','售价','条码','安全库存','全库库存','创建时间'];
-      rows=rs.map(r=>[r.id,r.sku||'',r.name,r.category_name||'',r.spec||'',r.unit||'个',num2(r.cost_price),num2(r.sale_price),r.barcode||'',Number(r.safety_stock||0),Number(r.total_qty||0),r.created_at_str||'']);
+      headers=['ID','商品编码','商品名称','规格/机型型号','分类','单位','进价(成本)','售价','扫码别名','安全库存','全库库存','创建时间'];
+      rows=rs.map(r=>[r.id,r.sku||r.material_code||'',r.name,r.spec||r.model||'',r.category_name||'',r.unit||'个',num2(r.cost_price),num2(r.sale_price),r.barcode||'',Number(r.safety_stock||0),Number(r.total_qty||0),r.created_at_str||'']);
       break;
     }
     // 库存款（含仓库/货位）
@@ -4848,7 +5033,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN racks rk ON rk.owner=p.owner AND rk.warehouse_id=w.id AND rk.product_id=p.id
          WHERE p.owner=? AND w.owner=? ORDER BY w.id,p.id`,[owner,owner]);
       filename='库存款.csv';
-      headers=['商品ID','SKU','商品名称','单位','仓库','货位','当前数量','成本价','售价','库存货值(数量×成本)'];
+      headers=['商品ID','商品编码','商品名称','单位','仓库','货位','当前数量','成本价','售价','库存货值(数量×成本)'];
       rows=rs.map(r=>[r.product_id,r.sku||'',r.product_name,r.unit||'个',r.warehouse_name||'',
         (r.rk_row==null?'':[String(r.rk_zone||'A'),r.rk_row,r.rk_col,r.rk_level].join('-')),
         Number(r.qty||0),num2(r.cost_price),num2(r.sale_price),num2(r.qty*r.cost_price)]);
@@ -4868,7 +5053,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN products p ON p.id=pi.product_id
          WHERE po.owner=? ORDER BY po.id DESC,pi.id`,[owner]);
       filename='采购单明细.csv';
-      headers=['采购单号','日期','供应商','仓库','状态','商品','SKU','单位','数量','单价','行小计','单总金额','已付金额','备注'];
+      headers=['采购单号','日期','供应商','仓库','状态','商品','商品编码','单位','数量','单价','行小计','单总金额','已付金额','备注'];
       rows=rs.map(r=>[r.code,r.created_at_str||'',r.supplier_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
         r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.qty*r.price),
         num2(r.total),num2(r.settle),r.note||'']);
@@ -4888,7 +5073,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN products p ON p.id=si.product_id
          WHERE so.owner=? ORDER BY so.id DESC,si.id`,[owner]);
       filename='销售单明细.csv';
-      headers=['销售单号','日期','客户','仓库','状态','商品','SKU','单位','数量','单价','单位成本','行小计','行毛利','单总金额','单毛利','已收金额','付款方式','备注'];
+      headers=['销售单号','日期','客户','仓库','状态','商品','商品编码','单位','数量','单价','单位成本','行小计','行毛利','单总金额','单毛利','已收金额','付款方式','备注'];
       rows=rs.map(r=>[r.code,r.created_at_str||'',r.customer_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
         r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.cost),
         num2(r.qty*r.price),num2(r.qty*(r.price-r.cost)),
@@ -4952,7 +5137,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN purchase_returns pr ON pr.id=l.ref_id AND pr.owner=l.owner AND l.type='purchase_return'
          WHERE l.owner=? ORDER BY l.created_at DESC,l.id DESC`,[owner]);
       filename='库存流水.csv';
-      headers=['ID','日期','商品名称','SKU','仓库','类型','数量变动','关联单据号'];
+      headers=['ID','日期','商品名称','商品编码','仓库','类型','数量变动','关联单据号'];
       rows=rs.map(r=>[r.id,r.created_at_str||'',r.product_name||'',r.sku||'',r.warehouse_name||'',
         LOG_TYPE_LABEL[r.type]||r.type,Number(r.qty_change||0),r.ref_code||'']);
       break;
@@ -4970,7 +5155,9 @@ export async function exportModuleCsv(db, owner, type){
     }
     default: return { error:'bad_export_type' };
   }
-  return { filename, content: toCsv(headers,rows), count: rows.length };
+  // v3.46：除 content（CSV 文本）外同时回传结构化 headers/rows，
+  // 供「导出预览 / 表头自检」与测试断言复用同一份口径，避免表头在两处维护而漂移。
+  return { filename, headers, rows, content: toCsv(headers,rows), count: rows.length };
 }
 
 // =====================================================================
@@ -5163,7 +5350,7 @@ export async function interchangeCandidates(db, owner, productId, { q = '', limi
   const like = q ? `%${q}%` : null;
   const where = ['p.owner=?', 'p.id IS NOT ?'];
   const params = [owner, Number(productId)];
-  if (like) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ?)'); params.push(like, like, like, like); }
+  if (like) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)'); params.push(like, like, like, like, like); }
   const pool = await all(db,
     `SELECT p.id, p.name, p.sku, p.material_code, p.unit, p.sale_price, p.machine_model_id, p.model,
             (SELECT COUNT(*) FROM product_model_fit f2 WHERE f2.product_id=p.id) AS own_fits,
@@ -5585,70 +5772,290 @@ export async function serviceTransferToSale(db, owner, orderId, lines, saleData 
   return { ok: true, sale_id: saleId, rows: rows.length, amount: totalAmt };
 }
 
-// ③ 发票台账
-export async function listInvoices(db, owner, { order_kind = '', order_id = 0, status = '', limit = 200 } = {}) {
+// ③ 发票台账 + 核销（v3.21 建台账 / v3.46 加核销）
+/* ============================================================================
+ * v3.46 发票核销模型
+ * ----------------------------------------------------------------------------
+ * invoices.status      = issued | void          ← 票据状态（是否作废）
+ * invoices.settled_amt = Σ 有效核销流水金额      ← 核销进度（唯一真相源）
+ * 派生状态 settleStatus(inv)：
+ *   void       已作废
+ *   unsettled  未核销（settled_amt = 0）
+ *   partial    部分核销（0 < settled_amt < amount）
+ *   settled    已核销（settled_amt ≥ amount − 1e-6）
+ * 为什么不新增「核销状态列」：金额本身就是可核验的真相，派生即可，历史发票
+ * 零回填就能正确显示「未核销」，也杜绝了「状态列与流水金额对不上」的双写漂移。
+ * ========================================================================== */
+const INV_EPS = 1e-6;
+/** 由金额派生核销状态（纯函数，前后端同口径） */
+export function settleStatusOf(inv) {
+  if (!inv) return 'unsettled';
+  if (String(inv.status) === 'void') return 'void';
+  const amt = Number(inv.amount || 0);
+  const st = Number(inv.settled_amt || 0);
+  if (st <= INV_EPS) return 'unsettled';
+  if (st + INV_EPS >= amt) return 'settled';
+  return 'partial';
+}
+/** 列表/详情统一装饰：补 remain / settle_status 两个派生字段，前端不再各算一遍 */
+function decorateInvoice(inv) {
+  if (!inv) return inv;
+  const amt = Number(inv.amount || 0);
+  const st = Number(inv.settled_amt || 0);
+  const status = settleStatusOf(inv);
+  return { ...inv, settle_status: status, remain: status === 'void' ? 0 : Number(Math.max(0, amt - st).toFixed(2)) };
+}
+export async function listInvoices(db, owner, { order_kind = '', order_id = 0, status = '', direction = '',
+  settle = '', party_id = 0, q = '', from = 0, to = 0, limit = 500 } = {}) {
   let sql = `SELECT * FROM invoices WHERE owner=?`;
   const args = [owner];
   if (order_kind) { sql += ` AND order_kind=?`; args.push(order_kind); }
   if (order_id) { sql += ` AND order_id=?`; args.push(order_id); }
   if (status) { sql += ` AND status=?`; args.push(status); }
-  sql += ` ORDER BY id DESC LIMIT ?`; args.push(limit);
-  return all(db, sql, args);
+  if (direction) { sql += ` AND direction=?`; args.push(direction); }
+  if (party_id) { sql += ` AND party_id=?`; args.push(Number(party_id)); }
+  if (q) { sql += ` AND (code LIKE ? OR invoice_no LIKE ? OR customer_name LIKE ? OR order_code LIKE ?)`; const l = `%${q}%`; args.push(l, l, l, l); }
+  if (from) { sql += ` AND created_at >= ?`; args.push(Number(from)); }
+  if (to) { sql += ` AND created_at <= ?`; args.push(Number(to)); }
+  sql += ` ORDER BY id DESC LIMIT ?`; args.push(Math.min(Number(limit) || 500, 2000));
+  let rows = (await all(db, sql, args)).map(decorateInvoice);
+  if (settle) rows = rows.filter(r => r.settle_status === settle);
+  // 看板口径：以本次筛选结果为分母，前端不必二次拉取
+  const summary = {
+    count: rows.length,
+    amount: Number(rows.reduce((s, r) => s + (r.status === 'void' ? 0 : Number(r.amount || 0)), 0).toFixed(2)),
+    settled: Number(rows.reduce((s, r) => s + Number(r.settled_amt || 0), 0).toFixed(2)),
+    remain: Number(rows.reduce((s, r) => s + Number(r.remain || 0), 0).toFixed(2)),
+    unsettled: rows.filter(r => r.settle_status === 'unsettled').length,
+    partial: rows.filter(r => r.settle_status === 'partial').length,
+    settled_cnt: rows.filter(r => r.settle_status === 'settled').length,
+    void_cnt: rows.filter(r => r.settle_status === 'void').length,
+  };
+  return { rows, total: rows.length, summary };
 }
+export async function getInvoice(db, owner, invId) {
+  const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
+  if (!inv) return { error: 'not_found' };
+  const settlements = await all(db,
+    `SELECT * FROM invoice_settlements WHERE owner=? AND invoice_id=? ORDER BY id DESC`, [owner, invId]);
+  return { invoice: decorateInvoice(inv), settlements };
+}
+/**
+ * 开票（v3.46 扩展）：单据开票（sale/service）+ 手工登记（order_kind='manual'）。
+ * direction='out' 销项（我开给客户）/ 'in' 进项（供应商开给我）。
+ */
 export async function createInvoice(db, owner, { order_kind = 'service', order_id, party_id, customer_name,
-  invoice_type = '普通发票', amount, parts_amt = 0, labor_amt = 0, note = '' } = {}) {
-  order_kind = order_kind === 'sale' ? 'sale' : 'service';
+  invoice_type = '普通发票', amount, parts_amt = 0, labor_amt = 0, note = '',
+  direction = '', party_kind = '', invoice_no = '', invoice_date = null, due_date = null,
+  tax_rate = 0, tax_amt = null, source = '', user_id = null, user_name = '' } = {}) {
   amount = Number(amount);
   if (!(amount > 0)) return { error: 'amount_required' };
-  // 定位原单 + 已开票累计，不得超过实收
+  // 方向推导：采购单开票天然是进项（供应商开给我），未显式指定时按单据类型落位，
+  // 避免「采购票被记成销项」把进销项税额与往来对账整体带偏。
+  if (!direction) direction = order_kind === 'purchase' ? 'in' : 'out';
+  direction = direction === 'in' ? 'in' : 'out';
+  const pk = party_kind || (direction === 'in' ? 'supplier' : 'customer');
+  const rate = Math.max(0, Math.min(100, Number(tax_rate) || 0));
+  // 税额：显式传入优先，否则按「价税合计 ÷ (1+税率) × 税率」反算（增值税常用口径）
+  const tax = tax_amt === null || tax_amt === undefined || tax_amt === ''
+    ? Number((rate > 0 ? amount * rate / (100 + rate) : 0).toFixed(2))
+    : Number(tax_amt);
+  const now = Date.now();
+
+  // ---------- 手工登记发票（无关联单据）----------
+  if (order_kind === 'manual' || !order_id) {
+    let pname = customer_name || '';
+    if (!pname && party_id) {
+      const tb = pk === 'supplier' ? 'suppliers' : 'customers';
+      const r = await first(db, `SELECT name FROM ${tb} WHERE id=? AND owner=?`, [party_id, owner]);
+      if (r) pname = r.name;
+    }
+    const code = await nextCode(db, owner, 'invoices', 'INV');
+    const ins = await run(db,
+      `INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at,
+         direction,party_kind,invoice_no,invoice_date,due_date,tax_rate,tax_amt,settled_amt,settled_at,source,void_reason)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,NULL,?,?)`,
+      [owner, code, 'manual', 0, '', party_id ? Number(party_id) : null, pname, invoice_type, amount,
+       0, 0, 'issued', note || '', now, direction, pk, invoice_no || '', invoice_date || null,
+       due_date || null, rate, tax, source || 'manual', '']);
+    await bumpRevision(db, owner);
+    return { ok: true, id: lid(ins), code, direction, amount };
+  }
+
+  // ---------- 单据开票：定位原单 + 已开票累计，不得超过可开余额 ----------
   if (order_kind === 'service') {
     const so = await first(db, `SELECT id,code,customer_id,total,settle,invoiced_amt,status FROM service_orders WHERE id=? AND owner=?`, [order_id, owner]);
     if (!so) return { error: 'not_found' };
     if (so.status === 'cancelled' || so.status === 'open') return { error: 'bad_status' };
     const remain = +((Number(so.settle || 0) - Number(so.invoiced_amt || 0)).toFixed(2));
-    if (amount > remain + 1e-6) return { error: 'over_invoice', max: Math.max(0, remain) };
+    if (amount > remain + INV_EPS) return { error: 'over_invoice', max: Math.max(0, remain) };
     const party = so.customer_id || party_id || null;
     let custName = customer_name;
     if (!custName && party) { const c = await first(db, `SELECT name FROM customers WHERE id=? AND owner=?`, [party, owner]); if (c) custName = c.name; }
     const code = await nextCode(db, owner, 'invoices', 'INV');
-    await db.batch([
-      db.prepare(`INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(owner, code, 'service', order_id, so.code, party, custName || '', invoice_type, amount, Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', Date.now()),
-      db.prepare(`UPDATE service_orders SET invoiced_amt = COALESCE(invoiced_amt,0) + ? WHERE id=? AND owner=?`).bind(amount, order_id, owner),
-    ]);
+    const ins = await run(db,
+      `INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at,
+         direction,party_kind,invoice_no,invoice_date,due_date,tax_rate,tax_amt,settled_amt,settled_at,source,void_reason)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,NULL,?,?)`,
+      [owner, code, 'service', order_id, so.code, party, custName || '', invoice_type, amount,
+       Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', now, direction, pk,
+       invoice_no || '', invoice_date || null, due_date || null, rate, tax, source || 'order', '']);
+    await run(db, `UPDATE service_orders SET invoiced_amt = COALESCE(invoiced_amt,0) + ? WHERE id=? AND owner=?`, [amount, order_id, owner]);
     await bumpRevision(db, owner);
-    return { ok: true, code, id: 0 };
-  } else {
-    const so = await first(db, `SELECT id,code,customer_id,total,settle,status FROM sales_orders WHERE id=? AND owner=?`, [order_id, owner]);
-    if (!so) return { error: 'not_found' };
-    if (so.status !== 'confirmed') return { error: 'bad_status' };
-    // 销售已开票累计：以实收 settle 为上限，不做行级 invoiced_amt 累计（销售台账侧重服务工单）
-    const party = so.customer_id || party_id || null;
-    let custName = customer_name;
-    if (!custName && party) { const c = await first(db, `SELECT name FROM customers WHERE id=? AND owner=?`, [party, owner]); if (c) custName = c.name; }
-    const code = await nextCode(db, owner, 'invoices', 'INV');
-    await run(db, `INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [owner, code, 'sale', order_id, so.code, party, custName || '', invoice_type, amount, Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', Date.now()]);
-    await bumpRevision(db, owner);
-    return { ok: true, code };
+    return { ok: true, code, id: lid(ins), direction, amount };
   }
+  // 销售 / 采购原单：两张表列名不对称（销售单只有 customer_id、采购单只有 supplier_id），
+  // 必须分表取列，绝不能拼一条同时 SELECT customer_id,supplier_id 的语句（会 no such column）。
+  const isPurchase = order_kind === 'purchase';
+  const so = isPurchase
+    ? await first(db, `SELECT id,code,supplier_id,total,status FROM purchase_orders WHERE id=? AND owner=?`, [order_id, owner])
+    : await first(db, `SELECT id,code,customer_id,total,status FROM sales_orders WHERE id=? AND owner=?`, [order_id, owner]);
+  if (!so) return { error: 'not_found' };
+  if (so.status !== 'confirmed') return { error: 'bad_status' };
+  const party = (isPurchase ? so.supplier_id : so.customer_id) || party_id || null;
+  let custName = customer_name;
+  if (!custName && party) {
+    const ptb = isPurchase ? 'suppliers' : 'customers';
+    const c = await first(db, `SELECT name FROM ${ptb} WHERE id=? AND owner=?`, [party, owner]);
+    if (c) custName = c.name;
+  }
+  const code = await nextCode(db, owner, 'invoices', 'INV');
+  const ins = await run(db,
+    `INSERT INTO invoices(owner,code,order_kind,order_id,order_code,party_id,customer_name,invoice_type,amount,parts_amt,labor_amt,status,note,created_at,
+       direction,party_kind,invoice_no,invoice_date,due_date,tax_rate,tax_amt,settled_amt,settled_at,source,void_reason)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,NULL,?,?)`,
+    [owner, code, isPurchase ? 'purchase' : 'sale', order_id, so.code, party, custName || '', invoice_type, amount,
+     Number(parts_amt || 0), Number(labor_amt || 0), 'issued', note || '', now, direction, pk,
+     invoice_no || '', invoice_date || null, due_date || null, rate, tax, source || 'order', '']);
+  await bumpRevision(db, owner);
+  return { ok: true, code, id: lid(ins), direction, amount };
 }
-export async function voidInvoice(db, owner, invId) {
+/**
+ * 核销发票（写一条核销流水 + 累加票面已核销额）。
+ * 幂等边界：只挡「超过未核销余额」；部分核销允许多次，直到结清。
+ */
+export async function settleInvoice(db, owner, invId, { amount, method = '银行转账', kind = '', ref_kind = '',
+  ref_id = null, ref_code = '', payment_id = null, note = '', user_id = null, user_name = '' } = {}) {
   const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
   if (!inv) return { error: 'not_found' };
   if (inv.status === 'void') return { error: 'already_void' };
-  const amt = Number(inv.amount || 0);
+  const amt = Number(amount);
+  if (!(amt > 0)) return { error: 'amount_required' };
+  const remain = Number(Math.max(0, Number(inv.amount || 0) - Number(inv.settled_amt || 0)).toFixed(2));
+  if (amt > remain + INV_EPS) return { error: 'over_settle', max: remain };
+  const k = kind || (inv.direction === 'in' ? 'payment' : 'receipt');
+  const now = Date.now();
+  // 若挂了收款/付款单，校验它属于本账套且方向与该票一致（销项配收款、进项配付款）
+  if (payment_id) {
+    const pay = await first(db, `SELECT id,dir,amount,voided FROM payments WHERE id=? AND owner=?`, [payment_id, owner]);
+    if (!pay) return { error: 'payment_not_found' };
+    if (Number(pay.voided) === 1) return { error: 'payment_voided' };
+    const want = inv.direction === 'in' ? 'pay' : 'receive';
+    if (pay.dir !== want) return { error: 'payment_dir_mismatch', need: want };
+  }
+  const newSettled = Number((Number(inv.settled_amt || 0) + amt).toFixed(2));
+  const nowSettled = newSettled + INV_EPS >= Number(inv.amount || 0);
   await db.batch([
-    db.prepare(`UPDATE invoices SET status='void', void_at=? WHERE id=? AND owner=?`).bind(Date.now(), invId, owner),
+    db.prepare(`INSERT INTO invoice_settlements(owner,invoice_id,kind,ref_kind,ref_id,ref_code,payment_id,amount,method,note,operator_user_id,operator_name,voided,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,?)`)
+      .bind(owner, invId, k, ref_kind || '', ref_id ? Number(ref_id) : null, ref_code || '',
+        payment_id ? Number(payment_id) : null, amt, method || '银行转账', note || '', user_id || null, user_name || '', now),
+    db.prepare(`UPDATE invoices SET settled_amt=?, settled_at=? WHERE id=? AND owner=?`)
+      .bind(newSettled, nowSettled ? (inv.settled_at || now) : inv.settled_at, invId, owner),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true, settled_amt: newSettled, remain: Number(Math.max(0, Number(inv.amount || 0) - newSettled).toFixed(2)), status: nowSettled ? 'settled' : 'partial' };
+}
+/** 反核销：仅置 voided=1 留痕（不物理删除），并回滚票面已核销额 */
+export async function voidInvoiceSettlement(db, owner, sid, reason = '') {
+  const st = await first(db, `SELECT * FROM invoice_settlements WHERE id=? AND owner=?`, [sid, owner]);
+  if (!st) return { error: 'not_found' };
+  if (Number(st.voided) === 1) return { error: 'already_void' };
+  const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [st.invoice_id, owner]);
+  const amt = Number(st.amount || 0);
+  const newSettled = Number(Math.max(0, Number((inv && inv.settled_amt) || 0) - amt).toFixed(2));
+  const note = reason ? `${st.note || ''}［反核销：${reason}］` : st.note;
+  await db.batch([
+    db.prepare(`UPDATE invoice_settlements SET voided=1, voided_at=?, note=? WHERE id=? AND owner=?`)
+      .bind(Date.now(), note || '', sid, owner),
+    db.prepare(`UPDATE invoices SET settled_amt=?, settled_at=? WHERE id=? AND owner=?`)
+      .bind(newSettled, newSettled <= INV_EPS ? null : (inv && inv.settled_at) || null, st.invoice_id, owner),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true, settled_amt: newSettled, status: newSettled <= INV_EPS ? 'unsettled' : 'partial' };
+}
+/** 作废发票：只要有有效核销就不允许作废（先反核销），避免「已勾稽的票凭空消失」 */
+export async function voidInvoice(db, owner, invId, reason = '') {
+  const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
+  if (!inv) return { error: 'not_found' };
+  if (inv.status === 'void') return { error: 'already_void' };
+  if (Number(inv.settled_amt || 0) > INV_EPS) return { error: 'has_settlement', settled_amt: Number(inv.settled_amt || 0) };
+  const amt = Number(inv.amount || 0);
+  const stmts = [
+    db.prepare(`UPDATE invoices SET status='void', void_at=?, void_reason=? WHERE id=? AND owner=?`).bind(Date.now(), reason || '', invId, owner),
     // 回滚原单已开票累计(仅 service 单做 invoiced_amt 累计)
     (inv.order_kind === 'service'
       ? db.prepare(`UPDATE service_orders SET invoiced_amt = MAX(0, COALESCE(invoiced_amt,0) - ?) WHERE id=? AND owner=?`).bind(amt, inv.order_id, owner)
       : db.prepare(`SELECT 1`).bind()),
-  ]);
+  ];
+  await db.batch(stmts);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+/** 可用于核销的收款/付款单池：方向匹配、未作废、且尚未被本票全额认领的建议额 */
+export async function invoiceSettleCandidates(db, owner, invId) {
+  const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
+  if (!inv) return { error: 'not_found' };
+  const want = inv.direction === 'in' ? 'pay' : 'receive';
+  // 已被认领的金额（跨发票统计，避免同一笔款重复核销）
+  const used = await all(db,
+    `SELECT payment_id, SUM(amount) AS used FROM invoice_settlements
+      WHERE owner=? AND voided=0 AND payment_id IS NOT NULL GROUP BY payment_id`, [owner]);
+  const usedMap = Object.fromEntries(used.map(r => [String(r.payment_id), Number(r.used || 0)]));
+  const rows = await all(db,
+    `SELECT p.id,p.dir,p.order_kind,p.order_id,p.party_id,p.amount,p.method,p.note,p.created_at,
+            COALESCE(c.name,s.name,'') AS party_name, p.order_kind||'-'||COALESCE(p.order_id,0) AS ref_key
+       FROM payments p
+       LEFT JOIN customers c ON c.id=p.party_id
+       LEFT JOIN suppliers s ON s.id=p.party_id
+      WHERE p.owner=? AND p.dir=? AND COALESCE(p.voided,0)=0
+      ORDER BY p.id DESC LIMIT 200`, [owner, want]);
+  const remain = Number(Math.max(0, Number(inv.amount || 0) - Number(inv.settled_amt || 0)).toFixed(2));
+  const list = rows.map(r => {
+    const left = Number(Math.max(0, Number(r.amount || 0) - Number(usedMap[String(r.id)] || 0)).toFixed(2));
+    return { ...r, claimed: Number(usedMap[String(r.id)] || 0), available: left };
+  }).filter(r => r.available > INV_EPS);
+  return { invoice: decorateInvoice(inv), direction: inv.direction, want, remain, rows: list };
+}
+/** 核销看板：销项/进项税额、未核销账龄（按到期日/账期）*/
+export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
+  const args = [owner];
+  let w = `owner=?`;
+  if (from) { w += ` AND created_at>=?`; args.push(Number(from)); }
+  if (to) { w += ` AND created_at<=?`; args.push(Number(to)); }
+  const rows = (await all(db, `SELECT * FROM invoices WHERE ${w}`, args)).map(decorateInvoice);
+  const live = rows.filter(r => r.settle_status !== 'void');
+  const agg = (rs) => ({
+    count: rs.length,
+    amount: Number(rs.reduce((s, r) => s + Number(r.amount || 0), 0).toFixed(2)),
+    settled: Number(rs.reduce((s, r) => s + Number(r.settled_amt || 0), 0).toFixed(2)),
+    remain: Number(rs.reduce((s, r) => s + Number(r.remain || 0), 0).toFixed(2)),
+    tax: Number(rs.reduce((s, r) => s + Number(r.tax_amt || 0), 0).toFixed(2)),
+  });
+  const now = Date.now();
+  const overdue = live.filter(r => r.remain > INV_EPS && r.due_date && Date.parse(r.due_date) < now);
+  return {
+    all: agg(rows), live: agg(live),
+    out: agg(live.filter(r => r.direction !== 'in')),
+    inp: agg(live.filter(r => r.direction === 'in')),
+    unsettled: live.filter(r => r.settle_status === 'unsettled').length,
+    partial: live.filter(r => r.settle_status === 'partial').length,
+    settled_cnt: live.filter(r => r.settle_status === 'settled').length,
+    void_cnt: rows.length - live.length,
+    overdue: { count: overdue.length, amount: Number(overdue.reduce((s, r) => s + r.remain, 0).toFixed(2)),
+      top: overdue.sort((a, b) => b.remain - a.remain).slice(0, 8).map(r => ({ id: r.id, code: r.code, party: r.customer_name, remain: r.remain, due_date: r.due_date })) },
+    net_remain: Number((agg(live.filter(r => r.direction !== 'in')).remain - agg(live.filter(r => r.direction === 'in')).remain).toFixed(2)),
+  };
 }
 
 // ④ 工时/配件提成：按账套可配比例(service_comm_rate: {labor_rate, parts_rate})算技师提成

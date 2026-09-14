@@ -31,20 +31,20 @@ CREATE INDEX IF NOT EXISTS idx_cat_owner ON categories(owner);
 CREATE TABLE IF NOT EXISTS products (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner INTEGER NOT NULL,
-  sku TEXT,
+  sku TEXT,                          -- v3.46 商品编码（与 material_code 恒等，互为镜像；存量 SQL/安卓端复用）
   name TEXT NOT NULL,
   category_id INTEGER,
-  spec TEXT,
+  spec TEXT,                         -- v3.46 规格 / 机型 / 型号（三者合一，唯一权威列）
   unit TEXT DEFAULT '个',
   big_unit TEXT DEFAULT '',             -- 大单位名（v2.7 多单位，迁移002；此前 schema.sql 遗漏合并）
   big_ratio REAL DEFAULT 1,             -- 1 大单位 = 多少个基准单位
   cost_price REAL DEFAULT 0,         -- 进货价
   sale_price REAL DEFAULT 0,         -- 售价
   image_key TEXT,                    -- R2 key
-  barcode TEXT,
+  barcode TEXT,                      -- v3.46 扫码别名串（多值空格分隔；商品编码本身亦可扫）
   safety_stock REAL DEFAULT 0,       -- 安全库存（低库存预警线）
-  material_code TEXT,                -- 物料编码（业务内部编码；SKU 与其同值）
-  model TEXT,                        -- 机型/型号（自由文本）
+  material_code TEXT,                -- v3.46 商品编码（权威列；sku 为其镜像）
+  model TEXT,                        -- v3.46 兼容镜像（= spec，供存量打印/机型回退复用）
   note TEXT,                         -- 备注
   track_batch INTEGER NOT NULL DEFAULT 0,      -- 1=启用批次/效期管理（v3.0）
   shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
@@ -911,14 +911,49 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount REAL NOT NULL,           -- 开票金额
   parts_amt REAL DEFAULT 0,       -- 配件金额(service 拆分)
   labor_amt REAL DEFAULT 0,       -- 工时金额(service 拆分)
-  status TEXT DEFAULT 'issued',   -- issued已开具 | void已作废
+  status TEXT DEFAULT 'issued',   -- issued已开具 | void已作废（票据状态；核销状态由 settled_amt 派生）
   note TEXT,
   created_at INTEGER NOT NULL,
-  void_at INTEGER
+  void_at INTEGER,
+  -- ---- v3.46 发票核销：票面信息 + 核销进度（迁移 028）----
+  direction TEXT NOT NULL DEFAULT 'out',        -- out销项(开给客户) | in进项(供应商开给我)
+  party_kind TEXT NOT NULL DEFAULT 'customer',  -- customer | supplier
+  invoice_no TEXT NOT NULL DEFAULT '',          -- 发票号码（税控号码）
+  invoice_date TEXT,                            -- 开票日期 YYYY-MM-DD
+  due_date TEXT,                                -- 约定回款/付款到期日
+  tax_rate REAL NOT NULL DEFAULT 0,             -- 税率 %
+  tax_amt REAL NOT NULL DEFAULT 0,              -- 税额
+  settled_amt REAL NOT NULL DEFAULT 0,          -- 已核销金额（= Σ 有效核销流水）
+  settled_at INTEGER,                           -- 首次结清时间
+  source TEXT NOT NULL DEFAULT 'order',         -- order由单据开票 | manual手工登记
+  void_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_inv_owner ON invoices(owner);
 CREATE INDEX IF NOT EXISTS idx_inv_order ON invoices(order_kind, order_id);
 CREATE INDEX IF NOT EXISTS idx_inv_status ON invoices(owner, status);
+CREATE INDEX IF NOT EXISTS idx_invoices_owner_dir ON invoices(owner, direction, status);
+
+-- 19.4b) 发票核销流水（v3.46）：一条流水 = 一笔认领金额，可勾稽收付款单；反核销置 voided=1 留痕
+CREATE TABLE IF NOT EXISTS invoice_settlements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  invoice_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'manual',     -- receipt收款核销 | payment付款核销 | offset冲抵 | manual手工
+  ref_kind TEXT NOT NULL DEFAULT '',       -- sale | service | purchase | ''
+  ref_id INTEGER,
+  ref_code TEXT NOT NULL DEFAULT '',
+  payment_id INTEGER,                      -- 关联 payments.id（空=纯手工核销）
+  amount REAL NOT NULL DEFAULT 0,
+  method TEXT NOT NULL DEFAULT '银行转账',
+  note TEXT NOT NULL DEFAULT '',
+  operator_user_id INTEGER,
+  operator_name TEXT NOT NULL DEFAULT '',
+  voided INTEGER NOT NULL DEFAULT 0,
+  voided_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invsettle_owner_invoice ON invoice_settlements(owner, invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invsettle_owner_time ON invoice_settlements(owner, created_at);
 
 -- 19.5) 工时/配件提成
 CREATE TABLE IF NOT EXISTS service_commissions (

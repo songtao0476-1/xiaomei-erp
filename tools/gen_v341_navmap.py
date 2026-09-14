@@ -276,7 +276,7 @@ def main():
     groups, pages = parse_registry(src)
     print('解析到功能域：', [(g['id'], g['label'], g['order'], 'top' if g['top'] else 'main', len(g['pages'])) for g in groups])
     print('解析到页面：', len(pages))
-    assert len(pages) == 34, '预期 34 页，实际 %d' % len(pages)
+    assert len(pages) == 36, '预期 36 页，实际 %d' % len(pages)
     pins = [(pid, p) for pid, p in pages.items() if p.get('pin')]
     print('解析到置顶项：', [(pid, p['pin']) for pid, p in pins])
     svg = build_svg(groups, len(pages), pins)

@@ -108,9 +108,12 @@ async function main() {
   const inv2 = await createInvoice(db, owner, { order_kind: 'sale', order_id: tr.sale_id, party_id: cust.id, invoice_type: '普通发票', amount: 200 });
   t('转销销售单开发票成功', inv2.ok, JSON.stringify(inv2));
   // 作废一张(工单专票) → invoiced_amt 回落 0
-  const invRows = await listInvoices(db, owner, { order_kind: 'service', order_id: sv.id });
-  t('工单发票记录1条', invRows.length === 1 && invRows[0].status === 'issued');
-  const vi = await voidInvoice(db, owner, invRows[0].id);
+  // v3.46 起 listInvoices 返回 { rows, total, summary }（附带核销看板口径），不再是裸数组
+  const invPage = await listInvoices(db, owner, { order_kind: 'service', order_id: sv.id });
+  t('工单发票记录1条', invPage.rows.length === 1 && invPage.rows[0].status === 'issued', JSON.stringify(invPage.rows));
+  t('列表附带核销看板汇总（count 与列表一致）',
+    invPage.summary.count === 1 && invPage.summary.unsettled === 1, JSON.stringify(invPage.summary));
+  const vi = await voidInvoice(db, owner, invPage.rows[0].id);
   t('作废工单发票成功', vi.ok && !vi.error, JSON.stringify(vi));
   so = await getServiceOrder(db, sv.id, owner);
   t('作废后 invoiced_amt 回落 0', Math.abs(Number(so.invoiced_amt)) < 0.001, 'inv=' + so.invoiced_amt);

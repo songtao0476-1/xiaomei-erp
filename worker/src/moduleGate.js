@@ -60,8 +60,11 @@ const RULES = [
   { m: 'accounts', re: /^\/api\/accounts(\/|$|\?)/ },
 
   // ---- 客户与服务 ----
+  // v3.46：发票台账/核销归属财务域，但售后工单的「核销开票」环节也要用，
+  //         故声明为「任一模块开启即放行」（数组形式），避免关掉财务就发不出票。
+  { m: ['finance', 'service'], re: /^\/api\/(invoices|invoice-settle|invoice-settlements)(\/|$|\?)/ },
   { m: 'crm', re: /^\/api\/crm(\/|$)/ },
-  { m: 'service', re: /^\/api\/(service-orders|service-commissions|service-material|invoices)(\/|$|\?)/ },
+  { m: 'service', re: /^\/api\/(service-orders|service-commissions|service-material)(\/|$|\?)/ },
   { m: 'machines', re: /^\/api\/machines(\/|$|\?)/ },
   { m: 'parties', re: /^\/api\/(suppliers|customers)(\/|$|\?)/ },
 
@@ -71,7 +74,8 @@ const RULES = [
 
 /**
  * 路径 → 模块 id。
- * @returns {{module:string|null, matched:boolean}} matched=false 表示未登记（放行但可巡检）
+ * m 为字符串 = 单模块；m 为数组 = 「任一模块开启即放行」（跨域共用能力，如发票）。
+ * @returns {{module:string|string[]|null, matched:boolean}} matched=false 表示未登记（放行但可巡检）
  */
 export function moduleOfPath(pathname) {
   for (const r of RULES) {
@@ -80,15 +84,23 @@ export function moduleOfPath(pathname) {
   return { module: null, matched: false };
 }
 
+/** 归一化模块声明为数组（便于统一判定与报错文案） */
+function asModules(moduleId) {
+  if (!moduleId) return [];
+  return Array.isArray(moduleId) ? moduleId : [moduleId];
+}
+
 /**
  * 判断某模块是否被账套禁用。
  * @param {{all:boolean, enabled:string[]}} feats getWorkspaceFeatures 的返回
+ * @param {string|string[]|null} moduleId 单个模块 id，或「任一即可」的模块数组
  */
 export function isModuleDisabled(feats, moduleId) {
-  if (!moduleId) return false;
-  if (ALWAYS_ON.has(moduleId)) return false;
+  const mods = asModules(moduleId);
+  if (!mods.length) return false;
+  if (mods.some((id) => ALWAYS_ON.has(id))) return false;
   if (!feats || feats.all) return false;
-  return !feats.enabled.includes(moduleId);
+  return !mods.some((id) => feats.enabled.includes(id));   // 任一开启即放行
 }
 
 /**
@@ -98,9 +110,10 @@ export function isModuleDisabled(feats, moduleId) {
 export function gateModule(feats, pathname) {
   const { module } = moduleOfPath(pathname);
   if (!isModuleDisabled(feats, module)) return null;
+  const mods = asModules(module);
   return {
     error: 'module_disabled',
-    module,
+    module: mods.join('/'),
     status: 403,
     hint: '该功能模块未在「系统工具 → 功能模块」中启用',
   };

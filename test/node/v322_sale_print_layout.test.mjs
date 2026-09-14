@@ -48,7 +48,8 @@ async function main(){
     name: '液压滤芯', unit: '个', cost_price: 120, sale_price: 200,
     material_code: 'WL-1001', spec: 'Φ120×80', barcode: '6901234567890',
   });
-  // 商品 B：无物料编码（仅 SKU）— 验证回退
+  // 商品 B：只给 SKU —— v3.46 字段统一后 SKU 本身就是「商品编码」，故 material_code 同步为同值
+  //         （旧契约「material_code 为空、前端回退 sku」已随三合一取消；扫码/打印口径反而更一致）
   const prodB = await createProduct(db, owner, {
     name: '油封总成', unit: '套', cost_price: 60, sale_price: 110,
     sku: 'SKU-ONLY-9', spec: 'TC-50×72×8',
@@ -67,9 +68,9 @@ async function main(){
   t('行A 带 material_code=WL-1001', rA && rA.material_code==='WL-1001', JSON.stringify(rA));
   t('行A 带 spec=Φ120×80', rA && rA.spec==='Φ120×80');
   t('行A 带 sku/barcode(兼容)', rA && rA.sku==='WL-1001' && rA.barcode==='6901234567890');
-  t('行B 无 material_code 时为 null/空(前端回退 sku)', rB && !rB.material_code, JSON.stringify(rB&&rB.material_code));
+  t('行B 商品编码与 SKU 同值（v3.46 统一口径）', rB && rB.material_code==='SKU-ONLY-9' && rB.sku==='SKU-ONLY-9', JSON.stringify([rB&&rB.material_code,rB&&rB.sku]));
   t('行B 带 spec=TC-50×72×8', rB && rB.spec==='TC-50×72×8');
-  t('行B 带 sku=SKU-ONLY-9(回退用)', rB && rB.sku==='SKU-ONLY-9');
+  t('行B 带 sku=SKU-ONLY-9', rB && rB.sku==='SKU-ONLY-9');
 
   // ---------- [B] 表头字段回传（单据号/客户/机型/机号）----------
   console.log('\n[B] salePrintData 表头字段');
