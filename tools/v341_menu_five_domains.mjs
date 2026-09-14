@@ -178,11 +178,39 @@ ev('state.features=null');
 /* ---------------- ⑦ renderNav 真实渲染输出 ---------------- */
 const h3 = navHTML();
 ok('渲染出 5 个一级菜单标签', (h3.match(/class="grp-label"/g) || []).length === 5, String((h3.match(/class="grp-label"/g) || []).length));
-ok('渲染出 34 个二级项', (h3.match(/class="nav-item nav-sub/g) || []).length === 34, String((h3.match(/class="nav-item nav-sub/g) || []).length));
 ok('5 个一级菜单名称全部出现在侧栏', ['进销存管理', '财务管理', '人员管理', '报表管理', '系统管理'].every(n => h3.includes(n)));
 ok('直达页（AI 助手 / 工作台）仍在侧栏', h3.includes('AI 助手') && h3.includes('工作台'));
-ok('默认展开全部功能域（一二级同屏）', (h3.match(/class="nav-group open"/g) || []).length === 5, String((h3.match(/class="nav-group open"/g) || []).length));
-ok('条目数角标与二级项数一致（进销存显示 15）', h3.includes('<span class="grp-n">15</span>'));
+/* v3.47 精简侧栏：一级域默认折叠 —— 首屏只剩「快速开单 + AI 助手 + 工作台 + 5 行域」 */
+ok('默认全部折叠（精简侧栏，首屏不再铺开 34 项二级）',
+  (h3.match(/class="nav-group open"/g) || []).length === 0, String((h3.match(/class="nav-group open"/g) || []).length));
+ok('默认折叠态下不渲染任何二级项',
+  (h3.match(/class="nav-item nav-sub/g) || []).length === 0, String((h3.match(/class="nav-item nav-sub/g) || []).length));
+ok('折叠态仍显示 5 个域标题 + 各自条目数角标（不进也知道有几项）',
+  (h3.match(/class="grp-n"/g) || []).length === 5 && h3.includes('<span class="grp-n">15</span>'));
+ok('逐域展开后二级项总数 = 34（折叠只是收拢，功能一个没少）', (() => {
+  let n = 0;
+  for (const g of A.NAV_GROUPS.filter(x => !x.top)) {
+    ev(`state.openGroups={${g.id}:true}`);
+    n += (navHTML().match(/class="nav-item nav-sub/g) || []).length;
+  }
+  ev('state.openGroups={}');
+  return n === 34;
+})());
+ok('展开进销存后渲染出全部 15 项二级', (() => {
+  ev('state.openGroups={isc:true}'); const h = navHTML(); ev('state.openGroups={}');
+  return (h.match(/class="nav-item nav-sub/g) || []).length === 15 && h.includes('货位管理');
+})());
+ok('手风琴：展开第二个域时第一个域自动收起（同时只开一个）', (() => {
+  ev('state.openGroups={isc:true}'); ev("toggleGroup('fin')");
+  const h = navHTML(); ev('state.openGroups={}');
+  return (h.match(/class="nav-group open"/g) || []).length === 1
+    && h.includes('明细账') && !h.includes('货位管理');
+})());
+ok('再次点击同一域 = 收起（回到精简首屏）', (() => {
+  ev('state.openGroups={fin:true}'); ev("toggleGroup('fin')");
+  const h = navHTML(); ev('state.openGroups={}');
+  return (h.match(/class="nav-group open"/g) || []).length === 0;
+})());
 ok('当前页高亮：切到会计科目后「财务管理」内该项 active', (() => {
   ev("state.act='accounts';state.page='accounts'");
   const h = navHTML();
@@ -238,9 +266,9 @@ ok('侧栏精修样式在位（二级导轨 + 当前项竖标）',
 ok('二级项缩进与横线连接样式在位',
   /\.nav-group-bd\{[^}]*padding-left:\d+px/.test(html) && /\.nav-sub::before\{[^}]*left:-\d+px/.test(html));
 ok('侧栏二级样式无硬编码色（仅语义变量）', !/\.nav-sub[^}]*#[0-9a-fA-F]{3,6}/.test(html));
-ok('折叠某一级域后展开数 = 4', (() => {
-  ev("state.openGroups={isc:false}"); const n = (navHTML().match(/class="nav-group open"/g) || []).length; ev("state.openGroups={}");
-  return n === 4;
+ok('折叠态无二级项渲染，且 5 个一级域标题恒在（域不会「消失」）', (() => {
+  ev("state.openGroups={isc:false}"); const h = navHTML(); ev("state.openGroups={}");
+  return (h.match(/class="nav-item nav-sub/g) || []).length === 0 && (h.match(/class="grp-label"/g) || []).length === 5;
 })(), '');
 ok('置顶样式走语义变量（无硬编码主色）',
   /\.nav-quick-i\{[^}]*var\(--red\)/.test(html) && /\.nav-quick-i\{[^}]*var\(--red-deep\)/.test(html));

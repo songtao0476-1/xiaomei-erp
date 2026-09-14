@@ -1426,7 +1426,7 @@ const PAGES={
   models:   {domain:'isc', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:10, feature:'models', mod:'models'},
   crm:      {domain:'isc', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:11, feature:'crm', search:true},
   parties:  {domain:'isc', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:12, feature:'parties', search:true},
-  mcard:    {domain:'isc', title:'物料卡', sub:'A4 物料卡 · 主视觉物料码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:13, feature:'products', mod:'products'},
+  mcard:    {domain:'isc', title:'物料卡', sub:'A6 物料卡 · 基础信息 + 条形码 + 二维码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:13, feature:'products', mod:'products'},
   label:    {domain:'isc', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:14, feature:'products', mod:'products'},
   racklabel:{domain:'isc', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:15, feature:'products', mod:'inventory'},
   // —— 财务管理（7 项）——
@@ -1547,8 +1547,15 @@ function navBadge(id){
   if(!b)return null;
   try{return b()||null}catch(e){return null}
 }
+/* v3.47 二级菜单折叠（手风琴）：一次只展开一个业务域。
+   动机 = 精简侧栏：5 个域若同时铺开就是 34 项二级，首屏全被菜单占满。
+   行为：默认全折叠 → 点一级域展开其二级；再点该域收起；展开新域自动收起旧域。
+   当前页所在域不受影响（renderNav 里恒展开），刷新/深链后仍能看到自己在哪。 */
 function toggleGroup(gid){
-  state.openGroups[gid]=!state.openGroups[gid];renderNav();
+  const on=state.openGroups[gid]===true;
+  state.openGroups={};                       // 先清空 = 手风琴（单开）
+  if(!on)state.openGroups[gid]=true;         // 原来开着 → 收起；原来关着 → 展开
+  renderNav();
 }
 // 进入某页时自动展开其组
 function openGroupOf(page){const g=groupOfPage(page);if(g&&g!=='ai')state.openGroups[g]=true;}
@@ -1581,8 +1588,9 @@ function renderNav(){
     }
     const items=groupItemsVisible(g);
     if(!items.length)continue;
-    // v3.40 默认展开功能域：一级与二级同屏可见（用户折叠后记住 false），当前页所在域恒展开
-    const effOpen=state.openGroups[g.id]!==false||items.some(([id])=>id===active);
+    // v3.47 精简侧栏：一级域默认折叠（首屏只剩「快速开单 + AI 助手 + 工作台 + 5 行域」），
+    //        点域才展开二级；当前页所在域恒展开（否则刷新后会「菜单里找不到自己」）
+    const effOpen=state.openGroups[g.id]===true||items.some(([id])=>id===active);
     html.push(`<div class="nav-group${effOpen?' open':''}">
       <div class="nav-group-h" onclick="toggleGroup('${g.id}')" title="${esc(g.desc||g.label)}"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span><span class="grp-n">${items.length}</span></div>
       ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
@@ -6806,7 +6814,9 @@ const MCARD_GRPS=[
   {id:'rack', name:'货架卡 · 热敏 / 插牌',tip:'100×150 ~ 200×150'},
 ];
 const MCARD_LS='erpMcardCfg';
-const MCARD_DEF={size:'a4',cw:0,ch:0,pd:0};
+/* v3.47 默认出纸改 A6：物料卡是「贴在货位/工具箱上的手边卡」，
+   A6（105×148）刚好容纳 商品基础信息 + 条形码 + 二维码，A4 仅供归档。 */
+const MCARD_DEF={size:'a6',cw:0,ch:0,pd:0};
 function mcardCfgLoad(){try{return Object.assign({},MCARD_DEF,JSON.parse(localStorage.getItem(MCARD_LS)||'{}'))}catch(e){return Object.assign({},MCARD_DEF)}}
 function mcardCfgSave(o){try{localStorage.setItem(MCARD_LS,JSON.stringify(o))}catch(e){}}
 let MCARD=null;
@@ -6827,33 +6837,45 @@ function mcardLabel(o){const S=mcardSize(o);return S.id==='_custom'?(S.w+'×'+S.
 function mcardPlan(o){
   const S=mcardSize(o);
   const pd=S.pd, cw=Math.max(40,S.w-pd*2), ch=Math.max(30,S.h-pd*2);
-  const tier=cw>=170?'wide':(cw>=112?'mid':'narrow');
+  /* v3.47 档位：标准纸里的小纸（A6 及更小）走「卡片版」——它必须同时承载
+     商品基础信息 + 条形码 + 二维码（条码改为整幅满宽行，见 mcardDoc）。
+     货架小卡仍走精简版（热敏机直打，条码为主、不要二维码）。 */
+  const tier=(S.grp==='paper'&&cw<112)?'card':(cw>=170?'wide':(cw>=112?'mid':'narrow'));
+  /* kvKeys：基本信息取哪些字段。**按字段键取，不再按下标**——
+     下标在字段增删（如 v3.46 三合一）后会静默越界，导致整张卡生成失败。 */
+  const KV_CORE=['code','name','spec','alias','cat','unit','bigu','batch','shelf','safe','note'];
   const base={
-    wide:  {tname:'完整版',img:88,qr:62,bc:56,statCols:5,kvCols:2,kvFields:12,alts:true},
-    mid:   {tname:'紧凑版',img:60,qr:46,bc:46,statCols:3,kvCols:2,kvFields:12,alts:ch>=168},
-    narrow:{tname:'精简版',img:0, qr:0, bc:38,statCols:2,kvCols:1,kvFields:7, alts:false},
+    wide:  {tname:'完整版',img:88,qr:62,bc:56,bcMM:0,statCols:5,kvCols:2,alts:true,
+            kvKeys:KV_CORE},
+    mid:   {tname:'紧凑版',img:60,qr:46,bc:46,bcMM:0,statCols:3,kvCols:2,alts:ch>=168,
+            kvKeys:KV_CORE},
+    card:  {tname:'卡片版',img:0, qr:56,bc:52,bcMM:12,statCols:3,kvCols:2,alts:false,
+            kvKeys:['code','name','spec','alias','cat','unit','safe','note']},
+    narrow:{tname:'精简版',img:0, qr:0, bc:38,bcMM:0,statCols:2,kvCols:1,alts:false,
+            kvKeys:['code','name','spec','alias','cat','unit','note']},
   }[tier];
   const P=Object.assign({},base);
   P.id=S.id;P.page=S.page||'';P.w=S.w;P.h=S.h;P.pd=pd;P.cw=cw;P.ch=ch;P.tier=tier;P.grp=S.grp;P.sname=S.name;
   P.landscape=S.w>S.h;
   P.split=!!(P.landscape&&cw>=170);                 // 横版宽纸：左右分栏，避免右半页空白
-  P.whTable=tier==='narrow'?'chips':(tier==='mid'?'mid':'full');
-  P.sign=tier==='narrow'?'inline':'cols';
+  P.whTable=(tier==='narrow'||tier==='card')?'chips':(tier==='mid'?'mid':'full');
+  P.sign=(tier==='narrow'||tier==='card')?'inline':'cols';
   P.dense=P.ch<150;
-  P.u=Math.max(0.60,Math.min(1.06,(cw/186)*(P.dense||P.split?0.94:1)));
+  P.u=Math.max(tier==='card'?0.62:0.60,Math.min(1.06,(cw/186)*(P.dense||P.split?0.94:1)));
   P.baseFont=Math.round(13*P.u*100)/100;
   return P;
 }
 /* 档位 → 区块清单（面板说明 + 验收断言共用） */
 function mcardBlocks(P){
+  const compact=(P.tier==='narrow'||P.tier==='card');
   const b=['抬头企业名/Logo'];
   b.push('卡头 主码+品名');
   if(P.img)b.push('商品图 '+P.img+'px');
-  b.push('条形码');
-  if(P.qr)b.push('二维码');
-  b.push('统计条 '+P.statCols+' 列'+(P.tier==='narrow'?'（价格并入统计条）':''));
-  if(P.tier!=='narrow')b.push('价格与核算表');
-  b.push('基本信息 '+(P.kvCols===2?'双列':'单列')+' · '+(P.tier==='narrow'?P.kvFields+' 项':'12 项'));
+  if(P.qr)b.push('二维码 '+P.qr+'px');
+  b.push(P.tier==='card'?('条形码 整幅满宽 '+P.bcMM+'mm'):'条形码');
+  b.push('统计条 '+P.statCols+' 列'+(compact?'（价格并入统计条）':''));
+  if(!compact)b.push('价格与核算表');
+  b.push('基本信息 '+(P.kvCols===2?'双列':'单列')+' · '+P.kvKeys.length+' 项');
   b.push(P.whTable==='chips'?'库存分布 横排':('库存分布表 '+(P.whTable==='mid'?'3 列':'4 列')));
   if(P.alts)b.push('可互换替代件');
   b.push('签字栏 '+(P.sign==='inline'?'单行':'三栏'));
@@ -6870,6 +6892,9 @@ function mcardCSS(P){
   const u=P.u, px=v=>(Math.round(v*u*100)/100)+'px', mm=v=>(Math.round(v*100)/100)+'mm';
   const pageCss=P.page||(P.w+'mm '+P.h+'mm');
   const narrow=P.tier==='narrow';
+  const card=P.tier==='card';
+  const fName=card?19:(narrow?17:20);        // 品名字号：卡片版略放大（A6 上品名是主视觉）
+  const fStat=card?14.5:(narrow?13.5:16);
   return `
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;font-size:${px(13)};line-height:1.42;background:#fff}
@@ -6889,7 +6914,7 @@ function mcardCSS(P){
     .hd .ph{display:flex;align-items:center;justify-content:center;font-size:${px(30)};font-weight:800;color:#2563EB}
     .hd .mid{flex:1;min-width:0}
     .hd .t1{font-size:${px(12.5)};font-weight:700;color:#2563EB;letter-spacing:2px}
-    .hd .t2{font-size:${px(narrow?17:20)};font-weight:800;margin-top:${px(3)};word-break:break-word;line-height:1.24}
+    .hd .t2{font-size:${px(fName)};font-weight:800;margin-top:${px(3)};word-break:break-word;line-height:1.24}
     .hd .mcode{display:inline-block;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;
       border-radius:${px(6)};padding:${px(2)} ${px(8)};font-size:${px(12.5)};font-weight:700;margin-top:${px(6)}}
     .hd .co{font-size:${px(10.5)};color:#888;margin-top:${px(5)};word-break:break-word}
@@ -6898,12 +6923,18 @@ function mcardCSS(P){
     .hd .rt .bcw{display:flex;flex-direction:column;align-items:center;max-width:${mm(Math.max(20,P.cw*0.42))}}
     .hd .rt img{display:block}
     .hdr-rule{height:${px(1)};background:#DBEAFE;margin-bottom:0}
+    /* —— 整幅满宽条码行（A6 卡片版：条码铺满版心，扫码距离最远也读得稳）——
+       位图由 barcodePxH() 按「目标框宽高比」生成 → width:100% 拉伸即 1:1，无横向畸变。
+       ⚠ 不可用固定 modulePx 生成再拉伸：宽度会远超版心（实测 113~166mm）而被压扁致不可读。 */
+    .bcrow{margin-top:${px(6)};display:flex;flex-direction:column;align-items:center;gap:${px(2)};break-inside:avoid}
+    .bcrow img{width:100%;object-fit:fill;display:block}
+    .bcrow .t{font-size:${px(11)};font-weight:700;color:#111;letter-spacing:${px(0.6)};font-variant-numeric:tabular-nums;word-break:break-all;text-align:center}
     /* —— 统计条 —— */
     .stats{display:flex;flex-wrap:wrap;border:1px solid #BFDBFE;background:#F8FBFF}
     .stats>div{flex:1 1 ${P.statCols>2?'0':'40%'};padding:${px(7)} ${px(9)};border-left:1px solid #BFDBFE;min-width:0}
     .stats>div:first-child{border-left:0}
     .stats .k{font-size:${px(10)};color:#5B7BA8}
-    .stats .v{font-size:${px(narrow?13.5:16)};font-weight:800;color:#111;margin-top:${px(1)};font-variant-numeric:tabular-nums}
+    .stats .v{font-size:${px(fStat)};font-weight:800;color:#111;margin-top:${px(1)};font-variant-numeric:tabular-nums}
     .stats .v .u{font-size:${px(10.5)};font-weight:600;color:#888;margin-left:${px(3)}}
     .stats .v.low{color:#C2410C}
     .stats .v .s{display:block;font-size:${px(9.5)};font-weight:600;color:#777;margin-top:${px(1)}}
@@ -6966,6 +6997,8 @@ function mcardDoc(p,P,alts){
   const qd=P.qr>0?qrDataURL(mc||p.name,{cellSize:3,margin:3}):'';
   const list=(Array.isArray(alts)?alts:[]).filter(a=>a);
   const narrow=P.tier==='narrow';
+  const card=P.tier==='card';
+  const compact=narrow||card;               // 小纸共同口径：单行签字 / 横排库存 / 价格并入统计条
 
   /* —— 表生成：KV 按档位分列 —— */
   const kvRow=(k,v,cls)=>`<tr><th>${k}</th><td${cls?(' class="'+cls+'"'):''}>${v}</td></tr>`;
@@ -6992,7 +7025,7 @@ function mcardDoc(p,P,alts){
       <div class="rr">
         <div class="sub">打印时间：${new Date().toLocaleString('zh-CN')}</div>
         <div class="sub">商品编码：${esc(mc||'—')}</div>
-        ${narrow?'':('<div class="sub">'+(cfg.tel?('电话：'+esc(cfg.tel)):'')+(cfg.tel&&cfg.addr?'　':'')+(cfg.addr?('地址：'+esc(cfg.addr)):'')+'</div>')}
+        ${compact?'':('<div class="sub">'+(cfg.tel?('电话：'+esc(cfg.tel)):'')+(cfg.tel&&cfg.addr?'　':'')+(cfg.addr?('地址：'+esc(cfg.addr)):'')+'</div>')}
       </div>
     </div>`;
 
@@ -7000,24 +7033,30 @@ function mcardDoc(p,P,alts){
   const imgHtml=P.img>0
     ?(img?`<img class="img" src="${img}">`:`<div class="img ph">${esc((p.name||'?').slice(0,1))}</div>`)
     :`<div class="img ph" style="width:${px(30)};height:${px(30)};font-size:${px(15)}">${esc((p.name||'?').slice(0,1))}</div>`;
+  /* 整幅满宽条码行（卡片版）：位图按「版心宽 : 条码高」反算高度 → width:100% 拉伸即 1:1，不横向畸变。
+     直接沿用 barcodeImgHTML 的固定 modulePx 会生成 113~166mm 宽的位图，在 A6 版心（91mm）里必被压扁。 */
+  const bcRow = bc
+    ? `<div class="bcrow"><img src="${renderBarcodeDataURL(bc,{height:barcodePxH(bc,P.cw,P.bcMM,2),modulePx:2})}" style="height:${mm(P.bcMM)}" alt="${esc(bc)}"><div class="t">${esc(bc)}</div></div>`
+    : `<div class="bcrow"><div class="t" style="color:#999">未填条码 / 扫码别名</div></div>`;
   const hd=`<div class="hd">
       ${imgHtml}
       <div class="mid">
         <div class="t1">物 料 卡</div>
         <div class="t2">${esc(p.name||'')}</div>
         <div class="mcode">🔖 ${esc(mc||'未填商品编码')}${(p.spec||p.model)?('　·　'+esc(p.spec||p.model)):''}</div>
-        ${narrow?'':`<div class="co">${esc(cfg.co||'')}${cfg.tel?('　电话：'+esc(cfg.tel)):''}${cfg.addr?('　地址：'+esc(cfg.addr)):''}</div>`}
+        ${compact?'':`<div class="co">${esc(cfg.co||'')}${cfg.tel?('　电话：'+esc(cfg.tel)):''}${cfg.addr?('　地址：'+esc(cfg.addr)):''}</div>`}
       </div>
       <div class="rt">
         ${qd?`<div class="bcw"><img style="height:${px(P.qr)};width:${px(P.qr)}" src="${qd}"><div class="cap">商品编码</div></div>`:''}
-        <div class="bcw">${bc?barcodeImgHTML(bc,{height:P.bc}):'<div style="color:#999;padding:8px 0">无条码</div>'}
-          <div class="cap">${esc(bc||'')}</div></div>
+        ${card?'':`<div class="bcw">${bc?barcodeImgHTML(bc,{height:P.bc}):'<div style="color:#999;padding:8px 0">无条码</div>'}
+          <div class="cap">${esc(bc||'')}</div></div>`}
       </div>
     </div>
-    <div class="hdr-rule"></div>`;
+    <div class="hdr-rule"></div>
+    ${card?bcRow:''}`;
 
   /* —— ③ 统计条 —— */
-  const stats = narrow
+  const stats = compact
     ? `<div class="stats">
         <div><div class="k">在库合计</div><div class="v${low?' low':''}">${num(total)}<span class="u">${esc(unit)}</span></div></div>
         <div><div class="k">安全库存</div><div class="v${low?' low':''}">${num(safe)}<span class="u">${esc(unit)}</span></div></div>
@@ -7031,21 +7070,27 @@ function mcardDoc(p,P,alts){
         <div><div class="k">仓库数</div><div class="v">${whs.length}</div></div>
       </div>`;
 
-  /* —— ④ 基本信息 + 价格 —— */
-  const kvAll=[
-    ['商品编码',esc(mc||'—'),'acc'],['商品名称',esc(p.name||'')],
-    ['规格 / 机型型号',esc(p.spec||p.model||'—')],['扫码别名',esc(p.barcode||'—')],
-    ['分类',catName(p.category_id)],['计量单位',esc(unit)],
-    ['多单位换算',bigU],['批次管理',p.track_batch?'启用':'关闭'],
-    ['保质期',shelf],['安全库存',num(safe)+' '+esc(unit)],
-    ['备注',esc(p.note||'—')],
-  ];
-  const kvRows = narrow
-    ? [kvAll[0],kvAll[2],kvAll[3],kvAll[4],kvAll[5],kvAll[8],kvAll[12]]
-    : kvAll;
+  /* —— ④ 基本信息 + 价格 ——
+     字段表按**键**索引（档位用 P.kvKeys 声明取哪几项），绝不按下标：
+     v3.46 商品字段三合一时 kvAll 由 13 项缩到 11 项，而窄档仍取 kvAll[12]，
+     使 A6 物料卡一生成就抛 TypeError。键驱动后字段增删不再会静默越界。 */
+  const KV_SRC={
+    code: ['商品编码',esc(mc||'—'),'acc'],
+    name: ['商品名称',esc(p.name||'')],
+    spec: ['规格 / 机型型号',esc(p.spec||p.model||'—')],
+    alias:['扫码别名',esc(p.barcode||'—')],
+    cat:  ['分类',catName(p.category_id)],
+    unit: ['计量单位',esc(unit)],
+    bigu: ['多单位换算',bigU],
+    batch:['批次管理',p.track_batch?'启用':'关闭'],
+    shelf:['保质期',shelf],
+    safe: ['安全库存',num(safe)+' '+esc(unit)],
+    note: ['备注',esc(p.note||'—')],
+  };
+  const kvRows=(P.kvKeys||Object.keys(KV_SRC)).map(k=>KV_SRC[k]).filter(Boolean);
   const secBasic=`<div class="sec">基本信息<span class="note">Basic Information</span></div>
     <table class="kv">${kvBody(kvRows)}</table>`;
-  const secPrice=narrow?'':
+  const secPrice=compact?'':
     `<div class="sec">价格与核算<span class="note">Price</span></div>
     <table class="kv">${kvBody([
       ['售价',money(sale),'acc'],
