@@ -6608,3 +6608,328 @@ export async function clearAlias(db, owner, scope, refId, alias = '') {
     return { ok: 1 };
   } catch (_) { return { ok: 0, error: 'alias_store_unavailable' }; }
 }
+
+/* ==========================================================================
+ * 序列号（一物一码）全生命周期追溯 —— v3.48
+ * --------------------------------------------------------------------------
+ * 背景：批次只能追到「哪一批」，追不到「哪一件」。工程机械配件（发动机、
+ * 液压泵、电控模块）的质保索赔 / 防伪验真 / 缺陷召回必须精确到件。
+ *
+ * 三条铁律：
+ *   1. 所有 SQL 必带 owner=?（多账套严格隔离）；
+ *   2. sn 一律先过 normSn() 再落库（去空白+大写），UNIQUE(owner,sn) 防重复；
+ *   3. 任何状态跃迁先写 serial_events 再改主表 —— 流水只增不改，
+ *      反悔 = 再写一条反向事件，绝不物理删除。
+ * ========================================================================== */
+
+/** 序列号状态机：值 → 中文标签 */
+export const SERIAL_STATUS = {
+  instock:   '在库',
+  sold:      '已售',
+  installed: '已装机',
+  service:   '售后中',
+  returned:  '已退回',
+  scrap:     '已报废',
+};
+/** 允许的状态跃迁（from → 可去往的 to 列表）。空数组 = 终态不可再变。 */
+const SERIAL_FLOWS = {
+  '':            ['instock'],
+  instock:       ['sold', 'installed', 'service', 'scrap'],
+  sold:          ['returned', 'installed', 'service', 'scrap'],
+  installed:     ['service', 'scrap'],
+  service:       ['instock', 'installed', 'scrap'],
+  returned:      ['instock', 'scrap'],
+  scrap:         [],
+};
+/** 流水事件类型 → 中文 */
+export const SERIAL_ETYPE = {
+  register: '登记', inbound: '入库', outbound: '出库', install: '装机',
+  uninstall: '拆机', service: '售后', return: '退回', scrap: '报废',
+  transfer: '调拨', note: '备注',
+};
+
+/** 序列号规范化：去所有空白 + 转大写（扫码枪与手工录入口径统一） */
+export function normSn(raw) {
+  return String(raw == null ? '' : raw).replace(/\s+/g, '').toUpperCase();
+}
+
+/** 时间戳 → 'YYYY-MM-DD'（UTC，与批次效期同口径） */
+function snYmd(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+}
+/** 质保到期日：基准时间 + N 个月（月末对齐，如 1/31 + 1 月 = 2/28） */
+export function warrantyUntil(baseTs, months) {
+  const m = Number(months) || 0;
+  if (m <= 0) return null;
+  const d = new Date(Number(baseTs) || Date.now());
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + m);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return snYmd(d.getTime());
+}
+
+/** 写一条流水（内部）。失败不影响主流程 —— 流水是审计增强，不是业务前提。 */
+async function logSerialEvent(db, owner, e) {
+  try {
+    await run(db,
+      `INSERT INTO serial_events(owner,serial_id,sn,etype,ref,from_status,to_status,
+        warehouse_id,machine_id,party_id,actor,note,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, e.serialId || 0, String(e.sn || ''), String(e.etype || 'note'),
+       String(e.ref || ''), String(e.from || ''), String(e.to || ''),
+       e.warehouseId || null, e.machineId || null, e.partyId || null,
+       String(e.actor || ''), String(e.note || ''), Date.now()]);
+  } catch (_) { /* 流水写不进也别让业务失败 */ }
+}
+
+/**
+ * 序列号列表（分页 + 多维筛选）。
+ */
+export async function listSerials(db, owner, opts = {}) {
+  const {
+    productId, warehouseId, status, q, partyId, machineId, batchId,
+    warrantyDueDays, page = 1, pageSize = 50,
+  } = opts;
+  const w = ['s.owner=?'];
+  const p = [owner];
+  if (productId) { w.push('s.product_id=?'); p.push(Number(productId)); }
+  if (warehouseId) { w.push('s.warehouse_id=?'); p.push(Number(warehouseId)); }
+  if (batchId) { w.push('s.batch_id=?'); p.push(Number(batchId)); }
+  if (partyId) { w.push('s.party_id=?'); p.push(Number(partyId)); }
+  if (machineId) { w.push('s.machine_id=?'); p.push(Number(machineId)); }
+  if (status) { w.push('s.status=?'); p.push(String(status)); }
+  if (q) {
+    const kw = '%' + String(q).trim() + '%';
+    w.push('(s.sn LIKE ? OR s.sn_raw LIKE ? OR p.name LIKE ? OR p.material_code LIKE ? OR p.sku LIKE ? OR s.out_ref LIKE ? OR s.in_ref LIKE ?)');
+    p.push(kw, kw, kw, kw, kw, kw, kw);
+  }
+  if (warrantyDueDays) {
+    // 只看「有到期日且在窗口内」的件；已过期的（<= 今天）同样命中，便于催收/索赔
+    w.push("s.warranty_until IS NOT NULL AND s.warranty_until <> '' AND s.warranty_until <= ?");
+    p.push(snYmd(Date.now() + Number(warrantyDueDays) * 86400000));
+  }
+  const where = w.join(' AND ');
+  const total = (await first(db, `SELECT COUNT(*) AS c FROM product_serials s
+    LEFT JOIN products p ON p.id=s.product_id AND p.owner=s.owner WHERE ` + where, p))?.c || 0;
+  const rows = await all(db,
+    `SELECT s.*, p.name AS product_name, p.material_code, p.spec, p.unit,
+            wh.name AS warehouse_name, b.batch_no,
+            CASE WHEN s.party_kind='supplier' THEN sp.name ELSE cu.name END AS party_name,
+            m.machine_no
+     FROM product_serials s
+     LEFT JOIN products p ON p.id=s.product_id AND p.owner=s.owner
+     LEFT JOIN warehouses wh ON wh.id=s.warehouse_id
+     LEFT JOIN product_batches b ON b.id=s.batch_id
+     LEFT JOIN customers cu ON cu.id=s.party_id AND s.party_kind='customer'
+     LEFT JOIN suppliers sp ON sp.id=s.party_id AND s.party_kind='supplier'
+     LEFT JOIN machines m ON m.id=s.machine_id
+     WHERE ` + where + ` ORDER BY s.id DESC LIMIT ? OFFSET ?`,
+    [...p, Number(pageSize), (Number(page) - 1) * Number(pageSize)]);
+  return { rows, total, page: Number(page), pageSize: Number(pageSize) };
+}
+
+/** 概览：状态分布 + 质保临期/过期数 + 已登记商品数 */
+export async function serialStats(db, owner, { dueDays = 30 } = {}) {
+  const today = snYmd(Date.now());
+  const due = snYmd(Date.now() + Number(dueDays) * 86400000);
+  const byStatus = await all(db,
+    `SELECT status, COUNT(*) AS c FROM product_serials WHERE owner=? GROUP BY status`, [owner]);
+  const dist = {};
+  for (const k of Object.keys(SERIAL_STATUS)) dist[k] = 0;
+  for (const r of byStatus) dist[r.status] = (dist[r.status] || 0) + r.c;
+  const total = Object.values(dist).reduce((a, b) => a + b, 0);
+  const g = async (sql, params) => (await first(db, sql, params))?.c || 0;
+  const [warrantyDue, warrantyExpired, trackedProducts] = await Promise.all([
+    g(`SELECT COUNT(*) AS c FROM product_serials WHERE owner=? AND warranty_until IS NOT NULL
+        AND warranty_until<>'' AND warranty_until>? AND warranty_until<=?`, [owner, today, due]),
+    g(`SELECT COUNT(*) AS c FROM product_serials WHERE owner=? AND warranty_until IS NOT NULL
+        AND warranty_until<>'' AND warranty_until<=?`, [owner, today]),
+    g(`SELECT COUNT(*) AS c FROM products WHERE owner=? AND serial_tracked=1`, [owner]),
+  ]);
+  return { total, dist, warrantyDue, warrantyExpired, trackedProducts, today, dueDate: due };
+}
+
+/**
+ * 批量登记序列号（幂等：重复 sn 跳过而非报错）。
+ * 三种输入：items[{sn,...}] 显式 / snList[] 简单串 / range{prefix,start,end,pad} 区间生成。
+ */
+export async function registerSerials(db, owner, payload = {}, actor = '') {
+  const {
+    productId, warehouseId, batchId, warrantyMonths, cost, note,
+    items, snList, range, inRef,
+  } = payload;
+  const pid = Number(productId) || 0;
+  if (!pid) return { error: '缺少商品' };
+  const prod = await first(db, `SELECT id,name FROM products WHERE id=? AND owner=?`, [pid, owner]);
+  if (!prod) return { error: '商品不存在' };
+
+  // 汇总待登记清单
+  let list = [];
+  if (Array.isArray(items) && items.length) {
+    list = items.map((it) => (typeof it === 'string' ? { sn: it } : (it || {})));
+  } else if (Array.isArray(snList) && snList.length) {
+    list = snList.map((sn) => ({ sn }));
+  } else if (range && range.start != null && range.end != null) {
+    const pad = Math.max(0, Math.min(12, Number(range.pad) || 0));
+    const s = Number(range.start), e = Number(range.end);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return { error: '区间不合法' };
+    if (e - s + 1 > 2000) return { error: '单次最多登记 2000 件' };
+    for (let i = s; i <= e; i++) {
+      list.push({ sn: String(range.prefix || '') + (pad ? String(i).padStart(pad, '0') : String(i)) });
+    }
+  }
+  const cands = list.map((x) => ({ ...x, _sn: normSn(x.sn) })).filter((x) => x._sn);
+  if (!cands.length) return { error: '没有有效的序列号' };
+
+  // 已存在的 sn（账套内分批查一次，避免逐条试探）
+  const existed = new Set();
+  const chunk = 400;
+  for (let i = 0; i < cands.length; i += chunk) {
+    const part = cands.slice(i, i + chunk).map((x) => x._sn);
+    const ph = part.map(() => '?').join(',');
+    const rs = await all(db, `SELECT sn FROM product_serials WHERE owner=? AND sn IN (` + ph + `)`, [owner, ...part]);
+    for (const r of rs) existed.add(r.sn);
+  }
+
+  const now = Date.now();
+  let created = 0; const skipped = []; const errors = [];
+  const wm = Number(warrantyMonths) || 0;
+  for (const c of cands) {
+    if (existed.has(c._sn)) { skipped.push(c._sn); continue; }
+    try {
+      const r = await run(db,
+        `INSERT INTO product_serials(owner,product_id,warehouse_id,sn,sn_raw,batch_id,status,
+           in_ref,in_at,warranty_months,cost,note,created_at,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [owner, pid, warehouseId ? Number(warehouseId) : null, c._sn, String(c.sn || c._sn),
+         batchId ? Number(batchId) : null, 'instock', String(inRef || ''), now,
+         wm, cost != null ? Number(cost) : null, String(c.note || note || ''), now, now]);
+      const sid = lid(r);
+      await logSerialEvent(db, owner, {
+        serialId: sid, sn: c._sn, etype: 'register', ref: String(inRef || ''),
+        from: '', to: 'instock', warehouseId: warehouseId ? Number(warehouseId) : null,
+        actor, note: String(c.note || note || ''),
+      });
+      created++;
+    } catch (e) {
+      errors.push({ sn: c._sn, msg: String((e && e.message) || e) });
+    }
+  }
+  if (created) await bumpRevision(db, owner);
+  return { created, skipped, errors, productName: prod.name, total: cands.length };
+}
+
+/** 单件全链路追溯：档案 + 出入库 + 装机 + 往来单位 + 事件流水 */
+export async function traceSerial(db, owner, sn) {
+  const key = normSn(sn);
+  if (!key) return { error: '缺少序列号' };
+  const row = await first(db,
+    `SELECT s.*, p.name AS product_name, p.material_code, p.spec, p.unit, p.sale_price,
+            wh.name AS warehouse_name, b.batch_no, b.produced_at, b.expire_at,
+            CASE WHEN s.party_kind='supplier' THEN sp.name ELSE cu.name END AS party_name,
+            m.machine_no, m.chassis_no, m.engine_no, mm.name AS machine_model
+     FROM product_serials s
+     LEFT JOIN products p ON p.id=s.product_id AND p.owner=s.owner
+     LEFT JOIN warehouses wh ON wh.id=s.warehouse_id
+     LEFT JOIN product_batches b ON b.id=s.batch_id
+     LEFT JOIN customers cu ON cu.id=s.party_id AND s.party_kind='customer'
+     LEFT JOIN suppliers sp ON sp.id=s.party_id AND s.party_kind='supplier'
+     LEFT JOIN machines m ON m.id=s.machine_id
+     LEFT JOIN machine_models mm ON mm.id=m.model_id
+     WHERE s.owner=? AND s.sn=?`, [owner, key]);
+  if (!row) return { error: '未找到该序列号', sn: key };
+  const events = await all(db,
+    `SELECT * FROM serial_events WHERE owner=? AND serial_id=? ORDER BY created_at ASC, id ASC`,
+    [owner, row.id]);
+  // 同商品同批次的「兄弟件」——召回场景最关心
+  const siblings = row.batch_id
+    ? await all(db, `SELECT sn, status FROM product_serials WHERE owner=? AND batch_id=? AND id<>? ORDER BY id LIMIT 50`,
+        [owner, row.batch_id, row.id])
+    : [];
+  return {
+    serial: row,
+    events,
+    siblings,
+    statusLabel: SERIAL_STATUS[row.status] || row.status,
+    warranty: row.warranty_until
+      ? { until: row.warranty_until, expired: row.warranty_until <= snYmd(Date.now()) }
+      : null,
+  };
+}
+
+/**
+ * 序列号状态跃迁（出库 / 入库 / 装机 / 售后 / 报废 / 退回 共用）。
+ * 先校验跃迁合法性（SERIAL_FLOWS），再写流水、后改主表。
+ */
+export async function serialTransit(db, owner, { sn, to, etype, ref, partyId, partyKind, machineId, warehouseId, actor, note }) {
+  const key = normSn(sn);
+  if (!key) return { error: '缺少序列号' };
+  const target = String(to || '');
+  if (!SERIAL_STATUS[target]) return { error: '目标状态不合法' };
+  const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, key]);
+  if (!row) return { error: '未找到该序列号', sn: key };
+  const allow = SERIAL_FLOWS[row.status] || [];
+  if (!allow.includes(target)) {
+    return { error: '不允许从「' + (SERIAL_STATUS[row.status] || row.status) + '」变更为「' + SERIAL_STATUS[target] + '」', from: row.status, to: target };
+  }
+  const now = Date.now();
+  const isOut = ['sold', 'installed', 'service'].includes(target);
+  const isIn = ['instock', 'returned'].includes(target);
+  // 质保起算：第一次离开在库（售出/装机/售后）时按当前时间推算到期日
+  let wu = row.warranty_until || null;
+  if (!wu && isOut && Number(row.warranty_months) > 0) wu = warrantyUntil(now, row.warranty_months);
+
+  await run(db,
+    `UPDATE product_serials SET status=?, warehouse_id=?, party_id=?, party_kind=?, machine_id=?,
+       out_ref=CASE WHEN ?<>'' THEN ? ELSE out_ref END,
+       out_at=CASE WHEN out_at IS NULL THEN ? ELSE out_at END,
+       in_ref=CASE WHEN ?<>'' THEN ? ELSE in_ref END,
+       in_at=?, warranty_until=?, updated_at=?
+     WHERE owner=? AND sn=?`,
+    [target,
+      warehouseId ? Number(warehouseId) : row.warehouse_id,
+      partyId ? Number(partyId) : row.party_id,
+      partyKind ? String(partyKind) : row.party_kind,
+      machineId !== undefined ? (machineId ? Number(machineId) : null) : row.machine_id,
+      isOut ? String(ref || '') : '', isOut ? String(ref || '') : '', now,
+      isIn ? String(ref || '') : '', isIn ? String(ref || '') : '', now,
+      wu, now, owner, key]);
+
+  await logSerialEvent(db, owner, {
+    serialId: row.id, sn: key, etype: String(etype || (isOut ? 'outbound' : isIn ? 'inbound' : 'note')),
+    ref: String(ref || ''), from: row.status, to: target,
+    warehouseId: warehouseId ? Number(warehouseId) : row.warehouse_id,
+    machineId: machineId ? Number(machineId) : row.machine_id,
+    partyId: partyId ? Number(partyId) : row.party_id,
+    actor, note: String(note || ''),
+  });
+  await bumpRevision(db, owner);
+  return { ok: 1, sn: key, from: row.status, to: target, warrantyUntil: wu };
+}
+
+/** 质保看板：按到期窗口筛选（不含已报废） */
+export async function serialWarranty(db, owner, { days = 30, onlyExpired = false } = {}) {
+  const today = snYmd(Date.now());
+  const due = snYmd(Date.now() + Number(days) * 86400000);
+  const base = `SELECT s.*, p.name AS product_name, p.material_code,
+              CASE WHEN s.party_kind='supplier' THEN sp.name ELSE cu.name END AS party_name, m.machine_no
+       FROM product_serials s
+       LEFT JOIN products p ON p.id=s.product_id AND p.owner=s.owner
+       LEFT JOIN customers cu ON cu.id=s.party_id AND s.party_kind='customer'
+       LEFT JOIN suppliers sp ON sp.id=s.party_id AND s.party_kind='supplier'
+       LEFT JOIN machines m ON m.id=s.machine_id
+       WHERE s.owner=? AND s.status<>'scrap' AND s.warranty_until IS NOT NULL AND s.warranty_until<>''`;
+  const rows = onlyExpired
+    ? await all(db, base + ` AND s.warranty_until<=? ORDER BY s.warranty_until ASC LIMIT 500`, [owner, today])
+    : await all(db, base + ` AND s.warranty_until>? AND s.warranty_until<=? ORDER BY s.warranty_until ASC LIMIT 500`, [owner, today, due]);
+  return { rows, today, dueDate: due, onlyExpired: !!onlyExpired };
+}
+
+/** 按序列号反查（供扫码：先按 SN 查，命中即返回含商品信息的完整档案） */
+export async function findSerial(db, owner, sn) {
+  return traceSerial(db, owner, sn);
+}

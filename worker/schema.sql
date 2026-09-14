@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS products (
   material_code TEXT,                -- v3.46 商品编码（权威列；sku 为其镜像）
   model TEXT,                        -- v3.46 兼容镜像（= spec，供存量打印/机型回退复用）
   note TEXT,                         -- 备注
+  serial_tracked INTEGER NOT NULL DEFAULT 0,   -- v3.48 1=启用序列号（一物一码）管理
   track_batch INTEGER NOT NULL DEFAULT 0,      -- 1=启用批次/效期管理（v3.0）
   shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
   expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
@@ -1080,3 +1081,57 @@ CREATE TABLE IF NOT EXISTS name_aliases (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_name_aliases_uniq ON name_aliases(owner, scope, alias);
 CREATE INDEX IF NOT EXISTS idx_name_aliases_ref ON name_aliases(owner, scope, ref_id);
+
+-- ========== 序列号（一物一码）全生命周期追溯（v3.48）==========
+-- 配件级追溯：发动机 / 液压泵 / 电控模块等靠批次只能追到「哪一批」，
+-- 质保索赔、防伪验真、缺陷召回必须追到「哪一件」。表结构详见迁移
+-- schema_migrations/029_serial_tracking.sql。
+CREATE TABLE IF NOT EXISTS product_serials (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner         INTEGER NOT NULL,
+  product_id    INTEGER NOT NULL,
+  warehouse_id  INTEGER,
+  sn            TEXT NOT NULL,                 -- 规范化值（去空白+大写）
+  sn_raw        TEXT NOT NULL DEFAULT '',      -- 原始录入串
+  batch_id      INTEGER,
+  status        TEXT NOT NULL DEFAULT 'instock', -- instock|sold|installed|service|returned|scrap
+  in_ref        TEXT NOT NULL DEFAULT '',
+  in_at         INTEGER,
+  out_ref       TEXT NOT NULL DEFAULT '',
+  out_at        INTEGER,
+  party_id      INTEGER,
+  party_kind    TEXT NOT NULL DEFAULT '',
+  machine_id    INTEGER,
+  warranty_months INTEGER NOT NULL DEFAULT 0,
+  warranty_until  TEXT,
+  cost          REAL,
+  note          TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_serial_owner_sn ON product_serials(owner, sn);
+CREATE INDEX IF NOT EXISTS idx_serial_owner_product ON product_serials(owner, product_id, status);
+CREATE INDEX IF NOT EXISTS idx_serial_owner_status ON product_serials(owner, status);
+CREATE INDEX IF NOT EXISTS idx_serial_owner_warranty ON product_serials(owner, warranty_until);
+CREATE INDEX IF NOT EXISTS idx_serial_owner_time ON product_serials(owner, created_at);
+
+CREATE TABLE IF NOT EXISTS serial_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner       INTEGER NOT NULL,
+  serial_id   INTEGER NOT NULL,
+  sn          TEXT NOT NULL,
+  etype       TEXT NOT NULL,                   -- register|inbound|outbound|install|uninstall|service|return|scrap|transfer|note
+  ref         TEXT NOT NULL DEFAULT '',
+  from_status TEXT NOT NULL DEFAULT '',
+  to_status   TEXT NOT NULL DEFAULT '',
+  warehouse_id INTEGER,
+  machine_id  INTEGER,
+  party_id    INTEGER,
+  actor       TEXT NOT NULL DEFAULT '',
+  note        TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_serev_owner_serial ON serial_events(owner, serial_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_serev_owner_sn ON serial_events(owner, sn);
+CREATE INDEX IF NOT EXISTS idx_serev_owner_time ON serial_events(owner, created_at);

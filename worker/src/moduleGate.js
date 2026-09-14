@@ -43,6 +43,9 @@ const RULES = [
   { m: 'sale', re: /^\/api\/(sales|returns)(\/|$|\?)/ },
   { m: 'racks', re: /^\/api\/racks?(\/|$|\?)/ },
   { m: 'inventory', re: /^\/api\/(inventory|warehouses|transfers|stocktakes|stocktake-reports|batches|logs\/stock)(\/|$|\?)/ },
+  // v3.48 序列号（一物一码）：与批次效期同款，随「库存管理」模块开关。
+  // 不单独立模块：存量账套 features 列表里没有新 id，单独立会让老用户既看不到入口也被 403。
+  { m: 'inventory', re: /^\/api\/serials(\/|$|\?)/ },
 
   // ---- 报表（先具体、后通用）----
   { m: 'wreport', re: /^\/api\/reports\/warehouse/ },

@@ -55,8 +55,30 @@ const A = ctx.__api;
 const ev = e => vm.runInContext(e, ctx);
 const navHTML = () => { ev('renderNav()'); return ctx.$('#sideNav').innerHTML; };
 
+const EXPECT = {
+  ai: 'ai', dash: 'home',
+  // 进销存管理 16（v3.48 新增序列号追溯）
+  sale: 'isc', products: 'isc', purchase: 'isc', inventory: 'isc', transfer: 'isc', stocktake: 'isc',
+  batches: 'isc', serials: 'isc', warehouse: 'isc', racks: 'isc', models: 'isc', crm: 'isc', parties: 'isc',
+  mcard: 'isc', label: 'isc', racklabel: 'isc',
+  // 财务管理 8
+  finance: 'fin', vouchers: 'fin', accounts: 'fin', ledger: 'fin', balances: 'fin', bsheet: 'fin', fpq: 'fin',
+  invoices: 'fin',
+  // 人员管理 4
+  employees: 'hr', rbac: 'hr', service: 'hr', machines: 'hr',
+  // 报表管理 3
+  reports: 'rpt', wreport: 'rpt', export: 'rpt',
+  // 系统管理 4
+  modules: 'sys', backup: 'sys', output: 'sys', fields: 'sys',
+};
+/* 页数常量一律由规划表推导：新增页面只需在上面登记一行，
+   不必再改散落各处的 36 / 34 / 15（v3.48 曾因硬编码一次性红 10 条）。 */
+const NP_ALL = Object.keys(EXPECT).length;                                        // 注册页总数
+const NP_SUB = Object.values(EXPECT).filter(d => d !== 'ai' && d !== 'home').length; // 二级项总数（排除 2 个直达域）
+const NP_ISC = Object.values(EXPECT).filter(d => d === 'isc').length;               // 进销存域项数
+
 /* ---------------- ③ 结构：固定 5 个一级菜单 ---------------- */
-ok('PAGES 注册表登记 36 页', Object.keys(A.PAGES).length === 36, '实际 ' + Object.keys(A.PAGES).length);
+ok('PAGES 注册表登记 ' + NP_ALL + ' 页', Object.keys(A.PAGES).length === NP_ALL, '实际 ' + Object.keys(A.PAGES).length);
 ok('DOMAINS = 2 直达域 + 5 业务域（共 7）', Object.keys(A.DOMAINS).length === 7, '实际 ' + Object.keys(A.DOMAINS).join(','));
 ok('不存在独立的「其它功能」兜底域（misc）', !('misc' in A.DOMAINS) && !Object.values(A.PAGE_DOMAIN).includes('misc'));
 
@@ -75,34 +97,19 @@ ok('每个功能域都带 label + icon + desc',
   Object.entries(A.DOMAINS).every(([, g]) => g.label && g.icon && typeof g.desc === 'string'));
 
 /* ---------------- ④ 归集结果：逐页核对 ---------------- */
-const EXPECT = {
-  ai: 'ai', dash: 'home',
-  // 进销存管理 15
-  sale: 'isc', products: 'isc', purchase: 'isc', inventory: 'isc', transfer: 'isc', stocktake: 'isc',
-  batches: 'isc', warehouse: 'isc', racks: 'isc', models: 'isc', crm: 'isc', parties: 'isc',
-  mcard: 'isc', label: 'isc', racklabel: 'isc',
-  // 财务管理 8
-  finance: 'fin', vouchers: 'fin', accounts: 'fin', ledger: 'fin', balances: 'fin', bsheet: 'fin', fpq: 'fin',
-  invoices: 'fin',
-  // 人员管理 4
-  employees: 'hr', rbac: 'hr', service: 'hr', machines: 'hr',
-  // 报表管理 3
-  reports: 'rpt', wreport: 'rpt', export: 'rpt',
-  // 系统管理 4
-  modules: 'sys', backup: 'sys', output: 'sys', fields: 'sys',
-};
+
 const wrong = Object.entries(EXPECT).filter(([id, d]) => A.PAGE_DOMAIN[id] !== d).map(([id, d]) => `${id}:${A.PAGE_DOMAIN[id]}≠${d}`);
-ok(`36 页归集结果与规划表逐页一致`, wrong.length === 0, wrong.join(' '));
+ok(`${NP_ALL} 页归集结果与规划表逐页一致`, wrong.length === 0, wrong.join(' '));
 ok('归集期望表覆盖全部注册页（无漏测）', Object.keys(EXPECT).length === Object.keys(A.PAGES).length);
 
 const byDomain = {};
 for (const g of lv1) byDomain[g.id] = g.pages.map(p => p[0]);
-ok('进销存管理 15 项', byDomain.isc.length === 15, byDomain.isc.length + ':' + byDomain.isc.join(','));
+ok('进销存管理 ' + NP_ISC + ' 项', byDomain.isc.length === NP_ISC, byDomain.isc.length + ':' + byDomain.isc.join(','));
 ok('财务管理 8 项', byDomain.fin.length === 8, byDomain.fin.length + ':' + byDomain.fin.join(','));
 ok('人员管理 4 项', byDomain.hr.length === 4, byDomain.hr.length + ':' + byDomain.hr.join(','));
 ok('报表管理 3 项', byDomain.rpt.length === 3, byDomain.rpt.length + ':' + byDomain.rpt.join(','));
 ok('系统管理 4 项', byDomain.sys.length === 4, byDomain.sys.length + ':' + byDomain.sys.join(','));
-ok('二级项合计 34（36 − 2 直达）', lv1.reduce((n, g) => n + g.pages.length, 0) === 34);
+ok(`二级项合计 ${NP_SUB}（${NP_ALL} − 2 直达）`, lv1.reduce((n, g) => n + g.pages.length, 0) === NP_SUB);
 
 const flat = A.NAV_GROUPS.flatMap(g => g.pages.map(p => p[0]));
 const allIds = Object.keys(A.PAGES);
@@ -154,9 +161,9 @@ ok('注册一行 → 菜单 + 元信息 + 分发 + 归属 全链自动生成',
   && A.PAGE_DOMAIN.zz_chain === 'isc');
 ok('重复注册同一 id 被拒绝', ev("registerPage('zz_chain',{title:'x'})") === false);
 delete A.PAGES.zz_chain; ev('syncDerived()');
-ok('清理后派生表精确还原（36 页 / 5 一级 / 34 二级）',
-  Object.keys(A.PAGES).length === 36 && A.NAV_GROUPS.filter(g => !g.top).length === 5
-  && A.NAV_GROUPS.filter(g => !g.top).reduce((n, g) => n + g.pages.length, 0) === 34);
+ok(`清理后派生表精确还原（${NP_ALL} 页 / 5 一级 / ${NP_SUB} 二级）`,
+  Object.keys(A.PAGES).length === NP_ALL && A.NAV_GROUPS.filter(g => !g.top).length === 5
+  && A.NAV_GROUPS.filter(g => !g.top).reduce((n, g) => n + g.pages.length, 0) === NP_SUB);
 
 /* ---------------- ⑥ 置顶：快速开单 ---------------- */
 ok('置顶项 = 销售开单（唯一 pin）', A.PINNED_PAGES.join(',') === 'sale', A.PINNED_PAGES.join(','));
@@ -181,12 +188,12 @@ ok('渲染出 5 个一级菜单标签', (h3.match(/class="grp-label"/g) || []).l
 ok('5 个一级菜单名称全部出现在侧栏', ['进销存管理', '财务管理', '人员管理', '报表管理', '系统管理'].every(n => h3.includes(n)));
 ok('直达页（AI 助手 / 工作台）仍在侧栏', h3.includes('AI 助手') && h3.includes('工作台'));
 /* v3.47 精简侧栏：一级域默认折叠 —— 首屏只剩「快速开单 + AI 助手 + 工作台 + 5 行域」 */
-ok('默认全部折叠（精简侧栏，首屏不再铺开 34 项二级）',
+ok(`默认全部折叠（精简侧栏，首屏不再铺开 ${NP_SUB} 项二级）`,
   (h3.match(/class="nav-group open"/g) || []).length === 0, String((h3.match(/class="nav-group open"/g) || []).length));
 ok('默认折叠态下不渲染任何二级项',
   (h3.match(/class="nav-item nav-sub/g) || []).length === 0, String((h3.match(/class="nav-item nav-sub/g) || []).length));
 ok('折叠态仍显示 5 个域标题 + 各自条目数角标（不进也知道有几项）',
-  (h3.match(/class="grp-n"/g) || []).length === 5 && h3.includes('<span class="grp-n">15</span>'));
+  (h3.match(/class="grp-n"/g) || []).length === 5 && h3.includes('<span class="grp-n">' + NP_ISC + '</span>'));
 ok('逐域展开后二级项总数 = 34（折叠只是收拢，功能一个没少）', (() => {
   let n = 0;
   for (const g of A.NAV_GROUPS.filter(x => !x.top)) {
@@ -194,11 +201,11 @@ ok('逐域展开后二级项总数 = 34（折叠只是收拢，功能一个没�
     n += (navHTML().match(/class="nav-item nav-sub/g) || []).length;
   }
   ev('state.openGroups={}');
-  return n === 34;
+  return n === NP_SUB;
 })());
 ok('展开进销存后渲染出全部 15 项二级', (() => {
   ev('state.openGroups={isc:true}'); const h = navHTML(); ev('state.openGroups={}');
-  return (h.match(/class="nav-item nav-sub/g) || []).length === 15 && h.includes('货位管理');
+  return (h.match(/class="nav-item nav-sub/g) || []).length === NP_ISC && h.includes('货位管理');
 })());
 ok('手风琴：展开第二个域时第一个域自动收起（同时只开一个）', (() => {
   ev('state.openGroups={isc:true}'); ev("toggleGroup('fin')");
@@ -228,8 +235,8 @@ ok('折叠某一级域后其二级项不再渲染', (() => {
 })());
 
 /* ---------------- ⑦′ 派生链完整性 ---------------- */
-ok('PAGE_META 键集 = PAGES 键集（36）', Object.keys(A.PAGE_META).length === 36, String(Object.keys(A.PAGE_META).length));
-ok('PAGE_MOD 键集 = PAGES 键集（36）', Object.keys(A.PAGE_MOD).length === 36, String(Object.keys(A.PAGE_MOD).length));
+ok(`PAGE_META 键集 = PAGES 键集（${NP_ALL}）`, Object.keys(A.PAGE_META).length === NP_ALL, String(Object.keys(A.PAGE_META).length));
+ok(`PAGE_MOD 键集 = PAGES 键集（${NP_ALL}）`, Object.keys(A.PAGE_MOD).length === NP_ALL, String(Object.keys(A.PAGE_MOD).length));
 ok('PAGES 内每页都声明了 domain', Object.values(A.PAGES).every(p => p.domain),
   '缺 domain: ' + Object.entries(A.PAGES).filter(([, p]) => !p.domain).map(([id]) => id).join(','));
 

@@ -1421,14 +1421,15 @@ const PAGES={
   transfer: {domain:'isc', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:5, feature:'inventory', mod:'inventory', inv:true},
   stocktake:{domain:'isc', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:6, feature:'inventory', mod:'inventory', inv:true},
   batches:  {domain:'isc', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:7, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
-  warehouse:{domain:'isc', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:8, feature:'inventory', mod:'warehouse', inv:true},
-  racks:    {domain:'isc', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:9, feature:'racks', mod:'inventory'},
-  models:   {domain:'isc', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:10, feature:'models', mod:'models'},
-  crm:      {domain:'isc', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:11, feature:'crm', search:true},
-  parties:  {domain:'isc', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:12, feature:'parties', search:true},
-  mcard:    {domain:'isc', title:'物料卡', sub:'A6 物料卡 · 基础信息 + 条形码 + 二维码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:13, feature:'products', mod:'products'},
-  label:    {domain:'isc', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:14, feature:'products', mod:'products'},
-  racklabel:{domain:'isc', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:15, feature:'products', mod:'inventory'},
+  serials:  {domain:'isc', title:'序列号追溯', sub:'一物一码 · 质保到期 · 装机去向 · 全程留痕 · 批量登记', icon:'🔢', render:'renderSerials', order:8, feature:'inventory', mod:'inventory', search:true},
+  warehouse:{domain:'isc', title:'网点仓库', sub:'中心库 · 服务站 · 网点层级',      icon:'🏭', render:'renderWarehouses', order:9, feature:'inventory', mod:'warehouse', inv:true},
+  racks:    {domain:'isc', title:'货位管理', sub:'货位排布 · 批量编辑 · 编码规则 · 标签打印', icon:'🧊', render:'renderRacks', order:10, feature:'racks', mod:'inventory'},
+  models:   {domain:'isc', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:11, feature:'models', mod:'models'},
+  crm:      {domain:'isc', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:12, feature:'crm', search:true},
+  parties:  {domain:'isc', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:13, feature:'parties', search:true},
+  mcard:    {domain:'isc', title:'物料卡', sub:'A6 物料卡 · 基础信息 + 条形码 + 二维码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:14, feature:'products', mod:'products'},
+  label:    {domain:'isc', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:15, feature:'products', mod:'products'},
+  racklabel:{domain:'isc', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:16, feature:'products', mod:'inventory'},
   // —— 财务管理（7 项）——
   finance:  {domain:'fin', title:'财务管理', sub:'资金流水 · 经营损益 · 应收应付 · 费用', icon:ICONS.finance, render:'renderFinance', order:1, feature:'finance', mod:'finance'},
   vouchers: {domain:'fin', title:'记账凭证', sub:'借贷分录 · 过账 · 作废 · 单据自动生凭证', icon:'🧾', render:'renderVouchers', order:2, feature:'vouchers', mod:'finance'},
@@ -2426,6 +2427,285 @@ function exportBatches(){
     {k:'qty',label:'数量',type:'num'},{k:'cost',label:'单位成本',type:'money'},{k:'amount',label:'货值',type:'money'},
     {k:'produced_at',label:'生产日期'},{k:'expire_at',label:'到期日期'},{k:'days_left',label:'剩余天数'},{k:'status_label',label:'状态'}]);
 }
+
+/* ==========================================================================
+ * v3.48 序列号（一物一码）全生命周期追溯
+ * --------------------------------------------------------------------------
+ * 工程机械配件（发动机 / 液压泵 / 电控模块）靠批次只能追到「哪一批」，
+ * 质保索赔、防伪验真、缺陷召回必须追到「哪一件」。本页提供：
+ *   登记（粘贴清单 / 区间生成）→ 出库 → 装机 → 报废 → 全程流水追溯 → 质保看板
+ * 状态字典与后端 SERIAL_STATUS 一一对应，导出/标签渲染共用这一份。
+ * ========================================================================== */
+const SERIAL_ST={instock:'在库',sold:'已售',installed:'已装机',service:'售后中',returned:'已退回',scrap:'已报废'};
+const SERIAL_TAG={instock:'tag-done',sold:'tag-info',installed:'tag-info',service:'tag-warn',returned:'tag-cancel',scrap:'tag-cancel'};
+const SERIAL_EV={register:'登记',inbound:'入库',outbound:'出库',install:'装机',uninstall:'拆机',service:'售后',return:'退回',scrap:'报废',transfer:'调拨',note:'备注'};
+function snDate(ts){if(!ts)return '—';const d=new Date(Number(ts));if(isNaN(d.getTime()))return '—';const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());}
+function serialFilter(){return state.serialFilter||(state.serialFilter={page:1,q:'',status:'',warehouse_id:'',warranty_days:30});}
+function serialSet(k,v){const f=serialFilter();f[k]=v;f.page=1;renderSerials();}
+function serialQInput(v){const f=serialFilter();f.q=v;f.page=1;clearTimeout(state._snQT);state._snQT=setTimeout(renderSerials,320);}
+function serialGoPage(n){const f=serialFilter();f.page=Math.max(1,n);renderSerials();}
+
+async function renderSerials(){
+  await ensureBase();
+  const f=serialFilter();
+  const qs=new URLSearchParams({page:f.page,page_size:50});
+  if(f.q)qs.set('q',f.q);
+  if(f.status)qs.set('status',f.status);
+  if(f.warehouse_id)qs.set('warehouse_id',f.warehouse_id);
+  let list={rows:[],total:0,page:1},st={total:0,dist:{},warrantyDue:0,warrantyExpired:0,trackedProducts:0};
+  try{
+    const r=await Promise.all([get('/api/serials?'+qs.toString()),get('/api/serials/stats?due_days='+(f.warranty_days||30))]);
+    list=r[0]||list;st=r[1]||st;
+  }catch(e){toastErr(e);}
+  state.serialRows=list.rows||[];
+  const d=st.dist||{};
+  const rows=state.serialRows;
+  const pages=Math.max(1,Math.ceil((list.total||0)/(list.pageSize||50)));
+  const card=(ico,label,val,foot,color)=>`<div class="stat-card"><span class="stat-ico" style="font-size:24px">${ico}</span>
+      <div class="stat-label">${label}</div><div class="stat-value"${color?` style="color:${color}"`:''}>${val}</div>
+      <div class="stat-foot">${foot||''}</div></div>`;
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <input id="snQ" value="${esc(f.q)}" placeholder="序列号 / 商品 / 单号" style="width:190px" oninput="serialQInput(this.value)">
+    <select onchange="serialSet('status',this.value)" style="width:120px">
+      <option value="">全部状态</option>
+      ${Object.keys(SERIAL_ST).map(k=>`<option value="${k}"${f.status===k?' selected':''}>${SERIAL_ST[k]}</option>`).join('')}
+    </select>
+    <select onchange="serialSet('warehouse_id',this.value)" style="width:130px"><option value="">全部仓库</option>
+      ${(state.cache.warehouses||[]).map(w=>`<option value="${w.id}"${Number(f.warehouse_id)===Number(w.id)?' selected':''}>${esc(w.name)}</option>`).join('')}</select>
+    <select onchange="serialSet('warranty_days',Number(this.value))" style="width:126px">
+      ${[7,30,90,180].map(x=>`<option value="${x}"${Number(f.warranty_days)===x?' selected':''}>质保 ${x} 天内到期</option>`).join('')}
+    </select>
+  </div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="exportSerials()">📤 导出 CSV</button>
+    <button class="btn btn-ghost" onclick="quickSerialTrace()">🔍 输入序列号追溯</button>
+    <button class="btn btn-primary" onclick="showSerialRegister()">＋ 批量登记</button>
+  </div></div>
+  <div class="stat-grid">
+    ${card('🔢','序列号总数',num(st.total),'覆盖 '+num(st.trackedProducts)+' 个启用商品')}
+    ${card('📦','在库',num(d.instock||0),'待出库 / 可装机')}
+    ${card('🚚','已售 / 已装机',num((d.sold||0)+(d.installed||0)),'售 '+num(d.sold||0)+' · 装 '+num(d.installed||0))}
+    ${card('🛠️','售后在途',num(d.service||0),'维修 / 索赔处理中')}
+    ${card('⏳','质保临期',num(st.warrantyDue),(f.warranty_days||30)+' 天内到期','var(--warn)')}
+    ${card('🚨','质保已过',num(st.warrantyExpired),'超时不可索赔','var(--danger)')}
+  </div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">序列号台账</div>
+    <div class="stat-foot">共 ${num(list.total)} 件 · 第 ${list.page||1}/${pages} 页</div></div>
+  ${rows.length?`<div class="table-wrap"><table>
+    <thead><tr><th>序列号</th><th>商品</th><th>状态</th><th>仓库</th><th>批次</th><th>往来单位</th><th>装机机号</th><th>质保到期</th><th>出库单号</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr>
+      <td><b style="font-family:ui-monospace,Menlo,Consolas,monospace">${esc(r.sn)}</b></td>
+      <td>${esc(r.product_name||'—')}${r.material_code?`<div class="stat-foot">${esc(r.material_code)}</div>`:''}</td>
+      <td><span class="tag ${SERIAL_TAG[r.status]||''}">${SERIAL_ST[r.status]||r.status}</span></td>
+      <td>${esc(r.warehouse_name||'—')}</td>
+      <td>${esc(r.batch_no||'—')}</td>
+      <td>${esc(r.party_name||'—')}</td>
+      <td>${esc(r.machine_no||'—')}</td>
+      <td>${r.warranty_until?esc(r.warranty_until):'—'}</td>
+      <td>${esc(r.out_ref||'—')}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-sm" onclick="openSerialTrace('${esc(r.sn)}')">追溯</button>
+        ${r.status==='instock'?`<button class="btn btn-sm" onclick="serialOutAsk('${esc(r.sn)}')">出库</button>`:''}
+        ${['instock','sold'].indexOf(r.status)>=0?`<button class="btn btn-sm" onclick="serialInstallAsk('${esc(r.sn)}')">装机</button>`:''}
+        ${r.status!=='scrap'?`<button class="btn btn-sm" onclick="serialScrapAsk('${esc(r.sn)}')">报废</button>`:''}
+      </td></tr>`).join('')}</tbody></table></div>`
+    :`<div class="stat-foot" style="padding:26px;text-align:center">暂无序列号。点右上角「批量登记」把配件逐件建档 —— 之后销售、装机、索赔都能追到具体哪一件。</div>`}
+  ${pages>1?`<div style="display:flex;gap:10px;align-items:center;justify-content:center;padding:12px">
+     <button class="btn btn-sm"${(list.page||1)<=1?' disabled':''} onclick="serialGoPage(${(list.page||1)-1})">上一页</button>
+     <span class="stat-foot">${list.page||1} / ${pages}</span>
+     <button class="btn btn-sm"${(list.page||1)>=pages?' disabled':''} onclick="serialGoPage(${(list.page||1)+1})">下一页</button></div>`:''}
+  </div>`;
+}
+
+function exportSerials(){
+  const data=(state.serialRows||[]).map(r=>Object.assign({},r,{status:SERIAL_ST[r.status]||r.status}));
+  exportListCsv('序列号台账',data,[
+    {k:'sn',label:'序列号'},{k:'product_name',label:'商品'},{k:'material_code',label:'商品编码'},
+    {k:'status',label:'状态'},{k:'warehouse_name',label:'仓库'},{k:'batch_no',label:'批次'},
+    {k:'party_name',label:'往来单位'},{k:'machine_no',label:'装机机号'},
+    {k:'warranty_until',label:'质保到期'},{k:'in_ref',label:'入库单号'},{k:'out_ref',label:'出库单号'},
+  ]);
+}
+
+function quickSerialTrace(){
+  const sn=prompt('扫描或输入序列号：');
+  if(sn&&String(sn).trim()) openSerialTrace(String(sn).trim());
+}
+
+/** 单件全链路追溯抽屉：档案 + 装机去向 + 质保状态 + 全生命周期流水 */
+async function openSerialTrace(sn){
+  let r;
+  try{ r=await get('/api/serials/trace?sn='+encodeURIComponent(sn)); }catch(e){ toastErr(e); return; }
+  if(r&&r.error){ toastErr(r.error); return; }
+  const s=(r&&r.serial)||{}; const ev=(r&&r.events)||[];
+  const tl=ev.map(e=>`<div style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)">
+      <div style="width:80px;flex:none;color:var(--txt3);font-size:12px">${snDate(e.created_at)}</div>
+      <div style="flex:1;min-width:0"><b>${SERIAL_EV[e.etype]||e.etype}</b>
+        ${e.from_status?` <span class="stat-foot">${SERIAL_ST[e.from_status]||e.from_status} → ${SERIAL_ST[e.to_status]||e.to_status}</span>`:''}
+        ${e.ref?`<div class="stat-foot">关联单据 ${esc(e.ref)}</div>`:''}
+        ${e.note?`<div class="stat-foot">${esc(e.note)}</div>`:''}
+        ${e.actor?`<div class="stat-foot">操作人 ${esc(e.actor)}</div>`:''}
+      </div></div>`).join('')||'<div class="stat-foot" style="padding:12px 0">暂无流水记录</div>';
+  const kv=(k,v)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)"><span style="color:var(--txt3);flex:none">${k}</span><b style="text-align:right">${v}</b></div>`;
+  const w=r&&r.warranty;
+  $('#drawerBox').innerHTML=`
+    <div class="drawer-head"><div class="page-title" style="font-size:17px">🔢 ${esc(s.sn)}</div>
+      <div style="margin-top:5px;font-size:12px;color:var(--txt3)">${esc(s.product_name||'')}
+        <span class="tag ${SERIAL_TAG[s.status]||''}" style="margin-left:6px">${SERIAL_ST[s.status]||s.status}</span></div></div>
+    <div class="drawer-body" style="padding-top:6px">
+      ${kv('商品',esc(s.product_name||'—'))}
+      ${kv('编码 / 规格',esc([s.material_code,s.spec].filter(Boolean).join(' / ')||'—'))}
+      ${kv('所在仓库',esc(s.warehouse_name||'—'))}
+      ${kv('所属批次',esc(s.batch_no||'—'))}
+      ${kv('往来单位',esc(s.party_name||'—'))}
+      ${kv('装机机号',esc(s.machine_no||'—'))}
+      ${kv('质保到期',w?esc(w.until)+(w.expired?' <span style="color:var(--danger)">已过保</span>':' <span style="color:var(--ok)">在保</span>'):'未设质保')}
+      ${kv('入库 / 出库单',esc([s.in_ref,s.out_ref].filter(Boolean).join(' → ')||'—'))}
+      ${((r&&r.siblings)||[]).length?`<div style="margin-top:14px"><div class="panel-title" style="font-size:13px">同批次兄弟件 · ${r.siblings.length} 件（召回场景直接点开）</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${r.siblings.map(x=>`<span class="tag ${SERIAL_TAG[x.status]||''}" style="cursor:pointer" onclick="openSerialTrace('${esc(x.sn)}')">${esc(x.sn)}</span>`).join('')}</div></div>`:''}
+      <div style="margin-top:16px"><div class="panel-title" style="font-size:13px">全生命周期流水</div>${tl}</div>
+    </div>`;
+  openDrawer();
+}
+
+/** 批量登记：粘贴清单 或 前缀+起止区间生成，提交前实时预览去重结果 */
+function showSerialRegister(){
+  const prods=(state.cache.products||[]).filter(p=>!p.machine_model_id);
+  const whs=state.cache.warehouses||[];
+  if(!prods.length){ toast('请先到「商品管理」建立商品档案','e'); return; }
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">批量登记序列号</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div class="form-row"><label>商品</label><select id="srProduct" style="flex:1">${prods.map(p=>`<option value="${p.id}">${esc(p.name)}${p.material_code?'（'+esc(p.material_code)+'）':''}</option>`).join('')}</select></div>
+      <div class="form-row"><label>仓库</label><select id="srWh" style="flex:1"><option value="">（不指定）</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+      <div class="form-row"><label>质保期</label><input id="srWm" type="number" min="0" value="12" style="width:76px"><span class="stat-foot">个月（0 = 不设质保）</span></div>
+      <div class="form-row"><label>进货单价</label><input id="srCost" type="number" step="0.01" placeholder="可空" style="width:110px"></div>
+      <div class="form-row"><label>入库单号</label><input id="srRef" placeholder="如 PO-20260915-001（可空）" style="flex:1"></div>
+      <div style="margin:14px 0 8px"><b>序列号来源</b></div>
+      <div style="display:flex;gap:16px;margin-bottom:10px">
+        <label><input type="radio" name="srMode" value="list" checked onchange="serialRegMode()"> 粘贴清单</label>
+        <label><input type="radio" name="srMode" value="range" onchange="serialRegMode()"> 区间生成</label>
+      </div>
+      <div id="srListBox"><textarea id="srList" rows="5" placeholder="每行一个，或逗号 / 空格分隔。例：&#10;SN20250915001&#10;SN20250915002" style="width:100%" oninput="serialRegPreview()"></textarea></div>
+      <div id="srRangeBox" style="display:none">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="stat-foot">前缀</span><input id="srPrefix" value="SN" style="width:70px">
+          <input id="srStart" type="number" value="1" style="width:70px">
+          <span class="stat-foot">~</span><input id="srEnd" type="number" value="10" style="width:70px">
+          <span class="stat-foot">位数</span><input id="srPad" type="number" value="4" min="0" max="12" style="width:56px">
+          <button class="btn btn-sm" onclick="serialRegPreview()">预览</button>
+        </div>
+      </div>
+      <div id="srPreview" class="stat-foot" style="margin-top:10px"></div>
+      <div class="form-row" style="margin-top:10px"><label>备注</label><input id="srNote" placeholder="可空" style="flex:1"></div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitSerialRegister()">登记</button></div>`;
+  openModal();
+  serialRegPreview();
+}
+function serialRegMode(){
+  const el=document.querySelector('input[name=srMode]:checked');
+  const m=(el&&el.value)||'list';
+  const lb=document.getElementById('srListBox'), rb=document.getElementById('srRangeBox');
+  if(lb)lb.style.display=m==='list'?'':'none';
+  if(rb)rb.style.display=m==='range'?'':'none';
+  serialRegPreview();
+}
+/** 汇总当前输入的序列号（已去重），并刷新预览文案 */
+function serialRegPreview(){
+  const el=document.querySelector('input[name=srMode]:checked');
+  const m=(el&&el.value)||'list';
+  let list=[];
+  if(m==='list'){
+    const ta=document.getElementById('srList');
+    list=String((ta&&ta.value)||'').split(/[\n,，;；\s]+/).map(x=>x.trim()).filter(Boolean);
+  }else{
+    const p=(document.getElementById('srPrefix')||{}).value||'';
+    const s=Number((document.getElementById('srStart')||{}).value);
+    const e=Number((document.getElementById('srEnd')||{}).value);
+    const pad=Number((document.getElementById('srPad')||{}).value)||0;
+    if(Number.isFinite(s)&&Number.isFinite(e)&&e>=s&&(e-s+1)<=2000){
+      for(let i=s;i<=e;i++) list.push(p+(pad?String(i).padStart(pad,'0'):String(i)));
+    }
+  }
+  const uniq=[...new Set(list)];
+  const box=document.getElementById('srPreview');
+  if(box) box.innerHTML=uniq.length
+    ? `共 ${list.length} 个 · 去重后 <b>${uniq.length}</b> 个${uniq.length<list.length?'（重复项将自动跳过）':''}<div style="margin-top:5px;color:var(--txt3)">${esc(uniq.slice(0,8).join('、'))}${uniq.length>8?' …':''}</div>`
+    : '请填写序列号（清单粘贴或区间生成）';
+  return uniq;
+}
+async function submitSerialRegister(){
+  const list=serialRegPreview();
+  if(!list.length){ toast('没有可登记的序列号','e'); return; }
+  const body={
+    productId:Number((document.getElementById('srProduct')||{}).value)||0,
+    warehouseId:(document.getElementById('srWh')||{}).value||null,
+    warrantyMonths:Number((document.getElementById('srWm')||{}).value)||0,
+    cost:(document.getElementById('srCost')||{}).value||null,
+    inRef:(document.getElementById('srRef')||{}).value||'',
+    note:(document.getElementById('srNote')||{}).value||'',
+    snList:list,
+  };
+  if(!body.productId){ toast('请选择商品','e'); return; }
+  try{
+    const r=await post('/api/serials',body);
+    toast('已登记 '+num(r.created||0)+' 件'+((r.skipped||[]).length?'，跳过重复 '+(r.skipped||[]).length+' 件':''));
+    closeModal(); dirty(); await renderSerials();
+  }catch(e){ toastErr(e); }
+}
+
+/** 出库：登记去向单号（销售单 / 售后工单），状态 instock → sold */
+async function serialOutAsk(sn){
+  const ref=prompt('出库去向单号（销售单 / 售后工单号，可空）：');
+  if(ref===null) return;
+  try{
+    await post('/api/serials/transit',{sn,to:'sold',etype:'outbound',ref:ref||''});
+    toast('已出库'); dirty(); await renderSerials();
+  }catch(e){ toastErr(e); }
+}
+
+/** 装机：绑定整机档案，形成「这个泵装在哪台机器上」的闭环 */
+async function serialInstallAsk(sn){
+  let ms=[];
+  try{ const d=await get('/api/machines?page=1&page_size=200'); ms=d.rows||[]; }catch(e){ toastErr(e); return; }
+  if(!ms.length){ toast('暂无整机档案，请先到「整机档案」录入机器','e'); return; }
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">装机登记 · ${esc(sn)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body">
+      <div class="form-row"><label>装到整机</label><select id="siMachine" style="flex:1">${ms.map(m=>`<option value="${m.id}">${esc(m.machine_no)}${m.machine_model?' · '+esc(m.machine_model):''}${m.status&&m.status!=='instock'?'（'+esc(m.status)+'）':''}</option>`).join('')}</select></div>
+      <div class="form-row"><label>关联单号</label><input id="siRef" placeholder="工单号 / 销售单号（可空）" style="flex:1"></div>
+      <div class="form-row"><label>备注</label><input id="siNote" placeholder="如：更换原车液压泵" style="flex:1"></div>
+      <div class="stat-foot" style="margin-top:8px">装机后该件状态变为「已装机」，质保从装机日起算。</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitSerialInstall('${esc(sn)}')">确认装机</button></div>`;
+  openModal();
+}
+async function submitSerialInstall(sn){
+  const body={
+    sn, to:'installed', etype:'install',
+    machineId:Number((document.getElementById('siMachine')||{}).value)||0,
+    ref:(document.getElementById('siRef')||{}).value||'',
+    note:(document.getElementById('siNote')||{}).value||'',
+  };
+  try{
+    await post('/api/serials/transit',body);
+    toast('已登记装机'); closeModal(); dirty(); await renderSerials();
+  }catch(e){ toastErr(e); }
+}
+
+/** 报废：写流水留痕，不物理删除 */
+async function serialScrapAsk(sn){
+  if(!confirm('确认把序列号 '+sn+' 标记为报废？\n\n该操作会写入流水留痕，不可撤销（如需恢复请登记新件）。')) return;
+  const note=prompt('报废原因（可空）：')||'';
+  try{
+    await post('/api/serials/transit',{sn,to:'scrap',etype:'scrap',note});
+    toast('已报废'); dirty(); await renderSerials();
+  }catch(e){ toastErr(e); }
+}
+
 async function renderBatches(){
   await ensureBase();
   const f=batchFilter();

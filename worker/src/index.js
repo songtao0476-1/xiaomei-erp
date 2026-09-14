@@ -45,6 +45,7 @@ import {
   peekInvite, createInvite, redeemInvite, listWorkspaceMembers, listActiveInvites, revokeInvite, leaveWorkspace, getWorkspaceInfo,
   createRegisterCode, redeemRegisterCode, listRegisterCodes, revokeRegisterCode,
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
+  listSerials, serialStats, registerSerials, traceSerial, serialTransit, serialWarranty, SERIAL_STATUS,
   crmOverview, crmCustomerList, crmCustomerDetail, crmUpdateCustomer,
   addCustomerActivity, listCustomerActivities, deleteCustomerActivity,
   listLeads, createLead, updateLead, deleteLead, convertLeadToCustomer,
@@ -1725,6 +1726,83 @@ export default {
         mom: { revenue_pct: pct(c.revenue, p30.revenue), gross_pct: pct(c.gross, p30.gross) },
         yoyP: { revenue_pct: pct(c.revenue, y30.revenue), gross_pct: pct(c.gross, y30.gross) },
       });
+    }
+
+
+    // ---- v3.48 序列号（一物一码）全生命周期追溯 ----
+    // 配件级追溯：登记 → 入库/出库 → 装机 → 售后 → 报废，每件全程留痕。
+    // 注意：固定路径（stats/warranty/trace/transit）必须排在任何 :id 通配之前。
+    // 入参口径：下划线与驼峰都收（既有接口查询参数多为下划线，前端 JS 习惯驼峰），
+    // 避免调用方因命名风格不同而「静默传空」——E2E 时就踩过 machineId 被忽略的坑。
+    const pick = (o, snake, camel) => (o[snake] !== undefined ? o[snake] : o[camel]);
+    if (p === '/api/serials' && method === 'GET') {
+      if (!(await may('inventory','view'))) return fail('no_permission', 403);
+      return json(await listSerials(db, wsid, {
+        productId: url.searchParams.get('product_id') || '',
+        warehouseId: url.searchParams.get('warehouse_id') || '',
+        batchId: url.searchParams.get('batch_id') || '',
+        status: url.searchParams.get('status') || '',
+        q: url.searchParams.get('q') || '',
+        partyId: url.searchParams.get('party_id') || '',
+        machineId: url.searchParams.get('machine_id') || '',
+        warrantyDueDays: url.searchParams.get('warranty_due_days') || '',
+        page: Number(url.searchParams.get('page') || 1),
+        pageSize: Math.min(Number(url.searchParams.get('page_size') || 50), 200),
+      }));
+    }
+    if (p === '/api/serials/stats' && method === 'GET') {
+      if (!(await may('inventory','view'))) return fail('no_permission', 403);
+      return json(await serialStats(db, wsid, { dueDays: Number(url.searchParams.get('due_days') || 30) }));
+    }
+    if (p === '/api/serials/warranty' && method === 'GET') {
+      if (!(await may('inventory','view'))) return fail('no_permission', 403);
+      return json(await serialWarranty(db, wsid, {
+        days: Number(url.searchParams.get('days') || 30),
+        onlyExpired: url.searchParams.get('expired') === '1',
+      }));
+    }
+    // 追溯：优先 ?sn=，兼容 /api/serials/trace/<sn> 路径式
+    if ((p === '/api/serials/trace' && method === 'GET') || /^\/api\/serials\/trace\/.+/.test(p) && method === 'GET') {
+      if (!(await may('inventory','view'))) return fail('no_permission', 403);
+      const sn = url.searchParams.get('sn') || decodeURIComponent(p.replace(/^\/api\/serials\/trace\/?/, ''));
+      const r = await traceSerial(db, wsid, sn);
+      if (r.error) return fail(r.error, 404);
+      return json(r);
+    }
+    if (p === '/api/serials' && method === 'POST') {
+      if (!(await may('inventory','create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await registerSerials(db, wsid, {
+        productId: pick(b, 'product_id', 'productId'),
+        warehouseId: pick(b, 'warehouse_id', 'warehouseId'),
+        batchId: pick(b, 'batch_id', 'batchId'),
+        warrantyMonths: pick(b, 'warranty_months', 'warrantyMonths'),
+        inRef: pick(b, 'in_ref', 'inRef'),
+        cost: b.cost, note: b.note, items: b.items, range: b.range,
+        snList: b.snList || b.sn_list,
+      }, (auth.user && (auth.user.name || auth.user.email)) || '');
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'serials');
+      return json(r);
+    }
+    // 状态跃迁：instock→sold/installed/service/scrap、sold→returned/installed/… 等
+    if (p === '/api/serials/transit' && method === 'POST') {
+      if (!(await may('inventory','update'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await serialTransit(db, wsid, {
+        sn: b.sn, to: b.to, etype: b.etype, ref: b.ref || '',
+        partyId: pick(b, 'party_id', 'partyId'), partyKind: pick(b, 'party_kind', 'partyKind'),
+        machineId: pick(b, 'machine_id', 'machineId'),
+        warehouseId: pick(b, 'warehouse_id', 'warehouseId'), note: b.note || '',
+        actor: (auth.user && (auth.user.name || auth.user.email)) || '',
+      });
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'serials');
+      return json(r);
+    }
+    // 状态字典（前端下拉框与标签渲染共用一份真相，避免两处各写一份漂移）
+    if (p === '/api/serials/meta' && method === 'GET') {
+      return json({ status: SERIAL_STATUS });
     }
 
     // ---- 应收应付资金闭环 ----
