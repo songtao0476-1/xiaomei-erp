@@ -294,6 +294,52 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .panel-title{font-size:15px;font-weight:700;display:flex;align-items:center;gap:9px}
 .panel-body{padding:18px 20px}
 
+/* ===== v3.52 工作台：可移动区块布局 =====
+   容器用两列网格，每个区块声明 span（w:2 通栏 / w:1 半栏）。
+   这样「拖动区块」只是换 DOM 顺序，不会破坏栅格 —— 不需要为每种排法写一套 CSS。 */
+.dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.dash-grid>*{min-width:0;margin-bottom:0}
+/* 区块内的 panel 原本自带 margin-bottom:20px（为单栏堆叠设计），在网格里由 gap 负责间距 */
+.dash-grid .panel{margin-bottom:0}
+.dash-b1{grid-column:span 1}
+.dash-b2{grid-column:span 2}
+@media(max-width:900px){.dash-grid{grid-template-columns:1fr}.dash-b1{grid-column:span 1}}
+/* 编辑态：区块描边浮动、顶部出现工具条；拖动中给被拖块降透明 */
+.dash-edit .dash-b1,.dash-edit .dash-b2{outline:1px dashed var(--line2);outline-offset:3px;border-radius:var(--radius)}
+.dash-edit .dash-drop{outline:2px solid var(--red)!important;outline-offset:3px}
+.dash-bdrag{opacity:.42}
+.dash-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line2);
+  border-radius:var(--radius);padding:10px 14px;margin-bottom:14px}
+.dash-handle{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.dash-hbtn{border:1px solid var(--line2);background:var(--bg2);color:var(--txt2);border-radius:7px;padding:3px 9px;
+  font-size:12px;cursor:pointer;line-height:1.5}
+.dash-hbtn:hover{color:var(--txt);border-color:var(--txt3)}
+.dash-hbtn:disabled{opacity:.35;cursor:not-allowed}
+/* 编辑态里给每个区块加一条可拖的标题条（抓住它拖） */
+.dash-grip{display:flex;align-items:center;gap:8px;padding:7px 14px;margin-bottom:8px;background:var(--bg2);
+  border:1px solid var(--line2);border-radius:10px;font-size:12.5px;color:var(--txt2);cursor:grab}
+.dash-grip:active{cursor:grabbing}
+.dash-grip .g-label{font-weight:600;color:var(--txt)}
+.dash-grip .g-btns{margin-left:auto;display:flex;gap:6px}
+/* 指标卡在编辑态也要能被推动/隐藏 */
+.dash-edit .stat-card{cursor:default}
+.dash-kgrip{position:absolute;top:6px;right:6px;display:flex;gap:4px;z-index:2}
+.dash-kmin{width:22px;height:22px;border-radius:6px;border:1px solid var(--line2);background:var(--bg2);color:var(--txt2);
+  font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.dash-kmin:hover{color:var(--txt);border-color:var(--txt3)}
+/* 已隐藏区块托盘 */
+.dash-tray{background:var(--panel);border:1px dashed var(--line2);border-radius:var(--radius);padding:12px 16px;margin-bottom:20px}
+.dash-tray .t-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);background:var(--bg2);
+  color:var(--txt2);border-radius:20px;padding:4px 12px;font-size:12.5px;margin:4px 6px 0 0;cursor:pointer}
+.dash-tray .t-chip:hover{color:var(--txt);border-color:var(--txt3)}
+/* 「上次出库」一键套用条（销售开单弹窗） */
+.ro-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line2);
+  border-radius:10px;padding:9px 13px;margin-bottom:12px;font-size:13px}
+.ro-bar .ro-t{color:var(--txt2)}
+.ro-chip{display:inline-block;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;
+  font-size:11.5px;color:var(--txt2);margin:2px 4px 0 0}
+.ro-chip.miss{color:var(--amber);border-color:var(--amber)}
+
 /* ===== 表格 ===== */
 .table-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -740,7 +786,13 @@ const state={token:localStorage.getItem('erp_token')||'',user:null,page:'dash',
   // v3.26 功能模块开关：先取本地缓存避免刷新闪烁，登录/切账套后由服务端覆盖
   features:(()=>{try{return JSON.parse(localStorage.getItem('erpFeatures')||'null')}catch(e){return null}})(),
   // v3.50 库存策略 { neg:0|1 }：同样先吃本地缓存，避免库存页开关闪跳；随后由服务端覆盖
-  stockPolicy:(()=>{try{return JSON.parse(localStorage.getItem('erpStockPolicy')||'null')}catch(e){return null}})()};
+  stockPolicy:(()=>{try{return JSON.parse(localStorage.getItem('erpStockPolicy')||'null')}catch(e){return null}})(),
+  // v3.52 工作台布局（账套级）：order/hidden/kpi_order/kpi_hidden。
+  // 同样先吃本地缓存 —— 工作台是登录落地页，等接口回来再排版会让区块「跳一下」。
+  dashLayout:(()=>{try{return JSON.parse(localStorage.getItem('erpDashLayout')||'null')}catch(e){return null}})(),
+  dashEdit:false,      // 工作台布局编辑态
+  dashDrag:null,       // 正在拖动的区块 id
+  custReorder:null};   // 当前开单弹窗里客户的出库记忆（选客户后异步到达）
 
 // RBAC 权限判定（017）：module 域 × action(view/create/edit/audit/delete)
 // state.perms = { sale:['view','create'], ... }，来自 /api/me.perms 或 /api/rbac/summary
@@ -1546,6 +1598,13 @@ async function loadFeatures(){
       state.stockPolicy=(sp&&sp.policy)||{neg:0};
       try{localStorage.setItem('erpStockPolicy',JSON.stringify(state.stockPolicy))}catch(e){}
     }catch(e){ state.stockPolicy={neg:0}; }
+    // v3.52：工作台布局也是账套级的 —— 与库存策略同批强制刷新。
+    // 否则切到另一个账套后，A 账套的区块顺序会盖在 B 账套的工作台上（同 3.50 的负库存漂移问题）。
+    try{
+      const dl=await get('/api/settings/dash-layout');
+      state.dashLayout=(dl&&dl.layout)||null; state.dashMeta=(dl&&dl.meta)||null;
+      try{localStorage.setItem('erpDashLayout',JSON.stringify(state.dashLayout))}catch(e){}
+    }catch(e){ state.dashLayout=null; }
     return d;
   }catch(e){
     try{const c=JSON.parse(localStorage.getItem('erpFeatures')||'null');state.features=c}catch(e2){}
@@ -1667,6 +1726,12 @@ async function ensureBase(){
   if(!state.stockPolicy)jobs.push(get('/api/settings/stock-policy')
     .then(d=>{state.stockPolicy=(d&&d.policy)||{neg:0};try{localStorage.setItem('erpStockPolicy',JSON.stringify(state.stockPolicy))}catch(e){}})
     .catch(()=>{state.stockPolicy={neg:0}}));
+  // v3.52 工作台布局：同为账套级 KV，全站只拉一次；失败保留本地缓存/默认序（工作台不能因为
+  // 一次接口失败就白屏——布局是「偏好」，不是「数据」，读不到就用默认排版）
+  if(!state.dashLayout)jobs.push(get('/api/settings/dash-layout')
+    .then(d=>{state.dashLayout=(d&&d.layout)||null;state.dashMeta=(d&&d.meta)||null;
+      try{localStorage.setItem('erpDashLayout',JSON.stringify(state.dashLayout))}catch(e){}})
+    .catch(()=>{}));
   if(jobs.length)await Promise.all(jobs);
 }
 /** 是否允许负库存（账套级长期策略）。任何「库存不足要不要拦」的判断都走这里，不要各写各的。 */
@@ -1797,6 +1862,171 @@ function showTodos(){
     <div class="drawer-body" style="padding-top:6px">${rows}</div>`;
   openDrawer();
 }
+/* ================= v3.52 工作台：可移动区块 =================
+   ① 区块清单与默认序的权威在后端（store.js DASH_BLOCKS），前端只认 id ——
+      后端将来加区块，老账套的工作台会自动多出那一块，而不是被老布局永久屏蔽；
+   ② 容器是两列网格，区块声明列宽（.dash-b1 半栏 / .dash-b2 通栏），
+      拖动只改 DOM 顺序、不动栅格 —— 不必为每种排法各写一套 CSS；
+   ③ 顺序/显隐落账套级 KV（/api/settings/dash-layout），换设备登录排版一致；
+   ④ 桌面用 HTML5 拖拽，触摸端另有 ◀ ▶ 按钮兜底 —— 仓管用平板是常态，
+      只做拖拽等于在平板上完全没法用。 */
+const DASH_DEF_ORDER=['quick','todo','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
+const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','service_open'];
+/* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
+const DASH_W={quick:2,todo:2,kpi:2,ai:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1};
+function dashMeta(){
+  const m=state.dashMeta;
+  return {
+    blocks:(m&&m.blocks&&m.blocks.length)?m.blocks:DASH_DEF_ORDER.map(id=>({id:id,label:id,pinned:id==='quick'})),
+    kpi:(m&&m.kpi_cards&&m.kpi_cards.length)?m.kpi_cards:DASH_DEF_KPI.map(id=>({id:id,label:id})),
+  };
+}
+/** 归一化当前布局：剔除未知 id、去重、补齐缺失项、pinned 强制可见。
+    与后端 normDashLayout 同口径 —— 接口异常时用本地缓存，也不能排出个残缺的工作台。 */
+function dashLay(){
+  const L=state.dashLayout||{}, M=dashMeta();
+  const bid=M.blocks.map(b=>b.id), kid=M.kpi.map(k=>k.id);
+  const pinned={}; M.blocks.forEach(b=>{if(b.pinned)pinned[b.id]=1});
+  const order=[];
+  for(const x of (Array.isArray(L.order)?L.order:[]))if(bid.indexOf(x)>=0&&order.indexOf(x)<0)order.push(x);
+  for(const id of bid)if(order.indexOf(id)<0)order.push(id);
+  const hidden=[];
+  for(const x of (Array.isArray(L.hidden)?L.hidden:[]))if(bid.indexOf(x)>=0&&hidden.indexOf(x)<0&&!pinned[x])hidden.push(x);
+  const ko=[];
+  for(const x of (Array.isArray(L.kpi_order)?L.kpi_order:[]))if(kid.indexOf(x)>=0&&ko.indexOf(x)<0)ko.push(x);
+  for(const id of kid)if(ko.indexOf(id)<0)ko.push(id);
+  const kh=[];
+  for(const x of (Array.isArray(L.kpi_hidden)?L.kpi_hidden:[]))if(kid.indexOf(x)>=0&&kh.indexOf(x)<0)kh.push(x);
+  return {order:order,hidden:hidden,kpi_order:ko,kpi_hidden:kh};
+}
+/** 把 src 插到 target 之前（拖拽落点语义）—— 纯函数，可直接被回归用例断言 */
+function dashMoveItem(list,src,target){
+  const a=(list||[]).filter(x=>x!==src), i=a.indexOf(target);
+  if(i<0)return (list||[]).slice();
+  a.splice(i,0,src); return a;
+}
+function dashSaveLayout(patch){
+  const next=Object.assign({},dashLay(),patch||{});
+  state.dashLayout=next;
+  try{localStorage.setItem('erpDashLayout',JSON.stringify(next))}catch(e){}
+  renderDash();
+  // 落库失败不静默：本地已是新排版，但换设备会回退到旧版 —— 必须让人知道
+  put('/api/settings/dash-layout',{layout:next}).catch(e=>toastErr(e));
+}
+function dashToggleEdit(){
+  state.dashEdit=!state.dashEdit;
+  if(!state.dashEdit)toast('工作台排版已保存');
+  renderDash();
+}
+function dashReorder(src,dst){
+  const L=dashLay();
+  if(!src||!dst||src===dst)return;
+  if(L.order.indexOf(src)<0||L.order.indexOf(dst)<0)return;
+  dashSaveLayout({order:dashMoveItem(L.order,src,dst)});
+}
+function dashMoveStep(id,dir){
+  const L=dashLay(),i=L.order.indexOf(id),j=i+dir;
+  if(i<0||j<0||j>=L.order.length)return;
+  const a=L.order.slice(); a.splice(i,1); a.splice(j,0,id);
+  dashSaveLayout({order:a});
+}
+function dashToggleHide(id){
+  const mb=dashMeta().blocks.filter(b=>b.id===id)[0];
+  if(mb&&mb.pinned)return toast('「快速开单」是开单入口，不能隐藏','err');
+  const L=dashLay();
+  dashSaveLayout({hidden:L.hidden.indexOf(id)>=0?L.hidden.filter(x=>x!==id):L.hidden.concat([id])});
+}
+function dashMoveKpi(id,dir){
+  const L=dashLay(),i=L.kpi_order.indexOf(id),j=i+dir;
+  if(i<0||j<0||j>=L.kpi_order.length)return;
+  const a=L.kpi_order.slice(); a.splice(i,1); a.splice(j,0,id);
+  dashSaveLayout({kpi_order:a});
+}
+function dashToggleKpi(id){
+  const L=dashLay();
+  dashSaveLayout({kpi_hidden:L.kpi_hidden.indexOf(id)>=0?L.kpi_hidden.filter(x=>x!==id):L.kpi_hidden.concat([id])});
+}
+async function dashResetLayout(){
+  if(!confirm('恢复工作台默认排版？\n\n区块顺序、显隐与「经营概况」指标卡都会回到系统默认。'))return;
+  try{
+    const r=await put('/api/settings/dash-layout',{reset:true});
+    state.dashLayout=(r&&r.layout)||null;
+    try{localStorage.setItem('erpDashLayout',JSON.stringify(state.dashLayout))}catch(e){}
+    toast('已恢复默认排版'); renderDash();
+  }catch(e){toastErr(e)}
+}
+function dashEditBarHTML(){
+  return `<div class="dash-bar">
+    <b style="font-size:13.5px">🧩 工作台排版</b>
+    <span style="font-size:12.5px;color:var(--txt3)">拖动区块换位置（触屏用 ◀ ▶），👁 隐藏；「快速开单」是常驻入口，不可隐藏</span>
+    <span class="dash-handle">
+      <button class="btn btn-ghost btn-sm" onclick="dashResetLayout()">↺ 恢复默认</button>
+      <button class="btn btn-primary btn-sm" onclick="dashToggleEdit()">✅ 完成</button>
+    </span></div>`;
+}
+function dashGripHTML(id,label,pinned,idx,total){
+  return `<div class="dash-grip"><span style="color:var(--txt3)">⠿</span><span class="g-label">${esc(label)}</span>
+    ${pinned?'<span style="font-size:11px;color:var(--txt3)">常驻</span>':''}
+    <span class="g-btns">
+      <button class="dash-hbtn" ${idx===0?'disabled':''} onclick="dashMoveStep('${id}',-1)" title="前移">◀</button>
+      <button class="dash-hbtn" ${idx>=total-1?'disabled':''} onclick="dashMoveStep('${id}',1)" title="后移">▶</button>
+      ${pinned?'':`<button class="dash-hbtn" onclick="dashToggleHide('${id}')" title="隐藏这个区块">👁 隐藏</button>`}
+    </span></div>`;
+}
+function dashTrayHTML(L){
+  const M=dashMeta();
+  const hid=M.blocks.filter(b=>L.hidden.indexOf(b.id)>=0);
+  const khid=M.kpi.filter(k=>L.kpi_hidden.indexOf(k.id)>=0);
+  if(!hid.length&&!khid.length)return '';
+  return `<div class="dash-tray">
+    <div style="font-size:12.5px;color:var(--txt3);margin-bottom:2px">已隐藏（点一下放回工作台）</div>
+    ${hid.map(b=>`<span class="t-chip" onclick="dashToggleHide('${b.id}')">＋ ${esc(b.label)}</span>`).join('')}
+    ${khid.map(k=>`<span class="t-chip" onclick="dashToggleKpi('${k.id}')">＋ 指标·${esc(k.label)}</span>`).join('')}
+  </div>`;
+}
+function dashClearDrop(){document.querySelectorAll('.dash-drop').forEach(el=>el.classList.remove('dash-drop'))}
+function dashBindDnD(){
+  const grid=document.getElementById('dashGrid'); if(!grid)return;
+  Array.prototype.forEach.call(grid.querySelectorAll('[data-bid]'),el=>{
+    el.setAttribute('draggable','true');
+    el.addEventListener('dragstart',e=>{
+      state.dashDrag=el.getAttribute('data-bid'); el.classList.add('dash-bdrag');
+      try{e.dataTransfer.setData('text/plain',state.dashDrag);e.dataTransfer.effectAllowed='move'}catch(_){}
+    });
+    el.addEventListener('dragend',()=>{el.classList.remove('dash-bdrag');state.dashDrag=null;dashClearDrop()});
+    el.addEventListener('dragover',e=>{
+      const s=state.dashDrag; if(!s||s===el.getAttribute('data-bid'))return;
+      e.preventDefault(); el.classList.add('dash-drop');
+    });
+    el.addEventListener('dragleave',()=>el.classList.remove('dash-drop'));
+    el.addEventListener('drop',e=>{
+      e.preventDefault(); el.classList.remove('dash-drop');
+      const src=state.dashDrag,dst=el.getAttribute('data-bid');
+      state.dashDrag=null;
+      if(src&&dst&&src!==dst)dashReorder(src,dst);
+    });
+  });
+}
+/** 经营概况：8 张指标卡按账套布局排序/显隐（第二层可移动） */
+function dashKpiGridHTML(kpis){
+  const L=dashLay(), M=dashMeta(), editing=!!state.dashEdit;
+  const shown=editing?L.kpi_order:L.kpi_order.filter(id=>L.kpi_hidden.indexOf(id)<0);
+  const cards=shown.map((id,i)=>{
+    const c=(kpis||[]).filter(x=>x.id===id)[0]; if(!c)return '';
+    const btns=editing?`<div class="dash-kgrip">
+      <button class="dash-kmin" ${i===0?'disabled':''} onclick="dashMoveKpi('${id}',-1)" title="前移">◀</button>
+      <button class="dash-kmin" ${i>=shown.length-1?'disabled':''} onclick="dashMoveKpi('${id}',1)" title="后移">▶</button>
+      <button class="dash-kmin" onclick="dashToggleKpi('${id}')" title="隐藏该指标">👁</button></div>`:'';
+    return `<div class="stat-card">${btns}<span class="stat-ico" style="font-size:24px">${c.i}</span>
+      <div class="stat-label">${c.l}</div><div class="stat-value ${c.c||''}">${c.v}</div>
+      <div class="stat-foot">${c.f}</div></div>`;
+  }).join('');
+  const tray=(editing&&L.kpi_hidden.length)?`<div style="grid-column:1/-1;font-size:12.5px;color:var(--txt3)">已隐藏指标：${
+    L.kpi_hidden.map(id=>{const k=M.kpi.filter(x=>x.id===id)[0]||{label:id};
+      return `<span class="t-chip" onclick="dashToggleKpi('${id}')">＋ ${esc(k.label)}</span>`}).join('')}</div>`:'';
+  return `<div class="stat-grid" style="margin-bottom:0">${cards}${tray}</div>`;
+}
+
 async function renderDash(){
   // v3.34 性能：cockpit 与 todos 原为两次串行往返，改为并行；启动链路已预取则直接消费，首屏零等待
   const {d,td}=await (takeDashPrefetch()||dashPrefetch());
@@ -1805,14 +2035,14 @@ async function renderDash(){
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
   const kpis=[
-    {l:'今日销售额',v:money(ov.today_sales||0),f:'本月 '+money(ov.month_sales||0),c:'red',i:'💹'},
-    {l:'本月经营净利',v:money(net),f:`毛利 ${money(profit.gross||0)} · 费 ${money(profit.month_expense||0)}`,c:net>=0?'red':'down',i:'📈'},
-    {l:'应收(客户)',v:money(ar.total_due||0),f:(ar.rows||[]).length+' 户挂账',c:Number(ar.total_due||0)>0?'amber':'',i:'💰'},
-    {l:'应付(供应商)',v:money(ap.total_due||0),f:(ap.rows||[]).length+' 户待付',c:'',i:'🧾'},
-    {l:'库存货值',v:money(inv.total_value||0),f:`SKU ${inv.sku_count||0}`,c:'',i:'🗃️'},
-    {l:'呆滞货值',v:money((inv.slow&&inv.slow.value)||0),f:`占比 ${((inv.slow&&inv.slow.ratio_value)||0)}% · 周转 ${(inv.turnover&&inv.turnover.days!=null)?inv.turnover.days+'天':'—'}`,c:Number((inv.slow&&inv.slow.ratio_value)||0)>20?'amber':'',i:'⏳'},
-    {l:'低库存预警',v:num(ov.low_stock||0),f:'急需补货商品',c:Number(ov.low_stock||0)>0?'amber':'',i:'⚠️'},
-    {l:'在修工单',v:num(d.service_open||0),f:'进行/待结/完工',c:Number(d.service_open||0)>0?'amber':'',i:'🔧'},
+    {id:'today_sales',l:'今日销售额',v:money(ov.today_sales||0),f:'本月 '+money(ov.month_sales||0),c:'red',i:'💹'},
+    {id:'net_profit',l:'本月经营净利',v:money(net),f:`毛利 ${money(profit.gross||0)} · 费 ${money(profit.month_expense||0)}`,c:net>=0?'red':'down',i:'📈'},
+    {id:'ar_due',l:'应收(客户)',v:money(ar.total_due||0),f:(ar.rows||[]).length+' 户挂账',c:Number(ar.total_due||0)>0?'amber':'',i:'💰'},
+    {id:'ap_due',l:'应付(供应商)',v:money(ap.total_due||0),f:(ap.rows||[]).length+' 户待付',c:'',i:'🧾'},
+    {id:'inv_value',l:'库存货值',v:money(inv.total_value||0),f:`SKU ${inv.sku_count||0}`,c:'',i:'🗃️'},
+    {id:'slow_value',l:'呆滞货值',v:money((inv.slow&&inv.slow.value)||0),f:`占比 ${((inv.slow&&inv.slow.ratio_value)||0)}% · 周转 ${(inv.turnover&&inv.turnover.days!=null)?inv.turnover.days+'天':'—'}`,c:Number((inv.slow&&inv.slow.ratio_value)||0)>20?'amber':'',i:'⏳'},
+    {id:'low_stock',l:'低库存预警',v:num(ov.low_stock||0),f:'急需补货商品',c:Number(ov.low_stock||0)>0?'amber':'',i:'⚠️'},
+    {id:'service_open',l:'在修工单',v:num(d.service_open||0),f:'进行/待结/完工',c:Number(d.service_open||0)>0?'amber':'',i:'🔧'},
   ];
   const agingSegs=[
     {label:'30天内',value:(inv.aging&&inv.aging[0]&&inv.aging[0].value)||0,color:'#22c55e'},
@@ -1822,31 +2052,28 @@ async function renderDash(){
   ];
   const arB=bucketSum(ar.rows), apB=bucketSum(ap.rows);
   const lowRows=(d.low_stock||[]).slice(0,10), topRows=(d.top_products||[]).slice(0,5);
-  $('#content').innerHTML=`
-  ${todoCardHTML(td)}
-  <div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
+  
+
+  /* v3.52 区块片段：内容与 v3.51 逐字一致，只是从「一整段模板」拆成「按区块的片段」，
+     区块顺序与显隐才能被账套布局驱动（布局权威在后端 DASH_BLOCKS）。 */
+  const frag={
+    quick:    aiOrderCardHTML(true),      // 置顶：工作台首屏就能一句话开单
+    todo:     `${todoCardHTML(td)}`,
+    kpi:      dashKpiGridHTML(kpis),
+    ai:       `<div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
     <div style="font-size:13.5px;color:var(--txt2)">点击进入，一句话查询经营状况、低库存预警、销售排行，并获得智能补货建议。</div>
-  </div>
-  <div class="stat-grid" style="grid-template-columns:repeat(4,1fr)">
-    ${kpis.map(c=>`<div class="stat-card"><span class="stat-ico" style="font-size:24px">${c.i}</span>
-      <div class="stat-label">${c.l}</div><div class="stat-value ${c.c}">${c.v}</div>
-      <div class="stat-foot">${c.f}</div></div>`).join('')}
-  </div>
-
-  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:14px">
-    <div class="panel"><div class="panel-head"><div class="panel-title">📈 近 14 日销售趋势</div>
+  </div>`,
+    trend14:  `<div class="panel"><div class="panel-head"><div class="panel-title">📈 近 14 日销售趋势</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多 →</button></div>
-      <div class="panel-body">${svgLine((d.sales14||[]).map(x=>x.total), 340, 94)}</div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">💵 近 30 日资金流（收/支）</div>
+      <div class="panel-body">${svgLine((d.sales14||[]).map(x=>x.total), 340, 94)}</div></div>`,
+    cash30:   `<div class="panel"><div class="panel-head"><div class="panel-title">💵 近 30 日资金流（收/支）</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('finance')">财务 →</button></div>
       <div class="panel-body">${svgCashBars(cash.byDay, 340, 112)}
       <div style="display:flex;gap:16px;margin-top:6px;font-size:12px;color:var(--txt2)">
         <span>收入 <b class="red">${money(cash.income||0)}</b></span><span>支出 <b class="down">${money(cash.expense||0)}</b></span>
-        <span>净额 <b class="${(cash.net||0)>=0?'red':'down'}">${money(cash.net||0)}</b></span></div></div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">🧮 本月经营损益</div></div>
+        <span>净额 <b class="${(cash.net||0)>=0?'red':'down'}">${money(cash.net||0)}</b></span></div></div></div>`,
+    profit:   `<div class="panel"><div class="panel-head"><div class="panel-title">🧮 本月经营损益</div></div>
       <div class="panel-body" style="padding-top:4px">
         ${kvRow('销售收入', money(profit.revenue||0), 'red')}
         ${kvRow('销售毛利', money(profit.gross||0), 'red')}
@@ -1854,9 +2081,8 @@ async function renderDash(){
         ${kvRow('经营费用', money(profit.month_expense||0), 'down')}
         <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;margin-top:4px;border-top:2px solid var(--line);font-size:14px">
           <span style="font-weight:700">本月净利</span><b class="${net>=0?'red':'down'}" style="font-size:18px">${money(net)}</b></div>
-      </div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">🕰️ 库存库龄分布</div>
+      </div></div>`,
+    aging:    `<div class="panel"><div class="panel-head"><div class="panel-title">🕰️ 库存库龄分布</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">健康 →</button></div>
       <div class="panel-body" style="display:flex;gap:14px;align-items:center">
         <div style="position:relative;width:140px;height:140px;flex:none">
@@ -1867,43 +2093,42 @@ async function renderDash(){
         <div style="flex:1;font-size:12.5px">
           ${agingSegs.map(s=>`<div style="display:flex;align-items:center;gap:6px;margin:4px 0"><span style="width:10px;height:10px;border-radius:2px;background:${s.color};display:inline-block"></span>${s.label}<b style="margin-left:auto">${money(s.value)}</b></div>`).join('')}
         </div>
-      </div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">📥 应收账龄（客户）</div>
+      </div></div>`,
+    ar:       `<div class="panel"><div class="panel-head"><div class="panel-title">📥 应收账龄（客户）</div>
       <span class="tag tag-warn">欠款 ${money(ar.total_due||0)}</span></div>
       <div class="panel-body" style="padding-top:4px">
         ${agingBlock(arB)}
         ${(ar.rows||[]).slice(0,3).map(r=>kvRow(esc(r.party_name||'—'), money(r.due_total), 'red')).join('')||'<div class="empty">无应收挂账</div>'}
-      </div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">📤 应付账龄（供应商）</div>
+      </div></div>`,
+    ap:       `<div class="panel"><div class="panel-head"><div class="panel-title">📤 应付账龄（供应商）</div>
       <span class="tag">待付 ${money(ap.total_due||0)}</span></div>
       <div class="panel-body" style="padding-top:4px">
         ${agingBlock(apB)}
         ${(ap.rows||[]).slice(0,3).map(r=>kvRow(esc(r.party_name||'—'), money(r.due_total), 'down')).join('')||'<div class="empty">无应付挂账</div>'}
-      </div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">⚠️ 低库存预警（前 10）</div>
+      </div></div>`,
+    lowstock: `<div class="panel"><div class="panel-head"><div class="panel-title">⚠️ 低库存预警（前 10）</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('ai')">去补货 →</button></div>
       <div class="panel-body"><div class="table-wrap" style="margin:0"><table>
         <thead><tr><th>商品</th><th style="text-align:right">现库存</th><th style="text-align:right">安全库存</th></tr></thead>
         <tbody>${lowRows.length?lowRows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-align:right" class="down">${num(r.total_qty)}</td><td style="text-align:right">${num(r.safety_stock)}</td></tr>`).join(''):'<tr><td colspan="3" class="empty">库存充足 🎉</td></tr>'}</tbody>
-      </table></div></div></div>
-
-    <div class="panel"><div class="panel-head"><div class="panel-title">🏆 销售 TOP 商品（本月）</div>
+      </table></div></div></div>`,
+    top:      `<div class="panel"><div class="panel-head"><div class="panel-title">🏆 销售 TOP 商品（本月）</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多 →</button></div>
       <div class="panel-body" style="padding-top:4px">
         ${(topRows.length?topRows.map((r,i)=>kvRow(`<b style="color:var(--red,#e23);margin-right:6px">${i+1}</b>${esc(r.name)}`, money(r.revenue), 'red')).join(''):'<div class="empty">本月暂无销售</div>')}
-      </div></div>
-  </div>
-
-  <div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">⚡ 快速开单</div></div>
-    <div class="panel-body"><div class="toolbar-left">
-      <button class="btn btn-primary" onclick="showPage('sale')">🛒 销售开单</button>
-      <button class="btn btn-ghost" onclick="showPage('purchase')">⬇️ 采购进货</button>
-      <button class="btn btn-ghost" onclick="openProductModal()">＋ 新增商品</button>
-      <button class="btn btn-ghost" onclick="showPage('service')">🔧 服务工单</button>
-    </div></div></div>`;
+      </div></div>`,
+  };
+  const L=dashLay(), editing=!!state.dashEdit, M=dashMeta();
+  const shown=L.order.filter(id=>editing||L.hidden.indexOf(id)<0);
+  const body=shown.map((id,idx)=>{
+    const html=frag[id]; if(!html)return '';
+    const mb=M.blocks.filter(b=>b.id===id)[0]||{id:id,label:id};
+    return `<div class="dash-b${DASH_W[id]||2}" data-bid="${id}">`
+      +(editing?dashGripHTML(id,mb.label,!!mb.pinned,idx,shown.length):'')+html+'</div>';
+  }).join('');
+  $('#content').innerHTML=(editing?dashEditBarHTML():'')+(editing?dashTrayHTML(L):'')
+    +`<div class="dash-grid${editing?' dash-edit':''}" id="dashGrid">${body}</div>`;
+  if(editing)dashBindDnD();
 }
 
 /* ================= 自定义字段（v3.45 UDF 全链路）：商品 / 客户 / 供应商 =================
@@ -3058,7 +3283,10 @@ let orderPriceMap=null; // 当前销售单客户的价格带 map {product_id: ti
 // 销售开单选中客户 → 拉取其价格带 map 并应用到已加明细（仅当明细价仍是默认自动价时替换）
 async function onPartyChange(sel){
   const v=Number(sel.value);orderPriceMap=null;
+  state.custReorder=null;renderRoBar();
   if(v){
+    // v3.52：档价与「出库记忆」互不依赖，并行拉；记忆慢一点不能拖住档价回填
+    loadCustReorder(v);
     try{const c=await get('/api/customers/'+v);if(c&&c.prices&&c.prices.map&&Object.keys(c.prices.map).length)orderPriceMap=c.prices.map;}
     catch(e){orderPriceMap=null;}
   }
@@ -3074,6 +3302,74 @@ async function onPartyChange(sel){
     });
     renderOrderItems();
   }
+}
+/* ================= v3.52 客户出库记忆：选客户即带出「上次买了什么」=================
+   与采购侧 v3.31（选供应商带出历史采购价）对称 —— 采购关心「进价多少」，
+   销售关心「上次那批货再来一遍」。配件行业复购率高，这一步能把开单从
+   「逐个选品填数」压成「确认一下」。
+   两条路都给：① 整单套用上次出库；② 点常购商品芯片单独补行。 */
+async function loadCustReorder(cid){
+  if(!cid)return;
+  try{
+    const r=await get('/api/customers/'+cid+'/reorder');
+    // 选客户是异步的：用户可能已经换成别的客户了，过期响应直接丢弃
+    const cur=$('#o_party');
+    if(!cur||Number(cur.value)!==Number(cid))return;
+    state.custReorder=r||null;
+  }catch(e){ state.custReorder=null; }
+  renderRoBar();
+}
+function roUnitFor(x){
+  const p=(state.cache.products||[]).filter(q=>Number(q.id)===Number(x.product_id))[0];
+  if(!p)return '';
+  // 只有确实是「大单位」时才带上，否则 leave 空 → 由 renderOrderItems 按商品基本单位回填
+  return (x.unit&&p.big_unit&&String(x.unit)===String(p.big_unit))?x.unit:'';
+}
+function renderRoBar(){
+  const box=document.getElementById('roBar'); if(!box)return;
+  const r=state.custReorder;
+  if(!r||!r.last){box.innerHTML='';return;}
+  const items=r.last.items||[];
+  const ok=items.filter(x=>!x.missing&&x.product_id).length;
+  const chips=items.slice(0,5).map(x=>`<span class="ro-chip${x.missing?' miss':''}">${esc(x.product_name||'商品已删')} ×${num(x.qty)}</span>`).join('')
+    +(items.length>5?`<span class="ro-chip">…共 ${items.length} 项</span>`:'');
+  const freq=(r.frequent||[]).filter(x=>!x.missing&&x.product_id).slice(0,6);
+  const freqHtml=freq.length?`<div style="margin-top:7px;font-size:12.5px;color:var(--txt3)">
+     常购（点一下加入明细）：${freq.map(x=>`<span class="ro-chip" style="cursor:pointer" onclick="roAddFreq(${x.product_id})" title="上次 ${x.price} 元 · 近 90 天买过 ${x.times} 次">${esc(x.product_name)} ×${num(x.qty)}</span>`).join('')}
+    </div>`:'';
+  box.innerHTML=`<div class="ro-bar">
+    <span style="font-size:15px">📋</span>
+    <span class="ro-t">上次出库 <b>${esc(r.last.code||'')}</b> · ${r.last.days_ago} 天前 · ${items.length} 项 / ${money(r.last.total)}</span>
+    <span style="flex:1;min-width:120px">${chips}</span>
+    <button class="btn btn-primary btn-sm" ${ok?'':'disabled'} onclick="roApplyLast()">↳ 套用这单</button>
+    </div>${freqHtml}`;
+}
+function roApplyLast(){
+  const r=state.custReorder; if(!r||!r.last)return;
+  const items=(r.last.items||[]).filter(x=>!x.missing&&x.product_id);
+  if(!items.length)return toast('上次单据里的商品在账套里已不存在，无法套用','err');
+  const filled=orderItems.filter(x=>x.product_id||x.qty||x.price).length;
+  if(filled&&!confirm('当前明细已有 '+filled+' 行内容，套用上次出库会覆盖这些行。\n\n继续套用？'))return;
+  orderItems=items.map(x=>({product_id:x.product_id,qty:x.qty,price:x.price,unit:roUnitFor(x)}));
+  if(!orderItems.length)orderItems=[{product_id:'',qty:'',price:'',unit:''}];
+  orderPriceMap=null;              // 套用的是「上次成交价」，不要再被档价改写
+  renderOrderItems();
+  toast('已套用 '+items.length+' 行 · 价格沿用上次成交价，可再改');
+}
+function roAddFreq(pid){
+  const r=state.custReorder; if(!r)return;
+  const f=(r.frequent||[]).filter(x=>String(x.product_id)===String(pid))[0];
+  if(!f)return;
+  if(f.missing)return toast('「'+f.product_name+'」档案已不存在，请先建档','err');
+  const hit=orderItems.filter(x=>String(x.product_id)===String(pid))[0];
+  if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(f.qty)||1); }
+  else{
+    const row={product_id:f.product_id,qty:f.qty||1,price:f.price||0,unit:roUnitFor(f)};
+    const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0];
+    if(blank)Object.assign(blank,row); else orderItems.push(row);
+  }
+  renderOrderItems();
+  toast('已加入「'+(f.product_name||'')+'」');
 }
 /* v3.31 采购开单进阶：选供应商后拉取其全部商品历史采购价映射（最近价/均价/次数），
    已存在明细中「价为空或=成本价」的行自动刷新为该商品最近采购价，手动改过的价保留；
@@ -3454,6 +3750,7 @@ async function openOrderModal(type,orderId){
         <input id="o_maker" value="${makerHint}" disabled style="background:var(--bg2);color:var(--txt2)"></div>
     </div>
     ${!isP?`<div class="scan-bar"><span class="scan-ico">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`:''}
+    ${!isP&&!editing?'<div id="roBar"></div>':''}
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
@@ -5055,21 +5352,41 @@ async function askAI(){
 function quickAI(q){$('#aiQ').value=q;askAI()}
 
 /* ================= v3.42 一句话开单：自然语言 → 草稿单 ================= */
-function aiOrderCardHTML(){
-  return `<div class="panel" style="margin-top:14px">
-    <div class="panel-head"><div class="panel-title">⚡ 一句话开单 · AI 智能识别</div></div>
-    <div class="panel-body">
-      <div style="font-size:13px;color:var(--txt3);margin-bottom:12px;line-height:1.8">
+function aiOrderCardHTML(dense){
+  /* dense=true → 工作台置顶版（「⚡ 快速开单」区块）：文案压到最短、带上常用快捷入口。
+     两版共用同一套 id（aiOrType/aiOrText/aiOrBox）与同一批函数 —— 同一时刻只渲染一个页面，
+     不必维护两套解析逻辑（v3.42 的那套就地建档、别名自学习原样复用）。 */
+  const tip=dense
+    ? `<div style="font-size:13px;color:var(--txt3);margin-bottom:10px;line-height:1.7">
+        说人话就能开单：小莓自动认客户、认商品、带出价格，先生成草稿单给你确认，确认后才动库存。<br>
+        <span style="color:var(--txt2)">试试：</span>「给张三机械厂 2个液压滤芯 单价50，4件轴承6204」·「张三机械厂照上次来一遍」·「向华兴液压采购 十箱 液压油46# 每箱380元」
+       </div>`
+    : `<div style="font-size:13px;color:var(--txt3);margin-bottom:12px;line-height:1.8">
         像跟同事说话一样下单：小莓自动认出客户与商品、带出价格，先生成草稿单给你确认，确认后才动库存。<br>
         认不出的商品或客户<b>不用跳出去建</b>，在草稿表里点「＋建档」即可回填；小莓会记住这次的说法，下次同一句直接命中。<br>
         <span style="color:var(--txt2)">试试：</span>「给张三机械厂开一单：2个液压滤芯 单价50，4件轴承6204」·「向华兴液压采购 十箱 液压油46# 每箱380元」
-      </div>
+       </div>`;
+  const quick=dense
+    ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <span style="font-size:12.5px;color:var(--txt3);align-self:center;margin-right:2px">快捷入口</span>
+        <button class="btn btn-ghost btn-sm" onclick="showPage('sale')">🛒 销售开单</button>
+        <button class="btn btn-ghost btn-sm" onclick="showPage('purchase')">⬇️ 采购进货</button>
+        <button class="btn btn-ghost btn-sm" onclick="openProductModal()">＋ 新增商品</button>
+        <button class="btn btn-ghost btn-sm" onclick="showPage('service')">🔧 服务工单</button>
+      </div>`
+    : '';
+  return `<div class="panel"${dense?'':' style="margin-top:14px"'}>
+    <div class="panel-head"><div class="panel-title">⚡ ${dense?'快速开单 · 一句话搞定':'一句话开单 · AI 智能识别'}</div>
+      ${dense?'<span style="font-size:12px;color:var(--txt3)">输入后按 Enter 直接解析</span>':''}</div>
+    <div class="panel-body">
+      ${tip}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <select id="aiOrType" style="min-width:118px"><option value="">自动识别</option><option value="sale">销售出库</option><option value="purchase">采购入库</option></select>
         <input id="aiOrText" style="flex:1;min-width:260px" placeholder="例如：给张三机械厂开一单：2个液压滤芯 单价50；4件轴承6204" onkeydown="if(event.key==='Enter')aiOrderParse()">
         <button class="btn btn-primary" onclick="aiOrderParse()">🧠 解析</button>
       </div>
       <div id="aiOrBox" style="margin-top:12px"></div>
+      ${quick}
     </div></div>`;
 }
 async function aiOrderParse(){
@@ -5086,7 +5403,7 @@ function aiOrderRenderDraft(){
   const d=state.aiDraft,box=$('#aiOrBox');if(!d||!box)return;
   const isPur=d.type==='purchase',bar=isPur?'采购入库':'销售出库',pName=isPur?'供应商':'客户';
   const partyOpts=(d.party_candidates||[]).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',cost_price:'进货价'};
+  const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',cost_price:'进货价',last_shipment:'上次成交'};
   const rows=d.items.map((it,i)=>{
     let nameCell;
     if(state.aiNewRow===i){
@@ -5114,6 +5431,7 @@ function aiOrderRenderDraft(){
   const warns=[...(d.warnings||[])].map(w=>`<div style="color:var(--amber,#f59e0b);font-size:12px">· ${esc(w)}</div>`).join('');
   box.innerHTML=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
       <span class="btn btn-ghost btn-sm" style="cursor:default">${bar}</span>
+      ${d.source==='last_order'?'<span class="btn btn-ghost btn-sm" style="cursor:default" title="明细自动搬自该客户最近一张已确认单据">📋 来自上次出库</span>':''}
       <span style="font-size:13px">${pName}：</span>
       <select id="aiOrParty" style="min-width:170px"><option value="">（未指定）</option>${d.party?`<option value="${d.party.id}" selected>${esc(d.party.name)}</option>`:''}${partyOpts}</select>
       ${d.party?'':(d.party_query?`<button class="btn btn-ghost btn-sm" onclick="aiOrderQuickParty()">＋建档「${esc(d.party_query)}」</button>`:'')}
@@ -5123,6 +5441,7 @@ function aiOrderRenderDraft(){
     </div>
     <div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th>价格来源</th><th style="text-align:right">小计</th></tr></thead>
     <tbody>${rows||'<tr><td colspan="5" style="color:var(--txt3);padding:12px">没有解析出明细</td></tr>'}</tbody></table></div>
+    ${d.note?`<div style="font-size:12.5px;color:var(--txt3);margin-top:6px">📝 ${esc(d.note)}</div>`:''}
     ${warns?`<div style="margin-top:8px">${warns}</div>`:''}
     <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap">
       <b>合计 ${money(total)}</b>

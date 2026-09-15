@@ -1898,6 +1898,93 @@ export async function supplierPriceMap(db, owner, supplierId) {
   return map;
 }
 
+/* ============ 客户出库记忆（v3.52）：把「他上次买了什么」变成开单时的一键套用数据 ============
+ * 与采购侧 supplierPriceMap 对称 —— 采购记「价」，销售记「整张明细」。
+ * 配件行业复购率高（同一个客户反复买同一批易损件），开单最费时的不是选商品，
+ * 而是「上次那几样再报一遍价」。所以这里返回两样东西：
+ *   last     —— 该客户最近一张已出库单的完整明细（数量/单价沿用当时值），一键套用
+ *   frequent —— 近 windowDays 内的常购商品 Top N（按购买次数、金额排序），供挑着补
+ * 纯只读：只用 sales_orders + sales_items + products，无需新表、无需迁移。
+ * 只统计 status='confirmed'（已出库）—— 草稿单不代表客户真的拿走了货；作废单同理排除。
+ */
+export async function getCustomerReorder(db, owner, customerId, opts = {}) {
+  const cid = Number(customerId) || 0;
+  if (!cid) return { customer_id: 0, last: null, frequent: [] };
+  const now = Number(opts.now || Date.now());
+  const windowDays = Number(opts.windowDays || 90);
+  const limit = Math.min(Math.max(Number(opts.limit || 8), 1), 30);
+  const scanCap = Math.min(Math.max(Number(opts.scanCap || 800), 1), 5000);  // 明细行上限，防极端客户拖慢
+  const since = now - windowDays * 86400000;
+  const DAY = 86400000;
+
+  const rows = await all(db,
+    `SELECT so.id AS order_id, so.code AS code, so.created_at AS created_at,
+            si.product_id AS product_id, si.qty AS qty, si.price AS price, si.unit AS unit,
+            p.name AS product_name, p.material_code AS product_code, p.spec AS spec,
+            p.unit AS base_unit, p.big_unit AS big_unit, p.big_ratio AS big_ratio
+     FROM sales_orders so JOIN sales_items si ON si.order_id=so.id
+     LEFT JOIN products p ON p.id=si.product_id
+     WHERE so.owner=? AND so.customer_id=? AND so.status='confirmed'
+     ORDER BY so.created_at DESC, so.id DESC, si.id ASC
+     LIMIT ?`, [owner, cid, scanCap]);
+
+  if (!rows.length) return { customer_id: cid, last: null, frequent: [] };
+
+  const mk = (r) => ({
+    product_id: r.product_id, product_name: r.product_name || '', product_code: r.product_code || '',
+    spec: r.spec || '', qty: Number(r.qty || 0), price: Number(r.price || 0), unit: r.unit || '',
+    base_unit: r.base_unit || r.unit || '', big_unit: r.big_unit || '',
+    big_ratio: Number(r.big_ratio || 0),
+    missing: !r.product_name,   // 商品档案已删 → 前端标灰，不允许直接套用
+  });
+
+  // ① 最近一张单（rows 已按单据倒序，取首个 order_id 的全部行）
+  const headId = rows[0].order_id;
+  const headRows = rows.filter(r => r.order_id === headId);
+  const headAt = Number(headRows[0].created_at || 0);
+  const last = {
+    order_id: headId, code: headRows[0].code || '', at: headAt,
+    days_ago: Math.max(0, Math.floor((now - headAt) / DAY)),
+    item_count: headRows.length,
+    total: Math.round(headRows.reduce((s, r) => s + Number(r.qty || 0) * Number(r.price || 0), 0) * 100) / 100,
+    items: headRows.map(mk),
+  };
+
+  // ② 近窗口内常购 Top N。窗口内无单则回落到全部历史 ——
+  //    否则「刚过 90 天」会让一个老客户突然变成「没有记录」，记忆清零是反直觉的。
+  const agg = (list) => {
+    const m = new Map();
+    for (const r of list) {
+      if (!r.product_id) continue;
+      let e = m.get(r.product_id);
+      if (!e) { e = mk(r); e.times = 0; e.qty_sum = 0; e.amt = 0; e.last_at = 0; e.last_price = Number(r.price || 0); m.set(r.product_id, e); }
+      e.times += 1;
+      e.qty_sum += Number(r.qty || 0);
+      e.amt += Number(r.qty || 0) * Number(r.price || 0);
+      const at = Number(r.created_at || 0);
+      if (at > e.last_at) {   // rows 是倒序，但这里按时间戳取最大，不依赖顺序
+        e.last_at = at; e.last_price = Number(r.price || 0);
+        e.qty = Number(r.qty || 0); e.unit = r.unit || '';
+      }
+    }
+    return [...m.values()];
+  };
+  const inWin = rows.filter(r => Number(r.created_at || 0) >= since);
+  const frequent = agg(inWin.length ? inWin : rows)
+    .sort((a, b) => (b.times - a.times) || (b.amt - a.amt))
+    .slice(0, limit)
+    .map(e => ({
+      product_id: e.product_id, product_name: e.product_name, product_code: e.product_code,
+      spec: e.spec, unit: e.unit || e.base_unit, base_unit: e.base_unit, big_unit: e.big_unit,
+      big_ratio: e.big_ratio, missing: e.missing,
+      qty: e.qty, price: e.last_price, times: e.times,
+      qty_sum: Math.round(e.qty_sum * 1000) / 1000, amount: Math.round(e.amt * 100) / 100,
+      last_at: e.last_at, days_ago: Math.max(0, Math.floor((now - e.last_at) / DAY)),
+    }));
+
+  return { customer_id: cid, window_days: windowDays, last, frequent };
+}
+
 // 全部仓库补货建议（v3.22 增强）：按仓库分别算建议量，返回 [{warehouse_id, warehouse_name, rows}]
 export async function reportReorderSuggestionsAll(db, owner, leadDays = 14, windowDays = 30, limitPerWh = 50) {
   const whs = await all(db, `SELECT id, name FROM warehouses WHERE owner=? ORDER BY id`, [owner]);
@@ -4107,6 +4194,96 @@ export async function setStockPolicy(db, owner, patch) {
 async function negAllowed(db, owner, force) {
   if (force) return true;
   try { return (await getStockPolicy(db, owner)).neg === 1; } catch (_) { return false; }
+}
+
+/* ============ 工作台布局（v3.52）：经营概况等区块可拖动排序、可隐藏 ============
+ * 存 workspace_settings.dash_layout，账套级、零 DDL，三件套与 stock_policy 同构。
+ * 为什么不是「前端 localStorage 一存了事」：工作台布局是**账套的**运营习惯
+ * （老板看毛利、仓管看低库存、会计看应收），换台设备、换个人登录都该一致。
+ * 键名与默认序都在服务端定义 —— 前端只认 id，新增区块时老账套的布局不会「少一块」。
+ */
+export const DASH_BLOCKS = [
+  { id: 'quick',    label: '快速开单',          pin: true },   // pin：唯一的开单入口，不允许被藏掉
+  { id: 'todo',     label: '待办事项' },
+  { id: 'kpi',      label: '经营概况' },
+  { id: 'ai',       label: '小莓 AI 助手' },
+  { id: 'trend14',  label: '近 14 日销售趋势' },
+  { id: 'cash30',   label: '近 30 日资金流' },
+  { id: 'profit',   label: '本月经营损益' },
+  { id: 'aging',    label: '库存库龄分布' },
+  { id: 'ar',       label: '应收账龄（客户）' },
+  { id: 'ap',       label: '应付账龄（供应商）' },
+  { id: 'lowstock', label: '低库存预警' },
+  { id: 'top',      label: '销售 TOP 商品' },
+];
+/** 经营概况里的 8 张指标卡（第二层可移动：区块内再拖） */
+export const DASH_KPI_CARDS = [
+  { id: 'today_sales', label: '今日销售额' },
+  { id: 'net_profit',  label: '本月经营净利' },
+  { id: 'ar_due',      label: '应收（客户）' },
+  { id: 'ap_due',      label: '应付（供应商）' },
+  { id: 'inv_value',   label: '库存货值' },
+  { id: 'slow_value',  label: '呆滞货值' },
+  { id: 'low_stock',   label: '低库存预警' },
+  { id: 'service_open',label: '在修工单' },
+];
+const DASH_BLOCK_IDS = DASH_BLOCKS.map(b => b.id);
+const DASH_KPI_IDS = DASH_KPI_CARDS.map(c => c.id);
+const DASH_PINNED = new Set(DASH_BLOCKS.filter(b => b.pin).map(b => b.id));
+
+export function defaultDashLayout() {
+  return { order: [...DASH_BLOCK_IDS], hidden: [], kpi_order: [...DASH_KPI_IDS], kpi_hidden: [] };
+}
+/** 规范化：剔除未知 id、去重、把「布局里没有的」补到末尾 ——
+ *  这样以后新增区块会自动出现在老账套工作台上，而不是被老布局永久屏蔽。
+ *  钉住的区块（quick）强制不可隐藏：把唯一开单入口藏掉不是「个性化」，是把自己锁在门外。 */
+export function normDashLayout(raw) {
+  if (!raw || typeof raw !== 'object') return defaultDashLayout();
+  const uniq = (list, known) => {
+    const seen = new Set(), out = [];
+    for (const x of (Array.isArray(list) ? list : [])) {
+      const id = String(x == null ? '' : x);
+      if (!known.includes(id) || seen.has(id)) continue;
+      seen.add(id); out.push(id);
+    }
+    return out;
+  };
+  const order = uniq(raw.order, DASH_BLOCK_IDS);
+  for (const id of DASH_BLOCK_IDS) if (!order.includes(id)) order.push(id);
+  const hidden = uniq(raw.hidden, DASH_BLOCK_IDS).filter(id => !DASH_PINNED.has(id));
+  const kpi_order = uniq(raw.kpi_order, DASH_KPI_IDS);
+  for (const id of DASH_KPI_IDS) if (!kpi_order.includes(id)) kpi_order.push(id);
+  const kpi_hidden = uniq(raw.kpi_hidden, DASH_KPI_IDS);
+  return { order, hidden, kpi_order, kpi_hidden };
+}
+export async function getDashLayout(db, owner) {
+  return normDashLayout(await getWorkspaceSetting(db, owner, 'dash_layout', null));
+}
+export async function setDashLayout(db, owner, patch) {
+  const src = (patch && typeof patch === 'object') ? patch : {};
+  const save = async (next) => {
+    await setWorkspaceSetting(db, owner, 'dash_layout', next);
+    await bumpRevision(db, owner);
+    return next;
+  };
+  // reset=true → 直接回默认，不走「并入当前」：用户点「恢复默认」的意图就是丢掉现有排版，
+  // 若走合并逻辑，已隐藏的区块会被 cur.hidden 原样塞回来，按钮看着像没反应。
+  if (src.reset) return save(defaultDashLayout());
+  const cur = await getDashLayout(db, owner);   // 只读一次，四段字段共用
+  const next = normDashLayout({
+    order: src.order != null ? src.order : cur.order,
+    hidden: src.hidden != null ? src.hidden : cur.hidden,
+    kpi_order: src.kpi_order != null ? src.kpi_order : cur.kpi_order,
+    kpi_hidden: src.kpi_hidden != null ? src.kpi_hidden : cur.kpi_hidden,
+  });
+  return save(next);
+}
+/** 供前端渲染编辑面板：区块与指标卡的 id/名称/可否隐藏 */
+export function dashLayoutMeta() {
+  return {
+    blocks: DASH_BLOCKS.map(b => ({ id: b.id, label: b.label, pinned: !!b.pin })),
+    kpi_cards: DASH_KPI_CARDS.map(c => ({ id: c.id, label: c.label })),
+  };
 }
 
 // 启用的签字角色：默认三方全开；账套可关掉某方（则该角色不再要求签字、不再展示给签署方）

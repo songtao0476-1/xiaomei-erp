@@ -71,6 +71,9 @@ import {
   // v3.37 标签与打印：输出设置走通用账套 KV（workspace_settings），零 schema 迁移
   getWorkspaceSetting, setWorkspaceSetting,
   getStockPolicy, setStockPolicy,
+  // v3.52 工作台布局（账套级 KV）与客户出库记忆（只读聚合）
+  getDashLayout, setDashLayout, dashLayoutMeta,
+  getCustomerReorder,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
@@ -794,6 +797,20 @@ export default {
       }
     }
 
+    // 客户出库记忆（v3.52）：把「他上次买了什么」变成开单时可一键套用的数据。
+    // 注意必须排在 `/api/customers/:id` 之前 —— 那条是 `^\d+$` 锚定的，虽然不会误吞本路径，
+    // 但保持「具体子路径先于通配」的既有约定（v3.x 曾因 vouchers/auto 排在通配后踩坑）。
+    {
+      const m = p.match(/^\/api\/customers\/(\d+)\/reorder$/);
+      if (m && method === 'GET') {
+        const r = await getCustomerReorder(db, wsid, +m[1], {
+          windowDays: Number(url.searchParams.get('window_days')) || undefined,
+          limit: Number(url.searchParams.get('limit')) || undefined,
+        });
+        return json(r);
+      }
+    }
+
     // ---- 往来对账单（v1.9）：预览 / 生成对账短链 / 撤销 ----
     {
       const m = p.match(/^\/api\/parties\/(customer|supplier)\/(\d+)\/statement$/);
@@ -1280,6 +1297,18 @@ export default {
       const policy = await setStockPolicy(db, wsid, b && b.policy ? b.policy : b);
       notify(env, wsid, 'inventory');
       return json({ policy });
+    }
+    // v3.52 工作台布局（账套级）：区块可拖动排序、可隐藏；含经营概况指标卡的第二层排序。
+    // 读开放（每个成员都要按账套布局渲染工作台），写需库存编辑权限（与其它视图偏好一致）。
+    if (p === '/api/settings/dash-layout' && method === 'GET') {
+      const layout = await getDashLayout(db, wsid);
+      return json({ layout, meta: dashLayoutMeta() });
+    }
+    if (p === '/api/settings/dash-layout' && method === 'PUT') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const layout = await setDashLayout(db, wsid, b && b.layout ? b.layout : b);
+      return json({ layout });
     }
     if (p === '/api/settings/rack-rule' && method === 'GET') {
       const rule = await getRackRule(db, wsid);

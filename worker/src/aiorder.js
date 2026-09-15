@@ -360,9 +360,124 @@ export async function aiParseOrderText(AI, model, fallback, text, type) {
 }
 
 /** 对外主入口：一句话 → 可确认的草稿（不落库）。 */
+/* ==================== v3.52 「照上次来一遍」 ==================== */
+// 配件行业复购的口头禅就是「跟上次一样」「老规矩」。这类话里没有商品明细，
+// 常规解析只能空手而归 → 干脆整个换路：找到那张"上次"的单，把明细原样搬进草稿。
+const REPEAT_RE = /(照|按|跟|像|如|和)?(上次|上回|上一单|上一张|之前那单)[^，。;；\n]{0,6}(来|发|开|出|照|送|一样|那样|同样)|老规矩|照旧|再来一(单|遍|次|批)|按原样|same as last/i;
+
+/** 是否为「照上次来一遍」类诉求（不含具体商品明细的复购话术） */
+export function isRepeatRequest(raw) {
+  return REPEAT_RE.test(String(raw || ''));
+}
+
+/**
+ * 取「上次那张单」的明细当草稿。
+ * partyId 给了 → 该客户/供应商最近一张已确认单；
+ * 销售且未点名 → 本账套最近一张有客户的销售单（「再来一遍」默认指最近那单）。
+ * 采购不自动反查供应商 —— 进货对象选错代价高，宁可让用户点名。
+ */
+async function buildRepeatDraft(db, owner, type, partyId) {
+  const orderTbl = type === 'purchase' ? 'purchase_orders' : 'sales_orders';
+  const itemTbl = type === 'purchase' ? 'purchase_items' : 'sales_items';
+  const partyCol = type === 'purchase' ? 'supplier_id' : 'customer_id';
+  let head = null;
+  if (partyId) {
+    head = await first(db,
+      `SELECT id, code, created_at FROM ${orderTbl} WHERE owner=? AND status='confirmed' AND ${partyCol}=? ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [owner, partyId]);
+  } else if (type === 'sale') {
+    head = await first(db,
+      `SELECT id, code, created_at, ${partyCol} AS pid FROM ${orderTbl} WHERE owner=? AND status='confirmed' AND ${partyCol} IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [owner]);
+  }
+  if (!head) return null;
+  const rows = await all(db,
+    `SELECT si.product_id AS product_id, si.qty AS qty, si.price AS price, si.unit AS unit,
+            p.name AS product_name, p.spec AS spec, p.sku AS sku
+     FROM ${itemTbl} si LEFT JOIN products p ON p.id=si.product_id
+     WHERE si.order_id=? ORDER BY si.id ASC`, [head.id]);
+  if (!rows.length) return null;
+  const days = Math.max(0, Math.floor((Date.now() - Number(head.created_at || 0)) / 86400000));
+  const items = [], unresolved = [];
+  for (const r of rows) {
+    if (!r.product_name) {   // 商品档案已删 → 标 missing，前端照常标灰提示
+      items.push({ name: '(已删除的商品)', qty: Number(r.qty || 0), price: Number(r.price || 0), unit: r.unit || '', status: 'missing', candidates: [] });
+      unresolved.push({ name: '#' + (r.product_id || '?'), kind: 'missing', candidates: [] });
+      continue;
+    }
+    items.push({
+      name: r.product_name, qty: Number(r.qty || 0), price: Number(r.price || 0), unit: r.unit || '',
+      product_id: r.product_id, product_name: r.product_name, product_spec: r.spec || '', sku: r.sku || '',
+      price_source: 'last_shipment', status: 'matched', candidates: [], alias_hit: false,
+    });
+  }
+  const label = type === 'purchase' ? '上次采购' : '上次出库';
+  return {
+    items, unresolved,
+    note: `照${label}自动生成 · ${head.code || ''}（${days} 天前）—— 数量价格均可改`,
+    repeat: { order_id: head.id, code: head.code || '', days_ago: days, party_id: partyId || (head.pid || null) },
+  };
+}
+
 export async function draftFromText(db, owner, text, forceType = '', AI = null, model = '', fallback = '') {
   const raw = String(text || '').trim();
   if (!raw) return { error: '请输入开单内容' };
+
+  // v3.52 「照上次来一遍」：话里没有具体商品、只有复购话术 → 直接取最近一张单的明细。
+  // 用户既然列了具体商品（如"照上次的价，2个滤芯"），明细优先，走常规解析。
+  const type0 = forceType === 'purchase' ? 'purchase' : (detectOrderType(raw) === 'purchase' ? 'purchase' : 'sale');
+  if (isRepeatRequest(raw)) {
+    // ① 先把复购话术本身从句子里剥掉，再看剩下的部分有没有真明细
+    //    （"甲机械厂照上次来一遍" 若不剥，话术残留会被常规解析当成一个"商品"）
+    const cleaned = raw.replace(REPEAT_RE, '，');
+    // ② 认客户：优先「客户名直接出现在话里」的精确匹配（复购话术常没有"给"字前缀，
+    //    正则提取在"甲机械厂照上次来一遍"上会漏认/错认）；提不出再走常规提取。
+    //    多个名字都命中时取最长（防"甲机械厂"被"甲机械"之类短名抢走）。
+    let pname = '';
+    try {
+      const parties = await listParties(db, type0 === 'purchase' ? 'suppliers' : 'customers', owner);
+      const hits = (parties || []).filter(pt => pt && pt.name && raw.includes(pt.name))
+        .sort((a, b) => b.name.length - a.name.length);
+      if (hits[0]) pname = hits[0].name;
+    } catch (_) { /* 认不出就认不出，交给常规提取 */ }
+    if (!pname) pname = extractPartyName(raw, type0) || extractPartyName(cleaned, type0) || '';
+    // ③ 剩余"明细"必须至少有一个能对上真实商品，否则视为客套话残留
+    let realItems = parseOrderText(cleaned, type0).items;
+    if (realItems.length) {
+      try {
+        const plist0 = await listProducts(db, owner, { pageSize: 5000 });
+        const pl = Array.isArray(plist0) ? plist0 : (plist0 && plist0.rows) || [];
+        realItems = realItems.filter(it => it && it.name
+          && pl.some(p => p.name === it.name || p.sku === it.name
+            || (p.name && it.name.length >= 2 && p.name.includes(it.name))));
+      } catch (_) { /* 对不上就走复购路，宁可多套用不误吞明细 */ realItems = []; }
+    }
+    if (!realItems.length) {
+      const matched = await matchEntities(db, owner, {
+        type: type0, party_name: pname, note: '', items: [], warnings: [], raw_text: raw,
+      });
+      const rep = await buildRepeatDraft(db, owner, type0, matched.party && matched.party.id);
+      if (rep) {
+        // 「老规矩」没点名客户 → 从反查出的那张单把客户带回给前端展示
+        let party = matched.party;
+        if (!party && rep.repeat.party_id) {
+          const prow = await first(db, `SELECT id, name FROM customers WHERE id=? AND owner=?`, [rep.repeat.party_id, owner]);
+          if (prow) party = { id: prow.id, name: prow.name, alias_hit: false };
+        }
+        return {
+          ...matched, party,
+          items: rep.items, unresolved: rep.unresolved,
+          note: rep.note, repeat: rep.repeat, source: 'last_order',
+          warnings: matched.warnings || [],
+        };
+      }
+      // 复购诉求但翻不到历史单 → 别拿话术残渣当明细，回空明细 + 明说原因
+      return { ...matched, items: [], unresolved: [], source: 'repeat_empty',
+        warnings: [...(matched.warnings || []), '没有找到可用的历史出库记录（可能还没有已确认的单据），请直接说明细'] };
+    }
+    // 有真明细 → 落回常规解析（forceType 语义不变）
+  }
+
   let parsed = parseOrderText(raw, forceType);
   let engine = 'rule';
   if (!parsed.items.length && AI) {
