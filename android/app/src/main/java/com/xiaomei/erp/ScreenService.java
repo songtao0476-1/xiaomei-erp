@@ -920,7 +920,7 @@ public class ScreenService {
     private void pickPart(final LinearLayout linesBox, final Runnable[] redraw) {
         LinearLayout c = k.col();
         LinearLayout box = k.col();
-        LinearLayout sb = k.searchBox("搜索配件名称 / 编码", new Kit.SimpleWatcher() {
+        LinearLayout sb = k.searchBox("搜索商品名称 / 编码", new Kit.SimpleWatcher() {
             @Override public void afterTextChanged(android.text.Editable e) {
                 String s = e.toString().trim();
                 if (s.length() >= 2 || s.isEmpty()) listParts(box, s, linesBox, redraw);

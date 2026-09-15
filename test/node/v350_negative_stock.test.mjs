@@ -275,7 +275,7 @@ const db = freshDb();
   t('emoji 按 2 计而非按码元数 2×2（🔧=2）', printTextW('🔧') === 2, String(printTextW('🔧')));
   t('空值安全（null→0）', printTextW(null) === 0 && printTextW(undefined) === 0);
 
-  const heads = ['序号', '编码', '物料名称', '单位', '单价', '数量', '金额'];
+  const heads = ['序号', '商品编码', '商品名称', '单位', '单价', '数量', '金额'];
   const rows = [
     ['1', 'FL-01', '液压滤芯总成（大流量）', '个', '120.00', '10', '1200.00'],
     ['2', 'HP-200', '液压主泵', '台', '32000.00', '2', '64000.00'],
@@ -285,9 +285,9 @@ const db = freshDb();
   const sum = Math.round(pct.reduce((a, b) => a + b, 0) * 100) / 100;
   t('合计恰为 100%（否则末列会被浏览器自行改写）', sum === 100, String(sum));
   t('每列占比均为正（无 0 宽列）', pct.every(x => x > 0), JSON.stringify(pct));
-  // 内容最长的「物料名称」应拿到最大占比，而不是被固定百分比压扁
+  // 内容最长的「商品名称」应拿到最大占比，而不是被固定百分比压扁
   const maxIdx = pct.indexOf(Math.max(...pct));
-  t('最长内容列（物料名称）获得最大宽度', heads[maxIdx] === '物料名称',
+  t('最长内容列（商品名称）获得最大宽度', heads[maxIdx] === '商品名称',
     `${heads[maxIdx]}=${pct[maxIdx]}%`);
   // 下限：短列不能被压成竖排一个字一行（6% 是 floor）
   t('所有列不低于下限 6%（短列可读）', pct.every(x => x >= 6 - 1e-6), JSON.stringify(pct));

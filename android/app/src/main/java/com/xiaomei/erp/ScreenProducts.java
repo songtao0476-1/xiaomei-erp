@@ -82,7 +82,7 @@ public class ScreenProducts {
         EditText unit = k.field("单位，如 个 / 台 / 套");
 
         label(k, h, c, "商品名称", nm, 0);
-        label(k, h, c, "商品编码 / SKU", sku, 8);
+        label(k, h, c, "商品编码", sku, 8);
         label(k, h, c, "单位", unit, 8);
         LinearLayout pr = k.row();
         LinearLayout p1 = k.col(); label(k, h, p1, "售价", price, 0);
@@ -144,7 +144,7 @@ public class ScreenProducts {
                     result.removeAllViews();
                     if (ee != null) { result.addView(k.txt(ee, Kit.T_SM, h.th.DANGER)); return; }
                     if (pp == null) {
-                        result.addView(k.emptyState(Ico.SEARCH, "未找到该条码", "请确认编码是否正确，或先在商品页新建。", null, null));
+                        result.addView(k.emptyState(Ico.SEARCH, "未找到该条码", "请确认商品编码是否正确，或先在商品页新建。", null, null));
                         return;
                     }
                     LinearLayout card = k.card();
@@ -195,7 +195,7 @@ public class ScreenProducts {
                 if (pp == null) { c2.addView(k.txt("加载失败，请重试", Kit.T_SM, h.th.DANGER)); }
                 else {
                     LinearLayout kv = k.card();
-                    kv.addView(k.kvRow("编码", dash(pp.optString("sku"))));
+                    kv.addView(k.kvRow("商品编码", dash(pp.optString("sku"))));
                     kv.addView(k.kvRow("条码", dash(pp.optString("barcode"))));
                     kv.addView(k.kvRow("单位", dash(pp.optString("unit"))));
                     kv.addView(k.kvRow("售价", k.money(pp.optDouble("sale_price", 0))));

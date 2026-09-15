@@ -65,10 +65,10 @@ const doc = `<!doctype html><html><head><meta charset="utf-8">
   .note{margin-top:8px;font-size:13px;color:#333;background:#fafafa;border-left:3px solid #999;padding:6px 10px;border-radius:0 4px 4px 0}
   .note b{color:#111}
   table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
-  th,td{border:1px solid #444;padding:5px 6px;text-align:left;overflow-wrap:anywhere;word-break:break-word}
+  th,td{border:1px solid #444;padding:5px 6px;text-align:center;overflow-wrap:anywhere;word-break:break-word}
   tr{page-break-inside:avoid}
   th{background:#eee;font-weight:600}
-  .c{text-align:center}.r{text-align:right}.l{text-align:left}
+  .c,.r,.l{text-align:center}
   .mut{color:#888;font-size:11px;margin-left:4px}
   .sums{margin-top:8px;font-size:13px}
   .sums .line{display:flex;justify-content:space-between;padding:3px 0}
@@ -94,7 +94,7 @@ const doc = `<!doctype html><html><head><meta charset="utf-8">
     ${d.machine_no ? `<span>机号：<b>${esc(d.machine_no)}</b></span>` : ''}
   </div>` : ''}
   <table>
-    <thead><tr><th style="width:26px">序号</th><th style="width:15%">编码</th><th>物料名称</th><th style="width:13%">单位</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
+    <thead><tr><th style="width:26px">序号</th><th style="width:15%">商品编码</th><th>商品名称</th><th style="width:13%">单位</th><th class="r" style="width:68px">单价</th><th class="r" style="width:60px">数量</th><th class="r" style="width:78px">金额</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <div class="sums">

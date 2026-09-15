@@ -343,6 +343,10 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 /* ===== 表格 ===== */
 .table-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
+/* v3.53 全站表格统一居中（首长 2026-09-15 指定）：表头与内容一律居中。
+   各表历史上有大量内联 style="text-align:right" 与 .r/.l 类，逐处改必漏；
+   故用 !important 一次性收口 —— 这是本文件唯一集中覆盖表格对齐的地方。 */
+table th,table td{text-align:center!important}
 thead th{color:var(--txt3);font-weight:600;text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);white-space:nowrap;font-size:12px;letter-spacing:.3px}
 tbody td{padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 tbody tr{transition:background .12s}
@@ -1087,7 +1091,7 @@ function setupRender(){
      +'<div class="step-title" style="margin-top:16px;font-size:14px">期初库存（可选）</div>'
      +'<div class="step-desc">录入建账时点的实存数量，金额 = 数量 × 进货价。</div>'
      +(stockP.length
-       ?'<div class="table-wrap"><table><thead><tr><th>商品</th><th style="width:110px;text-align:right">进货价</th><th style="width:120px;text-align:right">期初数量</th><th style="width:120px;text-align:right">金额</th></tr></thead><tbody>'
+       ?'<div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="width:110px;text-align:right">进货价</th><th style="width:120px;text-align:right">期初数量</th><th style="width:120px;text-align:right">金额</th></tr></thead><tbody>'
         +stockP.map(p=>'<tr><td>'+esc(p.name)+'</td><td style="text-align:right">'+money(p.cost_price||0)+'</td>'
          +'<td style="text-align:right"><input type="number" step="0.01" style="width:110px;text-align:right" value="'+(openingStock[p.id]!==undefined?openingStock[p.id]:'')+'" oninput="setOpeningStock('+p.id+',this.value)"></td>'
          +'<td style="text-align:right" id="opst_'+p.id+'">'+money(Number(openingStock[p.id]||0)*Number(p.cost_price||0))+'</td></tr>').join('')
@@ -2109,7 +2113,7 @@ async function renderDash(){
     lowstock: `<div class="panel"><div class="panel-head"><div class="panel-title">⚠️ 低库存预警（前 10）</div>
       <button class="btn btn-ghost btn-sm" onclick="showPage('ai')">去补货 →</button></div>
       <div class="panel-body"><div class="table-wrap" style="margin:0"><table>
-        <thead><tr><th>商品</th><th style="text-align:right">现库存</th><th style="text-align:right">安全库存</th></tr></thead>
+        <thead><tr><th>商品名称</th><th style="text-align:right">现库存</th><th style="text-align:right">安全库存</th></tr></thead>
         <tbody>${lowRows.length?lowRows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-align:right" class="down">${num(r.total_qty)}</td><td style="text-align:right">${num(r.safety_stock)}</td></tr>`).join(''):'<tr><td colspan="3" class="empty">库存充足 🎉</td></tr>'}</tbody>
       </table></div></div></div>`,
     top:      `<div class="panel"><div class="panel-head"><div class="panel-title">🏆 销售 TOP 商品（本月）</div>
@@ -2657,7 +2661,7 @@ async function renderInventory(){
     ${stat('缺货',num(S.out_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.out_cnt>0?'需采购':'无缺货'),S.out_cnt>0?'#e53935':'var(--txt)')}
     ${Number(S.neg_cnt||0)>0?stat('负库存',num(S.neg_cnt)+' <span style="font-size:11px;color:var(--txt3)">类</span>','已放行出库，待补货','#e53935'):''}</div>`;
   const body=rows.length?`<div class="panel"><div class="table-wrap"><table>
-  <thead><tr><th>商品</th><th>仓库</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>状态</th><th style="text-align:right">库存金额</th><th style="text-align:right">操作</th></tr></thead>
+  <thead><tr><th>商品名称</th><th>仓库</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>状态</th><th style="text-align:right">库存金额</th><th style="text-align:right">操作</th></tr></thead>
   <tbody>${rows.map(r=>{
     const st=Number(r.total_qty||0);
     const ss=Number(r.safety_stock||0);
@@ -2688,7 +2692,7 @@ async function initBatchesNow(){
 }
 function exportBatches(){
   const rows=state.batchRows||[];
-  exportListCsv('批次台账',rows,[{k:'product_name',label:'商品'},{k:'batch_no',label:'批号'},{k:'warehouse_name',label:'仓库'},
+  exportListCsv('批次台账',rows,[{k:'product_name',label:'商品名称'},{k:'batch_no',label:'批号'},{k:'warehouse_name',label:'仓库'},
     {k:'qty',label:'数量',type:'num'},{k:'cost',label:'单位成本',type:'money'},{k:'amount',label:'货值',type:'money'},
     {k:'produced_at',label:'生产日期'},{k:'expire_at',label:'到期日期'},{k:'days_left',label:'剩余天数'},{k:'status_label',label:'状态'}]);
 }
@@ -2923,7 +2927,7 @@ async function renderSerials(){
   <div class="panel"><div class="panel-head"><div class="panel-title">序列号台账</div>
     <div class="stat-foot">共 ${num(list.total)} 件 · 第 ${list.page||1}/${pages} 页</div></div>
   ${rows.length?`<div class="table-wrap"><table>
-    <thead><tr><th>序列号</th><th>商品</th><th>状态</th><th>仓库</th><th>批次</th><th>往来单位</th><th>装机机号</th><th>质保到期</th><th>出库单号</th><th style="text-align:right">操作</th></tr></thead>
+    <thead><tr><th>序列号</th><th>商品名称</th><th>状态</th><th>仓库</th><th>批次</th><th>往来单位</th><th>装机机号</th><th>质保到期</th><th>出库单号</th><th style="text-align:right">操作</th></tr></thead>
     <tbody>${rows.map(r=>`<tr>
       <td><b style="font-family:ui-monospace,Menlo,Consolas,monospace">${esc(r.sn)}</b></td>
       <td>${esc(r.product_name||'—')}${r.material_code?`<div class="stat-foot">${esc(r.material_code)}</div>`:''}</td>
@@ -2951,7 +2955,7 @@ async function renderSerials(){
 function exportSerials(){
   const data=(state.serialRows||[]).map(r=>Object.assign({},r,{status:SERIAL_ST[r.status]||r.status}));
   exportListCsv('序列号台账',data,[
-    {k:'sn',label:'序列号'},{k:'product_name',label:'商品'},{k:'material_code',label:'商品编码'},
+    {k:'sn',label:'序列号'},{k:'product_name',label:'商品名称'},{k:'material_code',label:'商品编码'},
     {k:'status',label:'状态'},{k:'warehouse_name',label:'仓库'},{k:'batch_no',label:'批次'},
     {k:'party_name',label:'往来单位'},{k:'machine_no',label:'装机机号'},
     {k:'warranty_until',label:'质保到期'},{k:'in_ref',label:'入库单号'},{k:'out_ref',label:'出库单号'},
@@ -2985,7 +2989,7 @@ async function openSerialTrace(sn){
         <span class="tag ${SERIAL_TAG[s.status]||''}" style="margin-left:6px">${SERIAL_ST[s.status]||s.status}</span></div></div>
     <div class="drawer-body" style="padding-top:6px">
       ${kv('商品',esc(s.product_name||'—'))}
-      ${kv('编码 / 规格',esc([s.material_code,s.spec].filter(Boolean).join(' / ')||'—'))}
+      ${kv('商品编码 / 规格',esc([s.material_code,s.spec].filter(Boolean).join(' / ')||'—'))}
       ${kv('所在仓库',esc(s.warehouse_name||'—'))}
       ${kv('所属批次',esc(s.batch_no||'—'))}
       ${kv('往来单位',esc(s.party_name||'—'))}
@@ -3179,7 +3183,7 @@ async function renderBatches(){
   <div class="panel"><div class="panel-head"><div class="panel-title">批次台账</div>
     <div class="stat-foot">共 ${rows.length} 批 · 在库货值 ${money(rows.reduce((s,r)=>s+Number(r.amount||0),0))}</div></div>
   ${rows.length?`<div class="table-wrap"><table>
-    <thead><tr><th>商品</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th><th style="text-align:right">货值</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
+    <thead><tr><th>商品名称</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th><th style="text-align:right">货值</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
     <tbody>${rows.map(r=>`<tr>
       <td><b>${esc(r.product_name)}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
       <td>${r.batch_no?esc(r.batch_no):'<span style="color:var(--txt3)">—</span>'}</td>
@@ -3238,7 +3242,7 @@ async function loadLedger(){
     $('#ldgPageInfo').textContent='第 '+F.page+' / '+pages+' 页';
     $('#ldgPrev').disabled=F.page<=1;$('#ldgNext').disabled=F.page>=pages;
     box.innerHTML=rows.length?`<div class="table-wrap"><table>
-      <thead><tr><th style="white-space:nowrap">时间</th><th>类型</th><th>单号</th><th>商品</th><th>仓库</th><th style="text-align:right">变动</th></tr></thead>
+      <thead><tr><th style="white-space:nowrap">时间</th><th>类型</th><th>单号</th><th>商品名称</th><th>仓库</th><th style="text-align:right">变动</th></tr></thead>
       <tbody>${rows.map(l=>{const q=Number(l.qty_change||0);
         return `<tr><td style="white-space:nowrap;font-size:12px">${ldgFmt(l.created_at)}</td>
         <td><span class="tag ${tTag(l.type)}">${tName(l.type)}</span></td>
@@ -3930,7 +3934,7 @@ function renderReturnModal(r){
       <div><label>退货原因</label><select id="rt_reason">${RETURN_REASONS.map(x=>`<option>${x}</option>`).join('')}<option>其他</option></select></div>
     </div>
     <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:560px">
-      <thead><tr><th>商品</th><th style="text-align:right;width:60px">原售</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原售</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
       <tbody>${returnLines.map((it,i)=>`
         <tr>
           <td>${esc(it.product_name||('#'+it.product_id))}</td>
@@ -4004,7 +4008,7 @@ async function openReturnDetail(id){
       </div>
       ${o.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:12px">备注：${esc(o.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
-      <thead><tr><th>商品</th><th style="text-align:right">退货数</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right">退货数</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
       <tbody>${(o.items||[]).map(it=>`<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
         <td class="num" style="text-align:right">${plainQty(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
@@ -4050,7 +4054,7 @@ function renderPurReturnModal(r){
       <div><label>退货原因</label><select id="prt_reason">${RETURN_REASONS.map(x=>`<option>${x}</option>`).join('')}<option>其他</option></select></div>
     </div>
     <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:560px">
-      <thead><tr><th>商品</th><th style="text-align:right;width:60px">原购</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原购</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
       <tbody>${purLines.map((it,i)=>`
         <tr>
           <td>${esc(it.product_name||('#'+it.product_id))}</td>
@@ -4123,7 +4127,7 @@ async function openPurReturnDetail(id){
       </div>
       ${o.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:12px">备注：${esc(o.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
-      <thead><tr><th>商品</th><th style="text-align:right">退货数</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right">退货数</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
       <tbody>${(o.items||[]).map(it=>`<tr><td>${esc(it.product_name||prodName(it.product_id))}</td>
         <td class="num" style="text-align:right">${plainQty(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
@@ -4175,7 +4179,7 @@ async function openOrderDetail(type,id){
       </div>
       ${d.note?`<div style="font-size:13px;color:var(--txt2);margin-bottom:14px">备注：${esc(d.note)}</div>`:''}
       <div class="panel" style="margin-bottom:0"><div class="table-wrap"><table>
-      <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th>${type==='sale'?'<th style="text-align:right">成本</th><th style="text-align:right">毛利</th>':''}<th style="text-align:right">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th>${type==='sale'?'<th style="text-align:right">成本</th><th style="text-align:right">毛利</th>':''}<th style="text-align:right">小计</th></tr></thead>
       <tbody>${(d.items||[]).map(it=>{const prof=type==='sale'?(Number(it.qty)*(Number(it.price)-Number(it.cost||0))):0;return `<tr><td>${esc(it.product_name||prodName(it.product_id))}${it.machine_no?`<div style="font-size:11px;color:#1d5fd0;font-weight:600">🚜 机号 ${esc(it.machine_no)}</div>`:''}${it.serial_nos?`<div style="font-size:11px;color:var(--txt3);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(it.serial_nos)}">🔢 ${esc(it.serial_nos)}</div>`:''}</td>
         <td class="num" style="text-align:right">${qtyCell(it)}</td>
         <td class="money" style="text-align:right">${money(it.price)}</td>
@@ -4252,7 +4256,7 @@ async function loadBatchTrace(type,id){
     if(!rows.length){box.innerHTML='';return}
     box.innerHTML=`<div class="panel" style="margin-top:14px"><div class="panel-head"><div class="panel-title">🏷️ 批次追溯</div>
       <span style="font-size:12px;color:var(--txt3)">${type==='purchase'?'本单入库形成批次':'本单出库消耗批次（FEFO 按到期日先出）'}</span></div>
-      <div class="table-wrap"><table><thead><tr><th>商品</th><th>批号</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">数量</th></tr></thead>
+      <div class="table-wrap"><table><thead><tr><th>商品名称</th><th>批号</th><th>生产日期</th><th>到期日期</th><th style="text-align:right">数量</th></tr></thead>
       <tbody>${rows.map(m=>`<tr><td>${esc(m.product_name||'')}</td><td>${esc(m.batch_no||'—')}</td>
         <td>${esc(m.produced_at||'—')}</td><td>${esc(m.expire_at||'—')}</td>
         <td class="num" style="text-align:right;color:${Number(m.qty_change)<0?'var(--red)':'#2fbf71'}">${Number(m.qty_change)>0?'+':''}${num(m.qty_change)}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -4327,7 +4331,7 @@ async function openTransferDetail(id){
     const qty=items.reduce((a,b)=>a+Number(b.qty||0),0);
     const stHtml=TR_ST[o.status]||esc(o.status||'');
     const detail=items.length?`<div class="table-wrap" style="max-height:40vh;overflow:auto"><table>
-      <thead><tr><th>商品</th><th style="text-align:right">数量</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right">数量</th></tr></thead>
       <tbody>${items.map(it=>`<tr><td><b>${esc(it.product_name||prodName(it.product_id))}</b></td>
         <td class="num" style="text-align:right">${num(it.qty)}<span style="font-size:11px;color:var(--txt3)"> ${esc(it.unit||'')}</span></td></tr>`).join('')}
       <tr><td style="text-align:right;color:var(--txt3)">合计</td><td class="num" style="text-align:right"><b>${num(qty)}</b></td></tr>
@@ -4991,7 +4995,7 @@ function renderPriceManager(){
     </div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">商品档价</div><div class="panel-sub" style="font-size:12px;color:var(--txt3)">未设档价的商品 = 使用默认售价；点击单元格直接改该客户档位单价</div></div>
     <div class="table-wrap"><table class="pt-grid">
-      <thead><tr><th style="width:34%">商品</th><th>默认售价</th>${ptTiers.map(t=>`<th>${esc(t.name)}</th>`).join('')}</tr></thead>
+      <thead><tr><th style="width:34%">商品名称</th><th>默认售价</th>${ptTiers.map(t=>`<th>${esc(t.name)}</th>`).join('')}</tr></thead>
       <tbody>${ptierRows.map((r,i)=>`<tr><td style="max-width:200px;white-space:normal"><b>${esc(r.name)}</b>${r.sku?' <span style="color:var(--txt3);font-size:11px">'+esc(r.sku)+'</span>':''}</td>
         <td class="money">${money(r.sale_price)}</td>
         ${ptTiers.map(t=>{const v=r.tier_prices[t.id];return `<td><input type="number" step="0.01" min="0" class="pt-price" data-i="${i}" data-tier="${t.id}" value="${v!=null&&Number(v)>0?v:''}" placeholder="${money(r.sale_price)}" style="width:86px"></td>`}).join('')}
@@ -5115,13 +5119,13 @@ async function renderReports(){
       <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">该期间暂无销售</div>'}
     </div></div></div>
   <div class="panel"><div class="panel-head"><div class="panel-title">热销商品 TOP</div></div>
-    ${top.length?`<div class="table-wrap"><table><thead><tr><th>#</th><th>商品</th><th style="text-align:right">销量</th><th style="text-align:right">销售额</th><th style="text-align:right">毛利</th></tr></thead>
+    ${top.length?`<div class="table-wrap"><table><thead><tr><th>#</th><th>商品名称</th><th style="text-align:right">销量</th><th style="text-align:right">销售额</th><th style="text-align:right">毛利</th></tr></thead>
     <tbody>${top.map((r,i)=>`<tr><td>${i+1}</td><td><b>${esc(r.name)}</b></td>
       <td class="num" style="text-align:right">${num(r.qty)}</td><td class="money" style="text-align:right">${money(r.revenue)}</td>
       <td class="money up" style="text-align:right">${money(r.profit)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">暂无热销数据</div></div>'}
   </div>
   <div class="panel"><div class="panel-head"><div class="panel-title">⚠ 低库存预警</div></div>
-    ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
+    ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
   </div>${healthHtml(health)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
@@ -5144,7 +5148,7 @@ function healthHtml(h){
       </div>
       <div class="chart-bars" style="height:150px;margin-top:10px">${bars}</div>
       ${(h.top_slow||[]).length?`<div class="table-wrap" style="margin-top:10px"><table>
-        <thead><tr><th>压货商品</th><th style="text-align:right">库存</th><th style="text-align:right">成本</th><th style="text-align:right">占压货值</th><th style="text-align:right">库龄</th><th>状态</th></tr></thead>
+        <thead><tr><th>商品名称</th><th style="text-align:right">库存</th><th style="text-align:right">成本</th><th style="text-align:right">占压货值</th><th style="text-align:right">库龄</th><th>状态</th></tr></thead>
         <tbody>${h.top_slow.map(r=>`<tr><td><b>${esc(r.name)}</b>${r.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(r.sku)}</div>`:''}</td>
           <td class="num" style="text-align:right">${num(r.qty)}${r.unit?' '+esc(r.unit):''}</td>
           <td class="money" style="text-align:right">${money(r.cost)}</td>
@@ -5169,7 +5173,7 @@ function expiringHtml(exp){
         <div class="stat-card"><div class="stat-label">预警货值合计</div><div class="stat-value amber">${money(exp.alert_value||0)}</div><div class="stat-foot">共 ${num(exp.alert_count||0)} 个批次需处理</div></div>
       </div>
       ${rows.length?`<div class="table-wrap" style="margin-top:10px"><table>
-        <thead><tr><th>商品</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
+        <thead><tr><th>商品名称</th><th>批号</th><th>仓库</th><th style="text-align:right">数量</th><th>到期日期</th><th style="text-align:right">剩余</th><th>状态</th></tr></thead>
         <tbody>${rows.slice(0,10).map(r=>`<tr><td><b>${esc(r.product_name)}</b></td><td>${esc(r.batch_no||'—')}</td>
           <td>${esc(r.warehouse_name||'—')}</td><td class="num" style="text-align:right">${num(r.qty)}${r.unit?' '+esc(r.unit):''}</td>
           <td>${esc(r.expire_at||'—')}</td>
@@ -5439,7 +5443,7 @@ function aiOrderRenderDraft(){
       <select id="aiOrWh" style="min-width:150px">${(d.warehouses||[]).map(w=>`<option value="${w.id}"${d.warehouse&&d.warehouse.id===w.id?' selected':''}>${esc(w.name)}</option>`).join('')}</select>
       <span style="font-size:12px;color:var(--txt3);margin-left:auto">识别引擎：${d.engine==='ai'?'🤖 AI':'⚙️ 规则'}${d.party_query?(d.party?'':'（原文「'+esc(d.party_query)+'」未匹配到档案）'):''}</span>
     </div>
-    <div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th>价格来源</th><th style="text-align:right">小计</th></tr></thead>
+    <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th>价格来源</th><th style="text-align:right">小计</th></tr></thead>
     <tbody>${rows||'<tr><td colspan="5" style="color:var(--txt3);padding:12px">没有解析出明细</td></tr>'}</tbody></table></div>
     ${d.note?`<div style="font-size:12.5px;color:var(--txt3);margin-top:6px">📝 ${esc(d.note)}</div>`:''}
     ${warns?`<div style="margin-top:8px">${warns}</div>`:''}
@@ -5571,7 +5575,7 @@ async function runReorder(){
     ${groups.map(g=>`
       <div style="font-weight:700;font-size:13px;color:var(--txt2);margin:10px 0 4px">📦 ${esc(g.warehouse_name||'当前仓库')}（${g.rows.length} 项）</div>
       <div class="table-wrap"><table><thead><tr>
-        <th style="width:32px"></th><th>商品</th><th style="text-align:right">当前库存</th><th style="text-align:right">安全库存</th>
+        <th style="width:32px"></th><th>商品名称</th><th style="text-align:right">当前库存</th><th style="text-align:right">安全库存</th>
         <th style="text-align:right">近30天销量</th><th style="text-align:right">建议采购量</th><th style="text-align:right">参考进价</th><th style="text-align:right">预计金额</th></tr></thead>
       <tbody>${g.rows.map((x)=>`
         <tr><td><input type="checkbox" checked data-i="${x._i}" onchange="reoCalc()"></td>
@@ -6113,7 +6117,7 @@ async function openStockTakeDetail(id){
       <span style="font-size:12.5px;color:var(--txt3)">已盘 ${num(items.filter(i=>i.counted_qty!==null&&i.counted_qty!==undefined).length)}/${num(items.length)} 项</span>
     </div></div>
   <div class="panel-body"><div class="table-wrap"><table>
-    <thead><tr><th>商品</th><th style="text-align:right">账面</th><th style="text-align:right">实盘</th><th style="text-align:right">差异</th><th>盘亏原因${reviewing?'（复核可补填）':''}</th><th style="text-align:right">差异金额</th></tr></thead>
+    <thead><tr><th>商品名称</th><th style="text-align:right">账面</th><th style="text-align:right">实盘</th><th style="text-align:right">差异</th><th>盘亏原因${reviewing?'（复核可补填）':''}</th><th style="text-align:right">差异金额</th></tr></thead>
     <tbody>${rowsHtml||'<tr><td colspan="6" class="empty">无符合条件的商品</td></tr>'}</tbody>
   </table></div></div></div>
   ${(!counting)?`<div class="panel"><div class="panel-head"><div class="panel-title">${done?'过账结果':'复核摘要'}</div></div>
@@ -6254,7 +6258,7 @@ async function printStockTakeReport(takeId){
   const cfg=printCfg('stocktake');
   const items=(t.items||[]).filter(it=>it.counted_qty!==null&&it.counted_qty!==undefined&&Math.abs((it.counted_qty||0)-(it.expected_qty||0))>0.0001);
   // v3.50 列宽自适应：与销售/采购单同一套算法，先落纯文本二维数组再按内容度量
-  const stHeads=['#','编码','商品名称','单位','账面数','实盘数','差异','差异金额','报损原因'];
+  const stHeads=['#','商品编码','商品名称','单位','账面数','实盘数','差异','差异金额','报损原因'];
   const stData=items.map((it,i)=>{
     const exp=Number(it.expected_qty||0),cnt=Number(it.counted_qty||0),dl=cnt-exp;
     return [String(i+1), it.sku||'', it.product_name||'', it.unit||'',
@@ -6263,11 +6267,11 @@ async function printStockTakeReport(takeId){
   });
   const stPct=printColWidths(stHeads,stData);
   const stColgroup=`<colgroup>${stPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
-  const rows=stData.map(r=>`<tr><td class="c">${esc(r[0])}</td><td class="l mono">${esc(r[1])}</td>
-      <td class="l">${esc(r[2])}</td><td class="c">${esc(r[3])}</td>
-      <td class="r">${esc(r[4])}</td><td class="r">${esc(r[5])}</td>
-      <td class="r ${String(r[6]).indexOf('盘盈')===0?'red':'grn'}">${esc(r[6])}</td>
-      <td class="r b">${esc(r[7])}</td><td class="c">${esc(r[8])}</td></tr>`).join('');
+  const rows=stData.map(r=>`<tr><td class="c">${esc(r[0])}</td><td class="c mono">${esc(r[1])}</td>
+      <td class="c">${esc(r[2])}</td><td class="c">${esc(r[3])}</td>
+      <td class="c">${esc(r[4])}</td><td class="c">${esc(r[5])}</td>
+      <td class="c ${String(r[6]).indexOf('盘盈')===0?'red':'grn'}">${esc(r[6])}</td>
+      <td class="c b">${esc(r[7])}</td><td class="c">${esc(r[8])}</td></tr>`).join('');
   const rb=(rep&&rep.reason_breakdown||[]).map(x=>`${esc(x.reason)}:${num(x.qty)}（${money(x.amount)}）`).join('　');
   const doc=`<!doctype html><html><head><meta charset="utf-8"><style>
   *{box-sizing:border-box;margin:0;padding:0}body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
@@ -6279,7 +6283,7 @@ async function printStockTakeReport(takeId){
   th,td{border:1px solid #555;padding:6px 7px;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
   tr{page-break-inside:avoid}thead{display:table-header-group}
   th{background:#eef1f5;font-weight:700;border-bottom:1.5px solid #333}
-  .c{text-align:center}.r{text-align:right}.l{text-align:left}.b{font-weight:700}
+  .c,.r,.l{text-align:center}.b{font-weight:700}
   .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
   .sums{margin-top:10px;font-size:13px;line-height:2}.red{color:#A3001D;font-weight:700}.grn{color:#0a7a3d;font-weight:700}
   .foot{margin-top:32px;display:flex;justify-content:space-between;gap:14px;font-size:16px;font-weight:700}
@@ -6293,7 +6297,7 @@ async function printStockTakeReport(takeId){
     <div class="row"><span>报告编号：${esc((rep&&rep.report_no)||t.code+'-R')}</span><span>日期：${printFmtDate(rep?rep.created_at:t.created_at)}</span></div>
     <div class="kv"><span>关联盘点单：<b>${esc(t.code||'')}</b></span><span>仓库：<b>${esc(t.warehouse_name||'')}</b></span>
       <span>类型：${t.kind==='partial'?'抽盘/分区':'全盘'}</span><span>过账人：${esc((rep&&rep.generated_by)||t.reviewed_by||'')}</span></div>
-    <table>${stColgroup}<thead><tr>${stHeads.map((h,i)=>`<th class="${(i===0||i===3||i===8)?'c':(i===1||i===2?'l':'r')}">${esc(h)}</th>`).join('')}</tr></thead>
+    <table>${stColgroup}<thead><tr>${stHeads.map(h=>`<th class="c">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rows||'<tr><td colspan="9" style="text-align:center;color:#888">无差异明细</td></tr>'}</tbody></table>
     <div class="sums">共 ${num((rep&&rep.diff_items)||0)} 项有差异 / ${num((rep&&rep.total_items)||0)} 项参与盘点
       <br>盘盈：<span class="red">+${num(rep?rep.gain_qty:0)}</span>（${money(rep?rep.gain_amount:0)}）　盘亏：<span class="grn">-${num(rep?rep.loss_qty:0)}</span>（${money(rep?rep.loss_amount:0)}）
@@ -6329,7 +6333,7 @@ async function printStockTakeSheet(id){
   const cfg=printCfg('stocktake');
   // v3.50 列宽自适应：先把「表头序列 + 每行文本」落成数组（列数随 显示条码/盘点状态 变化，一并算出）
   const showCode=!!cfg.showPrice, showDiff=t.status==='completed';
-  const shHeads=['#'].concat(showCode?['条码/SKU']:[]).concat(['商品名称','单位','账面数','实盘数']).concat(showDiff?['差异']:[]);
+  const shHeads=['#'].concat(showCode?['商品编码']:[]).concat(['商品名称','单位','账面数','实盘数']).concat(showDiff?['差异']:[]);
   const shData=items.map((it,i)=>{
     const exp=Number(it.expected_qty||0);
     const cnt=(it.counted_qty===null||it.counted_qty===undefined)?null:Number(it.counted_qty);
@@ -6342,18 +6346,18 @@ async function printStockTakeSheet(id){
   });
   const shPct=printColWidths(shHeads,shData,3);
   const shColgroup=`<colgroup>${shPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
-  // 表头对齐与表体保持一致：品名左对齐、编码/单位居中、数字列右对齐
-  const shHeadCls=h=>h==='商品名称'?'l':(h==='#'||h==='单位'||h==='条码/SKU'?'c':'r');
+  // v3.53 全站统一居中：表头与表体一致
+  const shHeadCls=()=>'c';   // v3.53 全站表格统一居中
   const rows=shData.map((r,i)=>{
     const it=items[i]||{};
     let k=1;
     const cells=[`<td class="c">${esc(r[0])}</td>`];
     if(showCode)cells.push(`<td class="c mono">${esc(r[k++])}</td>`);
-    cells.push(`<td class="l">${esc(r[k++])}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`);
+    cells.push(`<td class="c">${esc(r[k++])}${it.sku?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`);
     cells.push(`<td class="c">${esc(r[k++])}</td>`);
-    cells.push(`<td class="r">${esc(r[k++])}</td>`);
-    cells.push(`<td class="r">${esc(r[k++])}</td>`);
-    if(showDiff)cells.push(`<td class="r">${esc(r[k++])}</td>`);
+    cells.push(`<td class="c">${esc(r[k++])}</td>`);
+    cells.push(`<td class="c">${esc(r[k++])}</td>`);
+    if(showDiff)cells.push(`<td class="c">${esc(r[k++])}</td>`);
     return `<tr>${cells.join('')}</tr>`;
   }).join('');
   // 汇总(已完成时显示盘盈/盘亏)
@@ -6373,11 +6377,11 @@ async function printStockTakeSheet(id){
     .row{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}
     .kv{display:flex;gap:20px;font-size:13px;margin:5px 0;flex-wrap:wrap}
     table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;table-layout:fixed}
-    th,td{border:1px solid #555;padding:6px 7px;text-align:left;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+    th,td{border:1px solid #555;padding:6px 7px;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
     tr{page-break-inside:avoid}
     thead{display:table-header-group}
     th{background:#eef1f5;font-weight:700;border-bottom:1.5px solid #333}
-    .c{text-align:center}.r{text-align:right}.l{text-align:left}
+    .c,.r,.l{text-align:center}
     .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
     .mut{color:#888;font-size:11px;margin-left:4px}
     tr.emptyRow td{height:22px}
@@ -6575,13 +6579,14 @@ async function openPrintOrder(type,id){
   const partyTel  =isSale?(d.customer_phone||d.customer_contact||''):(d.supplier_phone||d.supplier_contact||'');
   const whName=d.warehouse_name||'', whLoc=d.warehouse_location||'';
   const total=Number(d.total||0),due=Number(d.due||0),settle=Number(d.settle||0);
-  // 表体列（首长指定）：序号 / 编码 / 物料名称 / 规格 / 单价 / 数量 / 金额
-  // 编码取物料编码(material_code)，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
+  // 表体列（首长指定）：序号 / 商品编码 / 商品名称 / 规格(单位) / 单价 / 数量 / 金额
+  // v3.53 字段统一：列名一律「商品编码 / 商品名称」（原「编码 / 物料名称」已废）。
+  // 商品编码取 material_code，无则回退 SKU，再回退条码；规格取商品主数据 p.spec。
   const cellCode=it=>(it.material_code||it.sku||it.barcode||'');
   const showPrice=cfg.showPrice!==false; // v3.30：模板「隐藏单价」对表体生效
   // v3.50 列宽自适应：先把表体落成「纯文本二维数组」再度量 ——
   //   直接拿拼好的 HTML 去数字符会把 <td class="c"> 这些标签也算成内容宽度，算出来的列宽是错的。
-  const tHeads=['序号','编码','物料名称',isSale?'单位':'规格'];
+  const tHeads=['序号','商品编码','商品名称',isSale?'单位':'规格'];
   if(showPrice)tHeads.push('单价');
   tHeads.push('数量','金额');
   const tData=(d.items||[]).map((it,i)=>{
@@ -6593,19 +6598,19 @@ async function openPrintOrder(type,id){
   });
   const colPct=printColWidths(tHeads,tData);
   const colgroup=`<colgroup>${colPct.map(p=>`<col style="width:${p}%">`).join('')}</colgroup>`;
-  // 表头对齐规则：序号/编码/单位为文本 → 居中；物料名称左对齐（长文本）；数字列右对齐
-  const headHtml=tHeads.map((h,i)=>`<th class="${(i===0||i===1||i===3)?'c':(i===2?'l':'r')}">${esc(h)}</th>`).join('');
+  // v3.53 对齐规则（首长指定）：全站表格「表头 + 内容」一律居中，跨纸型统一。
+  const headHtml=tHeads.map(h=>`<th class="c">${esc(h)}</th>`).join('');   // v3.53 全站统一居中
   const rows=(d.items||[]).map((it,i)=>{
     const r=tData[i];
-    // 数字列一律右对齐：单价/数量/金额纵向对齐才看得出量级，居中反而难比。
+    // v3.53：全列居中（原先数字列右对齐，已按首长要求统一改为居中）。
     const cells=[`<td class="c">${esc(r[0])}</td>`,
                  `<td class="c mono">${esc(r[1])}</td>`,
-                 `<td class="l">${esc(r[2])}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`,
+                 `<td class="c">${esc(r[2])}${(!it.material_code&&it.sku)?`<span class="mut">${esc(it.sku)}</span>`:''}</td>`,
                  `<td class="c">${esc(r[3])}</td>`];
     let k=4;
-    if(showPrice)cells.push(`<td class="r">${esc(r[k++])}</td>`);
-    cells.push(`<td class="r">${r[k++]}</td>`);          // printQtyCell 内部已转义，此处不再二次转义
-    cells.push(`<td class="r b">${esc(r[k++])}</td>`);
+    if(showPrice)cells.push(`<td class="c">${esc(r[k++])}</td>`);
+    cells.push(`<td class="c">${r[k++]}</td>`);          // printQtyCell 内部已转义，此处不再二次转义
+    cells.push(`<td class="c b">${esc(r[k++])}</td>`);
     return `<tr>${cells.join('')}</tr>`;
   }).join('');
   const doc=`<!doctype html><html><head><meta charset="utf-8">
@@ -6626,14 +6631,14 @@ async function openPrintOrder(type,id){
     .note{margin-top:9px;font-size:12.5px;color:#333;background:#fafafa;border-left:3px solid #999;padding:7px 10px;border-radius:0 4px 4px 0}
     .note b{color:#111}
     /* 表体（v3.50）：table-layout:fixed + colgroup 百分比列宽，列宽由 printColWidths() 按
-       「表头 + 内容」实测宽度算出 —— 编码长的账套编码列就宽、品名长的品名列就宽。
+       「表头 + 内容」实测宽度算出 —— 商品编码长的账套编码列就宽、商品名称长的品名列就宽。
        不写死 px：A4 与 58mm 小票共用同一套版式，百分比才能跟着纸宽自动伸缩。 */
     table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;table-layout:fixed}
-    th,td{border:1px solid #555;padding:6px 7px;text-align:left;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+    th,td{border:1px solid #555;padding:6px 7px;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
     tr{page-break-inside:avoid}
     thead{display:table-header-group}   /* 明细跨页时续打表头 —— 否则第二页只有一串数字没有列名 */
     th{background:#eef1f5;font-weight:700;color:#111;border-bottom:1.5px solid #333}
-    .c{text-align:center}.r{text-align:right}.l{text-align:left}
+    .c,.r,.l{text-align:center}
     .b{font-weight:700}
     .mono{font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-size:12.5px}
     .mut{color:#888;font-size:11px;margin-left:4px;font-weight:400}
@@ -6791,7 +6796,7 @@ function pcSwitchMod(k){
     <div class="form-row"><label>显示页脚（签字栏）</label>
       <select id="pc_foot_show"><option value="1" ${c.showFoot?'selected':''}>显示</option><option value="0" ${!c.showFoot?'selected':''}>隐藏</option></select></div>
     <div style="font-size:12px;color:var(--txt3);border-top:1px dashed var(--line);padding-top:10px">
-      <b>列宽无需设置</b>：表体列宽按「列名 + 本单实际内容」的宽度自动分配（编码长的编码列就宽、品名长的品名列就宽），A4 与热敏纸都跟随纸宽自适应；数字列自动右对齐，明细跨页时自动续打表头。
+      <b>列宽无需设置</b>：表体列宽按「列名 + 本单实际内容」的宽度自动分配（商品编码长的编码列就宽、商品名称长的品名列就宽），A4 与热敏纸都跟随纸宽自适应；表格内容统一居中，明细跨页时自动续打表头。
     </div>`;
   const EXTRA={label:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',rack:'（尺寸/方向/字段在该标签打印弹窗顶部单独设置）',statement:'（对账单为在线门户版式）'};
   const tip=$('#pc_modtip');if(tip)tip.textContent=_pcMod?('当前为「'+pcModLabel(_pcMod)+'」独立模板，仅影响该模块。'+(EXTRA[_pcMod]||'')):'当前为「公共默认」：未单独配置的模块都使用这份模板。';
@@ -7904,9 +7909,9 @@ function mcardCSS(P){
     .kv td.acc{color:#1D4ED8}
     .kv td.low{color:#C2410C}
     .kv tr{break-inside:avoid}
-    .dt th,.dt td{border:1px solid #9DB8E8;padding:${px(5.6)} ${px(8)};text-align:left}
+    .dt th,.dt td{border:1px solid #9DB8E8;padding:${px(5.6)} ${px(8)};text-align:center}
     .dt th{background:#EFF6FF;color:#1D4ED8;font-weight:700;white-space:nowrap}
-    .dt .r{text-align:right;font-variant-numeric:tabular-nums}
+    .dt .r{font-variant-numeric:tabular-nums;text-align:center}
     tr{page-break-inside:avoid}
     /* —— 库存横排（窄纸） —— */
     .wh-chips{display:flex;flex-wrap:wrap;gap:${mm(1.6)}}
@@ -8076,7 +8081,7 @@ function mcardDoc(p,P,alts){
   const secAlt=(P.alts&&list.length)
     ? `<div class="sec">可互换替代件<span class="note">Interchangeable</span></div>
     <table class="dt">
-      <tr><th>替代件名称</th><th style="width:21%">商品编码</th><th style="width:22%">可适配机型</th><th class="r" style="width:13%">在库</th><th class="r" style="width:16%">售价</th></tr>
+      <tr><th>商品名称</th><th style="width:21%">商品编码</th><th style="width:22%">可适配机型</th><th class="r" style="width:13%">在库</th><th class="r" style="width:16%">售价</th></tr>
       ${list.map(a=>{const q=Number(a.total_qty||0);
         const ms=(a.shared_models&&a.shared_models.length)?a.shared_models.map(m=>m.name).join('/'):'—';
         return `<tr><td>${esc(a.name)}</td><td>${esc(a.material_code||a.sku||'—')}</td><td>${esc(ms)}</td>
@@ -8283,11 +8288,11 @@ const LABEL_SIZES=[
 ];
 const LABEL_FIELDS={
   product:[
-    ['code','商品编码'],['name','品名'],['model','规格/机型型号'],
+    ['code','商品编码'],['name','商品名称'],['model','规格/机型型号'],
     ['barcode','扫码别名'],['qr','二维码'],['price','价格'],['unit','单位'],['qty','库存'],
   ],
   rack:[
-    ['code','货位码'],['alias','货位别名'],['name','品名'],['sku','编码'],
+    ['code','货位码'],['alias','货位别名'],['name','商品名称'],['sku','商品编码'],
     ['barcode','条码'],['qr','二维码'],['qty','数量'],['wh','仓库'],
   ],
 };
@@ -8574,7 +8579,7 @@ async function rackLabelLoad(keepSel){
     $('#rackCnt').textContent='已排布货位 '+placed.length+' 个（排除停用）';
     box.innerHTML=placed.length?`<div class="table-wrap"><table>
       <thead><tr><th style="width:26px"><input id="rackAllCk" type="checkbox" checked onchange="rackSelAll(this.checked)"></th>
-      <th>库位</th><th>别名</th><th>商品</th><th>SKU</th><th style="text-align:right">数量</th></tr></thead>
+      <th>库位</th><th>别名</th><th>商品名称</th><th>商品编码</th><th style="text-align:right">数量</th></tr></thead>
       <tbody>${placed.map(r=>`<tr>
         <td><input type="checkbox" class="rck" data-k="${r.warehouse_id}_${r.product_id}" ${_rackSel.has(String(r.warehouse_id)+'_'+String(r.product_id))?'checked':''} onchange="rackSelOne(this)"></td>
         <td><b style="font-size:14px">${esc(r.rack_code)}</b><div style="font-size:11px;color:var(--txt3)">${esc(r.warehouse_name)}</div></td>
@@ -8763,7 +8768,7 @@ function renderModelFitsBox(modelName){
   <div class="modal-head"><div class="modal-title">🔩 ${esc(modelName)} · 适配配件（${state._fitParts.length}）</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="max-height:62vh;overflow:auto">
     <div style="margin-bottom:8px;font-size:12.5px;color:var(--txt3)">为「${esc(modelName)}」规划可用配件，维修/领料开单按机型可快速选件。</div>
-    ${state._fitParts.length?`<div class="table-wrap"><table><thead><tr><th>配件</th><th>SKU/编码</th><th style="text-align:right">标准用量</th><th></th></tr></thead>
+    ${state._fitParts.length?`<div class="table-wrap"><table><thead><tr><th>商品名称</th><th>商品编码</th><th style="text-align:right">标准用量</th><th></th></tr></thead>
       <tbody>${state._fitParts.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.sku||'—')}</td>
       <td style="text-align:right"><input type="number" min="0.01" step="any" value="${p.std_qty}" style="width:64px" onchange="fitQty(${p.product_id},this.value)"></td>
       <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="rmFit(${p.product_id})">移除</button></td></tr>`).join('')}
@@ -9114,7 +9119,7 @@ async function openSvcDetail(id){
       <div>技师：${esc(so.tech||'—')}</div><div>建单：${fmtTime(so.created_at)}</div>
     </div>
     <div style="background:var(--bg2);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px"><b>服务内容：</b>${esc(so.fault_desc||'—')}</div>
-    <div class="table-wrap"><table><thead><tr><th>配件</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
+    <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
     <tbody>${(so.items||[]).map(it=>`<tr><td>${esc(it.product_name)}</td><td style="text-align:right">${num(it.qty)}</td><td style="text-align:right">${money(it.price)}</td><td style="text-align:right">${money(Number(it.qty)*Number(it.price))}</td></tr>`).join('')}</tbody></table></div>
     <div style="text-align:right;margin-top:8px;font-size:13px">配件 <span class="money">${money(so.parts_total)}</span> ＋ 工时 <span class="money">${money(so.labor_fee)}</span><br><b style="font-size:15px">应付 <span class="money">${money(so.total)}</span></b>
       ${so.status!=='open'&&so.status!=='cancelled'&&Number(so.total)>0?`<div style="margin-top:4px;color:${(Number(so.total)-Number(so.settle||0))>0.005?'var(--warn,#e07800)':'var(--ok,#1a9e63)'}">已收 ${money(Number(so.settle||0))} · ${(Number(so.total)-Number(so.settle||0))>0.005?('欠 '+money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))):'✓ 已结清'}</div>`:''}
@@ -9222,7 +9227,7 @@ async function svcFlowRender(){
     <div class="step-card" style="border:1px solid var(--bd,#e2e2e2);border-radius:10px;padding:10px;margin-bottom:12px">
       <div style="font-weight:700;margin-bottom:6px">① 工单领料 · 退库 · 转销 <span style="font-weight:400;color:var(--txt3);font-size:11px">已领 ${svcIssuedSum(parts)} / 退 ${svcReturnedSum(parts)} / 转 ${svcTransferredSum(parts)}</span></div>
       ${!parts.length?'<div style="color:var(--txt3);font-size:12px">无领料明细</div>':`
-      <div class="table-wrap"><table><thead><tr><th>配件</th><th style="text-align:center">领用</th><th style="text-align:center">已领</th><th style="text-align:center">退库</th><th style="text-align:center">转销</th><th style="text-align:right">剩余可退/转</th><th style="text-align:center">操作</th></tr></thead>
+      <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:center">领用</th><th style="text-align:center">已领</th><th style="text-align:center">退库</th><th style="text-align:center">转销</th><th style="text-align:right">剩余可退/转</th><th style="text-align:center">操作</th></tr></thead>
       <tbody>${parts.map(it=>{
         const issued=Number(it.issued_qty||0), ret=Number(it.returned_qty||0), tr=Number(it.transfer_qty||0);
         const rest=Math.max(0,+(issued-ret-tr).toFixed(2));
@@ -9739,7 +9744,7 @@ async function renderRacks(){
     ${rows.length?`<div class="panel"><div class="table-wrap"><table>
       <thead><tr>
         <th style="width:30px"><input type="checkbox" onchange="rackSelAllPage(this.checked)" ${rows.length&&rows.every(r=>state.rkSel.has(r.rack_id))?'checked':''}></th>
-        <th>货位</th><th>别名</th><th>商品</th><th>编码/SKU</th>
+        <th>货位</th><th>别名</th><th>商品名称</th><th>商品编码</th>
         <th style="text-align:right">数量</th><th style="text-align:center">状态</th><th>备注</th><th style="text-align:right">操作</th>
       </tr></thead><tbody>${rows.map(r=>{
         const stt=RACK_ST[r.status||'normal']||['—','tag'];
@@ -9928,7 +9933,7 @@ async function doRackImport(){
     const errs=r.errors||[];
     $('#rk_impres').innerHTML=`<div class="panel" style="border-color:${errs.length?'var(--amber)':'var(--up)'}"><div class="panel-body">
       <div>✅ 新建 <b>${r.created||0}</b> 条 · 更新 <b>${r.updated||0}</b> 条${errs.length?` · ⚠ 失败 <b>${errs.length}</b> 条`:''}</div>
-      ${errs.length?`<div style="margin-top:8px;font-size:12px;color:var(--txt2);max-height:150px;overflow:auto">${errs.slice(0,30).map(e=>`第 ${e.line} 行：${{bad_slot:'货位码格式不对',product_not_found:'找不到该商品（编码/SKU/条码/名称均未匹配）',no_inventory:'该商品无库存记录，无法归属仓库',ambiguous_warehouse:'该商品在多个仓库有库存，请指定目标仓库',slot_taken:`该格位已被「${e.taken_by}」占用`}[e.reason]||e.reason}</div>`).join('')}</div>`:''}
+      ${errs.length?`<div style="margin-top:8px;font-size:12px;color:var(--txt2);max-height:150px;overflow:auto">${errs.slice(0,30).map(e=>`第 ${e.line} 行：${{bad_slot:'货位码格式不对',product_not_found:'找不到该商品（商品编码/SKU/条码/名称均未匹配）',no_inventory:'该商品无库存记录，无法归属仓库',ambiguous_warehouse:'该商品在多个仓库有库存，请指定目标仓库',slot_taken:`该格位已被「${e.taken_by}」占用`}[e.reason]||e.reason}</div>`).join('')}</div>`:''}
     </div></div>`;
     if(r.created||r.updated)renderRacks();
   }catch(e){toastErr(e)}

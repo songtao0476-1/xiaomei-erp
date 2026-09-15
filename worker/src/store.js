@@ -5358,7 +5358,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN products p ON p.id=pi.product_id
          WHERE po.owner=? ORDER BY po.id DESC,pi.id`,[owner]);
       filename='采购单明细.csv';
-      headers=['采购单号','日期','供应商','仓库','状态','商品','商品编码','单位','数量','单价','行小计','单总金额','已付金额','备注'];
+      headers=['采购单号','日期','供应商','仓库','状态','商品名称','商品编码','单位','数量','单价','行小计','单总金额','已付金额','备注'];
       rows=rs.map(r=>[r.code,r.created_at_str||'',r.supplier_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
         r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.qty*r.price),
         num2(r.total),num2(r.settle),r.note||'']);
@@ -5378,7 +5378,7 @@ export async function exportModuleCsv(db, owner, type){
          LEFT JOIN products p ON p.id=si.product_id
          WHERE so.owner=? ORDER BY so.id DESC,si.id`,[owner]);
       filename='销售单明细.csv';
-      headers=['销售单号','日期','客户','仓库','状态','商品','商品编码','单位','数量','单价','单位成本','行小计','行毛利','单总金额','单毛利','已收金额','付款方式','备注'];
+      headers=['销售单号','日期','客户','仓库','状态','商品名称','商品编码','单位','数量','单价','单位成本','行小计','行毛利','单总金额','单毛利','已收金额','付款方式','备注'];
       rows=rs.map(r=>[r.code,r.created_at_str||'',r.customer_name||'',r.warehouse_name||'',EX_STATUS_LBL[r.status]||r.status,
         r.product_name||'',r.sku||'',r.unit||'个',Number(r.qty||0),num2(r.price),num2(r.cost),
         num2(r.qty*r.price),num2(r.qty*(r.price-r.cost)),

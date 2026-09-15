@@ -171,10 +171,10 @@ export function renderShareHtml(r, pageUrl) {
     /* v3.35 响应式：表格外层横向滚动容器，字号/列宽随浏览设备自适应，避免手机上错位与横向溢出 */
     .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:12px 0}
     table{width:100%;min-width:560px;border-collapse:collapse;font-size:clamp(11px,3.2vw,13px)}
-    th,td{border:1px solid #888;padding:4px 6px;overflow-wrap:anywhere;word-break:break-word}
-    th{background:#f0f0f0;font-weight:600;text-align:left;white-space:nowrap}
+    th,td{border:1px solid #888;padding:4px 6px;overflow-wrap:anywhere;word-break:break-word;text-align:center}
+    th{background:#f0f0f0;font-weight:600;white-space:nowrap}
     th.w-seq{width:34px}th.w-code{width:84px}th.w-unit{width:48px}th.w-num{width:76px}th.w-note{width:72px}
-    .c{text-align:center}.r{text-align:right}
+    .c,.r{text-align:center}
     .sum{margin-top:10px;text-align:right;font-size:14px}
     .sum .amt{font-weight:700;font-size:16px;color:#A3001D}
     .sum .cap{color:#666;font-size:13px;margin-top:2px}
@@ -265,7 +265,7 @@ export function renderShareHtml(r, pageUrl) {
       ${whLoc ? `<span>地址：${escHtml(whLoc)}</span>` : ''}
     </div>
     <div class="table-wrap"><table><thead><tr>
-      <th class="w-seq">序号</th><th class="w-code">产品编号</th><th>产品名称</th><th>产品规格</th><th class="w-unit">单位</th>
+      <th class="w-seq">序号</th><th class="w-code">商品编码</th><th>商品名称</th><th>商品规格</th><th class="w-unit">单位</th>
       <th class="r w-num">数量</th><th class="r w-num">单价</th><th class="r w-num">金额</th><th class="w-note">备注</th>
     </tr></thead><tbody>${rowsHtml || `<tr><td colspan="9" style="text-align:center;color:#888;padding:18px">无明细</td></tr>`}</tbody></table></div>
     <div class="sum">

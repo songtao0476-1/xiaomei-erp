@@ -2,7 +2,7 @@
 // v3.29: 同步字段模板——销售打印表头第 4 列「规格」改为「单位」，渲染字段 it.unit；
 //        并新增打印次数标记 print_count（后端自增 + 数据回传）断言。
 // 运行：node --experimental-sqlite test/node/v322_sale_print_layout.test.mjs
-// 首长需求：销售单表头(单据号/客户/机型/机号)、表体(序号/编码/物料名称/单位/单价/数量/金额)、
+// 首长需求：销售单表头(单据号/客户/机型/机号)、表体(序号/商品编码/商品名称/单位/单价/数量/金额)、
 //          订单打印次数(第 N 次)、制单人/领料人/客户签字、页脚(地址/服务电话)、电子账单分享二维码。
 // 本测试聚焦后端：salePrintData / purchasePrintData 的 items 必须带 material_code 与 spec（采购「规格」列用），
 //                  销售「单位」列用 it.unit/base_unit，并回传 print_count 支持「第 N 次打印」标记。
