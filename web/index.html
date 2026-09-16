@@ -7538,7 +7538,11 @@ function code128Modules(text){
     vals.push(105); // Start C
     const n=t.length,m=n%2?n-1:n;
     for(let i=0;i<m;i+=2)vals.push(parseInt(t.slice(i,i+2),10));
-    if(n%2){vals.push(99);vals.push(t.charCodeAt(n-1)-32);} // 切回 B 收尾单数位
+    // 🔴 v3.54 修真实缺陷：切回 Code B 的码值是 100，不是 99（99 = Code C 切换符）。
+    //   原先写成 99 时，收尾那位单数位会被解码器按 C 集解析成「两位数」——
+    //   例：物料编码 10310027851（11 位奇数）扫出来是 1031002785**9917**（多出 "99"），
+    //   现场表现为「扫码枪读得到、系统查不到」，且只在真解码时才能发现（断言"函数存在"永远测不出）。
+    if(n%2){vals.push(100);vals.push(t.charCodeAt(n-1)-32);} // 切回 Code B 收尾单数位
   }else{
     vals.push(104); // Start B
     for(let i=0;i<t.length;i++)vals.push(t.charCodeAt(i)-32);
