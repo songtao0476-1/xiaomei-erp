@@ -34,6 +34,8 @@ import java.util.Map;
  *   ⑤ 每行后台并行拉取互换件清单，行内提示「可替代」徽标，点击抽屉即可「改用此件」；
  *   ⑥ 命中/加减数量/改价只做局部 UI 更新（数量文本 + 底部合计），避免整屏重绘，提升连扫手感。
  */
+import java.util.function.Consumer;
+
 public class ScreenOrder {
 
     private final MainActivity h;
@@ -742,7 +744,9 @@ public class ScreenOrder {
             }
             return false;
         });
-        h.showSheet("扫码添加", "条码 / SKU 精确匹配", c);
+        // 浮层内：硬件扫描键直接填当前条码框并加入明细，避免落回页面级盲扫框（EDA51 无感连扫）
+        final Consumer<String> onScan = c2 -> { code.setText(c2); run.run(); };
+        h.showSheet("扫码添加", "条码 / SKU 精确匹配", c, onScan);
         k.showKb(code);
     }
 

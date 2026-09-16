@@ -21,6 +21,8 @@ import java.util.List;
  * 服务端过滤（关键词 / 低库存）+ 客户端分区（整机 / 配件），滚动加载更多。
  * 附「扫码查货」（/api/products/by-code）与商品库存分布详情，仓库现场盘点场景开箱即用。
  */
+import java.util.function.Consumer;
+
 public class ScreenProducts {
 
     private final MainActivity h;
@@ -181,7 +183,9 @@ public class ScreenProducts {
             }
             return false;
         });
-        h.showSheet("扫码查货", "条码 / SKU 精确匹配", c);
+        // 浮层内：硬件扫描键直接填当前条码框并查询，避免重开浮层（EDA51 无感连扫）
+        final Consumer<String> onScan = c2 -> { code.setText(c2); run.run(); };
+        h.showSheet("扫码查货", "条码 / SKU 精确匹配", c, onScan);
         if (initCode != null && !initCode.isEmpty()) {
             code.setText(initCode);
             run.run();  // 硬件扫码直达：填入即查，不打断流程

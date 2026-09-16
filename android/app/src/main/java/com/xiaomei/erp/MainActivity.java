@@ -85,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     // ==================== 硬件扫码（EDA51 / 霍尼韦尔扫描引擎） ====================
     /** 当前前台屏注册的扫码消费者；硬件扫码结果路由到它。render 时重置，由各页 build 时注册。 */
     private Consumer<String> scanConsumer;
+    private Consumer<String> sheetScanConsumer;
 
     // ==================== 路由 ====================
     public static class Nav {
@@ -349,8 +350,9 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== EDA51 / 霍尼韦尔硬件扫码 ====================
 
-    /** 硬件扫码结果回调（来自 HoneywellScanner）：路由给当前前台屏注册的消费者 */
+    /** 硬件扫码结果回调（来自 HoneywellScanner）：浮层内优先作用于当前浮层，否则走页面级消费者 */
     private void onHardwareScan(String code) {
+        if (sheetScanConsumer != null) { sheetScanConsumer.accept(code); return; }
         if (scanConsumer != null) scanConsumer.accept(code);
     }
 
@@ -725,9 +727,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 浮层 / 底部抽屉 ====================
 
-    /** 通用底部抽屉：标题 + 内容（内容自带滚动） */
+    /** 通用底部抽屉：标题 + 内容（内容自带滚动）。onScan 非空时，硬件扫码键在浮层内直接作用于该浮层 */
     public void showSheet(String title, String subtitle, View content) {
+        showSheet(title, subtitle, content, null);
+    }
+
+    public void showSheet(String title, String subtitle, View content, Consumer<String> onScan) {
         sheetOpen = true;
+        sheetScanConsumer = onScan;   // 可能为 null → 浮层内不接管，硬件键回退到页面级 scanConsumer
         overlayHost.removeAllViews();
         overlayHost.setVisibility(View.VISIBLE);
 
@@ -790,8 +797,11 @@ public class MainActivity extends AppCompatActivity {
 
     private static final float K_HERO_DP = 26f;
 
+    public void clearSheetScanConsumer() { sheetScanConsumer = null; }
+
     public void hideSheet() {
         sheetOpen = false;
+        clearSheetScanConsumer();   // 关闭浮层时恢复硬件键到页面级消费者
         if (overlayHost.getChildCount() == 0) { overlayHost.setVisibility(View.GONE); return; }
         View sheet = overlayHost.getChildAt(overlayHost.getChildCount() - 1);
         sheet.animate().translationY(k.dp(460)).setDuration(180).withEndAction(() -> {

@@ -20,6 +20,8 @@ import java.util.List;
  * 并支持手机端现场新建采购单（供应商 + 到货仓 + 商品数量单价）。
  * 入库语义与网页端一致：只有「确认」才真正加库存并刷新成本价。
  */
+import java.util.function.Consumer;
+
 public class ScreenPurchase {
 
     private final MainActivity h;
@@ -328,10 +330,9 @@ public class ScreenPurchase {
         }), k.fullTop(14));
         c.addView(k.txt("手机端单次录入一个商品；多品采购可创建后在网页端补明细。", Kit.T_MICRO, th.DIM), k.fullTop(10));
 
-        h.showSheet("新建采购单", "现场进货 · 五步完成", c);
-
-        // 在 sheet 内：硬件扫描键直接填当前商品（单商品采购场景）
-        h.setScanConsumer(c2 -> fillProduct(c2, pid, pBtn));
+        // 浮层内：硬件扫描键直接填当前商品（单商品采购场景），关闭浮层自动恢复页面级消费者
+        final Consumer<String> onScan = c2 -> fillProduct(c2, pid, pBtn);
+        h.showSheet("新建采购单", "现场进货 · 五步完成", c, onScan);
         if (initCode != null && !initCode.isEmpty()) fillProduct(initCode, pid, pBtn);
     }
 
