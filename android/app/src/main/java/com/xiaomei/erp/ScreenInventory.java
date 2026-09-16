@@ -26,6 +26,8 @@ import java.util.Map;
  *
  * 数据源与网页端完全同源，模块开关由 MainActivity.moduleOn 统一控制。
  */
+import java.util.function.Consumer;
+
 public class ScreenInventory {
 
     private final MainActivity h;
@@ -551,6 +553,7 @@ public class ScreenInventory {
             final JSONObject oo = o; final String ee = err;
             h.ui(() -> {
                 LinearLayout c2 = k.col();
+                final JSONArray[] itemsBox = { oo != null ? Mob.arr(oo, "items") : new JSONArray() };
                 if (ee != null) {
                     c2.addView(k.txt(ee, Kit.T_SM, th.DANGER));
                 } else if (oo != null) {
@@ -563,11 +566,10 @@ public class ScreenInventory {
                     c2.addView(head, k.full(12));
 
                     c2.addView(k.strong("盘点明细（点行录入实盘数）", Kit.T_CAP, th.SUB), k.full(8));
-                    JSONArray items = Mob.arr(oo, "items");
                     LinearLayout list = k.card();
                     boolean locked = "completed".equals(st) || "cancelled".equals(st);
-                    for (int i = 0; i < items.length(); i++) {
-                        final JSONObject it = items.optJSONObject(i);
+                    for (int i = 0; i < itemsBox[0].length(); i++) {
+                        final JSONObject it = itemsBox[0].optJSONObject(i);
                         if (it == null) continue;
                         if (i > 0) list.addView(k.divider());
                         int exp = Mob.intg(it, "expected_qty");
@@ -584,7 +586,7 @@ public class ScreenInventory {
                         if (!locked) k.tap(row, Kit.R_CTRL, () -> countSheet(id, it));
                         list.addView(row);
                     }
-                    if (items.length() == 0) list.addView(k.txt("无明细", Kit.T_CAP, th.DIM));
+                    if (itemsBox[0].length() == 0) list.addView(k.txt("无明细", Kit.T_CAP, th.DIM));
                     c2.addView(list, k.full(12));
 
                     if ("counting".equals(st)) {
@@ -599,7 +601,31 @@ public class ScreenInventory {
                         c2.addView(v, k.fullTop(10));
                     }
                 }
-                if (h.overlay().getVisibility() == View.VISIBLE) h.showSheet("盘点单", Mob.dash(Mob.str(oo, "code")), c2);
+                if (h.overlay().getVisibility() == View.VISIBLE) h.showSheet("盘点单", Mob.dash(Mob.str(oo, "code")), c2, code -> locateItem(id, itemsBox[0], code));
+            });
+        });
+    }
+
+    /** EDA51 硬件扫码：盘点详情浮层内按条码定位盘点行 → 自动打开该行录入 */
+    private void locateItem(final long takeId, final JSONArray items, final String code) {
+        h.bg(() -> {
+            JSONObject p = null; String err = null;
+            try {
+                p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(code)).optJSONObject("product");
+            } catch (Exception e) { err = e.getMessage(); }
+            final JSONObject pp = p; final String ee = err;
+            h.ui(() -> {
+                if (ee != null) { h.toast("盘点定位失败：" + ee); h.vibrate(false); return; }
+                if (pp == null) { h.toast("未找到编码 " + code); h.vibrate(false); return; }
+                long pid = pp.optLong("id");
+                JSONObject hit = null;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.optJSONObject(i);
+                    if (it != null && it.optLong("product_id") == pid) { hit = it; break; }
+                }
+                if (hit == null) { h.toast("盘点单无此商品：" + pp.optString("name")); h.vibrate(false); return; }
+                h.vibrate(true);
+                countSheet(takeId, hit);
             });
         });
     }
@@ -615,25 +641,29 @@ public class ScreenInventory {
         final EditText reason = k.field("差异原因（盘盈 / 盘亏时填），如 破损");
         if (!it.isNull("loss_reason")) reason.setText(Mob.str(it, "loss_reason"));
         c.addView(reason, k.full(10));
-        final long itemId = it.optLong("id");
+        c.addView(k.primaryBtn("保存实盘数", () -> saveCount(takeId, it, cnt, reason)), k.fullTop(14));
+        h.showSheet("录入实盘数", "差异将计入盘盈盘亏", c, c2 -> {
+            if (cnt.getText().toString().trim().isEmpty()) { h.toast("请先输入实盘数量或返回"); return; }
+            saveCount(takeId, it, cnt, reason);
+        });
+    }
 
-        c.addView(k.primaryBtn("保存实盘数", () -> {
-            String v = cnt.getText().toString().trim();
-            if (v.isEmpty()) { h.toast("请填写实盘数量"); return; }
-            JSONObject b = new JSONObject();
+    /** 保存实盘数（按钮 / 硬件键「保存并继续」共用）：存盘后重开盘点详情等待下一个扫码 */
+    private void saveCount(final long takeId, final JSONObject it, final EditText cnt, final EditText reason) {
+        String v = cnt.getText().toString().trim();
+        if (v.isEmpty()) { h.toast("请填写实盘数量"); return; }
+        JSONObject b = new JSONObject();
+        try {
+            b.put("counted", Double.parseDouble(v));
+            b.put("loss_reason", reason.getText().toString().trim());
+        } catch (Exception e) { h.toast("数量格式不正确"); return; }
+        h.hideSheet();
+        h.bg(() -> {
             try {
-                b.put("counted", Double.parseDouble(v));
-                b.put("loss_reason", reason.getText().toString().trim());
-            } catch (Exception e) { h.toast("数量格式不正确"); return; }
-            h.hideSheet();
-            h.bg(() -> {
-                try {
-                    Api.put(h, "/api/stocktakes/" + takeId + "/items/" + itemId, b);
-                    h.ui(() -> { h.toast("已保存"); takeDetail(takeId); });
-                } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
-            });
-        }), k.fullTop(14));
-        h.showSheet("录入实盘数", "差异将计入盘盈盘亏", c);
+                Api.put(h, "/api/stocktakes/" + takeId + "/items/" + it.optLong("id"), b);
+                h.ui(() -> { h.toast("已保存"); takeDetail(takeId); });
+            } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
+        });
     }
 
     private void takeAct(final long id, final String act, final String okMsg) {
