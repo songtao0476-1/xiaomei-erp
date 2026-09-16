@@ -118,8 +118,14 @@ public class ScreenProducts {
         h.showSheet("新增商品", "手机快速建档，字段可留空后补", c);
     }
 
+    /** 扫码查货（无初始码，等价于手动打开查货面板） */
+    public static void scanSheet(final MainActivity h) { scanSheet(h, null); }
+
+    /** 扫码查货（带初始码：EDA51 硬件扫描键直达，填入即查） */
+    public static void scanSheetWithCode(final MainActivity h, final String code) { scanSheet(h, code); }
+
     /** 扫码查货：手输 / 扫码后按条码或 SKU 精确命中，直接给出库存与售价 */
-    public static void scanSheet(final MainActivity h) {
+    private static void scanSheet(final MainActivity h, final String initCode) {
         final Kit k = h.k;
         LinearLayout c = k.col();
         c.addView(k.txt("输入或粘贴商品条码 / SKU 后查询，支持扫码枪与手机扫码键盘。", Kit.T_MICRO, h.th.DIM), k.full(12));
@@ -176,8 +182,13 @@ public class ScreenProducts {
             return false;
         });
         h.showSheet("扫码查货", "条码 / SKU 精确匹配", c);
-        code.requestFocus();
-        k.showKb(code);
+        if (initCode != null && !initCode.isEmpty()) {
+            code.setText(initCode);
+            run.run();  // 硬件扫码直达：填入即查，不打断流程
+        } else {
+            code.requestFocus();
+            k.showKb(code);
+        }
     }
 
     /** 商品详情：库存分布 + 关键指标 */
@@ -305,6 +316,8 @@ public class ScreenProducts {
         wrap.addView(fab, fabP);
 
         h.setRefresh(() -> { page = 1; noMore = false; rows.clear(); load(true); });
+        // EDA51 硬件扫描键：货品页直达「扫码查货」，填码即查
+        h.setScanConsumer(code -> ScreenProducts.scanSheetWithCode(h, code));
         return wrap;
     }
 

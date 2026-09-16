@@ -26,6 +26,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 小莓ERP系统 · 应用外壳（v1.7.0 全量 UI 重构）
@@ -81,6 +82,10 @@ public class MainActivity extends AppCompatActivity {
     private SwipeRefreshLayout refresher;
     private Runnable refreshHandler;
 
+    // ==================== 硬件扫码（EDA51 / 霍尼韦尔扫描引擎） ====================
+    /** 当前前台屏注册的扫码消费者；硬件扫码结果路由到它。render 时重置，由各页 build 时注册。 */
+    private Consumer<String> scanConsumer;
+
     // ==================== 路由 ====================
     public static class Nav {
         public final String route; public final Object arg;
@@ -108,6 +113,9 @@ public class MainActivity extends AppCompatActivity {
         root = new FrameLayout(this);
         root.setBackgroundColor(th.BG);
         setContentView(root);
+
+        // EDA51 / 霍尼韦尔硬件扫描引擎：默认启用，扫描键结果路由到当前前台屏的消费者
+        HoneywellScanner.get().init(this, this::onHardwareScan);
 
         overlayHost = new FrameLayout(this);
         overlayHost.setVisibility(View.GONE);
@@ -339,10 +347,37 @@ public class MainActivity extends AppCompatActivity {
         super.onBackPressed();
     }
 
+    // ==================== EDA51 / 霍尼韦尔硬件扫码 ====================
+
+    /** 硬件扫码结果回调（来自 HoneywellScanner）：路由给当前前台屏注册的消费者 */
+    private void onHardwareScan(String code) {
+        if (scanConsumer != null) scanConsumer.accept(code);
+    }
+
+    /** 当前页注册硬件扫码消费者；render 时会先清空，新页面再自行注册 */
+    public void setScanConsumer(Consumer<String> c) { scanConsumer = c; }
+    public void clearScanConsumer() { scanConsumer = null; }
+
+    @Override protected void onResume() {
+        super.onResume();
+        HoneywellScanner.get().onResume();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        HoneywellScanner.get().onPause();
+    }
+
+    @Override protected void onDestroy() {
+        HoneywellScanner.get().onDestroy();
+        super.onDestroy();
+    }
+
     /** 重绘当前页（保留路由栈） */
     public void render() { render(true); }
 
     public void render(boolean enterAnim) {
+        clearScanConsumer();                   // 切页先清硬件扫码消费者，由新页面在 build 时重新注册
         refreshHandler = null;                 // 先清空，页面在构建时再注册自己的刷新回调
         if (refresher != null) {
             refresher.setEnabled(false);

@@ -148,6 +148,8 @@ public class ScreenOrder {
             scanField.setFocusableInTouchMode(true);
             scanField.requestFocus();
         }
+        // EDA51 硬件扫描键：注册为开单连扫消费者，按设备扫描键即直接加车
+        h.setScanConsumer(this::feedScan);
         return wrap;
     }
 
@@ -224,9 +226,9 @@ public class ScreenOrder {
         return wrap;
     }
 
-    /** 盲扫：命中即加车并清空输入自动连扫；未命中不改写输入框、条下红字提示 + 双震 */
-    private void blindScan() {
-        final String cd = scanField.getText().toString().trim();
+    /** 统一入口：盲扫输入框回车 / EDA51 硬件扫描键结果都走这里；命中即加车 */
+    private void feedScan(String rawCode) {
+        final String cd = rawCode == null ? "" : rawCode.trim();
         if (cd.isEmpty()) return;
         h.bg(() -> {
             JSONObject p = null;
@@ -248,11 +250,18 @@ public class ScreenOrder {
                 addLine(pp.optLong("id"), pp.optString("name"),
                     pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0,
                     pp.optInt("total_qty", 0), true);
-                scanField.setText("");
+                if (scanField != null) {
+                    scanField.setText("");
+                    scanField.requestFocus();
+                }
                 h.vibrate(true);
-                scanField.requestFocus();
             });
         });
+    }
+
+    /** 盲扫输入框回车 → 复用 feedScan（兼容外接扫码枪 HID） */
+    private void blindScan() {
+        feedScan(scanField != null ? scanField.getText().toString() : "");
     }
 
     private void setScanErr(String s) {

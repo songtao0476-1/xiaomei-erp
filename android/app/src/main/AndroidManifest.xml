@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 霍尼韦尔 EDA51 硬件扫码（AidcManager / Data Intent）；声明无害，无该权限定义的设备忽略 -->
+    <uses-permission android:name="com.honeywell.decode.permission.DECODE" />
 
     <application
         android:allowBackup="true"
