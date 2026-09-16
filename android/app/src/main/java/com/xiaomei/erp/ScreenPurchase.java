@@ -68,6 +68,7 @@ public class ScreenPurchase {
         reload();
 
         h.setRefresh(() -> { renderKpi(); reload(); });
+        h.setScanConsumer(code -> ScreenPurchase.newPurchaseSheetWithCode(h, code));
         return k.scroll(page);
     }
 
@@ -260,6 +261,15 @@ public class ScreenPurchase {
     // ==================== 新建采购 ====================
 
     private void newPurchaseSheet() {
+        openNewPurchase(null);
+    }
+
+    private static void newPurchaseSheetWithCode(final MainActivity h, final String initCode) {
+        new ScreenPurchase(h).openNewPurchase(initCode);
+    }
+
+    /** 现场新建采购单；initCode 非空时按条码自动预填商品 */
+    private void openNewPurchase(final String initCode) {
         final LinearLayout c = k.col();
         final long[] sup = {0}, wh = {0}, pid = {0};
 
@@ -277,6 +287,8 @@ public class ScreenPurchase {
         k.tap(pBtn, Kit.R_CTRL, () -> h.pickEntity("选择商品", "/api/products?pageSize=100", "name", "sku",
             0, false, null, (id, nm) -> { pid[0] = id; pBtn.setText("③ 商品：" + nm); }));
         c.addView(pBtn, k.full(9));
+
+        c.addView(k.txt("提示：按设备扫描键可扫码快速填入商品", Kit.T_MICRO, th.DIM), k.fullTop(8));
 
         final EditText qty = k.field("④ 数量，如 20");
         qty.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -315,6 +327,31 @@ public class ScreenPurchase {
             });
         }), k.fullTop(14));
         c.addView(k.txt("手机端单次录入一个商品；多品采购可创建后在网页端补明细。", Kit.T_MICRO, th.DIM), k.fullTop(10));
+
         h.showSheet("新建采购单", "现场进货 · 五步完成", c);
+
+        // 在 sheet 内：硬件扫描键直接填当前商品（单商品采购场景）
+        h.setScanConsumer(c2 -> fillProduct(c2, pid, pBtn));
+        if (initCode != null && !initCode.isEmpty()) fillProduct(initCode, pid, pBtn);
+    }
+
+    /** 按条码查询商品并填入采购单商品字段 */
+    private void fillProduct(final String code, final long[] pid, final TextView pBtn) {
+        h.bg(() -> {
+            JSONObject p = null;
+            String err = null;
+            try {
+                p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(code)).optJSONObject("product");
+            } catch (Exception e) { err = e.getMessage(); }
+            final JSONObject pp = p;
+            final String ee = err;
+            h.ui(() -> {
+                if (ee != null) { h.toast("查询失败：" + ee); return; }
+                if (pp == null) { h.toast("未找到编码 " + code); h.vibrate(false); return; }
+                pid[0] = pp.optLong("id");
+                pBtn.setText("③ 商品：" + pp.optString("name"));
+                h.vibrate(true);
+            });
+        });
     }
 }
