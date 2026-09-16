@@ -7,6 +7,82 @@
 <meta name="theme-color" content="#0A0B0E" data-page-node-id="QjDjghh5LR94N5F1ADp2iL">
 <title>小莓ERP系统</title>
 <script src="/qrcode.js?v=3.34"></script>
+<style id="v354-scan">
+/* ============================================================================
+   v3.54 摄像头扫码（手机 / 平板免扫码枪作业）
+   ----------------------------------------------------------------------------
+   遮罩底色用纯黑 + 白字：摄像头画面本身就是内容，任何主题色铺上去都会削弱取景对比度，
+   故此处不套用 --panel/--txt 语义变量，只保留强调色走 var(--red)，保证 8 套主题下观感一致。
+   ========================================================================== */
+.scan-enter{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  cursor:pointer;background:var(--inset);border:1px solid var(--line);font-size:16px;flex-shrink:0;
+  transition:border-color .15s,transform .15s}
+.scan-enter:hover{border-color:var(--red);transform:translateY(-1px)}
+.scan-mask{position:fixed;inset:0;z-index:10060;background:#000;display:flex;flex-direction:column;
+  animation:scanIn .16s ease-out}
+@keyframes scanIn{from{opacity:0}to{opacity:1}}
+/* 浮窗模式：开单/序列号登记时绝不能全屏挡住单据 —— 缩到右下角，页面仍可见可操作 */
+.scan-mask.float{inset:auto 16px 16px auto;width:340px;max-width:calc(100vw - 32px);background:transparent;
+  animation:none;pointer-events:none}
+.scan-mask.float>*{pointer-events:auto}
+.scan-mask.float .scan-head{background:rgba(10,11,14,.9);border-radius:12px 12px 0 0;backdrop-filter:blur(8px)}
+.scan-mask.float .scan-stage{height:196px;border-radius:0}
+.scan-mask.float .scan-foot{background:rgba(10,11,14,.9);border-radius:0 0 12px 12px;padding:10px 12px 12px;backdrop-filter:blur(8px)}
+.scan-mask.float .scan-frame{width:80%;height:54%;box-shadow:0 0 0 100vmax rgba(0,0,0,.32)}
+.scan-mask.float .scan-list{max-height:112px}
+.scan-head{display:flex;align-items:center;gap:8px;padding:12px 14px;color:#fff;flex-shrink:0}
+.scan-title{font-size:15px;font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scan-x{width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;border:0;
+  display:flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;flex-shrink:0}
+.scan-x:hover{background:rgba(255,255,255,.28)}
+.scan-x.on{background:var(--red)}
+.scan-stage{flex:1;position:relative;overflow:hidden;background:#0b0d10;min-height:0}
+.scan-video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(78vw,430px);height:min(40vh,250px);border-radius:10px;
+  box-shadow:0 0 0 100vmax rgba(0,0,0,.45);pointer-events:none}
+.scan-frame i{position:absolute;width:26px;height:26px;border:3px solid var(--red);border-radius:3px}
+.scan-frame i.tl{left:-1px;top:-1px;border-right:0;border-bottom:0;border-radius:10px 0 0 0}
+.scan-frame i.tr{right:-1px;top:-1px;border-left:0;border-bottom:0;border-radius:0 10px 0 0}
+.scan-frame i.bl{left:-1px;bottom:-1px;border-right:0;border-top:0;border-radius:0 0 0 10px}
+.scan-frame i.br{right:-1px;bottom:-1px;border-left:0;border-top:0;border-radius:0 0 10px 0}
+.scan-line{position:absolute;left:10px;right:10px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--red),transparent);animation:scanMove 2.2s ease-in-out infinite}
+@keyframes scanMove{0%{top:7%}50%{top:91%}100%{top:7%}}
+.scan-tip{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;color:#fff;font-size:12.5px;
+  line-height:1.6;text-shadow:0 1px 4px rgba(0,0,0,.9)}
+.scan-foot{flex-shrink:0;padding:12px 14px 18px;color:#fff;display:flex;flex-direction:column;gap:10px}
+.scan-acts{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.scan-act{display:inline-flex;align-items:center;gap:5px;padding:8px 14px;border-radius:20px;border:0;
+  background:rgba(255,255,255,.15);color:#fff;font-size:12.5px;cursor:pointer}
+.scan-act:hover{background:rgba(255,255,255,.26)}
+.scan-list{max-height:24vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.scan-row{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.1);border-radius:8px;padding:7px 10px;font-size:12.5px}
+.scan-row b{font-family:ui-monospace,Menlo,monospace;font-weight:500;flex:1;word-break:break-all}
+.scan-row span{color:#ff8a8a;cursor:pointer;flex-shrink:0}
+.scan-count{text-align:center;font-size:12px;color:rgba(255,255,255,.62);min-height:16px}
+.scan-fb{padding:6px 16px 20px;color:#fff;font-size:13px;line-height:1.9;overflow:auto}
+.scan-manual{display:flex;gap:8px;margin-top:14px}
+.scan-manual input{flex:1;min-width:0;padding:10px 12px;border-radius:8px;font-size:14px;
+  border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.1);color:#fff}
+/* 扫码速查结果卡片（走页面语义变量，与主题一致） */
+.scan-hit-top{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.scan-hit-name{font-size:17px;font-weight:700;line-height:1.4}
+.scan-hit-meta{font-size:12.5px;color:var(--txt3);margin-top:5px;line-height:1.8}
+.scan-hit-kpis{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.scan-hit-kpi{flex:1;min-width:112px;background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.scan-hit-kpi .l{font-size:11.5px;color:var(--txt3)}
+.scan-hit-kpi .v{font-size:17px;font-weight:700;margin-top:3px}
+.scan-hit-kpi .v.up{color:var(--up)}
+.scan-hit-kpi .v.down{color:var(--down)}
+.scan-hit-kpi .v.warn{color:var(--warn)}
+.scan-hit-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.scan-wh{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--line2);font-size:13px}
+.scan-wh:last-child{border-bottom:0}
+.scan-sn-tag{display:inline-block;margin:3px 6px 0 0;padding:2px 7px;border-radius:5px;font-size:11.5px;
+  background:var(--inset);border:1px solid var(--line);color:var(--txt2);font-family:ui-monospace,Menlo,monospace}
+
+</style>
 <script>
 /* 主题预置：必须在首帧渲染前落地，避免刷新时深色↔浅色闪屏 */
 (function(){
@@ -741,6 +817,7 @@ tbody tr:last-child td{border-bottom:none}
         <div data-page-node-id="QoJy3cgIQa3taURKq4Zjkq"><div class="page-title" id="pageTitle" data-page-node-id="9ZkveklmFc6DFud78SRabX"></div><div class="page-sub" id="pageSub" data-page-node-id="oodUYlkHADHxZXutIDUzhm"></div></div>
       </div>
       <div class="topbar-right" data-page-node-id="1XNRfBDTyHCV27tnXtvZNi">
+        <div class="scan-enter" id="scanEnter" onclick="openGlobalScan()" title="扫码速查 · 查库存查价格">📷</div>
         <div class="search-box" id="topSearchWrap" style="display:none" data-page-node-id="yfFXpCGP5J6WhUz7YSGJsi"><span class="ico" data-page-node-id="qhZAD8f5fDjhwNcAQ12VBA">⌕</span><input id="topSearch" placeholder="搜索…" oninput="onGlobalSearch(this.value)" data-page-node-id="GZwLgwwAqxqvvDLBMcKNDp"></div>
         <div class="ws-switch" id="wsSwitch" onclick="openWsSwitch()" data-page-node-id="o2u1Oi1Ofobp9k7mW7Hzpa">
           <span class="ws-ico" data-page-node-id="UOIQ4qkTa7MI8wNUaqrozv">🏢</span>
@@ -2831,6 +2908,7 @@ function oiSerialReg(i) {
   <div class="modal-head"><div class="modal-title">🔢 登记序列号</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;max-height:70vh">
     <div style="font-size:12px;color:var(--txt3)">本行数量 <b>${need}</b> 件。扫码枪连扫（每件一行）或粘贴，逗号 / 空格 / 换行均可分隔</div>
+      <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="snScanAdd()">📷 用摄像头连扫</button>
     <textarea id="sn_reg" rows="10" placeholder="SN001&#10;SN002&#10;SN003" oninput="snRegCount()" style="font-family:ui-monospace,Menlo,monospace;font-size:13px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt)">${esc(it.serial_nos || '')}</textarea>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span style="font-size:12px;color:var(--txt3)">区间生成：</span>
@@ -3753,14 +3831,14 @@ async function openOrderModal(type,orderId){
       <div><label>制单人</label>
         <input id="o_maker" value="${makerHint}" disabled style="background:var(--bg2);color:var(--txt2)"></div>
     </div>
-    ${!isP?`<div class="scan-bar"><span class="scan-ico">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`:''}
+    `<div class="scan-bar"><span class="scan-ico" onclick="openScanForOrder()" title="用摄像头连续扫码添加" style="cursor:pointer">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`
     ${!isP&&!editing?'<div id="roBar"></div>':''}
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
   <button class="btn btn-primary" onclick="saveOrder('${type}')">${editing?'保存草稿':'创建草稿'}</button></div>`;
   openModal();
-  if(!isP){const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}}
+  const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}
   renderOrderItems();
   if(editing) await loadOrderIntoForm(type,curEditOrderId); // v3.33 草稿回填
 }
@@ -3814,8 +3892,8 @@ function syncReceiverName(){
   curOrderExtras.receiver_name = opt ? (opt.getAttribute('data-name')||'') : '';
 }
 // 扫码命中：填入首个空商品行；全满则新增一行。回填默认售价并把焦点交给数量框。
-async function oiScanInput(){
-  const code=($('#scanCode').value||'').trim();if(!code)return;
+async function oiScanInput(scanCode){
+  var code=scanCode!=null?String(scanCode).trim():($('#scanCode').value||'').trim();if(!code)return;
   $('#scanHint').textContent='查询中…';
   try{
     const r=await get('/api/products/by-code?code='+encodeURIComponent(code));
@@ -3823,7 +3901,7 @@ async function oiScanInput(){
     if(!p){$('#scanHint').textContent='⚠ 未找到该条码/SKU 的商品';toast('未找到条码 '+code,'err');return;}
     let row=orderItems.findIndex(it=>!it.product_id);
     if(row<0){orderItems.push({product_id:'',qty:'',price:''});row=orderItems.length-1;}
-    const tp=(orderPriceMap&&orderPriceMap[p.id]!=null)?Number(orderPriceMap[p.id]):Number(p.sale_price||p.cost_price||0);
+    const _isP=isPurchaseType(curOrderType);const _pm=_isP?(curOrderExtras.purPriceMap||null):orderPriceMap;const tp=(_pm&&_pm[p.id]!=null)?Number(_pm[p.id]):(_isP?Number(p.cost_price||0):Number(p.sale_price||p.cost_price||0));
     orderItems[row]={product_id:p.id,qty:1,price:tp};
     $('#scanCode').value='';$('#scanHint').textContent='已添加 '+p.name;
     renderOrderItems();
@@ -12138,4 +12216,259 @@ async function renderMcard(){
     </div></div>
     <div class="mc-grid" id="mcGrid">${mcCardsHTML(list)}</div>`;
 }
+
+/* ===== v3.54 摄像头扫码核心 ===== */
+/* ============================ v3.54 摄像头扫码核心 ============================
+ * 通用扫码组件 openScan()：摄像头预览 + 取景框 + 扫描线 + 连续累计 + 前后摄切换
+ *   + 手电筒 + 相册识别 + 手动输入兜底。三级解码链：
+ *     ① 原生 BarcodeDetector（支持时最快） → ② ZXing 懒加载（一维码/二维码兜底） → ③ 手动输入
+ * ZXing 由 worker assets 自动托管在 /vendor/zxing.min.js，仅首次扫码时按需加载。
+ * 三个入口：openScanForOrder（开单连扫加行）/ snScanAdd（序列号登记连扫）/ openGlobalScan（顶栏速查）。
+ * 关闭必停流：stop() 释放所有 MediaStreamTrack，避免摄像头常亮耗电。
+ * ========================================================================== */
+let _zxingP = null;
+function ensureZXing(){
+  if (window.ZXing) return Promise.resolve(window.ZXing);
+  if (_zxingP) return _zxingP;
+  _zxingP = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/zxing.min.js?t=' + Date.now();
+    s.onload = () => res(window.ZXing);
+    s.onerror = () => { _zxingP = null; rej(new Error('扫码解码库加载失败')); };
+    document.head.appendChild(s);
+  });
+  return _zxingP;
+}
+function _grayFromVideo(video, canvas){
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w || !h) return null;
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, w, h);
+  const id = ctx.getImageData(0, 0, w, h).data;
+  const lum = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; i < id.length; i += 4, j++) lum[j] = (id[i] * 299 + id[i + 1] * 587 + id[i + 2] * 114 + 500) / 1000 | 0;
+  return { lum, w, h };
+}
+function _zxDecode(lum, w, h){
+  try {
+    if (!window.ZXing) return null;
+    const src = new ZXing.RGBLuminanceSource(lum, w, h);
+    const bin = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src));
+    const r = new ZXing.MultiFormatReader().decode(bin);
+    return r && r.getText ? r.getText() : null;
+  } catch (e) { return null; }
+}
+async function _nativeDecode(video){
+  if (!('BarcodeDetector' in window)) return null;
+  try {
+    const det = new BarcodeDetector({ formats: ['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','qr_code','data_matrix','pdf_417','aztec'] });
+    const res = await det.detect(video);
+    return (res && res.length) ? res[0].rawValue : null;
+  } catch (e) { return null; }
+}
+async function _nativeDecodeCanvas(canvas){
+  if (!('BarcodeDetector' in window)) return null;
+  try {
+    const det = new BarcodeDetector({ formats: ['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','qr_code','data_matrix','pdf_417','aztec'] });
+    const res = await det.detect(canvas);
+    return (res && res.length) ? res[0].rawValue : null;
+  } catch (e) { return null; }
+}
+
+let _scanStop = null;
+function _stopScan(){
+  if (_scanStop) { try { _scanStop(); } catch (e) {} _scanStop = null; }
+}
+
+async function openScan(opts){
+  opts = opts || {};
+  const mode = opts.mode || 'order';          // order | sn | global
+  const floatMode = !!opts.float;
+  const continuous = opts.continuous !== false;
+  const onResult = opts.onResult || null;
+  _stopScan();
+  const mask = document.createElement('div');
+  mask.id = 'scanMask';
+  mask.className = 'scan-mask' + (floatMode ? ' float' : '');
+  mask.innerHTML =
+    '<div class="scan-head">' +
+      '<div class="scan-title">' + (mode === 'global' ? '扫码速查' : '连续扫码') + '</div>' +
+      '<button class="scan-x" title="关闭">×</button>' +
+    '</div>' +
+    '<div class="scan-stage">' +
+      '<video class="scan-video" playsinline muted></video>' +
+      '<div class="scan-frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i><div class="scan-line"></div></div>' +
+      '<div class="scan-tip">正在启动摄像头…</div>' +
+    '</div>' +
+    (mode === 'global'
+      ? '<div class="scan-fb"></div>'
+      : '<div class="scan-foot">' +
+          '<div class="scan-acts">' +
+            '<button class="scan-act" data-act="flip">⇄ 前后摄</button>' +
+            '<button class="scan-act" data-act="torch">🔦 手电筒</button>' +
+            '<button class="scan-act" data-act="album">🖼 相册</button>' +
+            '<button class="scan-act" data-act="manual">⌨ 手动输入</button>' +
+          '</div>' +
+          (continuous ? '<div class="scan-count"></div><div class="scan-list"></div>' : '') +
+        '</div>');
+  document.body.appendChild(mask);
+  const video = mask.querySelector('.scan-video');
+  const tip = mask.querySelector('.scan-tip');
+  const listEl = mask.querySelector('.scan-list');
+  const countEl = mask.querySelector('.scan-count');
+  const fbEl = mask.querySelector('.scan-fb');
+  const cv = document.createElement('canvas');
+  let stream = null, raf = 0, rear = true, codes = [], last = '', torchOn = false, closed = false;
+
+  function stop(){
+    if (closed) return; closed = true;
+    cancelAnimationFrame(raf); raf = 0;
+    if (stream) { stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); stream = null; }
+    mask.remove(); _scanStop = null;
+  }
+  _scanStop = stop;
+  mask.querySelector('.scan-x').onclick = stop;
+
+  mask.querySelectorAll('.scan-act').forEach(b => {
+    b.onclick = () => {
+      const a = b.getAttribute('data-act');
+      if (a === 'flip') { rear = !rear; startCam(); }
+      else if (a === 'torch') { torchOn = !torchOn; toggleTorch(); }
+      else if (a === 'album') { pickAlbum(); }
+      else if (a === 'manual') { manualInput(); }
+    };
+  });
+
+  function toggleTorch(){
+    if (!stream) return;
+    const tr = stream.getVideoTracks()[0]; if (!tr) return;
+    const cap = tr.getCapabilities && tr.getCapabilities();
+    if (!cap || !cap.torch) { toast('当前设备不支持手电筒', 'err'); return; }
+    try { tr.applyConstraints({ torch: torchOn }); } catch (e) {}
+  }
+  function addRow(code){
+    if (!listEl) return;
+    const row = document.createElement('div'); row.className = 'scan-row';
+    row.innerHTML = '<b>' + esc(code) + '</b><span data-c="' + esc(code) + '">✕</span>';
+    row.querySelector('span').onclick = () => { codes = codes.filter(x => x !== code); row.remove(); if (countEl) countEl.textContent = '已扫 ' + codes.length + ' 个'; };
+    listEl.appendChild(row);
+    if (countEl) countEl.textContent = '已扫 ' + codes.length + ' 个';
+  }
+  async function loop(){
+    if (closed) return;
+    raf = requestAnimationFrame(loop);
+    if (!video.videoWidth) return;
+    let code = await _nativeDecode(video);
+    if (!code) { const g = _grayFromVideo(video, cv); if (g) code = _zxDecode(g.lum, g.w, g.h); }
+    if (code && code !== last){
+      last = code;
+      if (mode === 'global') { if (onResult) await onResult(code); }
+      else {
+        if (codes.indexOf(code) < 0) { codes.push(code); addRow(code); }
+        if (onResult) onResult(code);
+      }
+    }
+  }
+  async function startCam(){
+    try {
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      tip.textContent = '正在启动摄像头…';
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: rear ? 'environment' : 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video.srcObject = stream; await video.play();
+      tip.textContent = (mode === 'global') ? '将镜头对准商品条码 / 二维码' : '将镜头对准条码，支持连续扫描';
+      if (!('BarcodeDetector' in window)) { ensureZXing().catch(e => { tip.textContent = '解码库加载失败，可点「手动输入」'; }); }
+      loop();
+    } catch (e) {
+      tip.textContent = '无法访问摄像头：' + (e && e.message || e);
+      if (fbEl) fbEl.innerHTML = '<div style="padding:10px">本设备/浏览器未授权摄像头，或处于不安全上下文（需 HTTPS）。可点击下方「手动输入」补录。</div>';
+    }
+  }
+  function pickAlbum(){
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      try {
+        await ensureZXing();
+        const bmp = await createImageBitmap(f);
+        cv.width = bmp.width; cv.height = bmp.height;
+        const ctx = cv.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+        const id = ctx.getImageData(0, 0, cv.width, cv.height).data;
+        const lum = new Uint8ClampedArray(cv.width * cv.height);
+        for (let i = 0, j = 0; i < id.length; i += 4, j++) lum[j] = (id[i] * 299 + id[i + 1] * 587 + id[i + 2] * 114 + 500) / 1000 | 0;
+        let code = _zxDecode(lum, cv.width, cv.height);
+        if (!code) code = await _nativeDecodeCanvas(cv);
+        if (code) {
+          if (mode === 'global') { if (onResult) await onResult(code); }
+          else { if (codes.indexOf(code) < 0) { codes.push(code); addRow(code); } if (onResult) onResult(code); }
+        } else toast('未能从图片识别条码', 'err');
+      } catch (e) { toast('相册识别失败：' + (e && e.message || e), 'err'); }
+    };
+    inp.click();
+  }
+  function manualInput(){
+    const wrap = document.createElement('div'); wrap.className = 'scan-fb'; wrap.style.padding = '10px';
+    wrap.innerHTML = '<div style="margin-bottom:8px">手动输入条码 / 编码：</div>' +
+      '<div class="scan-manual"><input id="scanManualInput" placeholder="贴入或输入条码 / SKU"><button class="btn btn-primary btn-sm" onclick="window.__scanManualOk&&window.__scanManualOk()">确定</button></div>';
+    if (fbEl && fbEl.parentNode) fbEl.parentNode.insertBefore(wrap, fbEl);
+    const inp = wrap.querySelector('#scanManualInput'); inp.focus();
+    window.__scanManualOk = () => {
+      const v = inp.value.trim(); if (!v) return;
+      if (mode === 'global') { if (onResult) onResult(v); }
+      else { if (codes.indexOf(v) < 0) { codes.push(v); addRow(v); } if (onResult) onResult(v); }
+      wrap.remove();
+    };
+  }
+  startCam();
+}
+
+/* ---------- 三个入口 ---------- */
+function openScanForOrder(){
+  if (!document.getElementById('scanCode')) { toast('请先打开销售/采购开单弹窗', 'err'); return; }
+  openScan({ mode: 'order', float: true, continuous: true, onResult: (code) => oiScanInput(code) });
+}
+function snScanAdd(){
+  if (!document.getElementById('sn_reg')) { toast('请先在「登记序列号」弹窗内使用', 'err'); return; }
+  openScan({ mode: 'sn', float: true, continuous: true, onResult: (code) => {
+    const ta = document.getElementById('sn_reg'); if (!ta) return;
+    const cur = String(ta.value || '').replace(/\s+$/, '');
+    ta.value = (cur ? cur + '\n' : '') + code + '\n'; snRegCount();
+  }});
+}
+function openGlobalScan(){
+  openScan({ mode: 'global', float: false, continuous: true, onResult: (code) => globalScanHit(code) });
+}
+async function globalScanHit(code){
+  const mask = document.getElementById('scanMask'); if (!mask) return;
+  const fb = mask.querySelector('.scan-fb'); if (!fb) return;
+  fb.innerHTML = '<div style="padding:10px;color:#fff">查询中…</div>';
+  try {
+    const r = await get('/api/products/by-code?code=' + encodeURIComponent(code));
+    const p = r && r.product;
+    if (!p) { fb.innerHTML = '<div style="padding:10px;color:#ff8a8a">⚠ 未找到条码 ' + esc(code) + ' 对应商品</div>'; return; }
+    let stockHtml = '';
+    try {
+      const inv = await get('/api/inventory?pageSize=5000');
+      const rows = (inv && inv.rows) || [];
+      let total = 0;
+      rows.forEach(x => { if (Number(x.product_id) === Number(p.id)) total += Number(x.qty || 0); });
+      if (rows.length || total) {
+        stockHtml = '<div class="scan-hit-kpis"><div class="scan-hit-kpi"><div class="l">总库存</div><div class="v ' + (total > 0 ? 'up' : 'down') + '">' + total + '</div></div></div>';
+      }
+    } catch (e) {}
+    fb.innerHTML =
+      '<div class="scan-hit-top"><div><div class="scan-hit-name">' + esc(p.name || '') + '</div>' +
+      '<div class="scan-hit-meta">编码 ' + esc(p.material_code || p.sku || '—') + (p.model ? (' · 型号 ' + esc(p.model)) : '') + ' · 单位 ' + esc(p.unit || '—') + '</div></div></div>' +
+      '<div class="scan-hit-kpis">' +
+        '<div class="scan-hit-kpi"><div class="l">售价</div><div class="v">¥' + (Number(p.sale_price || 0).toFixed(2)) + '</div></div>' +
+        '<div class="scan-hit-kpi"><div class="l">成本</div><div class="v">¥' + (Number(p.cost_price || 0).toFixed(2)) + '</div></div>' +
+      '</div>' + stockHtml +
+      '<div class="scan-hit-acts">' +
+        '<button class="btn btn-primary btn-sm" onclick="openOrderModal(\'sale\')">🛒 开销售单</button>' +
+        '<button class="btn btn-ghost btn-sm" onclick="openOrderModal(\'purchase\')">📥 开采购单</button>' +
+        '<button class="btn btn-ghost btn-sm" onclick="openInterchangeModal(' + Number(p.id) + ')">⇄ 互换件</button>' +
+      '</div>';
+  } catch (e) { fb.innerHTML = '<div style="padding:10px;color:#ff8a8a">查询失败：' + (e && e.message || e) + '</div>'; }
+}
+
 </script>
