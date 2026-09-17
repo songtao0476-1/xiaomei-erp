@@ -1,0 +1,90 @@
+<wxs src="../../utils/dict.wxs" module="d" />
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <view class="search card">
+    <input class="si" placeholder="序列号 / 商品编码 / 名称" placeholder-class="ph" value="{{q}}" bindinput="onInput" confirm-type="search" bindconfirm="onSearch" />
+    <view class="scan" bindtap="onScan">📷 扫码</view>
+  </view>
+  <button class="btn-ghost sch" bindtap="onSearch">查 询</button>
+
+  <!-- 状态概览 -->
+  <view class="section-title" wx:if="{{stats}}">序列号总览</view>
+  <view class="kpis" wx:if="{{stats}}">
+    <view class="kpi card"><view class="num">{{stats.total}}</view><view class="lbl">已登记件</view></view>
+    <view class="kpi card"><view class="num warn">{{stats.warrantyDue}}</view><view class="lbl">质保临期</view></view>
+    <view class="kpi card"><view class="num danger">{{stats.warrantyExpired}}</view><view class="lbl">质保过期</view></view>
+    <view class="kpi card"><view class="num">{{stats.trackedProducts}}</view><view class="lbl">追溯商品</view></view>
+  </view>
+  <view class="dist" wx:if="{{stats}}">
+    <view class="chip" wx:for="{{d.serialStatusList(stats.dist)}}" wx:key="key">
+      <text class="cnum">{{item.count}}</text><text class="clbl">{{item.label}}</text>
+    </view>
+  </view>
+
+  <view class="warranty-bar" wx:if="{{stats}}" bindtap="toggleWarranty">
+    {{showWarranty ? '收起质保临期清单' : '查看质保临期 / 过期清单'}}
+  </view>
+  <view class="list" wx:if="{{showWarranty}}">
+    <view class="item card" wx:for="{{warrantyRows}}" wx:key="id">
+      <view class="top"><view class="name">{{item.sn}}</view><view class="dot {{item.warranty_until <= stats.dueDate ? 'danger' : 'warn'}}"></view></view>
+      <view class="meta"><text class="code">{{item.product_name}}</text><text class="spec" wx:if="{{item.party_name}}">· {{item.party_name}}</text></view>
+      <view class="stock">到期 {{item.warranty_until}}</view>
+    </view>
+    <view class="empty" wx:if="{{!warrantyRows.length}}">无临期 / 过期件</view>
+  </view>
+
+  <!-- 列表 -->
+  <view class="section-title" wx:if="{{list.length}}">共 {{total}} 件（点击查看全链路）</view>
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onTrace" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.sn}}</view>
+        <view class="tag">{{d.serialStatusLabel(item.status)}}</view>
+      </view>
+      <view class="meta">
+        <text class="code">{{item.product_name}}</text>
+        <text class="spec" wx:if="{{item.warehouse_name}}">· {{item.warehouse_name}}</text>
+      </view>
+      <view class="stock" wx:if="{{item.party_name}}">往来：{{item.party_name}}</view>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !list.length && !showWarranty}}">输入序列号或扫码追溯</view>
+
+  <!-- 追溯抽屉 -->
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">一物一码追溯</view>
+      <view class="dn">{{detail.sn}}</view>
+      <view class="tag big">{{detail.statusLabel}}</view>
+      <view class="dr"><text class="dk">商品</text><text class="dv">{{detail.productName}}</text></view>
+      <view class="dr"><text class="dk">编码</text><text class="dv">{{detail.code}}</text></view>
+      <view class="dr" wx:if="{{detail.spec}}"><text class="dk">规格</text><text class="dv">{{detail.spec}}</text></view>
+      <view class="dr"><text class="dk">仓库</text><text class="dv">{{detail.warehouseName || '—'}}</text></view>
+      <view class="dr" wx:if="{{detail.partyName}}"><text class="dk">往来</text><text class="dv">{{detail.partyName}}</text></view>
+      <view class="dr" wx:if="{{detail.machineNo}}"><text class="dk">整机</text><text class="dv">{{detail.machineNo}}</text></view>
+      <view class="dr" wx:if="{{detail.warrantyUntil}}"><text class="dk">质保至</text><text class="dv {{detail.warranty && detail.warranty.expired ? 'red' : ''}}">{{detail.warrantyUntil}}{{detail.warranty && detail.warranty.expired ? '（已过期）' : ''}}</text></view>
+      <view class="dr" wx:if="{{detail.inRef}}"><text class="dk">入库单</text><text class="dv">{{detail.inRef}}</text></view>
+      <view class="dr" wx:if="{{detail.outRef}}"><text class="dk">出库单</text><text class="dv">{{detail.outRef}}</text></view>
+
+      <view class="sub">事件流水（{{detail.events.length}}）</view>
+      <view class="timeline" wx:if="{{detail.events.length}}">
+        <view class="ev" wx:for="{{detail.events}}" wx:key="time" wx:for-index="ei">
+          <view class="et">{{item.etype}}</view>
+          <view class="em">{{item.from}} → {{item.to}}<text wx:if="{{item.ref}}"> · {{item.ref}}</text></view>
+          <view class="etm" wx:if="{{item.time}}">{{item.time}}{{item.actor ? ' · ' + item.actor : ''}}</view>
+        </view>
+      </view>
+      <view class="empty sm" wx:if="{{!detail.events.length}}">暂无事件</view>
+
+      <view class="sub" wx:if="{{detail.siblings.length}}">同批兄弟件（{{detail.siblings.length}}）</view>
+      <view class="sibs" wx:if="{{detail.siblings.length}}">
+        <view class="sib" wx:for="{{detail.siblings}}" wx:key="sn">
+          <text class="ssn">{{item.sn}}</text><text class="stag">{{d.serialStatusLabel(item.status)}}</text>
+        </view>
+      </view>
+
+      <view class="close" bindtap="closeDetail">关 闭</view>
+    </view>
+  </view>
+</view>

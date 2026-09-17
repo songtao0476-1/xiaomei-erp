@@ -1,0 +1,55 @@
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <view class="card pick">
+    <view class="pl">出库仓库<text class="req">*</text></view>
+    <picker mode="selector" range="{{whNames}}" value="{{whIndex}}" bindchange="onWhChange">
+      <view class="pv {{whIndex<0?'ph':''}}">{{whNames[whIndex<0?0:whIndex]}}</view>
+    </picker>
+  </view>
+
+  <view class="card pick">
+    <view class="pl">客户</view>
+    <picker mode="selector" range="{{custNames}}" value="{{custIndex}}" bindchange="onCustChange">
+      <view class="pv">{{custNames[custIndex]}}</view>
+    </picker>
+  </view>
+
+  <view class="card add">
+    <input class="ai" placeholder="扫描或输入商品编码 / 条码" placeholder-class="ph" value="{{code}}" bindinput="onCode" confirm-type="done" bindconfirm="onAddCode" />
+    <view class="ab" bindtap="onScan">📷</view>
+    <view class="ab go" bindtap="onAddCode">添加</view>
+  </view>
+
+  <view class="section-title" wx:if="{{lines.length}}">明细（{{lines.length}} 项）</view>
+  <view class="line card" wx:for="{{lines}}" wx:key="product_id">
+    <view class="ln">
+      <view class="nm">{{item.name}}</view>
+      <view class="rm" bindtap="onDel" data-i="{{index}}">✕</view>
+    </view>
+    <view class="meta">{{item.material_code || item.sku || '—'}} · 库存 {{f.num(item.stock)}} {{item.unit}}</view>
+    <view class="ctrl">
+      <view class="price">
+        <text class="pl">单价</text>
+        <input class="pi" type="digit" value="{{item.price}}" data-i="{{index}}" bindinput="onPrice" />
+      </view>
+      <view class="stepper">
+        <view class="sm" bindtap="onDec" data-i="{{index}}">−</view>
+        <view class="sq">{{item.qty}}</view>
+        <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
+      </view>
+    </view>
+    <view class="sub">小计 {{f.money(item.price * item.qty)}}</view>
+  </view>
+
+  <view class="empty" wx:if="{{!lines.length}}">扫码或输入编码，添加要销售的货品</view>
+
+  <view class="card note">
+    <view class="pl">备注</view>
+    <input class="ni" placeholder="选填：收货信息、约定等" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
+  </view>
+</view>
+
+<view class="footbar">
+  <view class="total">合计 <text class="red">{{f.money(total)}}</text></view>
+  <button class="btn-primary submit {{lines.length && whIndex>=0 ? '' : 'dis'}}" loading="{{loading}}" disabled="{{loading}}" bindtap="onSubmit">提交开单</button>
+</view>

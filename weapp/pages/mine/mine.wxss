@@ -1,0 +1,28 @@
+.pg { padding: 24rpx; }
+.profile { display: flex; align-items: center; padding: 32rpx; }
+.profile .ava {
+  width: 96rpx; height: 96rpx; border-radius: 50%;
+  background: linear-gradient(135deg, #e23744, #c02733); color: #fff;
+  font-size: 42rpx; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; margin-right: 24rpx;
+}
+.profile .nm { font-size: 34rpx; font-weight: 800; }
+.profile .rl { font-size: 24rpx; color: var(--txt3); margin-top: 8rpx; }
+
+.wslist { margin-top: 8rpx; }
+.ws { display: flex; align-items: center; justify-content: space-between; margin-top: 14rpx; padding: 24rpx; }
+.ws.on { border: 2rpx solid var(--red); }
+.ws .wn { font-size: 30rpx; font-weight: 700; }
+.ws .wr { font-size: 23rpx; color: var(--txt3); margin-top: 6rpx; }
+.ws .tag { background: var(--red); color: #fff; font-size: 22rpx; padding: 6rpx 16rpx; border-radius: 20rpx; }
+
+.logout { margin-top: 40rpx; padding: 24rpx 0; color: var(--danger); font-weight: 700; }
+.about { text-align: center; color: var(--txt3); font-size: 22rpx; margin-top: 40rpx; }
+
+.menu { padding: 8rpx 24rpx; margin-top: 8rpx; }
+.mi { display: flex; align-items: center; padding: 26rpx 0; border-bottom: 1rpx solid var(--line); }
+.mi:last-child { border-bottom: none; }
+.mi-ico { width: 64rpx; height: 64rpx; border-radius: 16rpx; background: #f6f7f9; display: flex; align-items: center; justify-content: center; font-size: 34rpx; margin-right: 20rpx; }
+.mi-t { font-size: 29rpx; font-weight: 700; width: 180rpx; }
+.mi-d { flex: 1; font-size: 22rpx; color: var(--txt3); }
+.mi-ar { font-size: 36rpx; color: var(--txt3); }

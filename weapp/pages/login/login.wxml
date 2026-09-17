@@ -1,0 +1,20 @@
+<view class="login">
+  <view class="brand">
+    <view class="logo">莓</view>
+    <view class="title">小莓ERP系统</view>
+    <view class="slogan">工程机械进销存 · 一部手机全搞定</view>
+    <view class="sub">网页 / 手机 / 平板 多端同步 · 数据云端一体</view>
+  </view>
+
+  <view class="form card">
+    <input class="ipt" placeholder="用户名" placeholder-class="ph" value="{{username}}" bindinput="onUser" />
+    <input class="ipt" placeholder="密码" placeholder-class="ph" password value="{{password}}" bindinput="onPw" />
+    <view class="err" wx:if="{{err}}">{{err}}</view>
+    <button class="btn-primary submit" loading="{{loading}}" disabled="{{loading}}" bindtap="onLogin">登 录</button>
+  </view>
+
+  <view class="tip">
+    <view>演示账号：<text class="red">mbbm</text> / <text class="red">1234</text></view>
+    <view class="mt2 txt3">正式账号请联系管理员，或由「小莓大脑」发放注册码开通独立账套</view>
+  </view>
+</view>

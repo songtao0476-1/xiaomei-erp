@@ -1,0 +1,98 @@
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <view class="tabs">
+    <view class="tab {{tab==='overview'?'on':''}}" bindtap="switchTab" data-v="overview">概览</view>
+    <view class="tab {{tab==='sales'?'on':''}}" bindtap="switchTab" data-v="sales">销量</view>
+    <view class="tab {{tab==='top'?'on':''}}" bindtap="switchTab" data-v="top">热销</view>
+    <view class="tab {{tab==='low'?'on':''}}" bindtap="switchTab" data-v="low">低库存</view>
+    <view class="tab {{tab==='compare'?'on':''}}" bindtap="switchTab" data-v="compare">同环比</view>
+  </view>
+
+  <!-- 概览 -->
+  <block wx:if="{{tab==='overview'}}">
+    <view class="section-title" wx:if="{{overview}}">经营概览</view>
+    <view class="kpis2" wx:if="{{overview}}">
+      <view class="kpi card"><view class="num">{{f.money(overview.today_sales)}}</view><view class="lbl">今日销售</view></view>
+      <view class="kpi card"><view class="num">{{f.money(overview.month_sales)}}</view><view class="lbl">本月销售</view></view>
+    </view>
+    <view class="kpis2" wx:if="{{overview}}">
+      <view class="kpi card"><view class="num">{{f.money(overview.receivable)}}</view><view class="lbl">应收</view></view>
+      <view class="kpi card"><view class="num">{{f.money(overview.payable)}}</view><view class="lbl">应付</view></view>
+      <view class="kpi card"><view class="num danger">{{overview.low_stock}}</view><view class="lbl">低库存</view></view>
+    </view>
+    <view class="kpis3" wx:if="{{overview}}">
+      <view class="kpi card"><view class="num">{{overview.products}}</view><view class="lbl">商品</view></view>
+      <view class="kpi card"><view class="num">{{overview.customers}}</view><view class="lbl">客户</view></view>
+      <view class="kpi card"><view class="num">{{overview.suppliers}}</view><view class="lbl">供应商</view></view>
+      <view class="kpi card"><view class="num">{{f.money(overview.inventory_value)}}</view><view class="lbl">库存价值</view></view>
+    </view>
+    <view class="empty" wx:if="{{!overview}}">加载中…</view>
+  </block>
+
+  <!-- 销量按日 -->
+  <block wx:if="{{tab==='sales'}}">
+    <view class="section-title">近 14 日确认销售</view>
+    <view class="list">
+      <view class="srow card" wx:for="{{sales}}" wx:key="day">
+        <view class="sday">{{item.day}}</view>
+        <view class="sbar"><view class="sfill" style="width:{{item.pct}}%"></view></view>
+        <view class="sval">{{f.money(item.total)}}</view>
+      </view>
+      <view class="empty" wx:if="{{!sales.length}}">暂无数据</view>
+    </view>
+  </block>
+
+  <!-- 热销 -->
+  <block wx:if="{{tab==='top'}}">
+    <view class="section-title">热销商品 TOP</view>
+    <view class="list">
+      <view class="trow card" wx:for="{{top}}" wx:key="name">
+        <view class="tname">{{item.name}}</view>
+        <view class="tmeta">销量 {{f.num(item.qty)}} {{item.unit}}</view>
+        <view class="tamt"><text class="rev">{{f.money(item.revenue)}}</text><text class="pro">毛利 {{f.money(item.profit)}}</text></view>
+      </view>
+      <view class="empty" wx:if="{{!top.length}}">暂无数据</view>
+    </view>
+  </block>
+
+  <!-- 低库存 -->
+  <block wx:if="{{tab==='low'}}">
+    <view class="section-title">低于安全库存</view>
+    <view class="list">
+      <view class="lrow card" wx:for="{{low}}" wx:key="name">
+        <view class="lname">{{item.name}}</view>
+        <view class="lmeta" wx:if="{{item.sku}}">编码 {{item.sku}}</view>
+        <view class="lamt"><text class="q red">{{f.num(item.qty)}}</text><text class="sf">安全 {{f.num(item.safety)}}</text></view>
+      </view>
+      <view class="empty" wx:if="{{!low.length}}">无低库存商品</view>
+    </view>
+  </block>
+
+  <!-- 同环比 -->
+  <block wx:if="{{tab==='compare'}}">
+    <view class="section-title" wx:if="{{compare}}">近 30 天 vs 上一期 / 去年同期</view>
+    <view class="cmp" wx:if="{{compare}}">
+      <view class="crow card">
+        <view class="cl">本期收入</view><view class="cv">{{f.money(compare.current.revenue)}}</view>
+        <view class="cp">环比 {{compare.mom.revenue_pct===null?'—':compare.mom.revenue_pct+'%'}} · 同比 {{compare.yoyP.revenue_pct===null?'—':compare.yoyP.revenue_pct+'%'}}</view>
+      </view>
+      <view class="crow card">
+        <view class="cl">本期毛利</view><view class="cv">{{f.money(compare.current.gross)}}</view>
+        <view class="cp">环比 {{compare.mom.gross_pct===null?'—':compare.mom.gross_pct+'%'}} · 同比 {{compare.yoyP.gross_pct===null?'—':compare.yoyP.gross_pct+'%'}}</view>
+      </view>
+      <view class="crow card">
+        <view class="cl">本期订单</view><view class="cv">{{compare.current.orders}}</view>
+        <view class="cp">毛利率 {{compare.current.margin}}%</view>
+      </view>
+      <view class="crow card">
+        <view class="cl">上期收入</view><view class="cv">{{f.money(compare.prev.revenue)}}</view>
+        <view class="cp">上期毛利 {{f.money(compare.prev.gross)}}</view>
+      </view>
+      <view class="crow card">
+        <view class="cl">去年同期收入</view><view class="cv">{{f.money(compare.yoy.revenue)}}</view>
+        <view class="cp">去年同期毛利 {{f.money(compare.yoy.gross)}}</view>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!compare}}">加载中…</view>
+  </block>
+</view>

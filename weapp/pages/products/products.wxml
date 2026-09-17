@@ -1,0 +1,40 @@
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <view class="search card">
+    <input class="si" placeholder="搜索名称 / 编码 / 条码" placeholder-class="ph" value="{{q}}" bindinput="onInput" confirm-type="search" bindconfirm="onSearch" />
+    <view class="scan" bindtap="onScan">📷 扫码</view>
+  </view>
+  <button class="btn-ghost sch" bindtap="onSearch">查 询</button>
+
+  <view class="section-title" wx:if="{{list.length}}">共 {{list.length}} 条</view>
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onTap" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.name}}</view>
+        <view class="price">{{f.money(item.sale_price)}}</view>
+      </view>
+      <view class="meta">
+        <text class="code">{{item.material_code || item.sku || '—'}}</text>
+        <text class="spec" wx:if="{{item.spec}}">· {{item.spec}}</text>
+      </view>
+      <view class="stock">库存 {{f.num(item.total_qty)}} {{item.unit}}</view>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !list.length}}">输入关键字或扫码查货</view>
+
+  <!-- 详情抽屉 -->
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">商品详情</view>
+      <view class="dr"><text class="dk">名称</text><text class="dv">{{detail.name}}</text></view>
+      <view class="dr"><text class="dk">编码</text><text class="dv">{{detail.material_code || detail.sku || '—'}}</text></view>
+      <view class="dr" wx:if="{{detail.spec}}"><text class="dk">规格</text><text class="dv">{{detail.spec}}</text></view>
+      <view class="dr"><text class="dk">单位</text><text class="dv">{{detail.unit || '—'}}</text></view>
+      <view class="dr"><text class="dk">售价</text><text class="dv red">{{f.money(detail.sale_price)}}</text></view>
+      <view class="dr"><text class="dk">库存</text><text class="dv">{{f.num(detail.total_qty)}} {{detail.unit}}</text></view>
+      <view class="dr" wx:if="{{detail.barcode}}"><text class="dk">条码</text><text class="dv">{{detail.barcode}}</text></view>
+      <view class="close" bindtap="closeDetail">关 闭</view>
+    </view>
+  </view>
+</view>

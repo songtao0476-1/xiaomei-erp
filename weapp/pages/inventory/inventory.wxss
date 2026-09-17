@@ -1,0 +1,23 @@
+.pg { padding: 24rpx; }
+.pick { display: flex; align-items: center; margin-bottom: 16rpx; }
+.pick .pl { width: 120rpx; font-size: 28rpx; color: var(--txt2); }
+.pick .pv { flex: 1; font-size: 28rpx; }
+
+.search { display: flex; align-items: center; padding: 10rpx 14rpx 10rpx 20rpx; margin-bottom: 16rpx; }
+.search .si { flex: 1; font-size: 28rpx; }
+.search .sb { background: linear-gradient(120deg, #e23744, #c02733); color: #fff; font-size: 26rpx; font-weight: 600; padding: 16rpx 22rpx; border-radius: 12rpx; margin-left: 12rpx; }
+
+.summary { display: flex; gap: 16rpx; margin-bottom: 16rpx; }
+.summary .s { flex: 1; background: var(--card); border-radius: 16rpx; padding: 22rpx; text-align: center; box-shadow: 0 4rpx 20rpx rgba(0,0,0,0.04); }
+.summary .n { font-size: 34rpx; font-weight: 800; }
+.summary .n.warn { color: var(--warn); }
+.summary .l { font-size: 22rpx; color: var(--txt3); margin-top: 6rpx; }
+
+.list { margin-top: 4rpx; }
+.item { margin-top: 14rpx; padding: 22rpx; }
+.item .top { display: flex; justify-content: space-between; align-items: baseline; }
+.item .name { font-size: 29rpx; font-weight: 700; flex: 1; }
+.item .qty { font-size: 27rpx; font-weight: 700; color: var(--ok); }
+.item .qty.low { color: var(--warn); }
+.item .qty.zero { color: var(--danger); }
+.item .meta { margin-top: 8rpx; font-size: 23rpx; color: var(--txt3); }

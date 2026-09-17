@@ -1,0 +1,70 @@
+<wxs src="../../utils/dict.wxs" module="d" />
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <!-- 核销看板 -->
+  <view class="section-title" wx:if="{{summary}}">核销看板</view>
+  <view class="kpis" wx:if="{{summary}}">
+    <view class="kpi card"><view class="num danger">{{f.money(summary.net_remain)}}</view><view class="lbl">净应收</view></view>
+    <view class="kpi card"><view class="num">{{f.money(summary.out.remain)}}</view><view class="lbl">销项待核</view></view>
+    <view class="kpi card"><view class="num">{{f.money(summary.inp.remain)}}</view><view class="lbl">进项待收</view></view>
+  </view>
+  <view class="kpis sm" wx:if="{{summary}}">
+    <view class="kpi card"><view class="num">{{summary.settled_cnt}}</view><view class="lbl">已核销</view></view>
+    <view class="kpi card"><view class="num warn">{{summary.unsettled}}</view><view class="lbl">未核销</view></view>
+    <view class="kpi card"><view class="num warn">{{summary.partial}}</view><view class="lbl">部分</view></view>
+    <view class="kpi card"><view class="num danger">{{summary.overdue.count}}</view><view class="lbl">逾期</view></view>
+  </view>
+  <view class="overdue" wx:if="{{summary && summary.overdue.count > 0}}">
+    <view class="ot">逾期催收（{{summary.overdue.count}} 张 · 待收 {{f.money(summary.overdue.amount)}}）</view>
+    <view class="orow" wx:for="{{summary.overdue.top}}" wx:key="id">
+      <text class="oc">{{item.code}}</text><text class="op">{{item.party}}</text><text class="oa red">{{f.money(item.remain)}}</text>
+    </view>
+  </view>
+
+  <!-- 筛选 -->
+  <view class="filters">
+    <view class="fchip {{dir===''?'on':''}}" bindtap="onFilterDir" data-v="">全部</view>
+    <view class="fchip {{dir==='out'?'on':''}}" bindtap="onFilterDir" data-v="out">销项</view>
+    <view class="fchip {{dir==='in'?'on':''}}" bindtap="onFilterDir" data-v="in">进项</view>
+  </view>
+  <view class="filters">
+    <view class="fchip {{settle===''?'on':''}}" bindtap="onFilterSettle" data-v="">全部</view>
+    <view class="fchip {{settle==='unsettled'?'on':''}}" bindtap="onFilterSettle" data-v="unsettled">未核销</view>
+    <view class="fchip {{settle==='partial'?'on':''}}" bindtap="onFilterSettle" data-v="partial">部分</view>
+    <view class="fchip {{settle==='settled'?'on':''}}" bindtap="onFilterSettle" data-v="settled">已核销</view>
+  </view>
+
+  <view class="section-title" wx:if="{{list.length}}">发票台账（{{list.length}}）</view>
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onTap" data-i="{{index}}">
+      <view class="top">
+        <view class="code">{{item.code}}<text class="dir" wx:if="{{item.direction}}">{{d.directionLabel(item.direction)}}</text></view>
+        <view class="tag {{item.settle_status==='settled'?'ok':(item.settle_status==='void'?'mut':(item.settle_status==='partial'?'warn':'danger'))}}">{{d.settleStatusLabel(item.settle_status)}}</view>
+      </view>
+      <view class="meta"><text class="party">{{item.customer_name || '—'}}</text><text class="no" wx:if="{{item.invoice_no}}">票号 {{item.invoice_no}}</text></view>
+      <view class="amt">
+        <text class="a">票面 {{f.money(item.amount)}}</text>
+        <text class="r" wx:if="{{item.settle_status!=='settled' && item.settle_status!=='void'}}">待核 {{f.money(item.remain)}}</text>
+      </view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无发票</view>
+
+  <!-- 详情抽屉 -->
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">发票详情</view>
+      <view class="dn">{{detail.code}} <text class="dir">{{d.directionLabel(detail.direction)}}</text></view>
+      <view class="dr"><text class="dk">往来</text><text class="dv">{{detail.customerName || '—'}}</text></view>
+      <view class="dr"><text class="dk">票号</text><text class="dv">{{detail.invoiceNo || '—'}}</text></view>
+      <view class="dr"><text class="dk">类型</text><text class="dv">{{detail.invoiceType || '—'}}</text></view>
+      <view class="dr"><text class="dk">票面</text><text class="dv">{{f.money(detail.amount)}}</text></view>
+      <view class="dr"><text class="dk">已核</text><text class="dv">{{f.money(detail.settledAmt)}}</text></view>
+      <view class="dr"><text class="dk">待核</text><text class="dv red">{{f.money(detail.remain)}}</text></view>
+      <view class="dr" wx:if="{{detail.dueDate}}"><text class="dk">到期</text><text class="dv">{{detail.dueDate}}</text></view>
+      <view class="dr" wx:if="{{detail.note}}"><text class="dk">备注</text><text class="dv">{{detail.note}}</text></view>
+      <view class="settle {{detail.settleStatus==='settled' || detail.settleStatus==='void' ? 'dis' : ''}}" bindtap="onSettle">核销（全额 {{f.money(detail.remain)}}）</view>
+      <view class="close" bindtap="closeDetail">关 闭</view>
+    </view>
+  </view>
+</view>

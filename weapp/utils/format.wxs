@@ -1,0 +1,13 @@
+// 小莓ERP 小程序格式化（WXS，WXML 内可调用）
+var money = function (n) {
+  n = Number(n) || 0;
+  return '¥' + n.toFixed(2);
+};
+var num = function (n) {
+  n = Number(n) || 0;
+  return n.toFixed(0);
+};
+module.exports = {
+  money: money,
+  num: num,
+};

@@ -1,0 +1,34 @@
+{
+  "pages": [
+    "pages/login/login",
+    "pages/home/home",
+    "pages/products/products",
+    "pages/order/order",
+    "pages/inventory/inventory",
+    "pages/mine/mine",
+    "pages/serials/serials",
+    "pages/invoices/invoices",
+    "pages/reports/reports"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#1f1f1f",
+    "navigationBarTitleText": "小莓ERP",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f5f6f8",
+    "enablePullDownRefresh": false
+  },
+  "tabBar": {
+    "color": "#9aa0a6",
+    "selectedColor": "#e23744",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/home/home", "text": "首页" },
+      { "pagePath": "pages/products/products", "text": "查货" },
+      { "pagePath": "pages/inventory/inventory", "text": "库存" },
+      { "pagePath": "pages/mine/mine", "text": "我的" }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

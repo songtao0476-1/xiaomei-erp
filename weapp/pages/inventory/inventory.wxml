@@ -1,0 +1,35 @@
+<wxs src="../../utils/format.wxs" module="f" />
+<view class="pg">
+  <view class="card pick">
+    <view class="pl">仓库</view>
+    <picker mode="selector" range="{{whNames}}" value="{{whIndex}}" bindchange="onWhChange">
+      <view class="pv">{{whNames[whIndex]}}</view>
+    </picker>
+  </view>
+
+  <view class="search card">
+    <input class="si" placeholder="搜索名称 / 编码 / 条码" placeholder-class="ph" value="{{q}}" bindinput="onInput" confirm-type="search" bindconfirm="onSearch" />
+    <view class="sb" bindtap="onSearch">查询</view>
+  </view>
+
+  <view class="summary" wx:if="{{summary}}">
+    <view class="s"><view class="n">{{summary.kinds}}</view><view class="l">品类</view></view>
+    <view class="s"><view class="n">{{f.num(summary.qty)}}</view><view class="l">总件数</view></view>
+    <view class="s"><view class="n warn" wx:if="{{summary.low_cnt>0}}">{{summary.low_cnt}}</view><view class="n" wx:else>0</view><view class="l">偏低预警</view></view>
+  </view>
+
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id">
+      <view class="top">
+        <view class="name">{{item.name}}</view>
+        <view class="qty {{item.total_qty<=0?'zero':(item.total_qty<=item.safety_stock?'low':'')}}">{{f.num(item.total_qty)}} {{item.unit}}</view>
+      </view>
+      <view class="meta">
+        <text class="code">{{item.material_code || item.sku || '—'}}</text>
+        <text class="spec" wx:if="{{item.spec}}">· {{item.spec}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无库存数据</view>
+</view>

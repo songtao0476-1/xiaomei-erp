@@ -1,0 +1,49 @@
+<view class="home">
+  <view class="head">
+    <view>
+      <view class="hi">{{greeting}}，{{wsName}}</view>
+      <view class="role">{{roleText}}</view>
+    </view>
+    <view class="ava">{{avatarText}}</view>
+  </view>
+
+  <view class="stats">
+    <view class="stat card">
+      <view class="num">{{stats.kinds}}</view>
+      <view class="lbl">库存种类</view>
+    </view>
+    <view class="stat card">
+      <view class="num">{{stats.qty}}</view>
+      <view class="lbl">库存总件数</view>
+    </view>
+    <view class="stat card">
+      <view class="num warn" wx:if="{{stats.lowCnt > 0}}">{{stats.lowCnt}}</view>
+      <view class="num" wx:else>0</view>
+      <view class="lbl">库存预警</view>
+    </view>
+  </view>
+
+  <view class="section-title">快捷操作</view>
+  <view class="tiles">
+    <view class="tile" bindtap="goOrder">
+      <view class="ico" style="background:#fdecee">🧾</view>
+      <view class="t">开单</view>
+      <view class="d">扫码开销售单</view>
+    </view>
+    <view class="tile" bindtap="goProducts">
+      <view class="ico" style="background:#eaf3ff">🔍</view>
+      <view class="t">查货</view>
+      <view class="d">商品/库存速查</view>
+    </view>
+    <view class="tile" bindtap="goInventory">
+      <view class="ico" style="background:#eafaf1">📦</view>
+      <view class="t">实时库存</view>
+      <view class="d">分仓库存明细</view>
+    </view>
+    <view class="tile" bindtap="goMine">
+      <view class="ico" style="background:#f3eaff">👤</view>
+      <view class="t">我的</view>
+      <view class="d">账套/退出</view>
+    </view>
+  </view>
+</view>

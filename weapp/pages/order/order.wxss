@@ -1,0 +1,49 @@
+.pg { padding: 24rpx 24rpx 180rpx; }
+
+.pick { margin-bottom: 16rpx; display: flex; align-items: center; }
+.pick .pl { width: 150rpx; font-size: 28rpx; color: var(--txt2); flex-shrink: 0; }
+.pick .req { color: var(--red); margin-left: 6rpx; }
+.pick .pv { flex: 1; font-size: 28rpx; color: var(--txt); }
+.pick .ph { color: #b6bac0; }
+
+.add { display: flex; align-items: center; padding: 10rpx 14rpx 10rpx 20rpx; margin-bottom: 16rpx; }
+.add .ai { flex: 1; font-size: 28rpx; }
+.add .ab {
+  background: #f2f3f5; color: var(--txt); font-size: 30rpx; font-weight: 700;
+  padding: 14rpx 22rpx; border-radius: 12rpx; margin-left: 10rpx;
+}
+.add .ab.go { background: linear-gradient(120deg, #e23744, #c02733); color: #fff; }
+
+.line { margin-top: 16rpx; padding: 22rpx; }
+.line .ln { display: flex; justify-content: space-between; align-items: flex-start; }
+.line .nm { font-size: 30rpx; font-weight: 700; flex: 1; }
+.line .rm { color: var(--txt3); font-size: 28rpx; padding: 0 6rpx; }
+.line .meta { font-size: 23rpx; color: var(--txt3); margin-top: 8rpx; }
+.line .ctrl { display: flex; justify-content: space-between; align-items: center; margin-top: 18rpx; }
+.line .price { display: flex; align-items: center; }
+.line .price .pl { font-size: 24rpx; color: var(--txt3); margin-right: 10rpx; }
+.line .pi {
+  background: #f2f3f5; border-radius: 10rpx; padding: 12rpx 16rpx;
+  width: 180rpx; font-size: 28rpx;
+}
+.stepper { display: flex; align-items: center; }
+.stepper .sm {
+  width: 60rpx; height: 60rpx; border-radius: 12rpx; background: #f2f3f5;
+  display: flex; align-items: center; justify-content: center; font-size: 36rpx; color: var(--txt);
+}
+.stepper .sq { min-width: 70rpx; text-align: center; font-size: 30rpx; font-weight: 700; }
+.line .sub { margin-top: 14rpx; font-size: 26rpx; color: var(--red); font-weight: 700; text-align: right; }
+
+.note { margin-top: 16rpx; display: flex; align-items: center; }
+.note .pl { width: 150rpx; font-size: 28rpx; color: var(--txt2); }
+.note .ni { flex: 1; font-size: 28rpx; }
+
+.footbar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; padding: 18rpx 28rpx;
+  background: #fff; border-top: 1rpx solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+}
+.footbar .total { flex: 1; font-size: 30rpx; }
+.footbar .total .red { font-size: 38rpx; font-weight: 800; }
+.footbar .submit { width: 320rpx; padding: 22rpx 0; }
+.footbar .submit.dis { opacity: 0.45; }

@@ -1,0 +1,47 @@
+// 小莓ERP 小程序字典映射（WXS，WXML 内可调用；WXML 不能调用页面 JS 方法）
+// 与后端 SERIAL_STATUS / settleStatusOf / 进销项方向保持同一份口径
+
+var SERIAL_STATUS = {
+  instock: '在库',
+  sold: '已售',
+  installed: '已装机',
+  service: '售后中',
+  returned: '已退回',
+  scrap: '已报废'
+};
+var serialStatusLabel = function (s) {
+  return SERIAL_STATUS[s] || s || '';
+};
+
+// 发票核销状态：unsettled 未核销 / partial 部分 / settled 已核销 / void 作废
+var SETTLE_STATUS = {
+  unsettled: '未核销',
+  partial: '部分核销',
+  settled: '已核销',
+  void: '已作废'
+};
+var settleStatusLabel = function (s) {
+  return SETTLE_STATUS[s] || s || '';
+};
+
+var directionLabel = function (d) {
+  return d === 'in' ? '进项' : (d === 'out' ? '销项' : '');
+};
+
+// 序列化状态分布数组（固定顺序，供 KPI 渲染）
+var SERIAL_STATUS_ORDER = ['instock', 'sold', 'installed', 'service', 'returned', 'scrap'];
+var serialStatusList = function (dist) {
+  var out = [];
+  for (var i = 0; i < SERIAL_STATUS_ORDER.length; i++) {
+    var k = SERIAL_STATUS_ORDER[i];
+    out.push({ key: k, label: SERIAL_STATUS[k], count: (dist && dist[k]) ? dist[k] : 0 });
+  }
+  return out;
+};
+
+module.exports = {
+  serialStatusLabel: serialStatusLabel,
+  settleStatusLabel: settleStatusLabel,
+  directionLabel: directionLabel,
+  serialStatusList: serialStatusList
+};

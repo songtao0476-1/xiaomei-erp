@@ -1,0 +1,4 @@
+{
+  "desc": "小莓ERP小程序页面索引",
+  "rules": [{ "action": "allow", "page": "*" }]
+}

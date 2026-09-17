@@ -1,0 +1,36 @@
+.pg { padding: 24rpx; }
+.search { display: flex; align-items: center; padding: 10rpx 14rpx 10rpx 20rpx; }
+.si { flex: 1; font-size: 28rpx; }
+.ph { color: #b6bac0; }
+.scan {
+  background: linear-gradient(120deg, #e23744, #c02733); color: #fff;
+  font-size: 26rpx; font-weight: 600; padding: 16rpx 22rpx; border-radius: 12rpx; margin-left: 12rpx;
+}
+.sch { margin-top: 16rpx; padding: 18rpx 0; font-size: 28rpx; }
+
+.list { margin-top: 8rpx; }
+.item { margin-top: 16rpx; padding: 24rpx; }
+.item .top { display: flex; justify-content: space-between; align-items: baseline; }
+.item .name { font-size: 30rpx; font-weight: 700; }
+.item .price { font-size: 30rpx; font-weight: 800; color: var(--red); }
+.item .meta { margin-top: 10rpx; font-size: 24rpx; color: var(--txt2); }
+.item .code { color: var(--txt2); }
+.item .spec { color: var(--txt3); }
+.item .stock { margin-top: 12rpx; font-size: 24rpx; color: var(--txt3); }
+
+.mask {
+  position: fixed; left: 0; right: 0; top: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-end; z-index: 50;
+}
+.sheet {
+  width: 100%; background: #fff; border-radius: 28rpx 28rpx 0 0;
+  padding: 36rpx 36rpx 48rpx; box-sizing: border-box;
+}
+.dh { font-size: 32rpx; font-weight: 800; margin-bottom: 20rpx; }
+.dr { display: flex; padding: 16rpx 0; border-bottom: 1rpx solid var(--line); font-size: 28rpx; }
+.dk { width: 140rpx; color: var(--txt3); flex-shrink: 0; }
+.dv { flex: 1; color: var(--txt); word-break: break-all; }
+.close {
+  margin-top: 30rpx; background: #f2f3f5; text-align: center; padding: 24rpx;
+  border-radius: 14rpx; font-weight: 700; color: var(--txt);
+}

@@ -1,0 +1,33 @@
+.login {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60rpx 56rpx;
+  background: linear-gradient(180deg, #2a2a2e 0%, #1f1f1f 40%, #f5f6f8 40%, #f5f6f8 100%);
+}
+
+.brand { text-align: center; margin-bottom: 48rpx; }
+.logo {
+  width: 120rpx; height: 120rpx; border-radius: 32rpx;
+  background: linear-gradient(135deg, #e23744, #c02733);
+  color: #fff; font-size: 64rpx; font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0 auto 24rpx;
+  box-shadow: 0 10rpx 30rpx rgba(226, 55, 68, 0.35);
+}
+.title { font-size: 44rpx; font-weight: 800; color: #fff; }
+.slogan { font-size: 28rpx; font-weight: 600; color: #ffd5d9; margin-top: 14rpx; letter-spacing: 1rpx; }
+.sub { font-size: 22rpx; color: #c9c9cf; margin-top: 10rpx; }
+
+.form { width: 100%; margin-top: 20rpx; }
+.ipt {
+  background: #f2f3f5; border-radius: 12rpx;
+  padding: 24rpx; font-size: 30rpx; margin-bottom: 20rpx;
+}
+.ph { color: #b6bac0; }
+.err { color: var(--danger); font-size: 24rpx; margin-bottom: 12rpx; }
+.submit { margin-top: 8rpx; padding: 22rpx 0; }
+
+.tip { margin-top: 40rpx; text-align: center; font-size: 24rpx; color: var(--txt2); line-height: 1.7; }

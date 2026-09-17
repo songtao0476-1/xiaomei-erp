@@ -1,0 +1,37 @@
+<view class="pg">
+  <view class="profile card">
+    <view class="ava">{{avatarText}}</view>
+    <view class="info">
+      <view class="nm">{{wsName}}</view>
+      <view class="rl">{{roleText}}</view>
+    </view>
+  </view>
+
+  <view class="section-title">我的账套（点击切换）</view>
+  <view class="wslist">
+    <view class="ws card {{ws.id===currentId?'on':''}}" wx:for="{{workspaces}}" wx:key="id" bindtap="onSwitch" data-id="{{item.id}}">
+      <view class="wsinfo">
+        <view class="wn">{{item.name}}</view>
+        <view class="wr">{{item.role === 'owner' ? '老板（超管）' : (item.role === 'manager' ? '管理员' : (item.role === 'operator' ? '操作员' : '只读'))}}</view>
+      </view>
+      <view class="tag" wx:if="{{item.id===currentId}}">当前</view>
+    </view>
+  </view>
+
+  <view class="section-title">业务功能</view>
+  <view class="menu card">
+    <view class="mi" bindtap="goSerials">
+      <view class="mi-ico">🔖</view><view class="mi-t">序列号追溯</view><view class="mi-d">一物一码 · 全链路档案</view><view class="mi-ar">›</view>
+    </view>
+    <view class="mi" bindtap="goInvoices">
+      <view class="mi-ico">🧾</view><view class="mi-t">发票核销</view><view class="mi-d">应收核销 · 逾期催收</view><view class="mi-ar">›</view>
+    </view>
+    <view class="mi" bindtap="goReports">
+      <view class="mi-ico">📊</view><view class="mi-t">经营报表</view><view class="mi-d">销售 · 毛利 · 同环比</view><view class="mi-ar">›</view>
+    </view>
+  </view>
+
+  <button class="btn-ghost logout" bindtap="onLogout">退出登录</button>
+
+  <view class="about">小莓ERP · 工程机械进销存</view>
+</view>

@@ -1,0 +1,76 @@
+/* 小莓ERP 小程序全局样式（红黑主题，与 Web/Android 端一致） */
+page {
+  --red: #e23744;
+  --red-deep: #c02733;
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --txt: #1f1f1f;
+  --txt2: #5b6168;
+  --txt3: #9aa0a6;
+  --line: #ececf0;
+  --ok: #1aa260;
+  --warn: #e8920c;
+  --danger: #e23744;
+  background: var(--bg);
+  color: var(--txt);
+  font-family: -apple-system, "PingFang SC", "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 28rpx;
+}
+
+view, text, input, button { box-sizing: border-box; }
+
+.red { color: var(--red); }
+.txt2 { color: var(--txt2); }
+.txt3 { color: var(--txt3); }
+
+.card {
+  background: var(--card);
+  border-radius: 20rpx;
+  padding: 28rpx;
+  box-shadow: 0 4rpx 20rpx rgba(0, 0, 0, 0.04);
+}
+
+.btn-primary {
+  background: linear-gradient(120deg, var(--red), var(--red-deep));
+  color: #fff;
+  border-radius: 14rpx;
+  font-weight: 700;
+  font-size: 30rpx;
+  border: none;
+}
+.btn-primary[disabled] { opacity: 0.5; }
+
+.btn-ghost {
+  background: #fff;
+  color: var(--txt);
+  border: 1rpx solid var(--line);
+  border-radius: 14rpx;
+}
+
+.row { display: flex; align-items: center; }
+.between { justify-content: space-between; }
+.mt { margin-top: 20rpx; }
+.mt2 { margin-top: 12rpx; }
+
+.input {
+  background: #f2f3f5;
+  border-radius: 12rpx;
+  padding: 22rpx 24rpx;
+  font-size: 28rpx;
+  width: 100%;
+}
+
+.section-title {
+  font-size: 26rpx;
+  color: var(--txt3);
+  font-weight: 600;
+  margin: 28rpx 4rpx 14rpx;
+  letter-spacing: 1rpx;
+}
+
+.empty {
+  text-align: center;
+  color: var(--txt3);
+  padding: 80rpx 0;
+  font-size: 26rpx;
+}
