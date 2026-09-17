@@ -248,6 +248,9 @@ public class ScreenMine {
         setCard.addView(k.listRow(Ico.SCAN, th.GREEN, "扫码查货", "条码 / SKU 精确匹配", null,
             () -> ScreenProducts.scanSheet(h)));
         setCard.addView(k.divider());
+        setCard.addView(k.listRow(Ico.SCAN, th.BLUE, "EDA51 扫码设置", "扫码头模式 · 自测 · 一键配置", null,
+            () -> h.push("scanner", null)));
+        setCard.addView(k.divider());
         setCard.addView(k.listRow(Ico.REFRESH, th.ACC_HI, "刷新全部数据", "重新拉取账号与账套信息", null,
             () -> { h.toast("正在刷新…"); h.loadMe(); }));
         col.addView(setCard, k.full(14));

@@ -61,6 +61,10 @@ public class HoneywellScanner {
     private boolean sdkMode = false;        // 是否成功发起 AidcManager（真 SDK 路径）
     private boolean dataIntentMode = false; // 是否注册了 Data Intent 接收器
 
+    // —— Data Intent 统计（供「EDA51 扫码」设置页自检 / 排障）——
+    private int diCount = 0;                // 累计收到的广播解码次数
+    private long lastDiTs = 0;             // 末次收到广播的时间戳（ms）
+
     // —— AidcManager 反射句柄（无 AAR 时恒为 null）——
     private Object aidcManager;   // com.honeywell.aidc.AidcManager
     private Object barcodeReader; // com.honeywell.aidc.BarcodeReader
@@ -68,16 +72,26 @@ public class HoneywellScanner {
 
     // —— Data Intent 兜底 ——
     private BroadcastReceiver diReceiver;
-    // 常见 Action 候选：覆盖 EDA51 不同固件 / 用户自定义配置
+    // 常见 Action 候选（按命中概率排序）：覆盖 EDA51 / Dolphin / 通用 Honeywell 固件
+    //   ① com.honeywell.decode.intent.action.BARCODE_DATA —— Honeywell 通用 Data Intent 默认（用户在
+    //      设备「Honeywell 设置 → Internal Scanner → Data Processing → Data Intent」勾选后常用此 Action）
+    //   ② <包名>.honeywell.barcode.DATA —— Honeywell Data Collection 服务按宿主包名派生的标准 Action
+    //   ③ 其它历史/自定义 Action（含本 App 自留 com.xiaomei.erp.scan，便于联调）
     private static final String[] DI_ACTIONS = new String[]{
-        "com.honeywell.scan.broadcast",
+        "com.honeywell.decode.intent.action.BARCODE_DATA",
+        "<PKG>.honeywell.barcode.DATA",
+        "com.honeywell.barcode.intent.action.BARCODE_DATA",
         "com.honeywell.android.intent.action.BARCODE_DATA",
+        "com.honeywell.scan.broadcast",
         "com.honeywell.ssp.action",
         "com.honeywell.scantointent.intent.action",
         "com.xiaomei.erp.scan"
     };
-    // Extra Key 候选：取第一个非空字符串
+    // Extra Key 候选（按命中概率排序）：取第一个非空字符串
     private static final String[] DI_EXTRA_KEYS = new String[]{
+        "com.honeywell.decode.intent.extra.BARCODE_STRING",
+        "com.honeywell.decode.intent.extra.BARCODE_DATA",
+        "com.honeywell.decode.intent.extra.SCAN_DATA",
         "data",
         "com.honeywell.android.intent.extra.BARCODE_STRING",
         "com.honeywell.android.intent.extra.BARCODE_DATA",
@@ -106,6 +120,62 @@ public class HoneywellScanner {
         if (sdkMode) return "aidc";
         if (dataIntentMode) return "data-intent";
         return "none";
+    }
+
+    // ============================================================
+    // 统计 / 诊断（供「EDA51 扫码」设置页）
+    // ============================================================
+    public int getDiCount() { return diCount; }
+
+    /** 距末次收到 Data Intent 广播的秒数；从未收到返回 -1 */
+    public long getLastDiAgoSec() {
+        if (lastDiTs == 0) return -1;
+        return (System.currentTimeMillis() - lastDiTs) / 1000;
+    }
+
+    /** 本 App 期望的 Data Intent 配置（与 tryInitDataIntent 注册的动作/键一致），便于排障对照 */
+    public String[] expectedDiActions(Context a) {
+        if (a == null) return DI_ACTIONS;
+        String[] out = new String[DI_ACTIONS.length];
+        for (int i = 0; i < DI_ACTIONS.length; i++) {
+            out[i] = "<PKG>.honeywell.barcode.DATA".equals(DI_ACTIONS[i])
+                ? a.getPackageName() + ".honeywell.barcode.DATA" : DI_ACTIONS[i];
+        }
+        return out;
+    }
+
+    public String expectedDiExtra() { return DI_EXTRA_KEYS[0]; }
+
+    /**
+     * 一键自动配置 EDA51 的 Data Intent（免焦点高级模式）。
+     * 发送 Honeywell 解码服务公认的「设置默认 Intent」广播，把设备解码结果定向到本 App 的
+     * 标准 Action / ExtraKey。若固件不支持该广播则为空操作（不抛异常），此时请改用设备手动配置。
+     * 返回 true 表示广播已发出（不代表设备一定生效）。
+     */
+    public boolean configureDataIntent(Context a) {
+        if (a == null) return false;
+        try {
+            String action = "com.honeywell.decode.intent.action.BARCODE_DATA";
+            String extra  = "com.honeywell.decode.intent.extra.BARCODE_STRING";
+            // ① 通用「设置默认 Intent」广播（多固件通用写法）
+            Intent set = new Intent("com.honeywell.decode.intent.action.SET_DEFAULT_INTENT");
+            set.putExtra("com.honeywell.decode.intent.extra.SEND_DECODE_BROADCAST", true);
+            set.putExtra("com.honeywell.decode.intent.extra.INTENT_ACTION", action);
+            set.putExtra("com.honeywell.decode.intent.extra.INTENT_BARCODE_STRING_TAG", extra);
+            set.putExtra("com.honeywell.decode.intent.extra.INTENT_BARCODE_DATA_TAG",
+                "com.honeywell.decode.intent.extra.BARCODE_DATA");
+            a.sendBroadcast(set);
+            // ② 包名派生 Action 也一并配置（Data Collection 服务）
+            Intent set2 = new Intent("com.honeywell.decode.intent.action.SET_DEFAULT_INTENT");
+            set2.putExtra("com.honeywell.decode.intent.extra.SEND_DECODE_BROADCAST", true);
+            set2.putExtra("com.honeywell.decode.intent.extra.INTENT_ACTION",
+                a.getPackageName() + ".honeywell.barcode.DATA");
+            set2.putExtra("com.honeywell.decode.intent.extra.INTENT_BARCODE_STRING_TAG", extra);
+            a.sendBroadcast(set2);
+            return true;
+        } catch (Exception ignore) {
+            return false;
+        }
     }
 
     // ============================================================
@@ -169,11 +239,22 @@ public class HoneywellScanner {
         diReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 String code = pickExtra(i);
-                if (code != null && !code.isEmpty()) dispatch(code);
+                if (code != null && !code.isEmpty()) {
+                    diCount++;
+                    lastDiTs = System.currentTimeMillis();
+                    dispatch(code);
+                }
             }
         };
         IntentFilter f = new IntentFilter();
-        for (String act : DI_ACTIONS) f.addAction(act);
+        for (String act : DI_ACTIONS) {
+            // <PKG>.honeywell.barcode.DATA 按宿主包名派生，覆盖 Honeywell Data Collection 服务
+            if ("<PKG>.honeywell.barcode.DATA".equals(act) && a != null) {
+                f.addAction(a.getPackageName() + ".honeywell.barcode.DATA");
+            } else {
+                f.addAction(act);
+            }
+        }
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 a.registerReceiver(diReceiver, f, Context.RECEIVER_EXPORTED);

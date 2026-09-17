@@ -86,6 +86,9 @@ public class MainActivity extends AppCompatActivity {
     /** 当前前台屏注册的扫码消费者；硬件扫码结果路由到它。render 时重置，由各页 build 时注册。 */
     private Consumer<String> scanConsumer;
     private Consumer<String> sheetScanConsumer;
+    /** 扫描成功顶部确认横幅（连扫时给操作员即时反馈） */
+    private TextView scanAck;
+    private final Runnable scanAckHide = () -> { if (scanAck != null) scanAck.setVisibility(View.GONE); };
 
     // ==================== 路由 ====================
     public static class Nav {
@@ -352,8 +355,41 @@ public class MainActivity extends AppCompatActivity {
 
     /** 硬件扫码结果回调（来自 HoneywellScanner）：浮层内优先作用于当前浮层，否则走页面级消费者 */
     private void onHardwareScan(String code) {
+        showScanAck(code);                                   // 顶部横幅：连扫即时确认
         if (sheetScanConsumer != null) { sheetScanConsumer.accept(code); return; }
-        if (scanConsumer != null) scanConsumer.accept(code);
+        if (scanConsumer != null) { scanConsumer.accept(code); return; }
+        // 无页面级消费者（如工作台 / 库存页）：直接拉起「扫码查货」，让扫码枪在任意页都可用
+        if (Api.token(this) != null) {
+            vibrate(true);
+            ScreenProducts.scanSheetWithCode(this, code);
+        }
+    }
+
+    /** 顶部短暂横幅：已扫到 XXX，1.3s 后自动隐藏 */
+    private void showScanAck(String code) {
+        ensureScanAck();
+        if (scanAck == null) return;
+        final String c = code == null ? "" : code;
+        scanAck.setText("已扫 " + (c.length() > 24 ? c.substring(0, 24) + "…" : c));
+        scanAck.setVisibility(View.VISIBLE);
+        scanAck.removeCallbacks(scanAckHide);
+        scanAck.postDelayed(scanAckHide, 1300);
+    }
+
+    private void ensureScanAck() {
+        if (scanAck != null || root == null) return;
+        scanAck = new TextView(this);
+        scanAck.setBackgroundColor(XTheme.alpha(th.ACC, 0.96f));
+        scanAck.setTextColor(k.onAccent());
+        scanAck.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Kit.T_BODY);
+        scanAck.setTypeface(null, android.graphics.Typeface.BOLD);
+        scanAck.setGravity(Gravity.CENTER);
+        scanAck.setPadding(0, k.dp(10), 0, k.dp(10));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
+        lp.gravity = Gravity.TOP;
+        lp.topMargin = k.dp(0);
+        root.addView(scanAck, lp);
+        scanAck.setVisibility(View.GONE);
     }
 
     /** 当前页注册硬件扫码消费者；render 时会先清空，新页面再自行注册 */
@@ -423,6 +459,7 @@ public class MainActivity extends AppCompatActivity {
             case "order": return ScreenOrder.build(this);
             case "service": return ScreenService.build(this, arg);
             case "mine": return ScreenMine.build(this);
+            case "scanner": return ScreenScanner.build(this);
             case "dash":
             default: return ScreenDash.build(this);
         }
