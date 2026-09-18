@@ -225,9 +225,9 @@ public class ScreenDash {
             risk.addView(k.sectionHeader("风险与待办", "待办中心", h::showAlertSheet));
 
             if (lowN > 0) {
-                risk.addView(riskLine(h, Ico.ALERT, th.WARN, "低库存商品",
-                    lowN + " 个商品已触达安全库存", "去补货",
-                    () -> h.nav("products", "low")));
+                risk.addView(riskLine(h, Ico.SPARKLES, th.WARN, "智能补货建议",
+                    lowN + " 个商品已触达安全库存，勾选即生成多品采购草稿", "去补货",
+                    () -> h.push("reorder", null)));
             }
             if (svcOpen > 0) {
                 risk.addView(riskLine(h, Ico.JOB, th.AMBER, "在修工单",

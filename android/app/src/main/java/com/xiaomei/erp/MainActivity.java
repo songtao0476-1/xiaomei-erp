@@ -451,6 +451,7 @@ public class MainActivity extends AppCompatActivity {
             case "products": return ScreenProducts.build(this, arg);
             case "inventory": return ScreenInventory.build(this, arg);
             case "purchase": return ScreenPurchase.build(this, arg);
+            case "reorder": return ScreenReorder.build(this, arg);
             case "crm": return ScreenCrm.build(this, arg);
             case "machines": return ScreenMachines.build(this, arg);
             case "reports": return ScreenReports.build(this, arg);
@@ -648,6 +649,7 @@ public class MainActivity extends AppCompatActivity {
         switch (route) {
             case "inventory": return "库存管理";
             case "purchase": return "采购进货";
+            case "reorder": return "智能补货";
             case "crm": return "客户关系";
             case "machines": return "整机档案";
             case "reports": return "报表分析";
@@ -1085,6 +1087,7 @@ public class MainActivity extends AppCompatActivity {
             case "inventory": push("inventory", "inventory"); break;
             case "sale": push("order", null); break;
             case "purchase": push("purchase", null); break;
+            case "reorder": push("reorder", null); break;
             case "crm": push("crm", null); break;
             case "machines": push("machines", null); break;
             case "reports": push("reports", null); break;
@@ -1102,6 +1105,7 @@ public class MainActivity extends AppCompatActivity {
             case "batches": case "stocktakes": case "transfer": case "inventory":
                 return moduleOn("inventory");
             case "purchase": return moduleOn("purchase");
+            case "reorder": return moduleOn("purchase");
             case "sale": return moduleOn("sale");
             case "crm": return moduleOn("crm");
             case "machines": return moduleOn("machines");
@@ -1163,7 +1167,10 @@ public class MainActivity extends AppCompatActivity {
                             "×" + it.optInt("count", 0), null);
                         k.tap(row, Kit.R_CTRL, () -> {
                             hideSheet();
-                            if (allowed) openTodo(pg); else { toast("「" + labelOfModule(pg) + "」模块已在功能模块中关闭"); }
+                            if (!allowed) { toast("「" + labelOfModule(pg) + "」模块已在功能模块中关闭"); return; }
+                            // 「低库存商品」待办的意图是补货而非查看库存（其后端 hint 本就写「建议补货」）→ 直达智能补货屏
+                            if ("low_stock".equals(it.optString("key"))) { push("reorder", null); return; }
+                            openTodo(pg);
                         });
                         card.addView(row);
                     }
@@ -1180,6 +1187,7 @@ public class MainActivity extends AppCompatActivity {
         switch (page) {
             case "batches": case "stocktakes": case "transfer": case "inventory": return "库存管理";
             case "purchase": return "采购进货";
+            case "reorder": return "智能补货";
             case "crm": return "客户关系";
             case "machines": return "整机档案";
             case "reports": return "报表分析";

@@ -62,6 +62,11 @@ public class ScreenPurchase {
         TextView add = k.primaryBtn("＋ 新建采购单", this::newPurchaseSheet);
         page.addView(add, k.full(10));
 
+        // 智能补货：由「该补什么」反推采购，补上「手机端只能单商品录入」的短板
+        page.addView(k.listRow(Ico.SPARKLES, th.ACC, "智能补货建议",
+            "按销量与安全库存算出该补什么、补多少，勾选即生成多品采购草稿", null,
+            () -> h.push("reorder", null)), k.full(10));
+
         listBox = k.col();
         page.addView(listBox);
 

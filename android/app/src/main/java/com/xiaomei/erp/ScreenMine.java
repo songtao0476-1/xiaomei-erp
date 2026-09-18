@@ -54,6 +54,7 @@ public class ScreenMine {
         {"isc", "sale",      "order",     Ico.CART,      "销售开单", "开单 · 出库 · 收款",                 1, "快速开单"},
         {"isc", "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     2, ""},
         {"isc", "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        3, ""},
+        {"isc", "purchase",  "reorder",   Ico.SPARKLES,  "智能补货", "建议补货 · 勾选即生成采购草稿",        4, ""},
         {"isc", "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   4, ""},
         {"isc", "inventory", "serial",    Ico.TAG,      "序列号追溯", "一物一码 · 全链路 · 质保",             5, ""},
         {"isc", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     5, ""},
