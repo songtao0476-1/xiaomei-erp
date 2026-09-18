@@ -53,6 +53,7 @@ public class ScreenMine {
         // —— 进销存管理 ——
         {"isc", "sale",      "order",     Ico.CART,      "销售开单", "开单 · 出库 · 收款",                 1, "快速开单"},
         {"isc", "sale",      "aiorder",   Ico.SPARKLES,  "AI 一句话开单", "说一句人话 · 自动配货带价成草稿",    2, ""},
+        {"isc", "sale",      "returns",   Ico.RETURN,    "退货办理", "销售退货 · 退回供应商 · 确认才动库存", 3, ""},
         {"isc", "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     2, ""},
         {"isc", "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        3, ""},
         {"isc", "purchase",  "reorder",   Ico.SPARKLES,  "智能补货", "建议补货 · 勾选即生成采购草稿",        4, ""},

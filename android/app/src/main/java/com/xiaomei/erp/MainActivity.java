@@ -463,6 +463,7 @@ public class MainActivity extends AppCompatActivity {
             case "mine": return ScreenMine.build(this);
             case "scanner": return ScreenScanner.build(this);
             case "serial": return ScreenSerial.build(this, arg);
+            case "returns": return ScreenReturns.build(this, arg);
             case "dash":
             default: return ScreenDash.build(this);
         }
@@ -1090,6 +1091,7 @@ public class MainActivity extends AppCompatActivity {
             case "sale": push("order", null); break;
             case "purchase": push("purchase", null); break;
             case "reorder": push("reorder", null); break;
+            case "returns": push("returns", null); break;
             case "crm": push("crm", null); break;
             case "machines": push("machines", null); break;
             case "reports": push("reports", null); break;
@@ -1196,6 +1198,7 @@ public class MainActivity extends AppCompatActivity {
             case "finance": return "财务管理";
             case "fpq": return "在线收款";
             case "service": return "售后工单";
+            case "returns": return "退货办理";
             default: return "该";
         }
     }

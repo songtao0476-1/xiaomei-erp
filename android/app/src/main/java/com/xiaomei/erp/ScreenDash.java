@@ -308,8 +308,12 @@ public class ScreenDash {
         grid.setPadding(k.dp(6), k.dp(12), k.dp(6), k.dp(12));
         List<Runnable> acts = new ArrayList<>();
         List<String[]> icons = new ArrayList<>();
+        // ⚠ 与下面 acts 必须逐项同序同长（idx 直接索引两表）；末行按 4 列对齐，故取 12 项满格
         icons.add(new String[]{Ico.SPARKLES, "AI 开单"});
         icons.add(new String[]{Ico.CART, "销售开单"});
+        icons.add(new String[]{Ico.RETURN, "退货办理"});
+        icons.add(new String[]{Ico.TAG, "序列号追溯"});
+        icons.add(new String[]{Ico.BOX, "智能补货"});
         icons.add(new String[]{Ico.PLUS, "新增商品"});
         icons.add(new String[]{Ico.JOB, "新建报修"});
         icons.add(new String[]{Ico.SCAN, "扫码查货"});
@@ -320,6 +324,9 @@ public class ScreenDash {
 
         acts.add(() -> h.nav("aiorder"));
         acts.add(() -> h.nav("order"));
+        acts.add(() -> h.nav("returns"));
+        acts.add(() -> h.nav("serial"));
+        acts.add(() -> h.nav("reorder"));
         acts.add(() -> ScreenProducts.newProductSheet(h));
         acts.add(() -> h.nav("service", 2));
         acts.add(() -> ScreenProducts.scanSheet(h));
@@ -330,11 +337,12 @@ public class ScreenDash {
 
         // 行数按条目数自适应（原先是写死的 2 行 × 4 列：多一个入口就 IndexOutOfBounds，
         // 少一个又会空出半行 —— 这类「条目数与循环上界必须手工同步」的写法是隐性雷）
+        // 两表长度仍可能被单独改短，故索引同时校验 acts，避免退化成 IndexOutOfBoundsException
         for (int r = 0; r * 4 < icons.size(); r++) {
             LinearLayout line = k.row();
             for (int c = 0; c < 4; c++) {
                 int idx = r * 4 + c;
-                if (idx < icons.size()) {
+                if (idx < icons.size() && idx < acts.size()) {
                     line.addView(quickCell(h, icons.get(idx)[0], icons.get(idx)[1], acts.get(idx)),
                         new LinearLayout.LayoutParams(0, -2, 1f));
                 } else {

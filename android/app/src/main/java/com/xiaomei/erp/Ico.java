@@ -37,6 +37,7 @@ public final class Ico {
     public static final String OUT_LINK = "outLink", DOWNLOAD = "download", SUN = "sun", INFO = "info";
     public static final String HOME = "home", SPARKLES = "sparkles", TRUCK = "truck", SWAP = "swap";
     public static final String DOT = "dot", ARROW_UP = "arrowUp", ARROW_DOWN = "arrowDown";
+    public static final String RETURN = "return";
 
     private static final Map<String, String[]> T = new HashMap<>();
     private static final Map<String, String[]> SOLID = new HashMap<>();
@@ -231,6 +232,12 @@ public final class Ico {
         p(SWAP,
             "M3.8 8.4 H16.4", "M13.3 5.3 L16.4 8.4 L13.3 11.5",
             "M20.2 15.6 H7.6", "M10.7 12.5 L7.6 15.6 L10.7 18.7");
+
+        // 退货：主干向右后折向下，左端带「回转」箭头 —— 单向回退语义，
+        // 与 SWAP（双向互换，用于切换账套）区分开，避免同一个图标承担两种含义。
+        p(RETURN,
+            "M3.9 13.4 H15.1 C17.8 13.4 20.1 15.7 20.1 18.4",
+            "M7.9 9.4 L3.9 13.4 L7.9 17.4");
     }
 
     public static boolean has(String name) { return T.containsKey(name); }

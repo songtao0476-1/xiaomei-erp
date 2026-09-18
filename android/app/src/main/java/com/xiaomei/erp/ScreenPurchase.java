@@ -67,6 +67,11 @@ public class ScreenPurchase {
             "按销量与安全库存算出该补什么、补多少，勾选即生成多品采购草稿", null,
             () -> h.push("reorder", null)), k.full(10));
 
+        // 退货是采购的另一半：收货发现不合格要当场退给供应商
+        page.addView(k.listRow(Ico.RETURN, th.WARN, "采购退货",
+            "按原采购单退回供应商（自动列出已退 / 可退），或补录历史退货", null,
+            () -> h.push("returns", 1)), k.full(10));
+
         listBox = k.col();
         page.addView(listBox);
 
