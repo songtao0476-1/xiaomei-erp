@@ -312,6 +312,22 @@ public class Kit {
 
     public LinearLayout sectionHeader(String title) { return sectionHeader(title, null, null); }
 
+    /**
+     * 小节头 + 右侧「说明文字」。
+     *
+     * 与下方三参重载的区别在于语义：这里只是一句静态注解（灰色小字、无箭头、不可点击），
+     * 而三参版的第二参是「动作标签」（强调色 + 右箭头 + 可点）。
+     * 早前把说明文字塞进三参版会渲染出一个点了没反应的箭头，形似可点实为死链，
+     * 故单列此重载把两种语义分开。
+     */
+    public LinearLayout sectionHeader(String title, String note) {
+        LinearLayout r = row();
+        r.setPadding(0, dp(10), 0, dp(10));
+        r.addView(strong(title, T_H3, th.TXT), new LinearLayout.LayoutParams(0, -2, 1f));
+        if (note != null) r.addView(txt(note, T_MICRO, th.DIM));
+        return r;
+    }
+
     public LinearLayout sectionHeader(String title, String actionLabel, Runnable onClick) {
         LinearLayout r = row();
         r.setPadding(0, dp(10), 0, dp(10));
