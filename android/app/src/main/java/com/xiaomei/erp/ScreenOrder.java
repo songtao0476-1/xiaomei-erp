@@ -1,5 +1,6 @@
 package com.xiaomei.erp;
 
+import android.graphics.Rect;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -43,6 +44,8 @@ public class ScreenOrder {
     private final XTheme th;
 
     private LinearLayout linesBox, footBar;
+    /** 明细区标题（含条数）。局部追加新行时要同步刷新它，否则条数会停在旧值 */
+    private TextView linesHd;
     private TextView totalTv, submitBtn, countTv;
 
     // ==================== 扫码连扫 ====================
@@ -58,6 +61,23 @@ public class ScreenOrder {
     private final Map<JSONObject, TextView> metaViews = new HashMap<>();
     /** 行 JSONObject → 行内替代信息区容器 */
     private final Map<JSONObject, LinearLayout> altBoxes = new HashMap<>();
+
+    // ==================== 序列号选件（v1.9.8） ====================
+    /**
+     * v3.49 起后端支持「行上锁定序列号」：sales_items.serial_nos 存该行实际发出的件，
+     * 确认出库时逐件跃迁为 sold（checkSaleSerials 校验 / commitSaleSerials 执行）。
+     * 手机端此前完全没接这条链 —— 整机、批号件、贵重件的现场出库因此只能在网页端做。
+     */
+    /** 正在挂序列号的行 */
+    private JSONObject snLine;
+    /** 本次挂载的候选（已勾选） */
+    private JSONArray snPicked = new JSONArray();
+    /** 该商品在该仓的可选出库件缓存 */
+    private JSONArray snAvail = new JSONArray();
+    /** 抽屉内手动补录序列号的输入框 */
+    private EditText snManual;
+    /** 可选件是否仍在加载（避免「加载中」被误显示成「暂无在库件」） */
+    private boolean snLoading;
 
     public static View build(MainActivity h) {
         return new ScreenOrder(h).assemble();
@@ -85,6 +105,21 @@ public class ScreenOrder {
         head.addView(pickRow(Ico.EDIT, "备注", h.draft.note.isEmpty() ? "选填：收货信息、约定等" : h.draft.note,
             false, this::editNote));
         col.addView(head, k.full(12));
+
+        // ==================== 扫码连扫条（键盘楔入通道） ====================
+        // 不能省：EDA51 出厂默认是「键盘楔入」模式——扫码头把条码当键盘事件打进**当前聚焦的输入框**。
+        // 页面若没有焦点输入框，出厂默认模式下扫码将完全无反应（而 Data Intent/SDK 那条路只在
+        // 已改配置的机器上生效）。故此处常驻一个不弹软键盘的输入框承接楔入，与硬件扫描键双通道并存。
+        col.addView(buildBlindScan(), k.full(12));
+
+        // ==================== AI 一句话开单入口 ====================
+        // 与表单开单互补：赶时间就「说一句」，要精确就往下逐项挑。放在单头之下、明细之上，
+        // 位置对应「先定单据信息，再决定用什么方式录明细」的真实动作顺序。
+        LinearLayout aiCard = k.card();
+        aiCard.addView(k.listRow(Ico.SPARKLES, th.ACC, "AI 一句话开单",
+            "说一句「给甲机械厂 2个滤芯 单价50」自动成草稿", null,
+            () -> h.nav("aiorder")), k.full(0));
+        col.addView(aiCard, k.full(12));
 
         // ==================== 明细 ====================
         linesBox = k.col();
@@ -251,7 +286,7 @@ public class ScreenOrder {
                 clearScanErr();
                 addLine(pp.optLong("id"), pp.optString("name"),
                     pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0,
-                    pp.optInt("total_qty", 0), true);
+                    pp.optInt("total_qty", 0), true, pp.optInt("serial_tracked", 0) == 1);
                 if (scanField != null) {
                     scanField.setText("");
                     scanField.requestFocus();
@@ -263,7 +298,14 @@ public class ScreenOrder {
 
     /** 盲扫输入框回车 → 复用 feedScan（兼容外接扫码枪 HID） */
     private void blindScan() {
-        feedScan(scanField != null ? scanField.getText().toString() : "");
+        if (scanField == null) return;
+        // 立刻取走并清空输入：单行 EditText 收到回车时，key 事件与 IME action 可能**各触发一次**，
+        // 若等网络回来才清空，第二次处理会拿到同一串码 → 同一件货被加两次（合计莫名翻倍）。
+        // 「读到即消费」是这里唯一的正确做法：先消费，再异步查询。
+        String cd = scanField.getText().toString().trim();
+        if (cd.isEmpty()) return;
+        scanField.setText("");
+        feedScan(cd);
     }
 
     private void setScanErr(String s) {
@@ -281,6 +323,13 @@ public class ScreenOrder {
         final View card = lineCards.get(ln);
         if (card == null) return;
         card.setBackground(k.round(Kit.R_CARD, XTheme.alpha(th.ACC, 0.24f)));
+        // 顺手把它滚进可视区（并避开吸底结算栏）：扫码加车后新行若落在折叠线以下，
+        // 用户看不到任何结果 —— 尤其键盘楔入通道没有顶部横幅，这张卡片就是唯一的视觉回执。
+        card.post(() -> {
+            if (card.getParent() == null) return;
+            int extra = footBar == null ? 0 : footBar.getHeight();
+            card.requestRectangleOnScreen(new Rect(0, 0, card.getWidth(), card.getHeight() + extra));
+        });
         card.postDelayed(() -> {
             if (card.getParent() != null) card.setBackground(k.cardBg());
         }, 320);
@@ -289,7 +338,11 @@ public class ScreenOrder {
     /** 新行只追加卡片到明细区末尾，不整屏重绘 */
     private void appendLineCard(final JSONObject ln) {
         if (linesBox == null) return;
+        // 首件必须整块重绘：renderLines() 在空列表时渲染了「还没有商品」空态，光追加一行不会移除它，
+        // 于是出现「底栏写着明细 1 项、明细区却写着还没有商品」的自相矛盾界面。
+        if (h.draft.lines.size() <= 1) { renderLines(); return; }
         linesBox.addView(lineCard(ln, h.draft.lines.size() - 1), k.full(9));
+        if (linesHd != null) linesHd.setText("明细商品（" + h.draft.lines.size() + "）");
     }
 
     // ==================== 明细渲染 ====================
@@ -303,6 +356,8 @@ public class ScreenOrder {
         lineCards.clear();
 
         LinearLayout hd = k.sectionHeader("明细商品" + (h.draft.lines.isEmpty() ? "" : "（" + h.draft.lines.size() + "）"));
+        linesHd = hd.getChildCount() > 0 && hd.getChildAt(0) instanceof TextView
+            ? (TextView) hd.getChildAt(0) : null;
         linesBox.addView(hd);
 
         if (h.draft.lines.isEmpty()) {
@@ -335,6 +390,10 @@ public class ScreenOrder {
         TextView meta = k.txt(k.money(price) + " × " + qty + "　= " + k.money(sub), Kit.T_MICRO, th.DIM);
         meta.setPadding(0, k.dp(4), 0, 0);
         left.addView(meta);
+        // 必须登记：加减数量（bump）与重复扫码（addLine 命中已有行）都靠这两张表就地刷新。
+        // 它们此前只有 clear()/get() 而从无 put()，于是行内「数量 / 金额」永远停在旧值，
+        // 而底栏合计照常变化 —— 出现「合计 1380，行内却写 ¥690 × 1」的自相矛盾界面。
+        metaViews.put(ln, meta);
         top.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView del = k.txt("✕", Kit.T_BODY, th.DIM);
@@ -343,20 +402,32 @@ public class ScreenOrder {
         top.addView(del);
         card.addView(top);
 
+        final boolean tracked = ln.optInt("st", 0) == 1;
         LinearLayout ops = k.row();
         ops.setPadding(0, k.dp(10), 0, 0);
-        if (!machine) {
+        if (tracked) {
+            // 逐件追踪：数量由「已挂序列号」决定，故不给加减按钮（给了就会造出「数量与序列号对不上」的单）
+            int picked = ln.optJSONArray("sns") == null ? 0 : ln.optJSONArray("sns").length();
+            String label = picked > 0 ? ("挂序列号 " + picked + " 件") : "挂序列号（必做）";
+            TextView sb = k.strong(label, Kit.T_MICRO, picked > 0 ? th.OK : k.onAccent());
+            sb.setBackground(k.solid(picked > 0 ? th.okSoft() : th.ACC, Kit.R_PILL));
+            if (picked > 0) sb.setTextColor(th.OK);
+            sb.setPadding(k.dp(12), k.dp(7), k.dp(12), k.dp(7));
+            k.tap(sb, Kit.R_PILL, () -> snSheet(ln));
+            ops.addView(sb);
+        } else if (!machine) {
             ops.addView(sqBtn("−", () -> bump(idx, -1)));
             TextView qv = k.num(String.valueOf(qty), Kit.T_H3, th.TXT, true);
             qv.setGravity(Gravity.CENTER);
             ops.addView(qv, new LinearLayout.LayoutParams(k.dp(46), -2));
+            qtyViews.put(ln, qv);
             ops.addView(sqBtn("＋", () -> bump(idx, 1)));
         } else {
             TextView mv = k.tag("1 台（整机按台开单）", th.ACC);
             ops.addView(mv);
         }
         ops.addView(new View(h), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView edit = k.strong("改价 / 改量", Kit.T_MICRO, th.ACC_HI);
+        TextView edit = k.strong(tracked ? "改价" : "改价 / 改量", Kit.T_MICRO, th.ACC_HI);
         edit.setBackground(k.softPill(th.ACC));
         edit.setPadding(k.dp(11), k.dp(6), k.dp(11), k.dp(6));
         k.tap(edit, Kit.R_PILL, () -> editLine(idx));
@@ -393,25 +464,36 @@ public class ScreenOrder {
     /** 改价改量：现场议价是刚需，不能只给加减数量 */
     private void editLine(final int idx) {
         final JSONObject ln = h.draft.lines.get(idx);
+        final boolean tracked = ln.optInt("st", 0) == 1;
         LinearLayout c = k.col();
         c.addView(k.txt(ln.optString("name"), Kit.T_SM, th.SUB), k.full(12));
-        final EditText qe = k.field("数量");
-        qe.setInputType(InputType.TYPE_CLASS_NUMBER);
-        qe.setText(String.valueOf(ln.optInt("qty", 1)));
+        final EditText qe = tracked ? null : k.field("数量");
+        if (qe != null) {
+            qe.setInputType(InputType.TYPE_CLASS_NUMBER);
+            qe.setText(String.valueOf(ln.optInt("qty", 1)));
+        }
         final EditText pe = k.field("单价（元）");
         pe.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         pe.setText(String.valueOf(ln.optDouble("price", 0)));
-        c.addView(k.strong("数量", Kit.T_CAP, th.SUB), k.full(6));
-        c.addView(qe, k.full(12));
+        if (tracked) {
+            int picked = ln.optJSONArray("sns") == null ? 0 : ln.optJSONArray("sns").length();
+            c.addView(k.txt("该商品逐件追踪，数量由已挂序列号决定（当前 " + picked + " 件）；请用行内「挂序列号」增减。",
+                Kit.T_MICRO, th.WARN), k.full(12));
+        } else {
+            c.addView(k.strong("数量", Kit.T_CAP, th.SUB), k.full(6));
+            c.addView(qe, k.full(12));
+        }
         c.addView(k.strong("单价", Kit.T_CAP, th.SUB), k.full(6));
         c.addView(pe, k.full(16));
         c.addView(k.primaryBtn("保存修改", () -> {
             try {
-                int q = (int) Double.parseDouble(orZero(qe.getText().toString()));
                 double p = Double.parseDouble(orZero(pe.getText().toString()));
-                if (q < 1) { h.toast("数量至少为 1"); return; }
                 if (p < 0) { h.toast("单价不能为负"); return; }
-                ln.put("qty", q);
+                if (qe != null) {
+                    int q = (int) Double.parseDouble(orZero(qe.getText().toString()));
+                    if (q < 1) { h.toast("数量至少为 1"); return; }
+                    ln.put("qty", q);
+                }
                 ln.put("price", p);
             } catch (Exception ignore) { }
             h.hideSheet();
@@ -513,20 +595,41 @@ public class ScreenOrder {
         mid.addView(k.txt("库存 " + qty + " · " + k.money(price), Kit.T_MICRO, col), k.fullTop(3));
         r.addView(mid, mp);
 
+        final boolean tracked = p.optInt("serial_tracked", 0) == 1;
+        if (tracked) {
+            // 序列号追踪件：在列表上就标出来，用户点之前就知道「这个要挂序列号」
+            TextView snTag = k.tag("逐件", th.ACC);
+            snTag.setPadding(k.dp(6), k.dp(4), k.dp(6), k.dp(4));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.rightMargin = k.dp(6);
+            r.addView(snTag, tp);
+        }
         TextView add = k.strong("加入", Kit.T_MICRO, k.onAccent());
         add.setBackground(k.solid(th.ACC, Kit.R_PILL));
         add.setPadding(k.dp(12), k.dp(6), k.dp(12), k.dp(6));
-        k.tap(add, Kit.R_PILL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false); });
+        k.tap(add, Kit.R_PILL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false, tracked); });
         r.addView(add);
 
-        k.tap(r, Kit.R_CTRL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false); });
+        k.tap(r, Kit.R_CTRL, () -> { addLine(pid, p.optString("name"), price, mm, qty, false, tracked); });
         return r;
     }
 
     private void addLine(long pid, String name, double price, int mm, int stock, boolean fromScan) {
+        addLine(pid, name, price, mm, stock, fromScan, false);
+    }
+
+    private void addLine(long pid, String name, double price, int mm, int stock, boolean fromScan,
+                         boolean serialTracked) {
         for (JSONObject ln : h.draft.lines) {
             if (ln.optLong("id") == pid && ln.optInt("mm", 0) == mm) {
                 if (mm == 1) { h.toast("整机每单按 1 台开单"); return; }
+                // 序列号追踪件：数量 = 已挂件数，不能再靠「再扫一次 +1」——
+                // 否则数量与序列号数量对不上，确认出库时后端必回 serial_qty_mismatch。
+                if (serialTracked || ln.optInt("st", 0) == 1) {
+                    h.toast("「" + name + "」需逐件挂序列号，请在行内点「挂序列号」增加件数");
+                    snSheet(ln);
+                    return;
+                }
                 final int q = ln.optInt("qty", 1) + 1;
                 try { ln.put("qty", q); } catch (Exception ignore) { }
                 // 命中已有行：只刷数量文本、金额行与底部合计，不整屏重绘
@@ -546,16 +649,25 @@ public class ScreenOrder {
             ln.put("id", pid);
             ln.put("name", name);
             ln.put("price", price);
-            ln.put("qty", 1);
+            // 序列号追踪件：初始 0 件（挂几件就是几件）；普通件按 1 件起
+            ln.put("qty", serialTracked ? 0 : 1);
             ln.put("mm", mm);
             ln.put("stock", stock);
+            ln.put("st", serialTracked ? 1 : 0);
+            if (serialTracked) ln.put("sns", new JSONArray());
         } catch (Exception ignore) { }
         h.draft.lines.add(ln);
         // 新行：卡片只追加到明细区末尾，不整屏重绘
         appendLineCard(ln);
         updateFoot();
-        h.toast("已加入：" + name);
         highlightCard(ln);
+        if (serialTracked) {
+            // 挂序列号是这类商品出库的前置动作，直接送到用户面前，避免「加完就忘 → 提交才报错」
+            h.toast("该商品逐件追踪，请挂序列号");
+            snSheet(ln);
+            return;
+        }
+        h.toast("已加入：" + name);
         // 后台并行拉取该行替代件（实时替代号提示）
         fetchInterchangeables(ln);
     }
@@ -712,6 +824,9 @@ public class ScreenOrder {
         final Runnable run = () -> {
             String cd = code.getText().toString().trim();
             if (cd.isEmpty()) { h.toast("请输入条码或 SKU"); return; }
+            // 读到即消费：回车（HID 扫码枪后缀）可能同时投递 key 事件与 IME action，
+            // 若等异步查询回来才清空，第二次处理会用同一串码再加一次。
+            code.setText("");
             h.bg(() -> {
                 JSONObject p = null; String err = null;
                 try {
@@ -728,8 +843,7 @@ public class ScreenOrder {
                     }
                     addLine(pp.optLong("id"), pp.optString("name"),
                         pp.optDouble("sale_price", 0), pp.optInt("machine_model_id", 0) > 0 ? 1 : 0,
-                        pp.optInt("total_qty", 0), false);
-                    code.setText("");
+                        pp.optInt("total_qty", 0), false, pp.optInt("serial_tracked", 0) == 1);
                     res.addView(k.txt("✓ 已加入 " + pp.optString("name"), Kit.T_SM, th.OK));
                 });
             });
@@ -764,11 +878,199 @@ public class ScreenOrder {
         k.showKb(e);
     }
 
+    // ==================== 挂序列号（逐件出库） ====================
+
+    /** 打开某行的序列号抽屉：接管硬件扫码键（扫一件挂一件），并列出该商品可选出库件 */
+    private void snSheet(JSONObject ln) {
+        snLine = ln;
+        snPicked = ln.optJSONArray("sns") == null ? new JSONArray() : ln.optJSONArray("sns");
+        renderSnSheet();
+        loadSnAvailable();
+    }
+
+    private void renderSnSheet() {
+        if (snLine == null) return;
+        final JSONObject ln = snLine;
+        LinearLayout c = k.col();
+        c.addView(k.txt("逐件追踪商品：数量 = 已挂序列号数。扫一件挂一件，也可从下面列表勾选。",
+            Kit.T_MICRO, th.SUB), k.full(10));
+
+        // 扫描/手输补录（获焦不弹软键盘，让 HID 扫码枪直接键入）
+        snManual = new EditText(h);
+        snManual.setHint("扫序列号，或手打后回车");
+        snManual.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Kit.T_BODY);
+        snManual.setTextColor(th.TXT);
+        snManual.setHintTextColor(XTheme.alpha(th.DIM, 0.85f));
+        snManual.setBackground(k.roundStroke(Kit.R_CTRL, th.PANEL2, th.hairline(), 1f));
+        snManual.setPadding(k.dp(12), k.dp(10), k.dp(12), k.dp(10));
+        snManual.setSingleLine(true);
+        snManual.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        snManual.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        snManual.setShowSoftInputOnFocus(false);
+        snManual.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE
+                || (ev != null && ev.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && ev.getAction() == KeyEvent.ACTION_DOWN)) {
+                feedSnScan(snManual.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        c.addView(snManual, k.full(12));
+
+        // 已挂清单
+        int picked = snPicked.length();
+        c.addView(k.sectionHeader("已挂 " + picked + " 件", picked > 0 ? "点条目可移除" : "还没有挂载"), k.full(6));
+        LinearLayout pickedBox = k.card();
+        if (picked == 0) {
+            pickedBox.addView(k.txt("尚未挂载序列号。该商品确认出库时，后端会校验数量与序列号一一对应。",
+                Kit.T_MICRO, th.WARN));
+        } else {
+            for (int i = 0; i < picked; i++) {
+                final int pi = i;
+                final String sn = snPicked.optString(i, "");
+                pickedBox.addView(k.listRow(Ico.TAG, th.OK, sn, "已挂载", "移除",
+                    () -> { snPicked.remove(pi); renderSnSheet(); }), k.full(0));
+            }
+        }
+        c.addView(pickedBox, k.full(12));
+
+        // 可选出库件
+        c.addView(k.sectionHeader("同仓可选的在库件", "点条目挂载 / 取消"), k.full(6));
+        LinearLayout availBox = k.card();
+        availBox.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        c.addView(availBox, k.full(12));
+
+        LinearLayout btnRow = k.row();
+        btnRow.addView(k.ghostBtn("清空", () -> { snPicked = new JSONArray(); renderSnSheet(); }),
+            new LinearLayout.LayoutParams(0, -2, 1f));
+        btnRow.addView(k.primaryBtn("确定挂载 " + picked + " 件", this::confirmSn), k.weightGap(10));
+        c.addView(btnRow, k.full(0));
+
+        h.showSheet("挂序列号", ln.optString("name") + " · 逐件出库", c, this::feedSnScan);
+        renderSnAvail(availBox);   // 有缓存则直接渲染，否则等 loadSnAvailable 回来
+    }
+
+    /** 拉取该商品的可选出库件（在库且同仓；无仓件同样可选，与后端口径一致） */
+    private void loadSnAvailable() {
+        if (snLine == null) return;
+        final long pid = snLine.optLong("id", 0);
+        final long wh = h.draft.whId;
+        snLoading = true;
+        h.bg(() -> {
+            JSONArray rows = null;
+            String err = null;
+            try {
+                String url = "/api/serials/available?product_id=" + pid + "&limit=200"
+                    + (wh != 0 ? "&warehouse_id=" + wh : "");
+                rows = Api.get(h, url).optJSONArray("rows");
+            } catch (Exception e) { err = e.getMessage(); }
+            final JSONArray rs = rows; final String ee = err;
+            h.ui(() -> {
+                snLoading = false;
+                if (snLine == null) return;
+                if (ee != null) { h.toast("拉取可选件失败：" + ee); snAvail = new JSONArray(); }
+                else snAvail = rs == null ? new JSONArray() : rs;
+                renderSnSheet();   // 重建抽屉以刷新可选列表
+            });
+        });
+    }
+
+    /** 渲染可选件列表（挂到传入容器；若容器已被替换则忽略） */
+    private void renderSnAvail(LinearLayout box) {
+        if (box == null || box.getParent() == null) return;
+        box.removeAllViews();
+        if (snLoading) {
+            box.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+            return;
+        }
+        if (snAvail.length() == 0) {
+            box.addView(k.txt("该商品暂无在库件。若刚进货，请先到「采购进货」确认入库，或到「序列号追溯」登记。",
+                Kit.T_MICRO, th.DIM));
+            return;
+        }
+        int n = Math.min(snAvail.length(), 60);
+        for (int i = 0; i < n; i++) {
+            final JSONObject o = snAvail.optJSONObject(i);
+            if (o == null) continue;
+            final String sn = o.optString("sn", "");
+            boolean on = containsSn(sn);
+            String sub = o.optString("warehouse_name", "");
+            if (o.optString("batch_no", "").isEmpty() == false) sub += " · 批次 " + o.optString("batch_no");
+            box.addView(k.listRow(Ico.TAG, on ? th.OK : th.DIM, sn,
+                sub.isEmpty() ? "在库" : sub, on ? "已选" : "加入",
+                () -> toggleSn(sn)), k.full(0));
+        }
+        if (snAvail.length() > n) {
+            box.addView(k.txt("仅显示前 " + n + " 件，可用上方输入框扫码逐个挂载。", Kit.T_MICRO, th.DIM), k.fullTop(6));
+        }
+    }
+
+    /** 硬件扫码 / 手输进入：扫一件挂一件；重复扫同一件按取消处理（现场常用「扫错再扫一次」纠正） */
+    private void feedSnScan(String raw) {
+        String sn = raw == null ? "" : raw.trim();
+        if (sn.isEmpty() || snLine == null) return;
+        if (containsSn(sn)) {
+            removeSn(sn);
+            h.toast("已移除：" + sn);
+        } else {
+            snPicked.put(sn);
+            h.toast("已挂载：" + sn);
+        }
+        if (snManual != null) snManual.setText("");
+        renderSnSheet();
+        h.vibrate(true);
+    }
+
+    private void toggleSn(String sn) {
+        if (containsSn(sn)) removeSn(sn); else snPicked.put(sn);
+        renderSnSheet();
+    }
+
+    private boolean containsSn(String sn) {
+        for (int i = 0; i < snPicked.length(); i++) if (sn.equals(snPicked.optString(i, ""))) return true;
+        return false;
+    }
+
+    private void removeSn(String sn) {
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < snPicked.length(); i++) {
+            String s = snPicked.optString(i, "");
+            if (!sn.equals(s)) next.put(s);
+        }
+        snPicked = next;
+    }
+
+    /** 挂载落定：数量直接取已挂件数，两者永远一致（后端 checkSaleSerials 也是这么校验的） */
+    private void confirmSn() {
+        if (snLine == null) return;
+        try {
+            snLine.put("sns", snPicked);
+            snLine.put("qty", snPicked.length());
+        } catch (Exception ignore) { }
+        h.hideSheet();
+        snLine = null;
+        renderLines();
+        h.toast("已挂载 " + snPicked.length() + " 件");
+    }
+
     // ==================== 提交 ====================
 
     private void submit() {
         if (h.draft.whId == 0) { h.toast("请先选择出库仓库"); return; }
         if (h.draft.lines.isEmpty()) { h.toast("明细为空，请先添加商品"); return; }
+        // 逐件追踪件必须先挂够序列号：与其等后端 confirm 回 serial_required，不如在这里就拦住
+        int missSn = 0;
+        String firstMiss = "";
+        for (JSONObject ln : h.draft.lines) {
+            if (ln.optInt("st", 0) != 1) continue;
+            int n = ln.optJSONArray("sns") == null ? 0 : ln.optJSONArray("sns").length();
+            if (n == 0) { missSn++; if (firstMiss.isEmpty()) firstMiss = ln.optString("name"); }
+        }
+        if (missSn > 0) {
+            h.toast("有 " + missSn + " 项逐件追踪商品尚未挂序列号（如「" + firstMiss + "」），请点行内「挂序列号」");
+            return;
+        }
         double total = 0;
         for (JSONObject ln : h.draft.lines) total += ln.optDouble("price", 0) * ln.optInt("qty", 1);
 
@@ -777,6 +1079,13 @@ public class ScreenOrder {
         card.addView(k.kvRow("出库仓库", h.draft.whName));
         card.addView(k.kvRow("客户", h.draft.custId == 0 ? "散客 / 不记名" : h.draft.custName));
         card.addView(k.kvRow("商品项数", h.draft.lines.size() + " 项"));
+        int snLines = 0, snTotal = 0;
+        for (JSONObject ln : h.draft.lines) {
+            if (ln.optInt("st", 0) != 1) continue;
+            snLines++;
+            snTotal += ln.optJSONArray("sns") == null ? 0 : ln.optJSONArray("sns").length();
+        }
+        if (snLines > 0) card.addView(k.kvRow("序列号", snLines + " 项逐件追踪 · 共挂 " + snTotal + " 件"));
         if (!h.draft.note.isEmpty()) card.addView(k.kvRow("备注", h.draft.note));
         c.addView(card, k.full(12));
         LinearLayout tr = k.row();
@@ -805,6 +1114,11 @@ public class ScreenOrder {
                     it.put("product_id", ln.optLong("id"));
                     it.put("qty", ln.optInt("qty", 1));
                     it.put("price", ln.optDouble("price", 0));
+                    // v3.49 行上锁定序列号：后端确认出库时逐件跃迁为 sold
+                    JSONArray sns = ln.optJSONArray("sns");
+                    if (ln.optInt("st", 0) == 1 && sns != null && sns.length() > 0) {
+                        it.put("serial_nos", sns);
+                    }
                     items.put(it);
                 }
                 body.put("items", items);

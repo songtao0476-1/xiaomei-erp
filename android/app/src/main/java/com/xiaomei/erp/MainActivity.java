@@ -458,6 +458,7 @@ public class MainActivity extends AppCompatActivity {
             case "finance": return ScreenFinance.build(this, arg);
             case "fpq": return ScreenFpq.build(this, arg);
             case "order": return ScreenOrder.build(this);
+            case "aiorder": return ScreenAiOrder.build(this);
             case "service": return ScreenService.build(this, arg);
             case "mine": return ScreenMine.build(this);
             case "scanner": return ScreenScanner.build(this);
@@ -657,6 +658,7 @@ public class MainActivity extends AppCompatActivity {
             case "fpq": return "在线收款";
             case "products": return "货品";
             case "order": return "开单";
+            case "aiorder": return "AI 一句话开单";
             case "service": return "工单";
             case "mine": return "我的";
             case "setup": return "开账引导";

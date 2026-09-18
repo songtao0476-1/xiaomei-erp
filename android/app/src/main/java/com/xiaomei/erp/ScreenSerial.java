@@ -75,11 +75,19 @@ public class ScreenSerial {
     // —— 登记表单临时状态：选商品/选仓库会另开抽屉，回填时靠这些字段，避免已填内容被清空 ——
     private long regPid = 0;
     private String regPidName = "";
+    /** 所选商品是否已启用「序列号管理」（products.serial_tracked）—— 决定是否提示开单不校验挂件 */
+    private boolean regPidTracked = false;
     private long regWid = 0;
     private String regWidName = "";
     private String regSnText = "";
     private String regWmText = "";
     private String regRefText = "";
+    // —— 区间生成（连号到货）：后端 registerSerials 支持 range{prefix,start,end,pad} ——
+    private boolean regRange = false;
+    private String regPrefix = "";
+    private String regStart = "";
+    private String regEnd = "";
+    private String regPad = "";
 
     // —— 跃迁表单临时状态（同上）——
     private String trRefText = "";
@@ -466,30 +474,109 @@ public class ScreenSerial {
         final Kit k = h.k;
         LinearLayout c = k.col();
 
+        // 控件引用提前声明：录入方式的胶囊按钮要能回读到它们（点击发生在之后，数组此时已填好）
+        final EditText[] ctl = new EditText[7];   // 0=sn 1=wm 2=ref 3=prefix 4=start 5=end 6=pad
+
+        // —— 录入方式 ——
+        // 「一批连号」到货是工业品的常态（20 台设备的 SN 是 ABC001..ABC020），
+        // 手工敲 20 行不但慢，还必然敲错一两个 —— 让后端按区间规则生成更可靠。
+        LinearLayout modeRow = k.row();
+        modeRow.addView(k.chip("逐个录入", !regRange, new Runnable() { @Override public void run() {
+            if (!regRange) return;
+            syncRegRange(ctl[3], ctl[4], ctl[5], ctl[6]);
+            regRange = false;
+            registerSheet(null);
+        }}));
+        modeRow.addView(k.chip("区间生成", regRange, new Runnable() { @Override public void run() {
+            if (regRange) return;
+            syncRegForm(ctl[0], ctl[1], ctl[2]);
+            regRange = true;
+            registerSheet(null);
+        }}));
+        c.addView(modeRow, k.full(9));
+
         final TextView pBtn = k.ghostBtn(regPid > 0 ? "① 商品：" + regPidName : "① 选择商品（必填）", null);
         k.tap(pBtn, Kit.R_CTRL, new Runnable() { @Override public void run() { pickProduct(); } });
         c.addView(pBtn, k.full(9));
 
-        final EditText snEt = k.field("② 序列号（多件用换行或逗号分隔）");
-        snEt.setSingleLine(false);
-        snEt.setMinLines(2);
-        snEt.setGravity(Gravity.TOP | Gravity.START);
-        if (!regSnText.isEmpty()) snEt.setText(regSnText);
-        c.addView(snEt, k.full(9));
+        // 如实提示一处在别处才会暴露的落差：登记序列号**不会**自动给商品打开「序列号管理」开关，
+        // 而开单时的挂件校验（writeSaleItems）只认 products.serial_tracked=1。若不开，SN 能登记能追溯，
+        // 但销售出库时不校验挂件 → 追溯链在销售环节断掉。此处提前说清，避免事后才发现。
+        if (regPid > 0 && !regPidTracked) {
+            TextView hint = k.txt("提示：该商品尚未启用「序列号管理」。序列号可正常登记与追溯，"
+                + "但开单时不会校验挂件；如需在开单环节强制挂件，请在网页端「货品档案」勾选启用。",
+                Kit.T_MICRO, th.WARN);
+            hint.setPadding(k.dp(2), k.dp(2), k.dp(2), 0);
+            c.addView(hint, k.full(9));
+        }
+
+        if (regRange) {
+            // 前缀 + 起止 + 补零位 —— 与后端 range{prefix,start,end,pad} 一一对应
+            final EditText preEt = k.field("② 前缀（可空，如 ABC）");
+            preEt.setText(regPrefix);
+            ctl[3] = preEt;
+            c.addView(preEt, k.full(9));
+
+            LinearLayout numRow = k.row();
+            final EditText sEt = k.field("起始序号");
+            sEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            sEt.setText(regStart);
+            ctl[4] = sEt;
+            numRow.addView(sEt, new LinearLayout.LayoutParams(0, -2, 1f));
+            final EditText eEt = k.field("结束序号");
+            eEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            eEt.setText(regEnd);
+            ctl[5] = eEt;
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, -2, 1f);
+            ep.leftMargin = k.dp(8);
+            numRow.addView(eEt, ep);
+            c.addView(numRow, k.full(9));
+
+            final EditText padEt = k.field("补零位（可选，如 3 → ABC001）");
+            padEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            padEt.setText(regPad);
+            ctl[6] = padEt;
+            c.addView(padEt, k.full(9));
+
+            // 实时预览：让用户在提交前就看到「会生成哪些号、共几件」，而不是提交后才知道
+            final TextView pv = k.txt("", Kit.T_SM, th.SUB);
+            pv.setPadding(k.dp(2), k.dp(2), k.dp(2), k.dp(2));
+            final Runnable upd = new Runnable() { @Override public void run() { pv.setText(rangePreview(ctl)); } };
+            upd.run();
+            c.addView(pv, k.full(9));
+            android.text.TextWatcher tw = new Kit.SimpleWatcher() {
+                @Override public void afterTextChanged(android.text.Editable e) { upd.run(); }
+            };
+            preEt.addTextChangedListener(tw);
+            sEt.addTextChangedListener(tw);
+            eEt.addTextChangedListener(tw);
+            padEt.addTextChangedListener(tw);
+        } else {
+            final EditText snEt = k.field("② 序列号（多件用换行或逗号分隔）");
+            snEt.setSingleLine(false);
+            snEt.setMinLines(2);
+            snEt.setGravity(Gravity.TOP | Gravity.START);
+            if (!regSnText.isEmpty()) snEt.setText(regSnText);
+            ctl[0] = snEt;
+            c.addView(snEt, k.full(9));
+        }
 
         final EditText wmEt = k.field("③ 质保月数（可选，售出时起算）");
         wmEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         if (!regWmText.isEmpty()) wmEt.setText(regWmText);
+        ctl[1] = wmEt;
         c.addView(wmEt, k.full(9));
 
         final EditText refEt = k.field("④ 入库凭证（可选，如采购单号）");
         if (!regRefText.isEmpty()) refEt.setText(regRefText);
+        ctl[2] = refEt;
         c.addView(refEt, k.full(9));
 
-        // 仓库选择放在最后：其回调需回写上面三个控件，声明顺序必须在它们之后
+        // 仓库选择放在最后：其回调需回写上面几个控件，声明顺序必须在它们之后
         final TextView wBtn = k.ghostBtn(regWid > 0 ? "⑤ 入库仓库：" + regWidName : "⑤ 入库仓库（可选）", null);
         k.tap(wBtn, Kit.R_CTRL, new Runnable() { @Override public void run() {
-            syncRegForm(snEt, wmEt, refEt);
+            syncRegForm(ctl[0], ctl[1], ctl[2]);
+            syncRegRange(ctl[3], ctl[4], ctl[5], ctl[6]);
             h.pickEntity("选择入库仓库", "/api/warehouses", "name", "location", regWid, false, null,
                 new MainActivity.IdPick() {
                     @Override public void onPick(long id, String name) {
@@ -499,12 +586,32 @@ public class ScreenSerial {
         }});
         c.addView(wBtn, k.full(9));
 
-        c.addView(k.primaryBtn("登记入库", new Runnable() { @Override public void run() {
-            syncRegForm(snEt, wmEt, refEt);
+        c.addView(k.primaryBtn(regRange ? "按区间登记" : "登记入库", new Runnable() { @Override public void run() {
+            syncRegForm(ctl[0], ctl[1], ctl[2]);
+            syncRegRange(ctl[3], ctl[4], ctl[5], ctl[6]);
             submitRegister();
         }}), k.fullTop(14));
         c.addView(k.txt("同一序列号已存在时自动跳过，不会重复登记。", Kit.T_MICRO, th.DIM), k.fullTop(10));
-        h.showSheet("序列号登记", "扫入即登记", c);
+
+        // 抽屉独占扫码键：逐个模式下「扫一件、追加一行」，现场盘点不用退回列表页
+        h.showSheet("序列号登记", regRange ? "区间生成 · 按规则批量建号" : "扫入即登记",
+            c, new java.util.function.Consumer<String>() {
+                @Override public void accept(String code) {
+                    String sn = code == null ? "" : code.trim();
+                    if (sn.isEmpty()) return;
+                    if (regRange) {
+                        // 不静默吞掉：区间模式按规则生成号，扫进来的码与规则无关，必须说清楚
+                        h.toast("当前为区间模式，扫到的码不会登记；如需逐个登记请切到「逐个录入」");
+                        return;
+                    }
+                    if (!ctl[0].getText().toString().contains(sn)) {
+                        String cur = ctl[0].getText().toString().trim();
+                        ctl[0].setText(cur.isEmpty() ? sn : cur + "\n" + sn);
+                    }
+                    h.toast("已加入待登记：" + sn);
+                    h.vibrate(true);
+                }
+            });
     }
 
     /** 把登记表单控件的当前内容回写到实例字段（开子抽屉 / 提交前调用） */
@@ -514,22 +621,63 @@ public class ScreenSerial {
         if (ref != null) regRefText = ref.getText().toString().trim();
     }
 
+    /** 区间字段回写（逐个模式下四个控件均为 null，方法内逐个判空） */
+    private void syncRegRange(EditText prefix, EditText start, EditText end, EditText pad) {
+        if (prefix != null) regPrefix = prefix.getText().toString().trim();
+        if (start != null) regStart = start.getText().toString().trim();
+        if (end != null) regEnd = end.getText().toString().trim();
+        if (pad != null) regPad = pad.getText().toString().trim();
+    }
+
+    /**
+     * 区间预览：本地**先按后端同一套规则**算一遍，让用户在提交前就知道会生成哪些号。
+     * 规则镜像 store.js registerSerials：pad 限 0–12、单次上限 2000 件、end ≥ start。
+     */
+    private String rangePreview(EditText[] ctl) {
+        String prefix = ctl[3] == null ? "" : ctl[3].getText().toString().trim();
+        String ss = ctl[4] == null ? "" : ctl[4].getText().toString().trim();
+        String es = ctl[5] == null ? "" : ctl[5].getText().toString().trim();
+        String ps = ctl[6] == null ? "" : ctl[6].getText().toString().trim();
+        if (ss.isEmpty() || es.isEmpty()) return "填写起始/结束序号后，这里会显示将生成的号段。";
+        int s, e;
+        try { s = Integer.parseInt(ss); e = Integer.parseInt(es); }
+        catch (Exception ex) { return "序号需为整数。"; }
+        if (e < s) return "结束序号需不小于起始序号。";
+        int n = e - s + 1;
+        if (n > 2000) return "单次最多 2000 件，当前 " + n + " 件 —— 请缩小范围。";
+        int pad = 0;
+        if (!ps.isEmpty()) {
+            try { pad = Integer.parseInt(ps); } catch (Exception ex) { return "补零位需为整数。"; }
+            if (pad > 12) return "补零位最多 12 位。";
+        }
+        return "将登记 " + n + " 件：" + serialOf(prefix, s, pad) + " … " + serialOf(prefix, e, pad);
+    }
+
+    private static String serialOf(String prefix, int i, int pad) {
+        String num = String.valueOf(i);
+        if (pad > 0) {
+            StringBuilder z = new StringBuilder();
+            for (int j = num.length(); j < pad; j++) z.append('0');
+            num = z + num;
+        }
+        return prefix + num;
+    }
+
     private void resetRegForm() {
         regPid = 0; regPidName = "";
+        regPidTracked = false;
         regWid = 0; regWidName = "";
         regSnText = ""; regWmText = ""; regRefText = "";
+        regRange = false;
+        regPrefix = ""; regStart = ""; regEnd = ""; regPad = "";
     }
 
     /** 提交登记：POST /api/serials */
     private void submitRegister() {
         if (regPid <= 0) { h.toast("请先选择商品"); return; }
-        JSONArray sns = new JSONArray();
-        for (String s : regSnText.split("[,，;；\\s]+")) {
-            String t = s.trim();
-            if (!t.isEmpty()) sns.put(t);
-        }
-        if (sns.length() == 0) { h.toast("请填写序列号"); return; }
         final JSONObject b = new JSONObject();
+        // 先落到临时变量、再拷成 final：匿名内部类（后台线程）只能捕获 effectively-final 的局部变量
+        int wantTmp = 0;
         try {
             b.put("product_id", regPid);
             if (regWid > 0) b.put("warehouse_id", regWid);
@@ -537,9 +685,40 @@ public class ScreenSerial {
                 try { b.put("warranty_months", Integer.parseInt(regWmText)); } catch (Exception ignore) { }
             }
             if (!regRefText.isEmpty()) b.put("in_ref", regRefText);
-            b.put("snList", sns);
+            if (regRange) {
+                // 区间生成：只把规则交给后端，号段由后端按同一套规则展开（不在这里展开再传，省流量也免两端规则漂移）
+                if (regStart.isEmpty() || regEnd.isEmpty()) { h.toast("请填写起始与结束序号"); return; }
+                int s, e, pad = 0;
+                try {
+                    s = Integer.parseInt(regStart);
+                    e = Integer.parseInt(regEnd);
+                } catch (Exception ex) { h.toast("序号需为整数"); return; }
+                if (e < s) { h.toast("结束序号需不小于起始序号"); return; }
+                int n = e - s + 1;
+                if (n > 2000) { h.toast("单次最多 2000 件，当前 " + n + " 件"); return; }
+                if (!regPad.isEmpty()) {
+                    try { pad = Integer.parseInt(regPad); } catch (Exception ex) { h.toast("补零位需为整数"); return; }
+                    if (pad > 12) { h.toast("补零位最多 12 位"); return; }
+                }
+                JSONObject rg = new JSONObject();
+                rg.put("prefix", regPrefix);
+                rg.put("start", s);
+                rg.put("end", e);
+                rg.put("pad", pad);
+                b.put("range", rg);
+                wantTmp = n;
+            } else {
+                JSONArray sns = new JSONArray();
+                for (String s : regSnText.split("[,，;；\\s]+")) {
+                    String t = s.trim();
+                    if (!t.isEmpty()) sns.put(t);
+                }
+                if (sns.length() == 0) { h.toast("请填写序列号"); return; }
+                b.put("snList", sns);
+                wantTmp = sns.length();
+            }
         } catch (Exception ignore) { }
-        final int want = sns.length();
+        final int want = wantTmp;
         h.hideSheet();
         h.bg(new Runnable() { @Override public void run() {
             try {
@@ -620,6 +799,7 @@ public class ScreenSerial {
                     box.addView(k.listRow(Ico.BOX, th.ACC, nm, sub.toString(), null, new Runnable() {
                         @Override public void run() {
                             regPid = id; regPidName = nm;
+                            regPidTracked = p.optInt("serial_tracked", 0) == 1;
                             h.hideSheet();
                             registerSheet(null);   // 回到表单，已填内容由实例字段回填
                         }

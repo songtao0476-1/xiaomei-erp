@@ -308,6 +308,7 @@ public class ScreenDash {
         grid.setPadding(k.dp(6), k.dp(12), k.dp(6), k.dp(12));
         List<Runnable> acts = new ArrayList<>();
         List<String[]> icons = new ArrayList<>();
+        icons.add(new String[]{Ico.SPARKLES, "AI 开单"});
         icons.add(new String[]{Ico.CART, "销售开单"});
         icons.add(new String[]{Ico.PLUS, "新增商品"});
         icons.add(new String[]{Ico.JOB, "新建报修"});
@@ -317,6 +318,7 @@ public class ScreenDash {
         icons.add(new String[]{Ico.PALETTE, "外观主题"});
         icons.add(new String[]{Ico.SWAP, "切换账套"});
 
+        acts.add(() -> h.nav("aiorder"));
         acts.add(() -> h.nav("order"));
         acts.add(() -> ScreenProducts.newProductSheet(h));
         acts.add(() -> h.nav("service", 2));
@@ -326,12 +328,18 @@ public class ScreenDash {
         acts.add(h::showThemeSheet);
         acts.add(h::showWorkspaceSheet);
 
-        for (int r = 0; r < 2; r++) {
+        // 行数按条目数自适应（原先是写死的 2 行 × 4 列：多一个入口就 IndexOutOfBounds，
+        // 少一个又会空出半行 —— 这类「条目数与循环上界必须手工同步」的写法是隐性雷）
+        for (int r = 0; r * 4 < icons.size(); r++) {
             LinearLayout line = k.row();
             for (int c = 0; c < 4; c++) {
                 int idx = r * 4 + c;
-                line.addView(quickCell(h, icons.get(idx)[0], icons.get(idx)[1], acts.get(idx)),
-                    new LinearLayout.LayoutParams(0, -2, 1f));
+                if (idx < icons.size()) {
+                    line.addView(quickCell(h, icons.get(idx)[0], icons.get(idx)[1], acts.get(idx)),
+                        new LinearLayout.LayoutParams(0, -2, 1f));
+                } else {
+                    line.addView(new View(h), new LinearLayout.LayoutParams(0, -2, 1f));
+                }
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             if (r > 0) lp.topMargin = k.dp(6);
