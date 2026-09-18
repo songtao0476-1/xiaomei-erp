@@ -460,6 +460,7 @@ public class MainActivity extends AppCompatActivity {
             case "service": return ScreenService.build(this, arg);
             case "mine": return ScreenMine.build(this);
             case "scanner": return ScreenScanner.build(this);
+            case "serial": return ScreenSerial.build(this, arg);
             case "dash":
             default: return ScreenDash.build(this);
         }
