@@ -7,8 +7,8 @@ android {
         applicationId "com.xiaomei.erp"
         minSdk 26
         targetSdk 34
-        versionCode 16
-        versionName "1.9.3"
+        versionCode 17
+        versionName "1.9.4"
         // 小莓进销存云端 API 基址（Cloudflare Worker custom domain）
         buildConfigField "String", "SERVER_BASE", "\"https://erp.mbbm.asia\""
     }
@@ -43,4 +43,11 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+
+    // 霍尼韦尔 EDA51 真扫码引擎（AIDC SDK）接入点：
+    // 将官方 Honeywell SDK 的 AAR（如 honeywell-aidc.aar）放入 app/libs/ 即自动引入并启用，
+    // HoneywellScanner 的反射引擎会自动接管；目录为空（默认）时此 fileTree 不引入任何依赖，
+    // 构建零破坏，App 仍可走 Data Intent 兜底。请勿改成形如 files('libs/xxx.aar') 的硬编码——
+    // 那样 AAR 缺失时会直接编译失败。
+    implementation fileTree(dir: 'libs', include: ['*.aar', '*.jar'])
 }

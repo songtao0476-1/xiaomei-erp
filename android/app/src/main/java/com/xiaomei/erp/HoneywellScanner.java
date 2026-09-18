@@ -58,7 +58,7 @@ public class HoneywellScanner {
     private OnBarcode cb;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private boolean sdkMode = false;        // 是否成功发起 AidcManager（真 SDK 路径）
+    private boolean sdkMode = false;        // 真 SDK 是否真正 claim 成功并投递解码（≠ 仅发起绑定）
     private boolean dataIntentMode = false; // 是否注册了 Data Intent 接收器
 
     // —— Data Intent 统计（供「EDA51 扫码」设置页自检 / 排障）——
@@ -113,6 +113,20 @@ public class HoneywellScanner {
     }
 
     public boolean isAvailable() { return sdkMode || dataIntentMode; }
+
+    /**
+     * 静态探测：Honeywell AIDC 真 SDK（com.honeywell.aidc.*）是否在 classpath 上。
+     * 即：app/libs/ 下是否已放入 honeywell-aidc.aar 并经 build.gradle 引入。
+     * 不改任何运行态，仅供「EDA51 扫码」设置页展示「真引擎就绪 / 仅 Data Intent」。
+     */
+    public static boolean isAidcSdkPresent() {
+        try {
+            Class.forName("com.honeywell.aidc.AidcManager");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /** 返回当前生效模式，便于界面提示与排障 */
     public String mode() {
@@ -214,8 +228,11 @@ public class HoneywellScanner {
                         aidcManager = mgr;
                         barcodeReader = r;
                         claimed = true;
+                        sdkMode = true; // 仅在此处（claim + 监听真正成功后）置真，避免误报 AIDC 已接入
+                        configureReader(r, readerCls);
                     } catch (Exception e) {
-                        claimed = false; // claim 失败 → 真 SDK 收不到事件，靠 Data Intent 兜底
+                        claimed = false;   // claim 失败 → 真 SDK 收不到事件，靠 Data Intent 兜底
+                        sdkMode = false;
                     }
                 }
                 return null;
@@ -225,11 +242,30 @@ public class HoneywellScanner {
 
             Method create = aidcMgrCls.getMethod("create", Context.class, createdCbCls);
             create.invoke(null, ctx, createdCb);
-            sdkMode = true; // 已成功发起（onCreated 异步绑定服务；失败也有 Data Intent 兜底）
+            // onCreated 异步且 claim 可能失败；真正可用于投递的 sdkMode 在 onCreated 内 claim 成功后才置 true。
         } catch (Throwable t) {
             // 无 AAR / 反射失败：静默降级，不影响 Data Intent 路径
             sdkMode = false;
         }
+    }
+
+    /**
+     * claim 成功后对 BarcodeReader 做保守配置（反射，键名来自 Honeywell AIDC SDK 文档常量）。
+     * 目标：确保 EDA51 硬件扫描键生效、扫码灯/瞄准可见。任一属性设置失败均被忽略，
+     * 绝不因配置异常而阻断解码——默认值在 EDA51 上本身即可工作。
+     */
+    private void configureReader(Object reader, Class<?> readerCls) {
+        // 触发模式：2 = AUTO_CONTROL（硬件键 + 瞄准协同），对应 SDK 常量 TRIGGER_CONTROL_MODE_AUTO。
+        // 默认即为 ENABLED(1)，这里显式置 AUTO 以覆盖个别固件把默认改成了 DISABLED(0) 的情况。
+        guardedSetProperty(reader, readerCls, "trigger.control_mode", 2);
+        // 解码后软提示音
+        guardedSetProperty(reader, readerCls, "decode.audio_feedback", true);
+    }
+
+    private void guardedSetProperty(Object reader, Class<?> readerCls, String key, Object value) {
+        try {
+            readerCls.getMethod("setProperty", String.class, Object.class).invoke(reader, key, value);
+        } catch (Exception ignore) { /* 属性不支持则忽略 */ }
     }
 
     // ============================================================

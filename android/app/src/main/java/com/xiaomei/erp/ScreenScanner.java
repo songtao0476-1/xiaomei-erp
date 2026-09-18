@@ -48,6 +48,12 @@ public class ScreenScanner {
         st.addView(kvLine(k, th, "末次接收", vAgo));
         st.addView(k.divider(), k.fullTop(4));
         st.addView(kvLine(k, th, "键盘楔入", k.txt("始终可用（EDA51 默认）", Kit.T_SM, th.TXT)));
+        st.addView(k.divider(), k.fullTop(4));
+        // AIDC 真 SDK 就绪状态：app/libs/ 是否放入了 Honeywell AAR
+        TextView vAidc = k.txt(HoneywellScanner.isAidcSdkPresent()
+            ? "真引擎已就绪（放入 AAR，自动接管）" : "未放入 AAR（仅 Data Intent / 楔入）", Kit.T_SM,
+            HoneywellScanner.isAidcSdkPresent() ? th.GREEN : th.DIM);
+        st.addView(kvLine(k, th, "AIDC 真引擎", vAidc));
         col.addView(st, k.full(12));
 
         // ==================== 硬件键自测 ====================
