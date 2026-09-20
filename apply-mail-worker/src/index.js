@@ -11,6 +11,10 @@
  *   SEB = Email Sending（env.SEB.send()，回信免 token）
  *   AI 绑定已不再需要（无视觉核验），若保留亦无害。
  * Secrets：无需 ERP_REGISTER_SECRET / CF_API_TOKEN / WX_ACCESS_TOKEN。
+ *
+ * 🔗 统一口径（2026-09-21）：MBBM 生态「账号 / 序列号申请邮箱」统一为 info@mbbm.asia。
+ *    本 worker 的收件就是该地址（zone email routing literal），回信正文同步标注该官方地址，
+ *    与 MBBM-OS 序列号发件地址（mbbm-store 的 MAIL_FROM）保持一致，对外只有一个申请入口。
  */
 export default {
   async email(message, env, ctx) {
@@ -32,6 +36,8 @@ export default {
       '一个注册码只能开通一个账号，请在注册后妥善保存登录邮箱与密码。',
       '',
       '若你是老用户或已有账号，请直接登录即可，无需重新注册。',
+      '',
+      `官方申请邮箱：${env.APPLY_EMAIL || 'info@mbbm.asia'}（小莓ERP注册码 / MBBM-OS 安装序列号均由此受理）`,
       '',
       '—— 小莓大脑',
     ].join('<br>');

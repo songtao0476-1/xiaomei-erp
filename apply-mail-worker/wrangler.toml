@@ -17,8 +17,10 @@ name = "SEB"
 [vars]
 # ERP 登录地址（回信告知客户）
 ERP_URL = "https://erp.mbbm.asia"
-# 回信发件人（必须在已验证发送域 mbbm.asia 下）
+# 回信发件人：机器人身份「小莓大脑」（必须在已验证发送域 mbbm.asia 下）
+# ⚠️ 保持 xiaomei@mbbm.asia 不动——该地址已在 Cloudflare Email Sending 验证通过，换地址会打断回信。
 FROM_EMAIL = "xiaomei@mbbm.asia"
 FROM_NAME = "小莓大脑"
-# 受理邮箱展示（正文落款）
+# 受理邮箱 = 生态统一官方申请邮箱（2026-09-21）：小莓ERP注册码 / MBBM-OS 安装序列号均由此受理，
+# 与 mbbm-store 的 MAIL_FROM 一致。对外只宣传这一个地址。
 APPLY_EMAIL = "info@mbbm.asia"
