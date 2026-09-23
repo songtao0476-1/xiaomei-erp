@@ -14,6 +14,27 @@ const KEYWORDS = {
   overview: ['总览', '总体', '经营情况', '概览', '怎么样', '如何'],
 };
 
+// ===== 2026-09-24 免费化 · 免费档模型回落守卫（纯函数，可单测）=====
+// 背景：付费订阅 2026-10-21 终止后，Workers AI 仅剩免费额度（10,000 Neurons/天），
+// 且原 [vars] AI_MODEL 指向付费档 3.3-70B fp8-fast —— 免费档下要么不可用、要么白烧额度。
+// 对策：白名单**外**模型一律回落 FREE_TIER_FALLBACK（默认 8B fp8-fast，免费且上下文 131K）。
+// 免费档判据：env.FREE_TIER === '1'（与 xiaomei-ai / cloud-executor 同口径）。
+export const FREE_TIER_FALLBACK = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+export const FREE_MODEL_ALLOWLIST = [
+  '@cf/meta/llama-3.1-8b-instruct',
+  '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
+  '@cf/openai/gpt-oss-20b',
+  '@cf/zai-org/glm-4.7-flash',
+];
+/** 纯函数：免费档模型回落。付费档（FREE_TIER != '1'）原样返回；免费档下白名单外（含空）回落 fallback。 */
+export function pickFreeModel(model, fallback, env) {
+  const fb = String(fallback || FREE_TIER_FALLBACK);
+  const m = String(model || '');
+  if (String((env && env.FREE_TIER) || '') !== '1') return m || fb;
+  if (!m) return fb;
+  return FREE_MODEL_ALLOWLIST.includes(m) ? m : fb;
+}
+
 export function detectIntent(q) {
   for (const [intent, kws] of Object.entries(KEYWORDS)) {
     if (kws.some(k => q.includes(k))) return { intent };
@@ -21,14 +42,16 @@ export function detectIntent(q) {
   return { intent: 'overview' };
 }
 
-export async function aiAnswer(db, owner, question, AI, model, fallback) {
+export async function aiAnswer(db, owner, question, AI, model, fallback, env) {
   const intent = detectIntent(question);
+  // 免费化：入口先做一次模型回落，后续 narrate/forecast 全部用回落后的模型
+  const m = pickFreeModel(model, fallback, env);
   let data;
   const ov = await reportOverview(db, owner);
   switch (intent.intent) {
     case 'forecast': {
       // 销售预测：直接复用 aiForecast（近14天趋势外推 + AI 备货建议）
-      const fc = await aiForecast(db, owner, AI, model, fallback);
+      const fc = await aiForecast(db, owner, AI, m, fallback, env);
       return { intent: 'forecast', answer: fc.advice, data: fc, forecast: true };
     }
     case 'today': data = { today_sales: ov.today_sales }; break;
@@ -41,19 +64,22 @@ export async function aiAnswer(db, owner, question, AI, model, fallback) {
     case 'overview': data = ov; break;
     default: data = ov;
   }
-  const answer = await genNarrative(question, intent.intent, data, AI, model, fallback);
+  const answer = await genNarrative(question, intent.intent, data, AI, m, fallback, env);
   return { intent: intent.intent, answer, data };
 }
 
-async function genNarrative(question, intent, data, AI, model, fallback) {
+async function genNarrative(question, intent, data, AI, model, fallback, env) {
   const ctx = JSON.stringify(data);
+  // 二次守卫（纵深防御）：即便调用方忘了回落，这里也兜住付费档模型
+  const m = pickFreeModel(model, fallback, env);
+  const fb = pickFreeModel(fallback, FREE_TIER_FALLBACK, env);
   const prompt = `你是小莓ERP系统 AI 经营助手。用一句简洁口语化中文回答，不要列表、不要解释过程。\n用户问题：${question}\n数据：${ctx}`;
   try {
-    let out = await AI.run(model, { prompt, max_tokens: 220 });
+    let out = await AI.run(m, { prompt, max_tokens: 220 });
     const t = out?.response || out?.text || out?.result;
     if (t && t.trim()) return t.trim();
     if (fallback) {
-      out = await AI.run(fallback, { prompt, max_tokens: 220 });
+      out = await AI.run(fb, { prompt, max_tokens: 220 });
       const t2 = out?.response || out?.text || out?.result;
       if (t2 && t2.trim()) return t2.trim();
     }
@@ -79,7 +105,10 @@ function templateAnswer(intent, data) {
 function fmt(n) { return Number(n || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 }); }
 
 // 销售预测：基于近 14 天趋势做简单外推 + AI 解读
-export async function aiForecast(db, owner, AI, model, fallback) {
+export async function aiForecast(db, owner, AI, model, fallback, env) {
+  // 免费化：独立调用路径（/api/ai/forecast）同样必须先回落，否则会绕过 aiAnswer 的守卫
+  const m = pickFreeModel(model, fallback, env);
+  const fb = pickFreeModel(fallback, FREE_TIER_FALLBACK, env);
   const rows = await reportSalesByDay(db, owner, 14);
   const totals = rows.map(r => Number(r.total));
   const avg = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : 0;
@@ -90,9 +119,9 @@ export async function aiForecast(db, owner, AI, model, fallback) {
   let narrative = '';
   const prompt = `基于近14天销售（日均¥${fmt(avg)}，日趋势¥${fmt(trend)}），用一句中文给店主下周的备货/促销建议：`;
   try {
-    let out = await AI.run(model, { prompt, max_tokens: 160 });
+    let out = await AI.run(m, { prompt, max_tokens: 160 });
     narrative = out?.response || out?.text || out?.result || '';
-    if (!narrative && fallback) { out = await AI.run(fallback, { prompt, max_tokens: 160 }); narrative = out?.response || out?.text || out?.result || ''; }
+    if (!narrative && fb) { out = await AI.run(fb, { prompt, max_tokens: 160 }); narrative = out?.response || out?.text || out?.result || ''; }
   } catch (e) {}
   return { ...data, advice: narrative.trim() || `按当前趋势，未来7天预计销售约 ¥${fmt(next7)}，建议据此安排补货。` };
 }

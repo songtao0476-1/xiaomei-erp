@@ -196,8 +196,107 @@ async function serveImage(env, key) {
   });
 }
 
+/* ============================================================================
+ * 2026-09-24 免费化 · 惰性定时（Lazy Cron）+ 分片备份
+ *
+ * 背景：账号级 Cron 上限 5 个/账号，家族原有 4 条需收敛到 1 条（让给 xiaomei-ai 每小时认知循环）。
+ *      本 Worker 的 [triggers] cron 已注释，改为「被访问即补跑」：每次 HTTP 请求顺带检查
+ *      「今天的分片备份是否齐」，缺则响应后补跑——不占用任何 cron 配额。
+ *
+ * 为什么改成分片：免费档单请求 subrequest 上限 50，原实现「一次性 dump 全部 owner × 13 张表
+ *      → 一个大 JSON 写 R2」在多 owner 时必然撞墙（13×N+ 次 D1 查询），撞墙=整次备份作废。
+ *      现按 owner 分片写 backups/<date>/<owner>.json，单次最多处理 BACKUP_SLICE_FREE 个 owner
+ *      （2×13 表 ≈ 26 次 IO，稳在 50 以内；付费档不切、仍是原聚合单文件语义）。
+ *      幂等：以 R2 中已存在的分片为判据，重复触发不会重跑已完成的分片。
+ * ========================================================================== */
+const BACKUP_TABLES = ['categories', 'warehouses', 'products', 'inventory', 'suppliers', 'customers',
+  'purchase_orders', 'purchase_items', 'sales_orders', 'sales_items', 'transfers', 'transfer_items', 'stock_logs'];
+const BACKUP_NO_OWNER = new Set(['purchase_items', 'sales_items', 'transfer_items']);
+const BACKUP_SLICE_FREE = 2;   // 免费档单次最多备份的 owner 数（2×13 表 ≈ 26 次 IO，留足余量）
+const BACKUP_DELETE_MAX = 10;  // 单次清理最多删的对象数（同样为免费档 subrequest 留余量）
+
+function isFreeTierEnv(env) { return String((env && env.FREE_TIER) || '') === '1'; }
+
+/** 每日备份（分片；付费档保持原聚合单文件语义）。 */
+async function runDailyBackup(env) {
+  const db = env.DB;
+  const date = new Date().toISOString().slice(0, 10);
+  const free = isFreeTierEnv(env);
+  const owners = (await db.prepare('SELECT id FROM users').all()).results.map((u) => u.id);
+  const done = new Set();
+  if (free) {
+    try {
+      const l = await env.FILES.list({ prefix: `backups/${date}/` });
+      for (const o of l.objects) done.add(String(o.key).split('/').pop().replace(/\.json$/, ''));
+    } catch (_) {}
+  }
+  const pending = free ? owners.filter((o) => !done.has(String(o))) : owners;
+  const limit = free ? BACKUP_SLICE_FREE : pending.length;
+  const dump = {};
+  let n = 0;
+  for (const o of pending) {
+    if (n >= limit) break;
+    const ud = {};
+    for (const t of BACKUP_TABLES) {
+      const sql = BACKUP_NO_OWNER.has(t) ? `SELECT * FROM ${t}` : `SELECT * FROM ${t} WHERE owner=?`;
+      const args = BACKUP_NO_OWNER.has(t) ? [] : [o];
+      ud[t] = (await db.prepare(sql).bind(...args).all()).results;
+    }
+    n++;
+    if (free) await env.FILES.put(`backups/${date}/${o}.json`, JSON.stringify(ud), { httpMetadata: { contentType: 'application/json' } });
+    else dump[o] = ud;
+  }
+  if (!free) await env.FILES.put(`backups/${date}.json`, JSON.stringify(dump), { httpMetadata: { contentType: 'application/json' } });
+  // 保留策略：按"日期"归档单位（兼容旧的 <date>.json 与新的 <date>/ 两种形态）
+  const retain = parseInt(env.BACKUP_RETAIN || '14', 10);
+  try {
+    const all = await env.FILES.list({ prefix: 'backups/' });
+    const keys = all.objects.map((o) => String(o.key));
+    const days = [...new Set(keys.map((k) => (k.match(/^backups\/(\d{4}-\d{2}-\d{2})/) || [])[1]).filter(Boolean))].sort();
+    const drop = days.slice(0, Math.max(0, days.length - retain));
+    let deleted = 0;
+    for (const d of drop) {
+      for (const k of keys.filter((x) => x.startsWith(`backups/${d}`))) {
+        if (deleted >= BACKUP_DELETE_MAX) break;
+        try { await env.FILES.delete(k); deleted++; } catch (_) {}
+      }
+      if (deleted >= BACKUP_DELETE_MAX) break;
+    }
+  } catch (_) {}
+  return { ok: true, date, mode: free ? 'sharded' : 'aggregate', owners: owners.length, processed: n };
+}
+
+/**
+ * 惰性定时入口（免费化）：判断"今天是否还有没备完的分片"，有才在响应后补跑。
+ * 节流：同实例 5 分钟内最多检查一次（避免每个请求都多花 1~3 次 IO）；确认齐全后当天不再查。
+ */
+async function maybeDailyBackup(env, ctx) {
+  if (!env || !env.FILES || !env.DB) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (globalThis.__xmBackupDone === today) return;
+  const now = Date.now();
+  if (globalThis.__xmBackupCheckAt && now - globalThis.__xmBackupCheckAt < 5 * 60 * 1000) return;
+  globalThis.__xmBackupCheckAt = now;
+  const free = isFreeTierEnv(env);
+  try {
+    if (!free) {
+      const head = await env.FILES.head(`backups/${today}.json`);
+      if (head) { globalThis.__xmBackupDone = today; return; }
+    } else {
+      const owners = (await env.DB.prepare('SELECT id FROM users').all()).results.map((u) => u.id);
+      if (!owners.length) { globalThis.__xmBackupDone = today; return; }
+      const l = await env.FILES.list({ prefix: `backups/${today}/` });
+      const done = new Set(l.objects.map((o) => String(o.key).split('/').pop().replace(/\.json$/, '')));
+      if (owners.every((o) => done.has(String(o)))) { globalThis.__xmBackupDone = today; return; }
+    }
+  } catch (_) { return; }
+  try { await runDailyBackup(env); } catch (_) {}
+}
+
 export default {
-  async fetch(request, env) {
+  // 2026-09-24 免费化 · 惰性定时：cron 已注释，改由「被访问即补跑」维持每日备份（详见 maybeDailyBackup）
+  async fetch(request, env, ctx) {
+    if (ctx) ctx.waitUntil(maybeDailyBackup(env, ctx));
     const url = new URL(request.url);
     const p = url.pathname;
     const method = request.method;
@@ -2098,11 +2197,11 @@ export default {
     // ---- AI ----
     if (p === '/api/ai/ask' && method === 'POST') {
       const b = await body(request); if (!b.question) return fail('问题必填');
-      const r = await aiAnswer(db, wsid, b.question, env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      const r = await aiAnswer(db, wsid, b.question, env.AI, env.AI_MODEL, env.AI_FALLBACK, env);
       return json(r);
     }
     if (p === '/api/ai/forecast' && method === 'GET') {
-      const r = await aiForecast(db, wsid, env.AI, env.AI_MODEL, env.AI_FALLBACK);
+      const r = await aiForecast(db, wsid, env.AI, env.AI_MODEL, env.AI_FALLBACK, env);
       return json(r);
     }
     // 智能补货建议（按仓库）：只读建议清单，供前端勾选后一键生成采购单草稿
@@ -2694,30 +2793,10 @@ export default {
     return fail('not_found', 404);
   },
 
-  // 每日自动备份 D1 → R2（升级 Workers Paid 恢复 cron 触发后可用）
+  /* 每日自动备份 D1 → R2。
+   * 2026-09-24 免费化：本 Worker 的 [triggers] cron 已注释（账号级 cron 上限 5 个，家族需收敛到 1 条），
+   * 备份改由「惰性定时」驱动（见上方 maybeDailyBackup），本入口保留以便付费恢复后直接改回 cron 触发、零代码改动。 */
   async scheduled(controller, env) {
-    try {
-      const db = env.DB;
-      const owners = (await db.prepare('SELECT id FROM users').all()).results.map(u => u.id);
-      const tables = ['categories', 'warehouses', 'products', 'inventory', 'suppliers', 'customers',
-        'purchase_orders', 'purchase_items', 'sales_orders', 'sales_items', 'transfers', 'transfer_items', 'stock_logs'];
-      const noOwner = new Set(['purchase_items', 'sales_items', 'transfer_items']);
-      const dump = {};
-      for (const o of owners) {
-        const ud = {};
-        for (const t of tables) {
-          const sql = noOwner.has(t) ? `SELECT * FROM ${t}` : `SELECT * FROM ${t} WHERE owner=?`;
-          const args = noOwner.has(t) ? [] : [o];
-          ud[t] = (await db.prepare(sql).bind(...args).all()).results;
-        }
-        dump[o] = ud;
-      }
-      const date = new Date().toISOString().slice(0, 10);
-      await env.FILES.put(`backups/${date}.json`, JSON.stringify(dump), { httpMetadata: { contentType: 'application/json' } });
-      const retain = parseInt(env.BACKUP_RETAIN || '14', 10);
-      const listed = await env.FILES.list({ prefix: 'backups/' });
-      const keys = listed.objects.map(o => o.key).sort();
-      if (keys.length > retain) for (const k of keys.slice(0, keys.length - retain)) await env.FILES.delete(k);
-    } catch (e) {}
+    try { await runDailyBackup(env); } catch (_) {}
   },
 };

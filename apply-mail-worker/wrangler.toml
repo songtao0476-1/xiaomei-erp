@@ -10,9 +10,15 @@ account_id = "d6aad4738b8d004b8c9192e939e06132"
 # 本 worker 不绑 fetch 路由，仅由 zone Email Routing 作为 action 调用（email handler 入口）。
 # 已建 zone email routing literal 规则：info@mbbm.asia → 本 worker（2026-09-09, rule 317374d0）。
 
-# ✅ v4：仅保留 Email Sending 绑定用于回信指引（免 token）。
-[[send_email]]
-name = "SEB"
+# 🔻 2026-09-24 免费化 · Email Sending 绑定注释。
+#    官方免费额度事实：**向任意收件人发信（Email Sending）为 Workers Paid 专属**（Free 列 Not available）；
+#    仅「向**已验证**的目标地址」发信在 Free 档也可用且不计配额；Email Routing 入站投递 Free/Paid 均免费无限。
+#    客户来信的地址是任意地址 ⇒ 免费档下**无法回信**，只能收信 + 落 APPLY_LOG 留档（人工/其他通道跟进）。
+#    代码侧已加收件人预检（email handler 内的 pickReplyTarget / 白名单 VERIFIED_RECIPIENTS）：
+#    收件人不在已验证白名单时**不调用 send**（避免平台硬拒 + 静默丢信），只记 recipientVerified=false。
+# ⚠️ 恢复方式：升回 Paid 后取消下行两行注释 + 在 VERIFIED_RECIPIENTS 之外恢复任意收件人发信即可。
+# [[send_email]]
+# name = "SEB"
 
 # 受理落点（2026-09-21 补）：每封来信记一条，用于客观核对「是否真的受理并回信」。
 # 此前只能靠收件人肉眼确认，wrangler tail 在本机代理下走 WebSocket 会 502，落点是唯一硬证据。
@@ -21,6 +27,14 @@ binding = "APPLY_LOG"
 id = "d1dfd12af13b4c0cb5cf20cd5ce9ff2f"
 
 [vars]
+# ===== 2026-09-24 免费化开关 =====
+FREE_TIER = "1"
+# 0 = 免费档：仅允许向下方 VERIFIED_RECIPIENTS 内的已验证地址发信（其余只落档不回信）
+# 1 = 付费档：恢复向任意来信人自动回信
+EMAIL_SENDING_PAID = "0"
+# 已验证收件人白名单（逗号分隔；Cloudflare Email Routing 中已 verify 的目的地址）。
+# 留空 = 免费档下不回任何信，仅落 APPLY_LOG（安全默认）。填入内部运维邮箱后即可自动回信。
+VERIFIED_RECIPIENTS = ""
 # ERP 登录地址（回信告知客户）
 ERP_URL = "https://erp.mbbm.asia"
 # 回信发件人：机器人身份「小莓大脑」（必须在已验证发送域 mbbm.asia 下）

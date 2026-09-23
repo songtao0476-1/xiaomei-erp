@@ -38,9 +38,16 @@ new_sqlite_classes = ["Realtime"]
 [vars]
 # 开发态 JWT 密钥；生产用 `wrangler secret put JWT_SECRET` 覆盖（secret 优先级高于 vars）
 JWT_SECRET = "dev-only-xiaomei-erp-9f3c2a1b-replace-in-prod"
-# Workers AI 模型（账号需 Workers Paid；失败自动降级到 fallback）
-AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# 2026-09-24 免费化 · AI 模型回落免费档：原主模型 llama-3.3-70b 属付费档（Workers Paid 专属能力），
+# 免费档下调用会被平台拒绝（且白耗 neuron）。现主模型降为免费档 fp8-fast，fallback 保持免费 8B。
+# 免费档 AI 额度硬约束：**Workers AI 10,000 Neurons/天**（UTC+0 重置），超额即限流 → 代码侧
+# 已内建 templateAnswer 兜底（ai.js），异常时不会空数据。
+# 🔓 恢复方式：升回 Paid 后把 AI_MODEL 改回下面注释里的付费档模型即可（AI_MODEL_PAID 仅存档不生效）。
+# AI_MODEL_PAID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
 AI_FALLBACK = "@cf/meta/llama-3.1-8b-instruct"
+# 2026-09-24 免费化开关：1=免费档运行态（模型白名单守卫生效，非白名单模型自动回落）
+FREE_TIER = "1"
 # 每日自动备份保留份数（R2 backups/ 前缀）
 BACKUP_RETAIN = "14"
 # 低库存预警阈值（按商品 safety_stock 字段；全局兜底值）
@@ -63,12 +70,19 @@ FPQ_NOTIFY_URL = "https://erp.mbbm.asia/api/fpq/notify"
 
 # ✅ 2026-09-05 已升级 Workers Standard(Paid) —— cron 上限已提升，恢复每日自动备份：
 # scheduled() 全量 D1→R2（按 owner 导出全部业务表 + 保留 14 份）。每日 03:30 UTC，错开生态其余备份。
-[triggers]
-crons = ["30 3 * * *"]
+# 2026-09-24 免费化 · Cron 归零（账号级 cron 上限 5 个/账号，家族 4 条需收敛到 1 条）。
+# 每日备份改走「惰性定时」：每次 HTTP 请求顺带检查当天备份是否齐（src/index.js maybeDailyBackup），
+# 缺则响应后补跑；R2 里 backups/<date>/*.json 即为判据，无额外状态。
+# 取舍：当天完全无人访问则不备份（免费档约束下的显式妥协，付费恢复后取消注释即回到 03:30 UTC 定时）。
+# [triggers]
+# crons = ["30 3 * * *"]
 
-# ✅ 2026-09-05 已升级 Workers Standard(Paid)：解除 Free 10ms CPU 墙（仅 Standard/Paid 生效）
-[limits]
-cpu_ms = 300000
+# 🔻 2026-09-24 免费化 · [limits] 段注释：cpu_ms 仅 Standard/Paid 生效，免费档被忽略。
+#    免费档边界：CPU 10ms/请求、subrequest 50/请求。ERP 的 AI 查数与备份链路已全部改为
+#    「小步快跑 + 失败即回落模板答案」，不依赖抬高 CPU 上限。
+#    恢复方式：升回 Paid 后取消下行两行注释。
+# [limits]
+# cpu_ms = 300000
 
 # ============ 2026-09-05「榨干 Cloudflare · 成本治理」 ============
 # Workers Logs（可观测性）：免费开启，Dashboard / wrangler tail 可回看 7 天调用日志。
