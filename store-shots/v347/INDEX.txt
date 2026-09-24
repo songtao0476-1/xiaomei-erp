@@ -1,0 +1,9 @@
+a4	210×297mm	完整版	max-width 186mm	字号 13px
+a4l	297×210mm	完整版	max-width 273mm	字号 13.78px
+b5	176×250mm	紧凑版	max-width 154mm	字号 10.76px
+a5	148×210mm	紧凑版	max-width 128mm	字号 8.95px
+a5l	210×148mm	完整版	max-width 190mm	字号 12.48px
+a6	105×148mm	卡片版	max-width 91mm	字号 8.06px
+100x150	100×150mm	精简版	max-width 88mm	字号 7.8px
+150x100	150×100mm	紧凑版	max-width 138mm	字号 9.07px
+200x150	200×150mm	完整版	max-width 184mm	字号 12.09px
