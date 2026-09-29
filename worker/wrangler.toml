@@ -19,7 +19,7 @@ ai = { binding = "AI" }
 [[d1_databases]]
 binding = "DB"
 database_name = "xiaomei-erp-d1"
-database_id = "2ddf854b-814b-45fb-bae7-509ca2861eef"
+database_id = "ac4eca64-677b-4733-8bc4-47a1ab1e7f82"
 
 # 商品图片 / 单据附件二进制存储
 [[r2_buckets]]
@@ -36,8 +36,8 @@ tag = "v1-realtime"
 new_sqlite_classes = ["Realtime"]
 
 [vars]
-# 开发态 JWT 密钥；生产用 `wrangler secret put JWT_SECRET` 覆盖（secret 优先级高于 vars）
-JWT_SECRET = "dev-only-xiaomei-erp-9f3c2a1b-replace-in-prod"
+# 🔻 2026-09-29 部署：移除开发态明文 JWT 密钥，生产密钥一律走 secret（避免明文落配置文件/日志）：
+#   wrangler secret put JWT_SECRET
 # 2026-09-24 免费化 · AI 模型回落免费档：原主模型 llama-3.3-70b 属付费档（Workers Paid 专属能力），
 # 免费档下调用会被平台拒绝（且白耗 neuron）。现主模型降为免费档 fp8-fast，fallback 保持免费 8B。
 # 免费档 AI 额度硬约束：**Workers AI 10,000 Neurons/天**（UTC+0 重置），超额即限流 → 代码侧
@@ -74,8 +74,10 @@ FPQ_NOTIFY_URL = "https://erp.mbbm.asia/api/fpq/notify"
 # 每日备份改走「惰性定时」：每次 HTTP 请求顺带检查当天备份是否齐（src/index.js maybeDailyBackup），
 # 缺则响应后补跑；R2 里 backups/<date>/*.json 即为判据，无额外状态。
 # 取舍：当天完全无人访问则不备份（免费档约束下的显式妥协，付费恢复后取消注释即回到 03:30 UTC 定时）。
-# [triggers]
-# crons = ["30 3 * * *"]
+# ✅ 2026-09-29 部署：恢复每日 03:30 UTC 定时备份（免费档 cron 账户级上限 5 条，家族现用 1 条 mbbm-chat-cf，
+#    本机 +1 条共 2 条，仍有 3 条空位）。惰性定时 maybeDailyBackup 保留为双保险。
+[triggers]
+crons = ["30 3 * * *"]
 
 # 🔻 2026-09-24 免费化 · [limits] 段注释：cpu_ms 仅 Standard/Paid 生效，免费档被忽略。
 #    免费档边界：CPU 10ms/请求、subrequest 50/请求。ERP 的 AI 查数与备份链路已全部改为

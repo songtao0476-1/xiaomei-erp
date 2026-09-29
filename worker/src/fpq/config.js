@@ -10,6 +10,12 @@
 //   FPQ_PRIVATE_KEY  商户私钥（PKCS#8/PKCS#1 Base64，可带 PEM 头）
 //   FPQ_PUBLIC_KEY   富友公钥（X.509/PKCS#1 Base64）
 //   FPQ_NOTIFY_URL   异步通知公网地址（须为可直接访问的域名、不带参数），如 https://erp.mbbm.asia/api/fpq/notify
+//
+// 可选（非凭据）：
+//   FPQ_VERIFY_MODE  响应验签策略，strict（默认）| log
+//                    · strict：验签未通过的响应不参与记账决策（result_code=UNVERIFIED_RESPONSE）
+//                    · log   ：仅记录 verified 标记并照常记账，仅供沙箱首轮联调定位签名口径，
+//                              确认口径后必须回到 strict
 // ============================================================================
 
 import { parsePrivateKey, parsePublicKey } from './rsa.js';
@@ -42,6 +48,8 @@ export function fpqConfig(env) {
     publicKeyPem: env.FPQ_PUBLIC_KEY || '',
     notifyUrl: String(env.FPQ_NOTIFY_URL || '').trim(),
     version: '1.0',
+    // 响应验签策略：strict（默认，未通过验签的响应不参与记账）/ log（仅留痕，联调排查用）
+    verifyMode: String(env.FPQ_VERIFY_MODE || 'strict').trim().toLowerCase() === 'log' ? 'log' : 'strict',
   };
 }
 

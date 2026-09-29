@@ -11,10 +11,10 @@
 
 import { json, fail } from '../util.js';
 import { FPQ_PATHS, fpqConfig, fpqEnabled, fpqMissing, fpqPrivateKey, fpqPublicKey } from './config.js';
-import { fpqRequest, isSuccess } from './client.js';
+import { fpqRequest, isSuccess, decodeBody } from './client.js';
 import { parseXml } from './xml.js';
 import { percentDecodeGbk } from './gbk.js';
-import { verifyParams } from './sign.js';
+import { verifyParams, verifyVariants } from './sign.js';
 import {
   createFpqOrder, getFpqOrder, getFpqOrderByOutNo, updateFpqOrder, listFpqOrders,
   settleFpqOrder, createFpqRefund, getFpqRefund, updateFpqRefund, listFpqRefunds,
@@ -92,20 +92,43 @@ function broadcast(env, owner, table) {
 
 // ---------------------------------------------------------------- 异步通知（免鉴权）
 
+/** 通知账单一致性校验（仅对成功通知生效）：返回不一致原因，null 表示一致 */
+function billMismatch(cfg, order, p) {
+  if (String(p.result_code || '') !== '000000') return null;
+  if (p.mchnt_cd && cfg.mchnt_cd && String(p.mchnt_cd) !== String(cfg.mchnt_cd)) {
+    return 'mchnt_cd 与本地配置不一致（报文 ' + String(p.mchnt_cd) + ' / 本地 ' + cfg.mchnt_cd + '）';
+  }
+  const amt = p.order_amt;
+  if (amt !== undefined && amt !== null && String(amt) !== '' && Number(amt) !== Number(order.amount_fen)) {
+    return 'order_amt 与本地应收金额不一致（报文 ' + String(amt) + ' 分 / 本地 ' + order.amount_fen + ' 分）';
+  }
+  return null;
+}
+
 /**
  * 富友支付结果异步通知处理（3.5）
  * 应答约定：处理成功往响应流写数字 "1"，否则富友按 30s 间隔重推 5-6 次。
+ * 处理顺序：解码解析 → 关联本地单 → 验签 → 账单一致性 → 核销。
+ * 安全约定：验签不通过绝不应答 "1"；商户号/金额与本地不一致时不核销，留痕后交人工核对。
  */
 export async function handleFpqNotify(request, env) {
   const db = env.DB;
   const cfg = fpqConfig(env);
+  const contentType = request.headers.get('content-type') || '';
   const plain = (text, status = 200) => new Response(text, {
     status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   });
 
+  // 按报文声明的 charset 解码（富友通知为 GBK）：此前无条件按 UTF-8 读取，
+  // 通知中出现中文（如 goods_des/store_name）时会产生替换字符，导致验签必然失败。
   let raw = '';
-  try { raw = await request.text(); } catch (e) { raw = ''; }
-  if (!raw) return plain('1'); // 空报文直接应答，避免无意义重推
+  let enc = '';
+  try {
+    const dec = decodeBody(new Uint8Array(await request.arrayBuffer()), contentType);
+    raw = dec.text;
+    enc = dec.encoding;
+  } catch (e) { raw = ''; enc = ''; }
+  if (!raw.trim()) return plain('1'); // 空报文直接应答，避免无意义重推
 
   let xmlStr = '';
   const m = raw.match(/(?:^|[&\s])req=([\s\S]*)$/i);
@@ -119,9 +142,33 @@ export async function handleFpqNotify(request, env) {
     owner: order ? order.owner : null, order_id: order ? order.id : null,
     kind: 'notify', payload: xmlStr, verified: verified ? 1 : 0,
   });
+  if (!verified) {
+    // 验签失败留一条独立诊断：解码方式 + 命中的签名口径变体，沙箱首轮据此反推富友真实口径
+    await addFpqLog(db, {
+      owner: order ? order.owner : null, order_id: order ? order.id : null,
+      kind: 'sign_diag',
+      payload: JSON.stringify({
+        stage: 'notify', encoding: enc, charset: contentType,
+        has_sign: !!p.sign, variants: pub ? verifyVariants(p, pub) : [],
+        mchnt_cd: p.mchnt_cd || '', result_code: p.result_code || '',
+      }).slice(0, 2000),
+      verified: 0,
+    });
+  }
 
   if (!order) return plain('1');          // 无法关联本地单（非本系统/重复推送）→ 应答止损
   if (!verified) return plain('0');       // 验签失败 → 让富友重推，同时留痕待排查
+
+  const bad = billMismatch(cfg, order, p);
+  if (bad) {
+    // 验签已通过但账单对不上：不核销、留痕，应答 "1" 止损（避免与「验签失败」混淆）
+    await addFpqLog(db, {
+      owner: order.owner, order_id: order.id, kind: 'notify_mismatch',
+      payload: JSON.stringify({ reason: bad, order_amt: p.order_amt || '', local_fen: order.amount_fen, trans_stat: p.trans_stat || '' }).slice(0, 2000),
+      verified: 1,
+    });
+    return plain('1');
+  }
 
   if (String(p.result_code) === '000000') {
     const r = await settleFpqOrder(db, order.owner, order, p);
