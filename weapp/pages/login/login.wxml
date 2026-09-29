@@ -15,6 +15,6 @@
 
   <view class="tip">
     <view>演示账号：<text class="red">mbbm</text> / <text class="red">1234</text></view>
-    <view class="mt2 txt3">正式账号请联系管理员，或由「小莓大脑」发放注册码开通独立账套</view>
+    <view class="mt2 txt3">正式账号请发邮件到 info@mbbm.asia 申请注册码，凭码开通独立账套</view>
   </view>
 </view>

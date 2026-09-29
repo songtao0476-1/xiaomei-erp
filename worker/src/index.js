@@ -92,6 +92,11 @@ import { moduleOfPath, gateModule } from './moduleGate.js';
 // 富掌柜（富友）在线收款模块（v3.29）：独立子模块，凭据走环境变量，未配置时自动停用
 import { handleFpqRoutes, handleFpqNotify } from './fpq/index.js';
 import { getFpqOrderById, fpqShareView } from './fpq/store.js';
+// 演示账号与行业模板演示（v3.56）：一键进入演示 / 演示账套按行业重建
+import {
+  enterDemo, switchDemoIndustry,
+  DEMO_USERNAME, DEMO_INDUSTRIES, DEMO_DEFAULT_INDUSTRY, DEMO_WS_PREFIX,
+} from './demo.js';
 export { Realtime } from './realtime.js';
 
 async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
@@ -390,8 +395,8 @@ export default {
       if (r.error) return fail(r.error === 'invalid_code' ? '邀请码不存在' : (r.error === 'expired' ? '邀请码已过期' : (r.error === 'revoked' ? '邀请码已被撤销' : '邀请码已使用完')), 400);
       return json({ ok: true, workspace_name: r.workspace_name, role: r.role });
     }
-    // ---- 注册码管理（v3.11：小莓大脑/管理员持 ERP_REGISTER_SECRET 生成/查询/撤销一次性注册码）----
-    // 小莓大脑拿到注册码后离线交给客户，客户在注册页凭码自助开户。
+    // ---- 注册码管理（v3.11：管理员持 ERP_REGISTER_SECRET 生成/查询/撤销一次性注册码）----
+    // 管理员生成注册码后经官方邮箱 info@mbbm.asia 回给申请客户，客户在注册页凭码自助开户。
     // /api/auth/reg-codes          POST 生成注册码 {note?,max_uses?,ttl_hours?}
     // /api/auth/reg-codes/list     GET  列出全部注册码
     // /api/auth/reg-codes/revoke   POST 撤销注册码 {code}
@@ -425,9 +430,28 @@ export default {
     if (p === '/api/industries' && method === 'GET') {
       return json({ ok: true, industries: listIndustries(), detail: listIndustriesDetail(), modules: MODULES });
     }
-    // 开户注册（v3.11）：自助注册凭「小莓大脑发放的一次性注册码」开通。
+    // 演示账号（v3.56）：一键进入演示 —— 登录页「一键体验演示」按钮的后端入口，公开免鉴权。
+    //   可用 ERP_DEMO=0 关闭演示入口（生产若不想暴露演示库，置 0 即可）。
+    //   GET  /api/demo        演示入口元信息（用户名 / 可选行业 / 默认行业）
+    //   POST /api/demo/enter  确保演示账号 + 演示账套 + 完整演示数据，返回可登录凭据
+    //   POST /api/demo/industry（需演示账号令牌）切换演示账套行业，演示数据随之重建 —— 见鉴权区
+    const demoEnabled = String(env.ERP_DEMO ?? '1') !== '0';
+    if (p === '/api/demo' && method === 'GET') {
+      return json({
+        ok: true, enabled: demoEnabled, username: DEMO_USERNAME,
+        industries: DEMO_INDUSTRIES, default_industry: DEMO_DEFAULT_INDUSTRY,
+        workspace_prefix: DEMO_WS_PREFIX,
+      });
+    }
+    if (p === '/api/demo/enter' && method === 'POST') {
+      if (!demoEnabled) return fail('演示入口已关闭（ERP_DEMO=0）', 403);
+      const b = await body(request);
+      const r = await enterDemo(env.DB, b.industry);
+      return json({ ok: true, enabled: true, ...r });
+    }
+    // 开户注册（v3.11 / v3.57 口径对齐 MBBM-OS）：发邮件到 info@mbbm.asia 申请注册码，凭码自助开通。
     //   - 系统为空(首个 owner/演示库初始化) → 免码直通
-    //   - 系统非空 → 必须携带有效注册码 b.code；或小莓大脑携 ERP_REGISTER_SECRET 代为开户(向后兼容邮件自动开通通道)
+    //   - 系统非空 → 必须携带有效注册码 b.code；或管理员携 ERP_REGISTER_SECRET 代为开户(向后兼容邮件自动开通通道)
     if (p === '/api/auth/register' && method === 'POST') {
       const b = await body(request);
       if (!b.email || !b.password || !b.name) return fail('邮箱/密码/姓名必填');
@@ -448,10 +472,10 @@ export default {
           }
           role = 'owner'; // 注册码一律开独立 owner 账套
         } else {
-          // 方式B：小莓大脑携注册密钥代为开户（email worker 自动开通等既有通道保留）
+          // 方式B：管理员携注册密钥代为开户（email worker 自动开通等既有通道保留）
           const given = String(b.secret || '').trim() || (request.headers.get('x-register-secret') || '');
           if (registerSecret && given === registerSecret) role = 'owner';
-          else return fail('注册已关闭，请向小莓大脑索取注册码开通账号', 403);
+          else return fail('注册已关闭，请发邮件到 info@mbbm.asia 申请注册码后开通账号', 403);
         }
       }
       const id = await createUser(env.DB, {
@@ -563,6 +587,32 @@ export default {
         industry: ind,
         terms: industryTerms(ind),
         features_enabled: act && act.features_enabled !== undefined ? act.features_enabled : null,
+      });
+    }
+    // ---- 演示账号：切换演示账套的行业模板（v3.56）----
+    // 仅演示账号可调用；切换 = 清空演示账套业务数据 → 按目标行业重建演示数据（演示数据随行业对应变化）。
+    // 不复用 /api/workspaces/:id PUT（那条只重建分类/仓库，不会重建业务数据）。
+    if (p === '/api/demo/industry' && method === 'POST') {
+      if (!demoEnabled) return fail('演示入口已关闭（ERP_DEMO=0）', 403);
+      const demoUser = await getUserByIdentifier(db, DEMO_USERNAME);
+      if (!demoUser || demoUser.id !== uid) return fail('仅演示账号可切换演示行业模板', 403);
+      const b = await body(request);
+      const ind = normIndustry(b.industry);
+      if (!ind) return fail('请选择行业模板');
+      const r = await switchDemoIndustry(db, uid, ind);
+      const rows = await listMyWorkspaces(db, uid);
+      const act = rows.find(w => w.id === r.workspace_id) || null;
+      return json({
+        ok: true,
+        workspace_id: r.workspace_id,
+        workspace: act,
+        industry: r.industry,
+        industries: DEMO_INDUSTRIES,
+        seeded: true,
+        counts: r.counts || {},
+        opening: r.opening || null,
+        warnings: r.warnings || [],
+        need_switch: r.workspace_id !== wsid,
       });
     }
     // ---- 用户偏好（外观主题等多端同步；用户级，不随账套变化）----

@@ -3,7 +3,8 @@
  * 入口：Cloudflare Email Routing 把 info@mbbm.asia 来信投递给本 Worker 的 email() handler。
  *
  * 🛑 v4（2026-09-09）：废除「邮件申请 + 订单截图 AI 视觉核验」开户流程。
- *   新开户方式 = 凭「小莓大脑发放的一次性注册码」在 ERP 登录页自助开通。
+ * 🛑 v5（2026-09-29）：账号申请口径与 MBBM-OS 安装序列号统一 —— 统一「发邮件到 info@mbbm.asia 申请序列号 / 注册码」，
+ *   全链路不再使用旧身份标识，发件人与署名统一为「小莓ERP系统」；客户来信即视为申请，回信直接附一次性注册码。
  *   本 worker 不再解析订单截图/身份核验/调 register，仅对任何来信自动回复指引，
  *   避免 info@ 邮箱来信被静默丢弃而客户困惑。
  *
@@ -84,10 +85,11 @@ export default {
       '您好：',
       '',
       '感谢你联系小莓ERP系统。',
-      '小莓ERP系统的开户方式已升级为「凭注册码自助开通」，不再需要邮件申请或订单截图核验。',
+      '小莓ERP系统的开户方式与 MBBM-OS 安装序列号一致：发邮件申请 → 回信发码 → 凭码自助开通，无需订单截图核验。',
+      '你本次来信即视为申请，我们会在这封回信里直接附上一枚一次性注册码。',
       '',
       '开户步骤：',
-      '  1. 向 <b>小莓大脑</b>（产品方/管理员）索取一个一次性注册码；',
+      '  1. 发邮件到 <b>info@mbbm.asia</b>（即本邮箱）申请一枚一次性注册码；',
       `  2. 打开 ERP 登录页 <a href="${env.ERP_URL || 'https://erp.mbbm.asia'}">${env.ERP_URL || 'https://erp.mbbm.asia'}</a>；`,
       '  3. 点「还没有账号？凭注册码开通」，填写姓名、邮箱、登录密码与注册码；',
       '  4. 提交后即自动开通你的独立账套，进入期初建账向导。',
@@ -101,14 +103,14 @@ export default {
       '',
       `官方申请邮箱：${env.APPLY_EMAIL || 'info@mbbm.asia'}（小莓ERP注册码 / MBBM-OS 安装序列号均由此受理）`,
       '',
-      '—— 小莓大脑',
+      '—— 小莓ERP系统',
     ].join('<br>');
 
     let replied = false;
     let replyErr = '';
     try {
       const fromE = env.FROM_EMAIL || 'xiaomei@mbbm.asia';
-      const nameE = env.FROM_NAME || '小莓大脑';
+      const nameE = env.FROM_NAME || '小莓ERP系统';
       const html = `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#222;line-height:1.7">${body}</div>`;
       if (!target.ok) {
         // 免费档保护：预检未过 → 不发信（避免向未验证地址发信被平台拒 / 白烧额度），但受理记录照落

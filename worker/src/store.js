@@ -3562,7 +3562,7 @@ export async function revokeInvite(db, workspaceId, userId, codeId) {
   return { ok: true };
 }
 
-// ---------- 全局注册码（v3.11：小莓大脑/管理员发放，客户凭码自助开户）----------
+// ---------- 全局注册码（v3.11：管理员发放，客户凭码自助开户）----------
 // 与 invite_codes 的区别：注册码不挂某账套，客户凭码自建独立 owner 账套。
 
 // 生成 10 位注册码（大写字母+数字，去易混淆 I/O/0/1，带可读分段）
@@ -3575,7 +3575,7 @@ function genRegisterCode() {
   return s;
 }
 
-// 生成注册码（小莓大脑/管理员通道；生成方通常无登录用户，created_by 可为空）
+// 生成注册码（管理员通道；生成方通常无登录用户，created_by 可为空）
 export async function createRegisterCode(db, { note = '', max_uses = 1, ttl_hours = 168, created_by = null } = {}) {
   // 唯一性重试
   let code = genRegisterCode();
@@ -3605,7 +3605,7 @@ export async function redeemRegisterCode(db, code) {
   return { ok: true, code: c.code, note: c.note, id: c.id };
 }
 
-// 列出所有注册码（管理员/小莓大脑）
+// 列出所有注册码（管理员）
 export async function listRegisterCodes(db) {
   return all(db, `SELECT id, code, note, max_uses, used_count, expires_at, revoked, created_by, created_at FROM register_codes ORDER BY created_at DESC`);
 }

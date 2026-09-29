@@ -81,7 +81,7 @@ public class ScreenAuth {
 
         TextView hd = k.h1(isReg ? "凭注册码开通" : "登录账号");
         card.addView(hd);
-        TextView hs = k.txt(isReg ? "注册码由小莓大脑发放，一次有效，开通即建好独立账套"
+        TextView hs = k.txt(isReg ? "注册码发邮件到 info@mbbm.asia 申请（与 MBBM-OS 序列号同渠道），一次有效，开通即建好独立账套"
                                   : "使用已开通的账号登录" + (h.activeWsName.isEmpty() ? "" : " · " + h.activeWsName),
             Kit.T_CAP, th.DIM);
         hs.setPadding(0, k.dp(6), 0, k.dp(14));
@@ -133,7 +133,7 @@ public class ScreenAuth {
             final EditText bizE = field(k, "企业 / 公司名称", "如 中联重科服务中心（可后改）", InputType.TYPE_CLASS_TEXT);
             final EditText emE = field(k, "登录邮箱", "you@mail.com", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
             final EditText pwE = field(k, "设置登录密码", "至少 6 位", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            final EditText cdE = field(k, "注册码", "小莓大脑发放的注册码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            final EditText cdE = field(k, "注册码", "发邮件到 info@mbbm.asia 申请", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
             labeled(k, th, card, "姓名", nmE, 10);
             labeled(k, th, card, "企业", bizE, 8);
             labeled(k, th, card, "邮箱", emE, 8);

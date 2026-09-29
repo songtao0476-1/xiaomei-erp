@@ -782,16 +782,23 @@ tbody tr:last-child td{border-bottom:none}
       <div class="form-row" data-page-node-id="cGWEH1AZDkUzXLj7oUBFqd"><label data-page-node-id="zhse8DBltBOwAoYAHgWBCc">设置登录密码</label>
         <div class="pw-wrap" data-page-node-id="PRgo8QQ1ns7RNy7eIRC0nB"><input type="password" id="rgPw" placeholder="至少 6 位" autocomplete="new-password" required data-page-node-id="kNqodi3UWFkerAcAyTvNpS"><span class="pw-toggle" onclick="togglePw(this)" data-page-node-id="9WmosxJQdq55e2GmIefjzF">👁</span></div>
       </div>
-      <div class="form-row" data-page-node-id="kCJ6CcU6tzoP89E7Fv8ZCX"><label data-page-node-id="fDbGb08xu8w0BE8lJgyTew">小莓大脑发放的注册码</label><input type="text" id="rgCode" placeholder="10 位注册码，向小莓大脑索取" style="text-transform:uppercase;letter-spacing:2px" required data-page-node-id="85xPE54EU1JJ7Iz4kmb99y"></div>
+      <div class="form-row" data-page-node-id="kCJ6CcU6tzoP89E7Fv8ZCX"><label data-page-node-id="fDbGb08xu8w0BE8lJgyTew">注册码（发邮件申请）</label><input type="text" id="rgCode" placeholder="10 位注册码，发邮件到 info@mbbm.asia 申请" style="text-transform:uppercase;letter-spacing:2px" required data-page-node-id="85xPE54EU1JJ7Iz4kmb99y"></div>
       <button type="submit" class="btn btn-primary btn-block" id="regBtn" data-page-node-id="8Yw1un06Y02pyHiI5kGIMK">开通账号</button>
     </form>
     <div class="auth-tip" id="authTip" style="margin-top:16px;padding:12px 14px;background:var(--bg2);border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--txt2);line-height:1.9" data-page-node-id="82NgT85rUom5bIBM5WO1D5">
       <div id="authTipTitle" style="font-weight:700;color:var(--txt);margin-bottom:2px" data-page-node-id="umHkk2hz5OApJBGunWTPbq">还没有账号？</div>
-      <span id="authTipBody" data-page-node-id="mwJaLmkaPfqFVbaFbHnTi1">向<b style="color:var(--red-hi)" data-page-node-id="GWECs2ENPqUzzc4ZWiWM6W">小莓大脑</b>索取一个<b style="color:var(--red-hi)" data-page-node-id="vM8BiZHJjkInkhxns7gE5y">注册码</b>，凭码即可自助开通独立账套，无需邮件与截图审核。</span>
-      <div style="font-weight:700;color:var(--txt);margin:8px 0 2px" data-page-node-id="WCDZy8REkBjXDNVxL8GEqq">演示体验</div>
-      用户名 <b style="color:var(--red-hi)" data-page-node-id="bgbScROUrNPSuJS3oNY2xE">mbbm</b> · 密码 <b style="color:var(--red-hi)" data-page-node-id="JrgvhACw8o2D5NXKAQBP8o">1234</b>
+      <span id="authTipBody" data-page-node-id="mwJaLmkaPfqFVbaFbHnTi1">发邮件到 <a href="mailto:info@mbbm.asia?subject=申请小莓ERP注册码" style="color:var(--red-hi);font-weight:700" data-page-node-id="GWECs2ENPqUzzc4ZWiWM6W">info@mbbm.asia</a> 申请一枚<b style="color:var(--red-hi)" data-page-node-id="vM8BiZHJjkInkhxns7gE5y">注册码</b>，回信即附码，凭码自助开通独立账套。</span>
+      <div id="demoCard" hidden data-page-node-id="demoCard_v356">
+        <div style="font-weight:700;color:var(--txt);margin:8px 0 2px" data-page-node-id="WCDZy8REkBjXDNVxL8GEqq">演示体验</div>
+        <div id="demoIndustryWrap" data-page-node-id="demoIndustryWrap_v356" style="display:flex;gap:8px;align-items:center">
+          <select id="demoIndustry" class="input" style="flex:1;min-width:0;height:30px;font-size:12px;padding:2px 6px" data-page-node-id="demoIndustry_v356"></select>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="demoEnterBtn" style="margin-top:8px" onclick="enterDemo()" data-page-node-id="demoEnterBtn_v356">一键进入演示（免注册）</button>
+        <div id="demoHint" style="margin-top:6px" data-page-node-id="demoHint_v356">可自由选择行业模板，演示数据（商品 / 仓库 / 采购 / 销售 / 凭证 / 报表）随行业对应重建；进入后顶部「演示模式」条可随时切换行业。</div>
+        <div style="margin-top:2px" data-page-node-id="demoCred_v356">也可手动登录：用户名 <b style="color:var(--red-hi)" data-page-node-id="bgbScROUrNPSuJS3oNY2xE">mbbm</b> · 密码 <b style="color:var(--red-hi)" data-page-node-id="JrgvhACw8o2D5NXKAQBP8o">1234</b></div>
+      </div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)" data-page-node-id="applyEmailTip_x">
-        官方申请邮箱（注册码 · MBBM-OS 序列号）：<b style="color:var(--red-hi)" data-page-node-id="applyEmailTip_v">info@mbbm.asia</b>
+        官方申请邮箱（发邮件申请注册码 · MBBM-OS 序列号）：<a href="mailto:info@mbbm.asia?subject=申请小莓ERP注册码" style="color:var(--red-hi);font-weight:700" data-page-node-id="applyEmailTip_v">info@mbbm.asia</a>
       </div>
     </div>
     <div class="auth-switch" id="authSwitch" data-page-node-id="CYPx8bBVo8EJY47esWtdKh">
@@ -832,6 +839,14 @@ tbody tr:last-child td{border-bottom:none}
         <div class="sync-dot" title="多端实时同步" data-page-node-id="cFo3hEc6ykIAUjsSt6bLal"><span class="dot" data-page-node-id="oBtFmc25Ux9qVZlxAmb9rS"></span><span data-page-node-id="ZUdnbfaL0lqw5Lo0F6BNJg">实时同步</span></div>
         <button class="iconbtn" title="外观主题" onclick="openThemePanel()" data-page-node-id="7wb2yt0OJfDIdPC15bK1qW">🎨</button>
       </div>
+    </div>
+    <!-- v3.56 演示模式条：仅演示账号（mbbm）可见，可自由切换行业模板并重建演示数据 -->
+    <div id="demoBar" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 14px;background:linear-gradient(90deg,#26333f,#3a4f63);color:#fff;font-size:12px" data-page-node-id="demoBar_v356">
+      <b data-page-node-id="demoBarTitle_v356">演示模式</b>
+      <span data-page-node-id="demoBarCurWrap_v356">当前行业：<b id="demoBarCur" data-page-node-id="demoBarCur_v356">—</b></span>
+      <select id="demoBarSel" class="input" style="width:auto;height:26px;font-size:12px;padding:2px 6px" data-page-node-id="demoBarSel_v356"></select>
+      <button type="button" class="btn btn-sm" id="demoBarBtn" style="height:26px;font-size:12px" onclick="switchDemoIndustryUI()" data-page-node-id="demoBarBtn_v356">切换行业并重建演示数据</button>
+      <span id="demoBarMsg" style="opacity:.85" data-page-node-id="demoBarMsg_v356"></span>
     </div>
     <!-- v3.40 一二级菜单只在侧栏呈现：原 #moduleSubNav 横向二级标签条已下线 -->
     <div class="content" id="content" data-page-node-id="p46lDQGcEAmNCyWMIvqzzV"></div>
@@ -1002,6 +1017,77 @@ const post=(p,b)=>api(p,{method:'POST',body:b});
 const put=(p,b)=>api(p,{method:'PUT',body:b});
 const del=p=>api(p,{method:'DELETE'});
 
+/* ================= 演示账号 · 一键进入 + 行业模板自由切换（v3.56） =================
+   后端：GET /api/demo（公开元信息）· POST /api/demo/enter（免注册一键进入）
+        · POST /api/demo/industry（演示账号切换行业并重建演示数据）
+   ERP_DEMO=0 时后端返回 enabled=false，前端自动隐藏全部演示入口（登录页仍保留手工登录提示）。*/
+state.demo={enabled:false,industries:[],industry:''};
+function demoIndustries(){return (state.demo.industries&&state.demo.industries.length)?state.demo.industries:INDUSTRY_FALLBACK;}
+function fillIndustrySelect(sel,cur){
+  if(!sel)return;
+  sel.innerHTML=demoIndustries().map(x=>'<option value="'+esc(x)+'"'+(x===cur?' selected':'')+'>'+esc(x)+'</option>').join('');
+}
+async function initDemoEntry(){
+  try{
+    const m=await get('/api/demo');
+    if(!m||!m.enabled)return;
+    state.demo.enabled=true;
+    state.demo.industries=m.industries||[];
+    state.demo.industry=(m.workspace&&m.workspace.industry)||m.default_industry||'';
+    fillIndustrySelect($('#demoIndustry'),state.demo.industry);
+    fillIndustrySelect($('#demoBarSel'),state.demo.industry);
+    const card=$('#demoCard');if(card)card.hidden=false;
+  }catch(e){/* 演示入口不可用：静默，不影响正常注册/登录 */}
+}
+async function enterDemo(){
+  const sel=$('#demoIndustry');const industry=sel?sel.value:'';
+  const btn=$('#demoEnterBtn');
+  if(btn){btn.disabled=true;btn.textContent='正在准备演示数据…';}
+  try{
+    const r=await post('/api/demo/enter',{industry});
+    const lg=await post('/api/auth/login',{username:r.username,password:r.password});
+    state.token=lg.token;localStorage.setItem('erp_token',lg.token);
+    const c=r.counts||{};
+    try{sessionStorage.setItem('demo_flash','演示账号已就绪 · 行业：'+(r.industry||industry)+'（'+(Number(c.products)||0)+' 个商品 / '+(Number(c.sales)||0)+' 张销售单 / '+(Number(c.vouchers)||0)+' 张凭证）');}catch(e){}
+    const me=await get('/api/me');
+    await enterApp(Object.assign({},me,{token:lg.token}));
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='一键进入演示（免注册）';}
+    alert('进入演示失败：'+((e&&e.message)||e));
+  }
+}
+/* 演示浮条：仅演示账号可见（按用户名/邮箱判别），展示当前行业并提供切换入口 */
+function renderDemoBar(){
+  const bar=$('#demoBar');if(!bar)return;
+  const u=state.user||{};
+  const isDemo=!!(state.demo&&state.demo.enabled&&((u.username||'')==='mbbm'||(u.email||'')==='demo@mbbm.asia'));
+  bar.style.display=isDemo?'flex':'none';
+  if(!isDemo)return;
+  const ind=String(state.wsName||'').replace(/^演示账套\s*·\s*/,'')||state.demo.industry||'';
+  const cur=$('#demoBarCur');if(cur)cur.textContent=ind||'—';
+  fillIndustrySelect($('#demoBarSel'),ind);
+  let flash='';
+  try{flash=sessionStorage.getItem('demo_flash')||'';if(flash)sessionStorage.removeItem('demo_flash');}catch(e){}
+  const msg=$('#demoBarMsg');if(msg&&flash)msg.textContent=flash;
+}
+async function switchDemoIndustryUI(){
+  const sel=$('#demoBarSel');const industry=sel?sel.value:'';if(!industry)return;
+  const btn=$('#demoBarBtn'),msg=$('#demoBarMsg');
+  if(btn)btn.disabled=true;
+  if(msg)msg.textContent='正在按「'+industry+'」重建演示数据…';
+  try{
+    const r=await post('/api/demo/industry',{industry});
+    const c=r.counts||{};
+    try{sessionStorage.setItem('demo_flash','已切换为「'+(r.industry||industry)+'」：'+(Number(c.products)||0)+' 个商品 / '+(Number(c.categories)||0)+' 个分类 / '+(Number(c.sales)||0)+' 张销售单 / '+(Number(c.vouchers)||0)+' 张凭证');}catch(e){}
+    // 演示账套若被换到另一个账套（历史遗留多账套），先把当前账套切过去再刷新
+    if(r.need_switch&&r.workspace_id)await post('/api/workspaces/switch',{workspace_id:r.workspace_id});
+    location.reload();
+  }catch(e){
+    if(btn)btn.disabled=false;
+    if(msg)msg.textContent='切换失败：'+((e&&e.message)||e);
+  }
+}
+
 /* ================= 行业字典（v3.20：注册/向导共用，服务端 /api/industries 为准） ================= */
 // 兜底顺序（服务端拉取失败时用）；工程机械主打置首
 const INDUSTRY_FALLBACK=['工程机械','汽配维修','批发零售','餐饮','超市便利','服装鞋帽','电商','其他'];
@@ -1063,7 +1149,7 @@ function setAuthMode(m){
   if(m==='login'){
     $('#authBtn').textContent='登 录';
     link.textContent='还没有账号？凭注册码开通 →';
-    tbody.innerHTML='向<b style="color:var(--red-hi)">小莓大脑</b>索取注册码，凭码自助开通独立账套，免邮件与截图审核。';
+    tbody.innerHTML='发邮件到<b style="color:var(--red-hi)"> info@mbbm.asia </b>申请注册码，凭码自助开通独立账套。';
   } else {
     $('#regBtn').textContent='开通账号';
     link.textContent='← 已有账号？直接登录';
@@ -1099,6 +1185,7 @@ async function enterApp(d){
   if(d.workspace&&d.workspace.industry)state.regIndustry=d.workspace.industry;
   $('#authView').style.display='none';$('#appView').style.display='flex';
   renderUser();
+  renderDemoBar();    // v3.56：演示账号显示「演示模式」条（可切换行业模板）
   loadThemeCloud();   // 登录后拉取云端外观偏好（多端一致）
   // boot also calls this; safe to call twice
   // v3.34 性能：启动链路并行化 —— 原为 perms→features→ws→base 共 6 次串行往返，
@@ -1475,7 +1562,7 @@ async function openWsMembers(){
   try{
     const d=await get('/api/workspaces/'+state.activeWs+'/members');
     const rows=d.rows.map(m=>`<div class="ws-row"><div><b>${esc(m.name||m.email)}</b><div class="ws-meta">${m.email} · ${m.role==='owner'?'老板':m.role==='admin'?'管理员':m.role==='viewer'?'只读':'员工'}</div></div></div>`).join('');
-    const html=`<div class="theme-panel"><h4>👥 成员</h4><div style="font-size:12px;color:var(--txt2);margin-bottom:6px">活跃成员（${d.rows.length}）· 新成员由小莓大脑邮件开通后加入</div>${rows||'<div class="wiz-tip">仅你一人</div>'}<div class="wiz-actions"><button class="btn btn-primary" onclick="closeModal()">关闭</button></div></div>`;
+    const html=`<div class="theme-panel"><h4>👥 成员</h4><div style="font-size:12px;color:var(--txt2);margin-bottom:6px">活跃成员（${d.rows.length}）· 新成员发邮件到 info@mbbm.asia 申请注册码后自助开通加入</div>${rows||'<div class="wiz-tip">仅你一人</div>'}<div class="wiz-actions"><button class="btn btn-primary" onclick="closeModal()">关闭</button></div></div>`;
     $('#modalBox').innerHTML=html;openModal();
   }catch(e){toastErr(e);}
 }
@@ -1487,8 +1574,9 @@ async function openSetupAddProduct(){
 }
 
 async function boot(){
-  if(!state.token)return;
-  try{const d=await get('/api/me');state.user=d.user;enterApp(d);}
+  const pDemo=initDemoEntry();   // v3.56：并行探测演示入口（公开接口，登录页也需要）
+  if(!state.token){await pDemo;return;}
+  try{const d=await get('/api/me');state.user=d.user;await pDemo;enterApp(d);}
   catch(e){/* token 失效静默回登录 */logout(true);}
 }
 
