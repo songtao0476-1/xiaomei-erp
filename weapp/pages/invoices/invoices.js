@@ -1,12 +1,34 @@
 const api = require('../../utils/request.js');
 const { ensureLogin, toast } = require('../../utils/util.js');
 
+// 核销方式（与 Web 端下拉选项保持同一口径，便于两端流水对得上）
+const METHODS = ['银行转账', '现金', '微信', '支付宝', '承兑汇票', '冲抵'];
+
+// 流水时间（MM-DD HH:mm）
+function fmtTime(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return '';
+  const d = new Date(n);
+  const p = (x) => (x < 10 ? '0' + x : '' + x);
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+// 核销流水类型（后端 kind：receipt 收款核销 / payment 付款核销）
+function kindLabel(k) {
+  if (k === 'receipt') return '收款核销';
+  if (k === 'payment') return '付款核销';
+  return k || '';
+}
+
 Page({
   data: {
     summary: null,
     list: [], loading: false,
     dir: '', settle: '',
     detail: null,
+    sts: [],
+    methods: METHODS, methodIdx: 0,
+    amt: '', note: '',
   },
 
   onShow() { if (ensureLogin()) { this.loadSummary(); this.loadList(); } },
@@ -53,39 +75,157 @@ Page({
     const i = e.currentTarget.dataset.i;
     const row = this.data.list[i];
     if (!row) return;
+    const remain = Number(row.remain) || 0;
+    // 先用列表行数据即时渲染，再异步补全票面 + 核销流水（弱网下不空等）
     this.setData({
       detail: {
         id: row.id, code: row.code, customerName: row.customer_name,
         direction: row.direction, invoiceNo: row.invoice_no, invoiceType: row.invoice_type,
         amount: row.amount, settledAmt: row.settled_amt, remain: row.remain,
         settleStatus: row.settle_status, dueDate: row.due_date, note: row.note || '',
+        orderKind: row.order_kind || '', orderId: row.order_id || 0, orderCode: row.order_code || '',
       },
+      sts: [],
+      methodIdx: 0, note: '',
+      amt: remain > 0 ? remain.toFixed(2) : '0.00',
+    });
+    this.loadDetail(row.id);
+  },
+
+  // 详情 + 核销流水（GET /api/invoices/:id 同时返回 invoice 与 settlements）
+  async loadDetail(id) {
+    try {
+      const r = await api.get('/api/invoices/' + id);
+      if (!r || r.error || !r.invoice) return;
+      this.applyDetail(r);
+    } catch (e) { toast(e.message || '详情加载失败'); }
+  },
+
+  applyDetail(r) {
+    const v = r.invoice || {};
+    const sts = (r.settlements || []).map((s) => ({
+      id: s.id,
+      time: fmtTime(s.created_at),
+      amount: s.amount,
+      method: s.method || '',
+      kindLabel: kindLabel(s.kind),
+      payRef: s.payment_id ? ('单据 #' + s.payment_id) : '',
+      refCode: s.ref_code || '',
+      opName: s.operator_name || '',
+      note: s.note || '',
+      voided: Number(s.voided) === 1,
+    }));
+    const remain = Number(v.remain) || 0;
+    this.setData({
+      detail: {
+        id: v.id, code: v.code, customerName: v.customer_name,
+        direction: v.direction, invoiceNo: v.invoice_no, invoiceType: v.invoice_type,
+        amount: v.amount, settledAmt: v.settled_amt, remain: v.remain,
+        settleStatus: v.settle_status, dueDate: v.due_date, note: v.note || '',
+        orderKind: v.order_kind || '', orderId: v.order_id || 0, orderCode: v.order_code || '',
+      },
+      sts,
+      amt: remain > 0 ? remain.toFixed(2) : '0.00',
     });
   },
 
-  closeDetail() { this.setData({ detail: null }); },
+  closeDetail() { this.setData({ detail: null, sts: [] }); },
 
+  onAmtInput(e) { this.setData({ amt: e.detail.value }); },
+
+  onAmtAll() {
+    const remain = (this.data.detail && Number(this.data.detail.remain)) || 0;
+    if (remain > 0) this.setData({ amt: remain.toFixed(2) });
+  },
+
+  onMethodChange(e) { this.setData({ methodIdx: Number(e.detail.value) || 0 }); },
+
+  onNoteInput(e) { this.setData({ note: e.detail.value }); },
+
+  // 核销（支持多次部分核销：金额可填任意 ≤ 待核余额的值）
   onSettle() {
     const d = this.data.detail;
     if (!d) return;
-    if (d.settleStatus === 'settled' || d.settleStatus === 'void') { toast('该发票不可核销'); return; }
-    const amt = Number(d.remain) || 0;
-    if (amt <= 0) { toast('无待核销金额'); return; }
+    if (d.settleStatus === 'void') { toast('该发票已作废'); return; }
+    const remain = Number(d.remain) || 0;
+    if (remain <= 0) { toast('该发票已结清'); return; }
+    const amt = Math.round((Number(this.data.amt) || 0) * 100) / 100;
+    if (!(amt > 0)) { toast('请输入大于 0 的核销金额'); return; }
+    if (amt > remain + 0.005) { toast('不得超过待核金额 ' + remain.toFixed(2)); return; }
+    const method = this.data.methods[this.data.methodIdx] || '银行转账';
+    const partial = amt < remain - 0.005;
     wx.showModal({
       title: '确认核销',
-      content: '发票 ' + d.code + '\n核销金额 ¥' + amt.toFixed(2) + '（全额）',
+      content: '发票 ' + d.code + '\n本次核销 ' + amt.toFixed(2) + ' 元（' + (partial ? '部分核销' : '全额结清') + ' · ' + method + '）',
       success: async (res) => {
         if (!res.confirm) return;
         wx.showLoading({ title: '核销中', mask: true });
         try {
-          const r = await api.post('/api/invoices/' + d.id + '/settle', { amount: amt, method: '银行转账' });
+          const r = await api.post('/api/invoices/' + d.id + '/settle', {
+            amount: amt, method, note: this.data.note || '',
+            ref_kind: d.orderKind || '', ref_id: d.orderId || null, ref_code: d.orderCode || '',
+          });
           if (r && r.error) { toast(r.error); return; }
-          toast('核销成功');
-          this.setData({ detail: null });
+          const left = Number(r && r.remain) || 0;
+          toast(left > 0 ? ('已核销 ' + amt.toFixed(2) + '，剩余 ' + left.toFixed(2)) : '已结清该发票');
+          this.setData({ note: '' });
+          this.loadSummary();
+          this.loadList();
+          await this.loadDetail(d.id);
+        } catch (e) {
+          toast(e.message || '核销失败');
+        } finally {
+          wx.hideLoading();
+        }
+      },
+    });
+  },
+
+  // 反核销：仅置 voided 留痕（不物理删除），发票待核余额回滚
+  onVoidSettle(e) {
+    const s = this.data.sts[e.currentTarget.dataset.i];
+    if (!s || s.voided) return;
+    wx.showModal({
+      title: '反核销',
+      content: '反核销 ' + (Number(s.amount) || 0).toFixed(2) + ' 元这笔流水？\n记录会保留（标记「已反核销」），发票待核余额将回滚。',
+      success: async (res) => {
+        if (!res.confirm) return;
+        wx.showLoading({ title: '处理中', mask: true });
+        try {
+          await api.post('/api/invoices/settlements/' + s.id + '/void', { reason: '移动端反核销' });
+          toast('已反核销');
+          const d = this.data.detail;
+          this.loadSummary();
+          this.loadList();
+          if (d) await this.loadDetail(d.id);
+        } catch (err) {
+          toast(err.message || '反核销失败');
+        } finally {
+          wx.hideLoading();
+        }
+      },
+    });
+  },
+
+  // 作废发票：已有有效核销时后端会拦（先反核销），前端先给出提示
+  onVoidInvoice() {
+    const d = this.data.detail;
+    if (!d) return;
+    if (Number(d.settledAmt) > 0.005) { toast('已有核销记录，请先反核销'); return; }
+    wx.showModal({
+      title: '作废发票',
+      content: '确认作废发票 ' + d.code + '？\n若为单据开票，原单已开票额将同步回滚，且不可撤销。',
+      success: async (res) => {
+        if (!res.confirm) return;
+        wx.showLoading({ title: '作废中', mask: true });
+        try {
+          await api.post('/api/invoices/' + d.id + '/void', { reason: '移动端作废' });
+          toast('已作废');
+          this.setData({ detail: null, sts: [] });
           this.loadSummary();
           this.loadList();
         } catch (e) {
-          toast(e.message || '核销失败');
+          toast(e.message || '作废失败');
         } finally {
           wx.hideLoading();
         }

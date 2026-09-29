@@ -45,3 +45,32 @@
 .settle { margin-top: 24rpx; background: linear-gradient(120deg, var(--red), var(--red-deep)); color: #fff; text-align: center; border-radius: 14rpx; padding: 22rpx; font-size: 29rpx; font-weight: 700; }
 .settle.dis { opacity: 0.45; }
 .close { margin-top: 16rpx; background: #f2f3f5; color: var(--txt2); text-align: center; border-radius: 14rpx; padding: 22rpx; font-size: 29rpx; }
+
+/* 核销表单（部分核销） */
+.sf { margin-top: 20rpx; background: #fafafa; border: 1rpx solid var(--line); border-radius: 16rpx; padding: 20rpx; }
+.sft { font-size: 26rpx; font-weight: 700; margin-bottom: 14rpx; }
+.fr { display: flex; align-items: center; gap: 12rpx; margin-bottom: 14rpx; }
+.fr:last-child { margin-bottom: 0; }
+.fk { width: 140rpx; color: var(--txt3); font-size: 25rpx; flex-shrink: 0; }
+.fi { flex: 1; background: #fff; border: 1rpx solid var(--line); border-radius: 10rpx; padding: 14rpx 18rpx; font-size: 26rpx; }
+.ph { color: #bbb; }
+.fbtn { font-size: 24rpx; color: var(--red); border: 1rpx solid var(--red); border-radius: 22rpx; padding: 8rpx 22rpx; flex-shrink: 0; }
+.fp { flex: 1; }
+.fpv { background: #fff; border: 1rpx solid var(--line); border-radius: 10rpx; padding: 14rpx 18rpx; font-size: 26rpx; display: flex; align-items: center; justify-content: space-between; }
+.farrow { color: var(--txt3); margin-left: 12rpx; }
+.sf .settle { margin-top: 18rpx; padding: 18rpx; font-size: 27rpx; }
+
+/* 核销流水 */
+.stt { margin-top: 24rpx; font-size: 26rpx; font-weight: 700; }
+.stl { margin-top: 12rpx; }
+.str { border: 1rpx solid var(--line); border-radius: 14rpx; padding: 16rpx 20rpx; margin-bottom: 12rpx; }
+.str.vo { opacity: 0.55; }
+.sti { display: flex; align-items: baseline; gap: 14rpx; }
+.stamt { font-size: 28rpx; font-weight: 800; color: var(--red); }
+.stm { font-size: 23rpx; color: var(--txt2); }
+.st2 { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 6rpx; font-size: 22rpx; color: var(--txt3); }
+.stn { margin-top: 6rpx; font-size: 23rpx; color: var(--txt2); }
+.strow { display: flex; justify-content: flex-end; margin-top: 10rpx; }
+.stvoid { font-size: 22rpx; color: var(--txt3); border: 1rpx solid var(--line); border-radius: 20rpx; padding: 6rpx 18rpx; }
+.stvbtn { font-size: 22rpx; color: var(--txt2); border: 1rpx solid var(--line); border-radius: 20rpx; padding: 6rpx 18rpx; }
+.voidbtn { margin-top: 18rpx; background: #fff; border: 1rpx solid var(--danger); color: var(--danger); text-align: center; border-radius: 14rpx; padding: 20rpx; font-size: 27rpx; }

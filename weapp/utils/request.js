@@ -26,6 +26,32 @@ function denull(o) {
   return o;
 }
 
+// 后端顶层错误码 → 中文文案。
+// 业务错误码（over_settle / has_settlement 等）由后端 svcErrMsg 已转成中文，这里只兜底路由/权限/系统类，
+// 保证用户在弱提示场景下不会再看到 no_permission 这类原始码；未收录的码原样透出，避免掩盖真实错误。
+const ERR_TEXT = {
+  unauthorized: '登录已过期，请重新登录',
+  forbidden: '无权限访问该功能',
+  no_permission: '当前角色无此操作权限',
+  not_member: '你不是该账套的成员',
+  workspace_not_opened: '账套未开通，请先在网页端完成开通',
+  workspace_access_denied: '无权访问该账套',
+  params_required: '缺少必要参数',
+  invalid_value: '参数不合法',
+  not_found: '目标不存在或已被删除',
+  product_not_found: '商品不存在或已被删除',
+  warehouse_not_found: '仓库不存在或已被删除',
+  in_use: '该记录已被引用，无法操作',
+  too_large: '文件过大，请压缩后重试',
+  method_not_allowed: '该操作方式不被支持',
+  bad_dir: '方向参数不合法',
+  error: '服务异常，请稍后重试',
+};
+function errText(code) {
+  const k = String(code || '');
+  return ERR_TEXT[k] || k || '请求失败';
+}
+
 function request(method, path, data) {
   return new Promise((resolve, reject) => {
     const header = {
@@ -52,8 +78,8 @@ function request(method, path, data) {
           return;
         }
         if (code >= 400) {
-          const msg = (body && body.error) ? body.error : ('请求失败(' + code + ')');
-          reject(new Error(msg));
+          const raw = (body && body.error) ? body.error : '';
+          reject(new Error(raw ? errText(raw) : ('请求失败(' + code + ')')));
           return;
         }
         denull(body);

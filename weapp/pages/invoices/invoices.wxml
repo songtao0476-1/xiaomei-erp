@@ -63,7 +63,51 @@
       <view class="dr"><text class="dk">待核</text><text class="dv red">{{f.money(detail.remain)}}</text></view>
       <view class="dr" wx:if="{{detail.dueDate}}"><text class="dk">到期</text><text class="dv">{{detail.dueDate}}</text></view>
       <view class="dr" wx:if="{{detail.note}}"><text class="dk">备注</text><text class="dv">{{detail.note}}</text></view>
-      <view class="settle {{detail.settleStatus==='settled' || detail.settleStatus==='void' ? 'dis' : ''}}" bindtap="onSettle">核销（全额 {{f.money(detail.remain)}}）</view>
+
+      <!-- 核销表单：支持多次部分核销 -->
+      <view class="sf" wx:if="{{detail.settleStatus!=='void' && detail.remain > 0}}">
+        <view class="sft">新增核销（可多次部分核销）</view>
+        <view class="fr">
+          <text class="fk">核销金额</text>
+          <input class="fi" type="digit" value="{{amt}}" placeholder="0.00" placeholder-class="ph" bindinput="onAmtInput" />
+          <view class="fbtn" bindtap="onAmtAll">全额</view>
+        </view>
+        <view class="fr">
+          <text class="fk">核销方式</text>
+          <picker class="fp" mode="selector" range="{{methods}}" value="{{methodIdx}}" bindchange="onMethodChange">
+            <view class="fpv">{{methods[methodIdx]}}<text class="farrow">▾</text></view>
+          </picker>
+        </view>
+        <view class="fr">
+          <text class="fk">备注</text>
+          <input class="fi" value="{{note}}" placeholder="选填，如：9 月回款第 1 笔" placeholder-class="ph" bindinput="onNoteInput" />
+        </view>
+        <view class="settle" bindtap="onSettle">确认核销</view>
+      </view>
+
+      <!-- 核销流水（含反核销留痕） -->
+      <view class="stt">核销流水（{{sts.length}}）</view>
+      <view class="stl" wx:if="{{sts.length}}">
+        <view class="str {{item.voided ? 'vo' : ''}}" wx:for="{{sts}}" wx:key="id">
+          <view class="sti">
+            <text class="stamt">{{f.money(item.amount)}}</text>
+            <text class="stm">{{item.method}}{{item.kindLabel ? ' · ' + item.kindLabel : ''}}</text>
+          </view>
+          <view class="st2">
+            <text class="sttime">{{item.time}}</text>
+            <text class="stop" wx:if="{{item.opName}}">{{item.opName}}</text>
+            <text class="stop" wx:if="{{item.payRef}}">{{item.payRef}}</text>
+          </view>
+          <view class="stn" wx:if="{{item.note}}">{{item.note}}</view>
+          <view class="strow">
+            <text class="stvoid" wx:if="{{item.voided}}">已反核销</text>
+            <view class="stvbtn" wx:else bindtap="onVoidSettle" data-i="{{index}}">反核销</view>
+          </view>
+        </view>
+      </view>
+      <view class="empty" wx:else>尚无核销记录</view>
+
+      <view class="voidbtn" wx:if="{{detail.settleStatus!=='void' && detail.settledAmt <= 0}}" bindtap="onVoidInvoice">作废发票</view>
       <view class="close" bindtap="closeDetail">关 闭</view>
     </view>
   </view>

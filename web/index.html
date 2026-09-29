@@ -3925,7 +3925,7 @@ async function openOrderModal(type,orderId){
       <div><label>制单人</label>
         <input id="o_maker" value="${makerHint}" disabled style="background:var(--bg2);color:var(--txt2)"></div>
     </div>
-    `<div class="scan-bar"><span class="scan-ico" onclick="openScanForOrder()" title="用摄像头连续扫码添加" style="cursor:pointer">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>`
+    <div class="scan-bar"><span class="scan-ico" onclick="openScanForOrder()" title="用摄像头连续扫码添加" style="cursor:pointer">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>
     ${!isP&&!editing?'<div id="roBar"></div>':''}
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
