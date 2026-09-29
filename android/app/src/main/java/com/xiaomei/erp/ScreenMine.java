@@ -273,7 +273,7 @@ public class ScreenMine {
             k.fullTop(4));
         ar.addView(al, alp);
         about.addView(ar, k.full(12));
-        about.addView(k.txt("数据自托管于 Cloudflare 云端，手机与网页实时一致；"
+        about.addView(k.txt("数据云端一体存储，手机与网页实时一致；"
             + "账套之间数据完全隔离，可随时导出备份。", Kit.T_CAP, th.SUB), k.full(12));
         TextView logout = k.ghostBtn("退出登录", h::logout);
         logout.setTextColor(th.DANGER);
@@ -293,7 +293,7 @@ public class ScreenMine {
         List<String> bits = new ArrayList<>();
         if (!h.industry.isEmpty()) bits.add(h.industry);
         if (!h.activeRole.isEmpty()) bits.add(MainActivity.roleLabel(h.activeRole));
-        bits.add("Cloudflare 自托管");
+        bits.add("数据云端一体");
         StringBuilder sb = new StringBuilder();
         for (String b : bits) {
             if (b == null || b.isEmpty()) continue;

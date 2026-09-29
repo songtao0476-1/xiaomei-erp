@@ -1,5 +1,5 @@
 {
-  "description": "小莓ERP微信小程序 - 工程机械进销存移动端",
+  "description": "小莓ERP微信小程序 - 进销存 · 财务一体化移动端",
   "packOptions": { "ignore": [], "include": [] },
   "setting": {
     "urlCheck": false,

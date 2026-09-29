@@ -33,5 +33,5 @@
 
   <button class="btn-ghost logout" bindtap="onLogout">退出登录</button>
 
-  <view class="about">小莓ERP · 工程机械进销存</view>
+  <view class="about">小莓ERP · 进销存 · 财务一体化</view>
 </view>

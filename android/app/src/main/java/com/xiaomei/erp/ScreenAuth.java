@@ -49,7 +49,7 @@ public class ScreenAuth {
         nm.setPadding(0, k.dp(16), 0, 0);
         hero.addView(nm);
 
-        TextView tag = k.txt("网页 · 手机 · 云端一体　进销存与售后闭环", Kit.T_SM, 0xCCFFFFFF);
+        TextView tag = k.txt("网页 / 手机 / 平板 多端同步 · 数据云端一体", Kit.T_SM, 0xCCFFFFFF);
         tag.setGravity(Gravity.CENTER);
         tag.setPadding(0, k.dp(8), 0, 0);
         hero.addView(tag);
@@ -187,7 +187,7 @@ public class ScreenAuth {
             card.addView(note);
         }
 
-        TextView about = k.txt("小莓ERP系统 · 数据自托管于 Cloudflare，多端实时一致", Kit.T_MICRO, th.DIM);
+        TextView about = k.txt("小莓ERP系统 · 数据云端一体，多端实时一致", Kit.T_MICRO, th.DIM);
         about.setGravity(Gravity.CENTER);
         about.setPadding(0, k.dp(26), 0, k.dp(20));
         col.addView(about);
