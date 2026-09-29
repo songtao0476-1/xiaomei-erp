@@ -12,12 +12,12 @@
     <view class="kpi card"><view class="num">{{summary.settled_cnt}}</view><view class="lbl">已核销</view></view>
     <view class="kpi card"><view class="num warn">{{summary.unsettled}}</view><view class="lbl">未核销</view></view>
     <view class="kpi card"><view class="num warn">{{summary.partial}}</view><view class="lbl">部分</view></view>
-    <view class="kpi card"><view class="num danger">{{summary.overdue.count}}</view><view class="lbl">逾期</view></view>
+    <view class="kpi card" bindtap="onFilterOverdue"><view class="num danger">{{summary.overdue.count}}</view><view class="lbl">逾期{{overdue ? ' · 筛选中' : ''}}</view></view>
   </view>
   <view class="overdue" wx:if="{{summary && summary.overdue.count > 0}}">
     <view class="ot">逾期催收（{{summary.overdue.count}} 张 · 待收 {{f.money(summary.overdue.amount)}}）</view>
     <view class="orow" wx:for="{{summary.overdue.top}}" wx:key="id">
-      <text class="oc">{{item.code}}</text><text class="op">{{item.party}}</text><text class="oa red">{{f.money(item.remain)}}</text>
+      <text class="oc">{{item.code}}</text><text class="op">{{item.party}}</text><text class="od red">{{item.overdue_days}}天</text><text class="oa red">{{f.money(item.remain)}}</text>
     </view>
   </view>
 
@@ -33,8 +33,12 @@
     <view class="fchip {{settle==='partial'?'on':''}}" bindtap="onFilterSettle" data-v="partial">部分</view>
     <view class="fchip {{settle==='settled'?'on':''}}" bindtap="onFilterSettle" data-v="settled">已核销</view>
   </view>
+  <view class="filters">
+    <view class="fchip {{overdue?'on':''}}" bindtap="onFilterOverdue">⏰ 只看逾期</view>
+  </view>
 
-  <view class="section-title" wx:if="{{list.length}}">发票台账（{{list.length}}）</view>
+  <view class="section-title" wx:if="{{list.length}}">发票台账（{{list.length}}{{truncated ? ' / 共 ' + hitTotal : ''}}）</view>
+  <view class="truncate-tip" wx:if="{{truncated}}">命中 {{hitTotal}} 张，已显示 {{list.length}} 张，还有 {{remaining}} 张更早数据，可点下方「加载更早」或筛选缩小范围</view>
   <view class="list">
     <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onTap" data-i="{{index}}">
       <view class="top">
@@ -42,12 +46,17 @@
         <view class="tag {{item.settle_status==='settled'?'ok':(item.settle_status==='void'?'mut':(item.settle_status==='partial'?'warn':'danger'))}}">{{d.settleStatusLabel(item.settle_status)}}</view>
       </view>
       <view class="meta"><text class="party">{{item.customer_name || '—'}}</text><text class="no" wx:if="{{item.invoice_no}}">票号 {{item.invoice_no}}</text></view>
+      <view class="meta" wx:if="{{item.due_date}}">
+        <text class="no">到期 {{item.due_date}}</text>
+        <text class="od red" wx:if="{{item.overdue_days > 0}}">逾期 {{item.overdue_days}} 天</text>
+      </view>
       <view class="amt">
         <text class="a">票面 {{f.money(item.amount)}}</text>
         <text class="r" wx:if="{{item.settle_status!=='settled' && item.settle_status!=='void'}}">待核 {{f.money(item.remain)}}</text>
       </view>
     </view>
   </view>
+  <view class="load-more" wx:if="{{truncated && !loading}}" bindtap="onLoadMore">加载更早的 {{remaining}} 张</view>
   <view class="empty" wx:if="{{!loading && !list.length}}">暂无发票</view>
 
   <!-- 详情抽屉 -->
@@ -61,7 +70,7 @@
       <view class="dr"><text class="dk">票面</text><text class="dv">{{f.money(detail.amount)}}</text></view>
       <view class="dr"><text class="dk">已核</text><text class="dv">{{f.money(detail.settledAmt)}}</text></view>
       <view class="dr"><text class="dk">待核</text><text class="dv red">{{f.money(detail.remain)}}</text></view>
-      <view class="dr" wx:if="{{detail.dueDate}}"><text class="dk">到期</text><text class="dv">{{detail.dueDate}}</text></view>
+      <view class="dr" wx:if="{{detail.dueDate}}"><text class="dk">到期</text><text class="dv">{{detail.dueDate}}<text class="od red" wx:if="{{detail.overdueDays > 0}}">已逾期 {{detail.overdueDays}} 天</text></text></view>
       <view class="dr" wx:if="{{detail.note}}"><text class="dk">备注</text><text class="dv">{{detail.note}}</text></view>
 
       <!-- 核销表单：支持多次部分核销 -->

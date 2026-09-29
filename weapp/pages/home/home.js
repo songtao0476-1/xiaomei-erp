@@ -17,6 +17,8 @@ Page({
     roleText: '',
     avatarText: '莓',
     stats: { kinds: '-', qty: '-', lowCnt: 0 },
+    // v3.58 发票待核销直达（数据源 /api/invoices/summary，与网页端发票核销页同口径）
+    inv: { show: false, pending: 0, outRemain: 0, overdue: 0, overdueAmt: 0 },
   },
 
   onShow() {
@@ -37,8 +39,14 @@ Page({
   },
 
   async loadStats() {
-    try {
-      const r = await api.get('/api/inventory?pageSize=1');
+    // v3.58：库存概览与发票待核销并行拉取（两者互不依赖，避免串行多一次往返）；
+    // 任一失败只降级自己，不影响另一块展示。
+    const [invRes, sumRes] = await Promise.all([
+      api.get('/api/inventory?pageSize=1').catch(() => null),
+      api.get('/api/invoices/summary').catch(() => null),
+    ]);
+    const r = invRes;
+    if (r != null) {
       const s = (r && r.summary) || {};
       this.setData({
         stats: {
@@ -47,13 +55,25 @@ Page({
           lowCnt: s.low_cnt || 0,
         },
       });
-    } catch (e) {
-      // 概览失败不影响主流程
     }
+    // 发票待核销直达卡片：接口不可用（未开通财务模块/无权限/网络异常）时静默隐藏，不阻断主页
+    const okSum = !!(sumRes && !sumRes.error);
+    const ov = (okSum && sumRes.overdue) || {};
+    this.setData({
+      inv: {
+        show: okSum,
+        pending: okSum ? (Number(sumRes.unsettled || 0) + Number(sumRes.partial || 0)) : 0,
+        outRemain: okSum && sumRes.out ? Number(sumRes.out.remain || 0) : 0,
+        overdue: Number(ov.count || 0),
+        overdueAmt: Number(ov.amount || 0),
+      },
+    });
   },
 
   goOrder() { wx.navigateTo({ url: '/pages/order/order' }); },
   goProducts() { wx.switchTab({ url: '/pages/products/products' }); },
   goInventory() { wx.switchTab({ url: '/pages/inventory/inventory' }); },
   goMine() { wx.switchTab({ url: '/pages/mine/mine' }); },
+  // 发票核销页非 tabBar 页，须用 navigateTo
+  goInvoices() { wx.navigateTo({ url: '/pages/invoices/invoices' }); },
 });

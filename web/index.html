@@ -10587,7 +10587,9 @@ async function renderBsheet(){
  * settle_status 与 remain，前端只做展示，不重复实现金额规则。
  * 交互闭环：手工登记/单据开票 → 选收付款单勾稽核销 → 反核销留痕 → 作废护栏。
  * ========================================================================== */
-let invxFilter={direction:'',settle:'',q:''};
+let invxFilter={direction:'',settle:'',q:'',overdue:false};
+/* v3.59：台账已加载行（跨「加载更多」累积）+ 后端下发核销容差（与 worker INV_EPS 同源，避免前端 0.005 误判） */
+let invxRows=[],invxEps=1e-6;
 const INV_SETTLE_LABEL={unsettled:'未核销',partial:'部分核销',settled:'已核销',void:'已作废'};
 const INV_SETTLE_CLS={unsettled:'tag-warn',partial:'tag-blue',settled:'tag-done',void:'tag-cancel'};
 function invSettleTag(st){
@@ -10599,25 +10601,35 @@ function invDirTag(d){
 }
 function invSwitchDir(v){invxFilter.direction=v;renderInvoices();}
 function invSwitchSettle(v){invxFilter.settle=v;renderInvoices();}
+/* v3.60：逾期筛选（下推 SQL，命中集 summary 同步收窄），与看板「逾期未核销」卡片同口径 */
+function invToggleOverdue(){invxFilter.overdue=!invxFilter.overdue;renderInvoices();}
 function invSetQ(v){invxFilter.q=v;}
-async function renderInvoices(){
+async function renderInvoices(append){
   await ensureBase();renderNav();
   const $c=$('#content');
-  $c.innerHTML=`<div class="loading-wrap"><span class="spinner"></span>加载发票台账…</div>`;
+  const sy=window.scrollY;
+  if(!append){invxRows=[];$c.innerHTML=`<div class="loading-wrap"><span class="spinner"></span>加载发票台账…</div>`;}
   try{
-    let qs='?limit=800';
+    let qs=`?limit=800&offset=${append?invxRows.length:0}`;
     if(invxFilter.direction)qs+='&direction='+encodeURIComponent(invxFilter.direction);
     if(invxFilter.settle)qs+='&settle='+encodeURIComponent(invxFilter.settle);
     if(invxFilter.q)qs+='&q='+encodeURIComponent(invxFilter.q);
+    if(invxFilter.overdue)qs+='&overdue=1';
     const [d,sum]=await Promise.all([get('/api/invoices'+qs),get('/api/invoices/summary')]);
-    const rows=d.rows||[];const S=sum||{};
+    const rows=append?invxRows.concat(d.rows||[]):(d.rows||[]);
+    invxRows=rows;
+    invxEps=Number(d.inv_eps)||invxEps;
+    const L=d.summary||{};const S=sum||{};
     const out=S.out||{},inp=S.inp||{},od=S.overdue||{};
     const dirBtn=(v,l)=>`<div class="seg-item${invxFilter.direction===v?' on':''}" onclick="invSwitchDir('${v}')">${l}</div>`;
     const setBtn=(v,l)=>`<div class="seg-item${invxFilter.settle===v?' on':''}" onclick="invSwitchSettle('${v}')">${l}</div>`;
+    /* v3.60：逾期筛选按钮（命中集叠加，与 settle/direction/q 可组合） */
+    const odBtn=`<div class="seg-item${invxFilter.overdue?' on':''}" onclick="invToggleOverdue()">⏰ 已逾期${Number(L.overdue_cnt||0)>0?` ${L.overdue_cnt}`:''}</div>`;
     $c.innerHTML=`
     <div class="toolbar"><div class="toolbar-left">
       <div class="seg">${dirBtn('','全部')}${dirBtn('out','销项')}${dirBtn('in','进项')}</div>
       <div class="seg" style="margin-left:8px">${setBtn('','全部状态')}${setBtn('unsettled','未核销')}${setBtn('partial','部分')}${setBtn('settled','已核销')}</div>
+      <div class="seg" style="margin-left:8px">${odBtn}</div>
     </div><div class="toolbar-right">
       <input id="invQ" value="${esc(invxFilter.q)}" placeholder="发票号 / 原单号 / 往来单位" style="min-width:200px" oninput="invSetQ(this.value)" onkeydown="if(event.key==='Enter')renderInvoices()">
       <button class="btn btn-ghost" onclick="renderInvoices()">🔎 查询</button>
@@ -10629,11 +10641,17 @@ async function renderInvoices(){
       <div class="stat-card"><div class="stat-label">销项未核销（应收票）</div><div class="stat-value red">${money(out.remain)}</div><div class="stat-foot">开票 ${money(out.amount)} · 已核销 ${money(out.settled)}</div></div>
       <div class="stat-card"><div class="stat-label">进项未核销（应付票）</div><div class="stat-value">${money(inp.remain)}</div><div class="stat-foot">开票 ${money(inp.amount)} · 已核销 ${money(inp.settled)}</div></div>
       <div class="stat-card"><div class="stat-label">净未核销</div><div class="stat-value ${Number(S.net_remain)>=0?'red':'green'}">${money(S.net_remain)}</div><div class="stat-foot">销项 − 进项</div></div>
-      <div class="stat-card"><div class="stat-label">逾期未核销</div><div class="stat-value ${(od.count||0)>0?'red':''}">${money(od.amount)}</div><div class="stat-foot">${od.count||0} 张已过到期日</div></div>
+      <div class="stat-card" style="cursor:pointer" onclick="invToggleOverdue()" title="点击只看逾期发票"><div class="stat-label">逾期未核销</div><div class="stat-value ${(od.count||0)>0?'red':''}">${money(od.amount)}</div><div class="stat-foot">${od.count||0} 张已过到期日 · 点此筛选</div></div>
     </div>
 
+    ${(od.top||[]).length?`<div class="panel" style="margin-top:12px"><div class="panel-head"><div class="panel-title">⏰ 逾期催收 TOP ${od.top.length}</div>
+      <div class="panel-sub" style="font-size:12px;color:var(--txt3)">共 ${od.count||0} 张已过到期日 · 待核销合计 ${money(od.amount)} · 按待核销金额降序（催收优先级）</div></div>
+      <div class="panel-body"><div class="table-wrap"><table>
+      <thead><tr><th>发票号</th><th>往来单位</th><th style="text-align:right">待核销</th><th>到期日</th><th>逾期</th><th></th></tr></thead>
+      <tbody>${od.top.map(r=>`<tr><td><b>${esc(r.code||'—')}</b></td><td>${esc(r.party||'—')}</td><td class="money" style="text-align:right;color:#e53935">${money(r.remain)}</td><td style="font-size:12px">${r.due_date?esc(String(r.due_date).slice(0,10)):'—'}</td><td><span class="tag tag-cancel">逾期 ${Number(r.overdue_days||0)} 天</span></td><td><button class="btn btn-ghost btn-sm" onclick="invToggleOverdue()">只看逾期</button></td></tr>`).join('')}</tbody></table></div></div></div>`:''}
+
     <div class="panel"><div class="panel-head"><div class="panel-title">🧾 发票台账</div>
-      <div class="panel-sub" style="font-size:12px;color:var(--txt3)">共 ${rows.length} 张 · 未核销 ${S.unsettled||0} / 部分 ${S.partial||0} / 已核销 ${S.settled_cnt||0} / 作废 ${S.void_cnt||0}</div></div>
+      <div class="panel-sub" style="font-size:12px;color:var(--txt3)">${d.truncated?`命中 ${d.hit_total} 张 · 已显示 ${rows.length} 张（还有 ${d.remaining} 张更早数据，可点下方「加载更早」）`:`共 ${rows.length} 张`} · 命中集：未核销 ${L.unsettled||0} / 部分 ${L.partial||0} / 已核销 ${L.settled_cnt||0} / 作废 ${L.void_cnt||0}${Number(L.overdue_cnt||0)>0?` · ⏰ 逾期 ${L.overdue_cnt} 张 / ${money(L.overdue_amt)}`:''} · 未核销金额 ${money(L.remain)}</div></div>
       <div class="panel-body">${rows.length?`<div class="table-wrap"><table>
       <thead><tr><th>发票 / 原单</th><th>方向</th><th>往来单位</th><th>类型</th><th>开票日</th><th>到期日</th>
         <th style="text-align:right">开票金额</th><th style="text-align:right">税额</th><th style="text-align:right">已核销</th><th style="text-align:right">未核销</th><th>核销状态</th><th style="text-align:right">操作</th></tr></thead>
@@ -10643,7 +10661,7 @@ async function renderInvoices(){
         <td>${esc(r.customer_name||'—')}</td>
         <td style="font-size:12px">${esc(r.invoice_type||'')}</td>
         <td style="font-size:12px">${esc((r.invoice_date||fmtDay(r.created_at))+'')}</td>
-        <td style="font-size:12px">${r.due_date?esc(r.due_date):'—'}</td>
+        <td style="font-size:12px">${r.due_date?esc(r.due_date):'—'}${Number(r.overdue_days||0)>0?`<div style="font-size:11px;color:#e53935;font-weight:700">逾期 ${r.overdue_days} 天</div>`:''}</td>
         <td class="money" style="text-align:right">${money(r.amount)}</td>
         <td class="money down" style="text-align:right">${money(r.tax_amt)}</td>
         <td class="money" style="text-align:right;color:var(--ok)">${money(r.settled_amt)}</td>
@@ -10651,11 +10669,14 @@ async function renderInvoices(){
         <td>${invSettleTag(r.settle_status)}</td>
         <td style="text-align:right">
           <button class="btn btn-ghost btn-sm" onclick="openInvoiceDetail(${r.id})">${r.status==='void'?'查看':'核销 / 明细'}</button>
-          ${r.status==='void'?'':`<button class="btn btn-danger btn-sm" onclick="invVoid(${r.id})">作废</button>`}
-        </td></tr>`).join('')}</tbody></table></div>`
+          ${r.status==='void'?'':`<button class="btn btn-danger btn-sm" onclick="invVoid(${r.id},${Number(r.settled_amt||0)})">作废</button>`}
+        </td></tr>`).join('')}</tbody></table></div>${d.truncated?`<div style="text-align:center;padding:12px"><button class="btn btn-ghost" onclick="invLoadMore()">加载更早的 ${Math.min(800,Number(d.remaining)||800)} 张</button></div>`:''}`
       :'<div class="empty"><div class="e-ico">🧾</div><div class="e-t">暂无发票记录</div><div class="e-s">可点右上「手工登记发票」，或在销售单 / 售后工单里「核销开票」自动入台账</div></div>'}</div></div>`;
   }catch(e){toastErr(e);$c.innerHTML='<div class="empty"><div class="e-ico">⚠️</div><div class="e-t">发票台账加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>';}
+  window.scrollTo(0,append?sy:0);
 }
+/* 「加载更多」：按 offset 追加下一页（同一筛选条件），避免 >800 张账套只能靠筛选翻找 */
+function invLoadMore(){return renderInvoices(true);}
 /* 手工登记发票（无关联单据；销项挂客户 / 进项挂供应商） */
 async function openInvoiceModal(){
   let custs=[],sups=[];
@@ -10775,6 +10796,9 @@ async function invLoadPayPool(id,dir){
 async function invSettle(id){
   const amt=Number($('#ivs_amt').value||0);
   if(!(amt>0))return toast('核销金额需大于 0','err');
+  /* v3.59：与 worker INV_EPS 同阈值拦截超额（原先只看后端 over_settle，前端要等一次失败往返） */
+  const dv=Number(state._ivCur&&state._ivCur.remain||0);
+  if(dv>0&&amt>dv+invxEps)return toast(`核销金额超出待核销余额 ${money(dv)}`,'err');
   const payv=$('#ivs_pay')?$('#ivs_pay').value:'';
   const body={amount:amt,method:$('#ivs_method').value,note:$('#ivs_note').value.trim(),
     payment_id:payv?Number(payv):null,ref_kind:(state._ivCur&&state._ivCur.order_kind)||'',ref_id:(state._ivCur&&state._ivCur.order_id)||null,
@@ -10791,7 +10815,10 @@ async function invVoidSettle(sid,invId){
   try{await post(`/api/invoices/settlements/${sid}/void`,{reason:'人工反核销'});toast('已反核销');await openInvoiceDetail(invId);if(state.page==='invoices')renderInvoices();}
   catch(e){toastErr(e)}
 }
-async function invVoid(id){
+async function invVoid(id,settled){
+  /* v3.59：已有核销流水时先提示反核销（阈值同 INV_EPS）；后端 already_settled 护栏仍是最终防线 */
+  const st=Number(settled||0);
+  if(st>invxEps)return toast(`该发票已核销 ${money(st)}，请先在明细里「反核销」再作废`,'err');
   if(!confirm('作废该发票？\n若已有核销记录，需先反核销。原单已开票额将同步回滚。'))return;
   try{await post(`/api/invoices/${id}/void`,{reason:'人工作废'});toast('已作废');await renderInvoices();dirty();}
   catch(e){toastErr(e)}
@@ -10802,6 +10829,8 @@ async function invExport(){
     if(invxFilter.direction)qs+='&direction='+encodeURIComponent(invxFilter.direction);
     if(invxFilter.settle)qs+='&settle='+encodeURIComponent(invxFilter.settle);
     if(invxFilter.q)qs+='&q='+encodeURIComponent(invxFilter.q);
+    // v3.60：导出与当前筛选口径保持一致（此前切「只看逾期」再导出仍会带出非逾期行）
+    if(invxFilter.overdue)qs+='&overdue=1';
     const d=await get('/api/invoices'+qs);
     const stamp=new Date().toISOString().slice(0,10);
     // exportListCsv 只认 {k,label,type}，故先把派生口径压成字面字段再导出
@@ -10814,7 +10843,7 @@ async function invExport(){
     exportListCsv('发票核销台账-'+stamp+'.csv',{rows}, [
       {k:'code',label:'发票代码'},{k:'invoice_no',label:'发票号码'},
       {k:'dir_cn',label:'方向'},{k:'customer_name',label:'往来单位'},{k:'invoice_type',label:'类型'},
-      {k:'order_code',label:'原单号'},{k:'date_cn',label:'开票日期'},{k:'due_date',label:'到期日'},
+      {k:'order_code',label:'原单号'},{k:'date_cn',label:'开票日期'},{k:'due_date',label:'到期日'},{k:'overdue_days',label:'逾期天数',type:'num'},
       {k:'amount',label:'价税合计',type:'money'},{k:'tax_rate',label:'税率%',type:'num'},{k:'tax_amt',label:'税额',type:'money'},
       {k:'settled_amt',label:'已核销',type:'money'},{k:'remain',label:'未核销',type:'money'},
       {k:'settle_cn',label:'核销状态'},{k:'status_cn',label:'票据状态'},{k:'note',label:'备注'},

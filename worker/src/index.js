@@ -314,11 +314,28 @@ export default {
           const a = await env.ASSETS.fetch(request);
           // ASSETS 命中（含 /pay.html 等带扩展名精确资源）直接返回
           if (a && a.status !== 404) return a;
+          // v3.58 语义修正：带扩展名的静态资源确实不存在时应返回 404。
+          // 此前这类请求会穿透到下方鉴权门返 401，让「文件不存在」看起来像「未登录」，
+          // 排查资源路径错误时极易误导（且 no-store 避免 CDN 长期缓存 404）。
+          const hasExt = /\.[a-z0-9]+$/i.test(p);
+          if (p !== '/' && hasExt) {
+            return new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+          }
           // html_handling=none 下 Cloudflare 不做目录索引 / SPA 回退：
           // 友好 URL（根路径 / 与无扩展名业务页，如 /dashboard、/login）手动回退 index.html
-          if (p === '/' || !/\.[a-z0-9]+$/i.test(p)) {
+          if (p === '/' || !hasExt) {
             const idx = await env.ASSETS.fetch(new Request(new URL('/index.html', request.url)));
-            if (idx && idx.status === 200) return new Response(idx.body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
+            if (idx && idx.status === 200) {
+              // v3.58 缓存头一致性修复：此前 SPA 回退手工构造 Response 并硬编码 cache-control: no-cache，
+              // 会覆盖 web/_headers 中 `/` 与 `/index.html` 的 max-age=60 策略，
+              // 导致从根路径 / 或无扩展名业务页（/dashboard、/login 等）进入系统时每次都要回源。
+              // 改为沿用 ASSETS 子请求已应用的缓存头（保持 _headers 单一事实源），仅在缺失/被降级时兜底。
+              const h = new Headers(idx.headers);
+              h.set('content-type', 'text/html; charset=utf-8');
+              const cc = h.get('cache-control') || '';
+              if (!cc || /no-cache|max-age=0/.test(cc)) h.set('cache-control', 'public, max-age=60, must-revalidate');
+              return new Response(method === 'HEAD' ? null : idx.body, { status: 200, headers: h });
+            }
           }
         } catch (e) { /* fallthrough */ }
       }
@@ -2733,6 +2750,8 @@ export default {
         q: url.searchParams.get('q') || '',
         from: Number(url.searchParams.get('from') || 0), to: Number(url.searchParams.get('to') || 0),
         limit: Number(url.searchParams.get('limit') || 500),
+        offset: Number(url.searchParams.get('offset') || 0),
+        overdue: url.searchParams.get('overdue') || '',
       }));
     }
     // 核销看板（须排在 /api/invoices/:id 之前，避免 'summary' 被当作 id）

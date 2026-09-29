@@ -30,6 +30,8 @@
 .tag.mut { background: var(--txt3); }
 .meta { display: flex; gap: 12rpx; margin-top: 8rpx; font-size: 23rpx; color: var(--txt2); }
 .no { color: var(--txt3); }
+/* v3.60：行内逾期天数（与看板「逾期」同口径，来自后端 overdue_days） */
+.od { margin-left: 12rpx; font-weight: 700; }
 .amt { display: flex; gap: 20rpx; margin-top: 8rpx; font-size: 23rpx; }
 .amt .a { color: var(--txt2); }
 .amt .r { color: var(--danger); font-weight: 700; }
@@ -74,3 +76,8 @@
 .stvoid { font-size: 22rpx; color: var(--txt3); border: 1rpx solid var(--line); border-radius: 20rpx; padding: 6rpx 18rpx; }
 .stvbtn { font-size: 22rpx; color: var(--txt2); border: 1rpx solid var(--line); border-radius: 20rpx; padding: 6rpx 18rpx; }
 .voidbtn { margin-top: 18rpx; background: #fff; border: 1rpx solid var(--danger); color: var(--danger); text-align: center; border-radius: 14rpx; padding: 20rpx; font-size: 27rpx; }
+
+/* v3.58：列表被 limit 截断时的口径提示（琥珀色，不抢主操作视觉） */
+.truncate-tip { margin: 4rpx 4rpx 12rpx; padding: 14rpx 18rpx; background: #fff7e6; border: 1rpx solid #ffe0a3; border-radius: 12rpx; font-size: 23rpx; color: #a15c00; line-height: 1.5; }
+/* v3.59：列表被 limit 截断时的「加载更早」入口（offset 分页续取） */
+.load-more { margin: 12rpx 4rpx 24rpx; padding: 20rpx; text-align: center; background: #f4f6f9; border: 1rpx solid #e2e6ee; border-radius: 12rpx; font-size: 26rpx; color: #3b6ea5; }

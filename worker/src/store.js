@@ -6097,7 +6097,7 @@ export async function serviceTransferToSale(db, owner, orderId, lines, saleData 
  * 为什么不新增「核销状态列」：金额本身就是可核验的真相，派生即可，历史发票
  * 零回填就能正确显示「未核销」，也杜绝了「状态列与流水金额对不上」的双写漂移。
  * ========================================================================== */
-const INV_EPS = 1e-6;
+export const INV_EPS = 1e-6;
 /** 由金额派生核销状态（纯函数，前后端同口径） */
 export function settleStatusOf(inv) {
   if (!inv) return 'unsettled';
@@ -6108,48 +6108,142 @@ export function settleStatusOf(inv) {
   if (st + INV_EPS >= amt) return 'settled';
   return 'partial';
 }
-/** 列表/详情统一装饰：补 remain / settle_status 两个派生字段，前端不再各算一遍 */
-function decorateInvoice(inv) {
+/** 本地日期字符串 YYYY-MM-DD（逾期一律按「到期日 < 今天」比较，避免时分秒/时区把当天算成逾期） */
+function dayStr(ts = Date.now()) {
+  const d = new Date(Number(ts) || Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+/** 到期日归一化为 YYYY-MM-DD；缺失/非法返回 '' */
+function dueDay(v) {
+  const s = String(v || '').trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+/**
+ * 逾期天数（v3.60）：>0 表示已逾期。
+ * 口径与 invoiceSummary.overdue 完全一致：非作废 + 尚有未核销余额 + 有到期日 + 到期日早于今天。
+ * 列表页据此在行内显示「逾期 N 天」，看板据此统计逾期张数/金额，两端不再各算一套。
+ */
+export function invoiceOverdueDays(inv, now = Date.now()) {
+  if (!inv || String(inv.status) === 'void') return 0;
+  const remain = Number(inv.amount || 0) - Number(inv.settled_amt || 0);
+  if (!(remain > INV_EPS)) return 0;
+  const due = dueDay(inv.due_date);
+  if (!due) return 0;
+  const today = dayStr(now);
+  if (due >= today) return 0;
+  return Math.max(0, Math.round((Date.parse(today + 'T00:00:00') - Date.parse(due + 'T00:00:00')) / 86400000));
+}
+/** 列表/详情统一装饰：补 remain / settle_status / overdue_days 三个派生字段，前端不再各算一遍 */
+function decorateInvoice(inv, now = Date.now()) {
   if (!inv) return inv;
   const amt = Number(inv.amount || 0);
   const st = Number(inv.settled_amt || 0);
   const status = settleStatusOf(inv);
-  return { ...inv, settle_status: status, remain: status === 'void' ? 0 : Number(Math.max(0, amt - st).toFixed(2)) };
+  return { ...inv, settle_status: status, remain: status === 'void' ? 0 : Number(Math.max(0, amt - st).toFixed(2)),
+    overdue_days: invoiceOverdueDays(inv, now) };
 }
 export async function listInvoices(db, owner, { order_kind = '', order_id = 0, status = '', direction = '',
-  settle = '', party_id = 0, q = '', from = 0, to = 0, limit = 500 } = {}) {
-  let sql = `SELECT * FROM invoices WHERE owner=?`;
+  settle = '', party_id = 0, q = '', from = 0, to = 0, limit = 500, offset = 0, overdue = '' } = {}) {
+  const nowTs = Date.now();
+  let where = `owner=?`;
   const args = [owner];
-  if (order_kind) { sql += ` AND order_kind=?`; args.push(order_kind); }
-  if (order_id) { sql += ` AND order_id=?`; args.push(order_id); }
-  if (status) { sql += ` AND status=?`; args.push(status); }
-  if (direction) { sql += ` AND direction=?`; args.push(direction); }
-  if (party_id) { sql += ` AND party_id=?`; args.push(Number(party_id)); }
-  if (q) { sql += ` AND (code LIKE ? OR invoice_no LIKE ? OR customer_name LIKE ? OR order_code LIKE ?)`; const l = `%${q}%`; args.push(l, l, l, l); }
-  if (from) { sql += ` AND created_at >= ?`; args.push(Number(from)); }
-  if (to) { sql += ` AND created_at <= ?`; args.push(Number(to)); }
-  sql += ` ORDER BY id DESC LIMIT ?`; args.push(Math.min(Number(limit) || 500, 2000));
-  let rows = (await all(db, sql, args)).map(decorateInvoice);
-  if (settle) rows = rows.filter(r => r.settle_status === settle);
-  // 看板口径：以本次筛选结果为分母，前端不必二次拉取
+  if (order_kind) { where += ` AND order_kind=?`; args.push(order_kind); }
+  if (order_id) { where += ` AND order_id=?`; args.push(order_id); }
+  if (status) { where += ` AND status=?`; args.push(status); }
+  if (direction) { where += ` AND direction=?`; args.push(direction); }
+  if (party_id) { where += ` AND party_id=?`; args.push(Number(party_id)); }
+  if (q) { where += ` AND (code LIKE ? OR invoice_no LIKE ? OR customer_name LIKE ? OR order_code LIKE ?)`; const l = `%${q}%`; args.push(l, l, l, l); }
+  if (from) { where += ` AND created_at >= ?`; args.push(Number(from)); }
+  if (to) { where += ` AND created_at <= ?`; args.push(Number(to)); }
+  // v3.58 修复：核销进度筛选此前放在 LIMIT 之后做内存过滤，账套发票数超过 limit 时
+  // 变成「先按 id 倒序截断、再筛选」，未核销/部分/已核销列表会漏掉较早的命中行、条数也偏少。
+  // 现与 settleStatusOf 同口径下推 SQL（含同一 INV_EPS 容差），LIMIT 才能正确作用于筛选结果。
+  if (settle === 'void') {
+    where += ` AND status='void'`;
+  } else if (settle === 'unsettled') {
+    where += ` AND status<>'void' AND COALESCE(settled_amt,0) <= ?`; args.push(INV_EPS);
+  } else if (settle === 'partial') {
+    where += ` AND status<>'void' AND COALESCE(settled_amt,0) > ? AND COALESCE(settled_amt,0) + ? < amount`;
+    args.push(INV_EPS, INV_EPS);
+  } else if (settle === 'settled') {
+    where += ` AND status<>'void' AND COALESCE(settled_amt,0) + ? >= amount`; args.push(INV_EPS);
+  } else if (settle) {
+    where += ` AND 1=0`; // 未知筛选值：显式返回空集，避免静默退化为「全部」
+  }
+  // v3.60：逾期筛选下推 SQL（口径与 invoiceSummary.overdue / decorateInvoice 的 overdue_days 完全一致）：
+  // 非作废 + 尚有未核销余额 + 有到期日 + 到期日早于今天。此前只有在看板里能看到逾期张数/金额，
+  // 却无法把台账切到「只看逾期」去逐张催收，只能人工比对到期日。
+  const wantOverdue = overdue === true || overdue === 1 || String(overdue) === '1'
+    || String(overdue).toLowerCase() === 'true' || String(overdue).toLowerCase() === 'overdue';
+  const today = dayStr(nowTs);
+  // v3.60 修正：SQL 侧原先只判「非空」，形如 '2024/01/01' 这类脏数据会被字典序当成逾期
+  // （'2024/01/01' < '2026-09-29'），而 JS 侧 dueDay() 会因格式不合法返回 0，
+  // 造成「列表筛选把脏数据算成逾期、行内 overdue_days 却是 0」的自相矛盾。
+  // 抽成 SQL 片段与 dueDay 的 /^\d{4}-\d{2}-\d{2}$/ 严格对齐（含 TRIM）。
+  const DUE_DAY = `substr(TRIM(due_date),1,10)`;
+  const DUE_VALID = `TRIM(due_date) <> '' AND ${DUE_DAY} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+  const DUE_OVERDUE = `${DUE_VALID} AND ${DUE_DAY} < ?`;
+  if (wantOverdue) {
+    where += ` AND status<>'void' AND COALESCE(settled_amt,0) + ? < COALESCE(amount,0)`
+      + ` AND ${DUE_OVERDUE}`;
+    args.push(INV_EPS, today);
+  }
+  // v3.58 补齐：显式暴露「筛选命中总数 / 是否被 limit 截断」。
+  // 此前只返回截断后的行数，前端把 800 条误当全量（看板与列表数字打架，用户无从判断还有多少）。
+  // v3.59 收敛：① 看板 summary 改为「命中全量」口径（原先以返回行为分母，截断时金额/张数
+  //   只覆盖最近 limit 张，与 hit_total 打架）；② COUNT(*) 与 summary 合并为一条聚合，
+  //   少跑一趟 D1；③ 支持 offset，「加载更多」才能取回被截断的更早数据。
+  const capped = Math.min(Number(limit) || 500, 2000);
+  const off = Math.max(0, Math.trunc(Number(offset) || 0));
+  const aggRow = await first(db, `SELECT
+      COUNT(*) AS n,
+      SUM(CASE WHEN status='void' THEN 0 ELSE COALESCE(amount,0) END) AS amount,
+      SUM(COALESCE(settled_amt,0)) AS settled,
+      SUM(CASE WHEN status='void' THEN 0 ELSE MAX(0, COALESCE(amount,0)-COALESCE(settled_amt,0)) END) AS remain,
+      SUM(CASE WHEN status<>'void' AND COALESCE(settled_amt,0) <= ? THEN 1 ELSE 0 END) AS unsettled,
+      SUM(CASE WHEN status<>'void' AND COALESCE(settled_amt,0) > ? AND COALESCE(settled_amt,0) + ? < COALESCE(amount,0) THEN 1 ELSE 0 END) AS partial,
+      SUM(CASE WHEN status<>'void' AND COALESCE(settled_amt,0) + ? >= COALESCE(amount,0) THEN 1 ELSE 0 END) AS settled_cnt,
+      SUM(CASE WHEN status='void' THEN 1 ELSE 0 END) AS void_cnt,
+      SUM(CASE WHEN status<>'void' AND COALESCE(settled_amt,0) + ? < COALESCE(amount,0)
+        AND ${DUE_OVERDUE} THEN 1 ELSE 0 END) AS overdue_cnt,
+      SUM(CASE WHEN status<>'void' AND COALESCE(settled_amt,0) + ? < COALESCE(amount,0)
+        AND ${DUE_OVERDUE}
+        THEN MAX(0, COALESCE(amount,0)-COALESCE(settled_amt,0)) ELSE 0 END) AS overdue_amt
+    FROM invoices WHERE ${where}`, [INV_EPS, INV_EPS, INV_EPS, INV_EPS, INV_EPS, today, INV_EPS, today, ...args]);
+  // 注意：SQLite 的 ? 按「SQL 文本出现顺序」绑定，SELECT 列表里的 8 个 ?（4 个核销三态容差 +
+  // 2 个逾期计数 + 2 个逾期金额）先于 WHERE，故这些参数必须排在 args 之前
+  // （顺序写反会让筛选条件整体错位、聚合恒为 0）。
+  const hitTotal = Number(aggRow?.n || 0);
+  const rows = (await all(db, `SELECT * FROM invoices WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`, [...args, capped, off]))
+    .map((r) => decorateInvoice(r, nowTs));
+  const money2 = (v) => Number(Number(v || 0).toFixed(2));
+  // 看板口径：命中集全量（与 hit_total 同分母），前端不必二次拉取，也不会与「仅显示 M 张」打架
   const summary = {
-    count: rows.length,
-    amount: Number(rows.reduce((s, r) => s + (r.status === 'void' ? 0 : Number(r.amount || 0)), 0).toFixed(2)),
-    settled: Number(rows.reduce((s, r) => s + Number(r.settled_amt || 0), 0).toFixed(2)),
-    remain: Number(rows.reduce((s, r) => s + Number(r.remain || 0), 0).toFixed(2)),
-    unsettled: rows.filter(r => r.settle_status === 'unsettled').length,
-    partial: rows.filter(r => r.settle_status === 'partial').length,
-    settled_cnt: rows.filter(r => r.settle_status === 'settled').length,
-    void_cnt: rows.filter(r => r.settle_status === 'void').length,
+    scope: 'hit_total',
+    count: hitTotal,
+    returned: rows.length,
+    amount: money2(aggRow?.amount),
+    settled: money2(aggRow?.settled),
+    remain: money2(aggRow?.remain),
+    unsettled: Number(aggRow?.unsettled || 0),
+    partial: Number(aggRow?.partial || 0),
+    settled_cnt: Number(aggRow?.settled_cnt || 0),
+    void_cnt: Number(aggRow?.void_cnt || 0),
+    overdue_cnt: Number(aggRow?.overdue_cnt || 0),
+    overdue_amt: money2(aggRow?.overdue_amt),
   };
-  return { rows, total: rows.length, summary };
+  const loaded = off + rows.length;
+  return { rows, total: rows.length, hit_total: hitTotal, offset: off, loaded,
+    remaining: Math.max(0, hitTotal - loaded), truncated: hitTotal > loaded, limit: capped,
+    summary, inv_eps: INV_EPS };
 }
 export async function getInvoice(db, owner, invId) {
   const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
   if (!inv) return { error: 'not_found' };
   const settlements = await all(db,
     `SELECT * FROM invoice_settlements WHERE owner=? AND invoice_id=? ORDER BY id DESC`, [owner, invId]);
-  return { invoice: decorateInvoice(inv), settlements };
+  return { invoice: decorateInvoice(inv), settlements, inv_eps: INV_EPS };
 }
 /**
  * 开票（v3.46 扩展）：单据开票（sale/service）+ 手工登记（order_kind='manual'）。
@@ -6344,7 +6438,8 @@ export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
   let w = `owner=?`;
   if (from) { w += ` AND created_at>=?`; args.push(Number(from)); }
   if (to) { w += ` AND created_at<=?`; args.push(Number(to)); }
-  const rows = (await all(db, `SELECT * FROM invoices WHERE ${w}`, args)).map(decorateInvoice);
+  const now = Date.now();
+  const rows = (await all(db, `SELECT * FROM invoices WHERE ${w}`, args)).map(r => decorateInvoice(r, now));
   const live = rows.filter(r => r.settle_status !== 'void');
   const agg = (rs) => ({
     count: rs.length,
@@ -6353,8 +6448,9 @@ export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
     remain: Number(rs.reduce((s, r) => s + Number(r.remain || 0), 0).toFixed(2)),
     tax: Number(rs.reduce((s, r) => s + Number(r.tax_amt || 0), 0).toFixed(2)),
   });
-  const now = Date.now();
-  const overdue = live.filter(r => r.remain > INV_EPS && r.due_date && Date.parse(r.due_date) < now);
+  // v3.60：逾期判定改用共享函数 invoiceOverdueDays（与列表页 overdue_days / 逾期筛选同口径：
+  // 到期日「早于今天」才算逾期，当天到期不算），看板与台账不再各算一套。
+  const overdue = live.filter(r => invoiceOverdueDays(r, now) > 0);
   return {
     all: agg(rows), live: agg(live),
     out: agg(live.filter(r => r.direction !== 'in')),
@@ -6364,8 +6460,10 @@ export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
     settled_cnt: live.filter(r => r.settle_status === 'settled').length,
     void_cnt: rows.length - live.length,
     overdue: { count: overdue.length, amount: Number(overdue.reduce((s, r) => s + r.remain, 0).toFixed(2)),
-      top: overdue.sort((a, b) => b.remain - a.remain).slice(0, 8).map(r => ({ id: r.id, code: r.code, party: r.customer_name, remain: r.remain, due_date: r.due_date })) },
+      // v3.60：top 带上 overdue_days，前端看板「逾期 TOP」直接显示天数，无需再自行推算到期日
+      top: overdue.sort((a, b) => b.remain - a.remain).slice(0, 8).map(r => ({ id: r.id, code: r.code, party: r.customer_name, remain: r.remain, due_date: r.due_date, overdue_days: invoiceOverdueDays(r, now) })) },
     net_remain: Number((agg(live.filter(r => r.direction !== 'in')).remain - agg(live.filter(r => r.direction === 'in')).remain).toFixed(2)),
+    inv_eps: INV_EPS,
   };
 }
 

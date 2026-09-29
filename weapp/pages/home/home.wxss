@@ -21,6 +21,22 @@
 .stat .num.warn { color: var(--warn); }
 .stat .lbl { font-size: 22rpx; color: var(--txt3); margin-top: 8rpx; }
 
+/* v3.58 发票待核销直达卡（有未核销/部分核销票时展示） */
+.invcard {
+  display: flex; align-items: center; gap: 20rpx;
+  margin-top: 22rpx; padding: 26rpx 24rpx;
+}
+.invcard .ic-ico {
+  width: 72rpx; height: 72rpx; border-radius: 18rpx; flex: none;
+  background: #fdecee; display: flex; align-items: center; justify-content: center;
+  font-size: 38rpx;
+}
+.invcard .ic-body { flex: 1; min-width: 0; }
+.invcard .ic-t { font-size: 30rpx; font-weight: 700; }
+.invcard .ic-d { font-size: 22rpx; color: var(--txt3); margin-top: 8rpx; }
+.invcard .ic-od { color: var(--danger, #e23744); }
+.invcard .ic-ar { font-size: 34rpx; color: var(--txt3); flex: none; }
+
 .tiles { display: flex; flex-wrap: wrap; gap: 18rpx; }
 .tile {
   width: calc((100% - 18rpx) / 2);

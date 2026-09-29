@@ -140,7 +140,7 @@ t('wxml 提供金额输入与全额快捷', /bindinput="onAmtInput"/.test(invWxm
 t('wxml 提供核销方式选择', /bindchange="onMethodChange"/.test(invWxml) && /range="\{\{methods\}\}"/.test(invWxml));
 t('wxml 渲染核销流水与反核销按钮', /wx:for="\{\{sts\}\}"/.test(invWxml) && /bindtap="onVoidSettle"/.test(invWxml));
 t('wxml 提供作废入口', /bindtap="onVoidInvoice"/.test(invWxml));
-t('前端拦截超额核销', /amt > remain \+ 0\.005/.test(invJs));
+t('前端拦截超额核销', /amt > remain \+ eps/.test(invJs) && /Number\(this\.data\.eps\)/.test(invJs));
 
 /* ---------- 后端结算能力仍在（防回归） ---------- */
 const storeSrc = read(join(ROOT, 'worker/src/store.js'));

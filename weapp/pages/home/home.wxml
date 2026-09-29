@@ -1,3 +1,4 @@
+<wxs src="../../utils/format.wxs" module="f" />
 <view class="home">
   <view class="head">
     <view>
@@ -21,6 +22,17 @@
       <view class="num" wx:else>0</view>
       <view class="lbl">库存预警</view>
     </view>
+  </view>
+
+  <!-- v3.58 发票待核销直达：与网页端发票核销页同口径（/api/invoices/summary），
+       存在未核销/部分核销票时出现，点击进入发票核销页；接口不可用时整卡隐藏 -->
+  <view class="invcard card" wx:if="{{inv.show && inv.pending > 0}}" bindtap="goInvoices">
+    <view class="ic-ico">🧾</view>
+    <view class="ic-body">
+      <view class="ic-t">发票待核销 {{inv.pending}} 张</view>
+      <view class="ic-d">销项待收 {{f.money(inv.outRemain)}}<text class="ic-od" wx:if="{{inv.overdue > 0}}"> · 逾期 {{inv.overdue}} 张 {{f.money(inv.overdueAmt)}}</text></view>
+    </view>
+    <view class="ic-ar">›</view>
   </view>
 
   <view class="section-title">快捷操作</view>
