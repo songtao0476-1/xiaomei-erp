@@ -24,7 +24,10 @@ account_id = "d6aad4738b8d004b8c9192e939e06132"
 # 此前只能靠收件人肉眼确认，wrangler tail 在本机代理下走 WebSocket 会 502，落点是唯一硬证据。
 [[kv_namespaces]]
 binding = "APPLY_LOG"
-id = "d1dfd12af13b4c0cb5cf20cd5ce9ff2f"
+# ⚠️ 2026-09-29 部署：原 id（d1dfd12af13b4c0cb5cf20cd5ce9ff2f）在本账户下已不存在（deploy 报 10041，
+#    kv namespace list 为空），本 worker 也从未在本账户存在（code 10007）。故重建同名空间并换用新 id，
+#    空间名 xiaomei-erp-apply-log，用途不变（受理落点：每封来信记一条）。
+id = "2b1e6d2e4d8d4ebc810c01252e2858b5"
 
 [vars]
 # ===== 2026-09-24 免费化开关 =====
