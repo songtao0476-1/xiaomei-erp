@@ -23,6 +23,10 @@ import {
   getModuleCustomization, setModuleCustomization, applyModuleCustomization, moduleCustomHealth,
   listPriceTiers, createPriceTier, updatePriceTier, deletePriceTier, priceGrid, setProductTierPrices, batchPriceTier, customerPriceMap, priceFor,
   listInventory, adjustInventory, recomputeAllCosts,
+  createAssembleOrder, listAssembleOrders, getAssembleOrder, deleteAssembleOrder, confirmAssembleOrder,
+  addIncome, updateIncome, voidIncome, listIncomes, incomesByCategory,
+  addFundTransfer, listFundTransfers, voidFundTransfer,
+  bulkImportProducts, bulkImportParties,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
   bumpSalePrintCount, bumpPurchasePrintCount, listPrintLogs,
@@ -1258,7 +1262,8 @@ export default {
       const q = url.searchParams;
       const res = await listInventory(db, wsid, {
         warehouseId: q.get('warehouseId') ? +q.get('warehouseId') : null,
-        lowStock: q.get('lowStock') === '1', q: q.get('q') || '', page: +(q.get('page') || 1),
+        lowStock: q.get('lowStock') === '1', highStock: q.get('highStock') === '1',
+        q: q.get('q') || '', page: +(q.get('page') || 1),
         pageSize: +(q.get('pageSize') || 50),
       });
       return json(res);
@@ -1271,6 +1276,121 @@ export default {
       if (!wsOpened && !isOpening) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账，请先完成期初建账并开账' }, 400);
       await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
       notify(env, wsid, 'inventory'); return json({ ok: true });
+    }
+    // ---- 组装拆卸（v3.70）----
+    if (p === '/api/assemble-orders' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listAssembleOrders(db, wsid, {
+        type: q.get('type') || '', status: q.get('status') || '', q: q.get('q') || '',
+        page: q.get('page'), pageSize: q.get('pageSize'),
+      }));
+    }
+    if (p === '/api/assemble-orders' && method === 'POST') {
+      if (!(await may('inventory', 'edit'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账' }, 400);
+      const b = await body(request);
+      if (!Array.isArray(b.items) || !b.items.length) return fail('组装/拆卸明细必填');
+      const r = await createAssembleOrder(db, wsid, { ...b, created_by: uid });
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'assemble-orders');
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/assemble-orders\/(\d+)$/);
+      if (m && method === 'GET') {
+        const r = await getAssembleOrder(db, wsid, +m[1]);
+        if (!r) return fail('not_found', 404);
+        return json(r);
+      }
+      if (m && method === 'DELETE') {
+        if (!(await may('inventory', 'edit'))) return fail('no_permission', 403);
+        const r = await deleteAssembleOrder(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'assemble-orders');
+        return json({ ok: true });
+      }
+    }
+    {
+      const m = p.match(/^\/api\/assemble-orders\/(\d+)\/confirm$/);
+      if (m && method === 'POST') {
+        if (!(await may('inventory', 'edit'))) return fail('no_permission', 403);
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账' }, 400);
+        const r = await confirmAssembleOrder(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'assemble-orders'); notify(env, wsid, 'inventory'); notify(env, wsid, 'products');
+        return json({ ok: true });
+      }
+    }
+    // ---- 日常收支（v3.70）：收入登记 / 转账登记 ----
+    if (p === '/api/finance/incomes/categories' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await incomesByCategory(db, wsid, +(q.get('from') || 0), +(q.get('to') || Date.now())));
+    }
+    if (p === '/api/finance/incomes' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listIncomes(db, wsid, {
+        from: +(q.get('from') || 0), to: +(q.get('to') || Date.now()),
+        category: q.get('category') || '', method: q.get('method') || '',
+      }));
+    }
+    if (p === '/api/finance/incomes' && method === 'POST') {
+      if (!(await may('finance', 'create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await addIncome(db, wsid, b, uid);
+      if (r.error) return fail('金额必须大于 0', 400);
+      notify(env, wsid, 'incomes');
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/finance\/incomes\/(\d+)$/);
+      if (m && method === 'PUT') {
+        if (!(await may('finance', 'edit'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await updateIncome(db, wsid, +m[1], b);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'incomes');
+        return json({ ok: true });
+      }
+      if (m && method === 'DELETE') { // 作废（冲销），保留流水痕迹
+        if (!(await may('finance', 'edit'))) return fail('no_permission', 403);
+        await voidIncome(db, wsid, +m[1]);
+        notify(env, wsid, 'incomes');
+        return json({ ok: true });
+      }
+    }
+    if (p === '/api/finance/transfers' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listFundTransfers(db, wsid, {
+        from: +(q.get('from') || 0), to: +(q.get('to') || Date.now()),
+      }));
+    }
+    if (p === '/api/finance/transfers' && method === 'POST') {
+      if (!(await may('finance', 'create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await addFundTransfer(db, wsid, b, uid);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'incomes');
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/finance\/transfers\/(\d+)$/);
+      if (m && method === 'DELETE') { // 作废转账
+        if (!(await may('finance', 'edit'))) return fail('no_permission', 403);
+        await voidFundTransfer(db, wsid, +m[1]);
+        notify(env, wsid, 'incomes');
+        return json({ ok: true });
+      }
+    }
+    // 客户/供应商批量导入（v3.70）：POST /api/parties/bulk?table=customers|suppliers
+    if (p === '/api/parties/bulk' && method === 'POST') {
+      const table = url.searchParams.get('table') || 'customers';
+      const perm = table === 'suppliers' ? 'purchase' : 'sales';
+      if (!(await may(perm, 'create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await bulkImportParties(db, wsid, table, b.rows || []);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, table === 'suppliers' ? 'suppliers' : 'customers');
+      return json(r);
     }
     // ---- 3D货架 / 库位 ----
     if (p === '/api/rack' && method === 'GET') {

@@ -1664,6 +1664,7 @@ const PAGES={
   products: {domain:'isc', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:2, feature:'products', mod:'products', search:true},
   purchase: {domain:'isc', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:3, feature:'purchase', mod:'purchase'},
   inventory:{domain:'isc', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:4, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
+  assemble:{domain:'isc', title:'组装拆卸', sub:'BOM 组装 · 拆卸 · 移动加权更新库存', icon:'🧩', render:'renderAssemble', order:4.5, feature:'inventory', mod:'inventory', inv:true},
   transfer: {domain:'isc', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:5, feature:'inventory', mod:'inventory', inv:true},
   stocktake:{domain:'isc', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:6, feature:'inventory', mod:'inventory', inv:true},
   batches:  {domain:'isc', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:7, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
@@ -2063,7 +2064,7 @@ function showTodos(){
    ④ 桌面用 HTML5 拖拽，触摸端另有 ◀ ▶ 按钮兜底 —— 仓管用平板是常态，
       只做拖拽等于在平板上完全没法用。 */
 const DASH_DEF_ORDER=['quick','todo','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
-const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','service_open'];
+const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','high_stock','service_open'];
 /* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
 const DASH_W={quick:2,todo:2,kpi:2,ai:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1};
 function dashMeta(){
@@ -2224,6 +2225,7 @@ async function renderDash(){
   const {d,td}=await (takeDashPrefetch()||dashPrefetch());
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
   state.lowCount=ov.low_stock||0;
+  const highStockN=((td.items||[]).find(x=>x.key==='high_stock')||{}).count||0;
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
   const kpis=[
@@ -2234,6 +2236,7 @@ async function renderDash(){
     {id:'inv_value',l:'库存货值',v:money(inv.total_value||0),f:`SKU ${inv.sku_count||0}`,c:'',i:'🗃️'},
     {id:'slow_value',l:'呆滞货值',v:money((inv.slow&&inv.slow.value)||0),f:`占比 ${((inv.slow&&inv.slow.ratio_value)||0)}% · 周转 ${(inv.turnover&&inv.turnover.days!=null)?inv.turnover.days+'天':'—'}`,c:Number((inv.slow&&inv.slow.ratio_value)||0)>20?'amber':'',i:'⏳'},
     {id:'low_stock',l:'低库存预警',v:num(ov.low_stock||0),f:'急需补货商品',c:Number(ov.low_stock||0)>0?'amber':'',i:'⚠️'},
+    {id:'high_stock',l:'高库存预警',v:num(highStockN),f:'超过库存上限',c:Number(highStockN||0)>0?'amber':'',i:'📦'},
     {id:'service_open',l:'在修工单',v:num(d.service_open||0),f:'进行/待结/完工',c:Number(d.service_open||0)>0?'amber':'',i:'🔧'},
   ];
   const agingSegs=[
@@ -2510,14 +2513,14 @@ async function renderProducts(){
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button><button class="btn btn-ghost" onclick="openLabelPrint()">🖨 标签打印</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
-    <thead><tr><th style="width:52px">图</th><th>商品名称</th><th>商品编码</th><th>规格 / 机型型号</th><th>分类</th><th>售价</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th>${cdefs.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
+    <thead><tr><th style="width:52px">图</th><th>商品名称</th><th>商品编码</th><th>规格 / 机型型号</th><th>分类</th><th>售价档位</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th>${cdefs.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
     <tbody>${list.map(p=>{const st=Number(p.total_qty||0),ss=Number(p.safety_stock||0);const isMach=!!p.machine_model_id;const mName=isMach?mdlName(p.machine_model_id):'';const low=!isMach&&st<=ss&&st>0;const out=st<=0;
       const pcode=p.material_code||p.sku||'';const pspec=p.spec||p.model||'';const palias=String(p.barcode||'').split(/[\s,]+/).filter(x=>x&&x!==pcode).join(' ');
       return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">'+(isMach?'🚜':'📦')+'</div>'}</td>
       <td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${isMach?'<span class="tag tag-blue" style="margin-left:6px">整机</span>':unitTag(p)}${isMach?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">机型：<b>${esc(mName||pspec||'—')}</b> · 按台销售</div>`:''}</td>
       <td>${pcode?`<b style="color:#1d5fd0">🔖 ${esc(pcode)}</b>`:'<span style="color:var(--txt3)">—</span>'}${palias?`<div style="font-size:11px;color:var(--txt3);white-space:nowrap">▮▮ ${esc(palias)}</div>`:''}</td>
       <td style="max-width:180px;white-space:normal">${pspec?esc(pspec):'<span style="color:var(--txt3)">—</span>'}</td><td>${isMach?'<span style="color:var(--txt3);font-size:12px">整机</span>':catName(p.category_id)}</td>
-      <td class="money">${money(p.sale_price)}</td><td class="money down">${money(p.cost_price)}</td>
+      <td class="money" title="零售 ${money(p.retail_price||p.sale_price)} · 批发 ${money(p.wholesale_price||p.sale_price)} · 最低 ${money(p.min_sale_price||0)}">${money(p.sale_price)}${(p.retail_price||p.wholesale_price)?`<div style="font-size:10px;color:var(--txt3)">零${money(p.retail_price||p.sale_price)} · 批${money(p.wholesale_price||p.sale_price)}</div>`:''}</td><td class="money down">${money(p.cost_price)}</td>
       <td class="num" style="text-align:right">${isMach?`<b>${num(st)}</b> 台`:('<b>'+num(st)+'</b>')}</td>
       <td>${isMach?(out?'<span class="tag tag-danger">售罄</span>':'<span class="tag tag-done">在库可售</span>'):(out?'<span class="tag tag-danger">缺货</span>':low?'<span class="tag tag-warn">偏低</span>':'<span class="tag tag-done">正常</span>')}</td>
       ${cdefs.map(d=>`<td>${cfCell(d,(p._extra||{})[d.key])}</td>`).join('')}
@@ -2601,7 +2604,11 @@ async function openProductModal(p){
     <div><label>规格 / 机型型号</label><input id="p_spec" value="${esc(p.spec||p.model||'')}" placeholder="如：Φ120×80 / PC200-8">
       <div style="font-size:11px;color:var(--txt3);margin-top:4px;line-height:1.5">原「规格」「机型」「型号」三栏已合并为<b>一个字段</b>，物料卡 / 标签 / 打印共用。</div></div>
     <div class="full"><label>分类</label><select id="p_cat"><option value="">未分类</option>${state.cache.categories.map(c=>`<option value="${c.id}" ${Number(p.category_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
-    <div><label>售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required></div>
+    <div><label>默认售价（元）</label><input id="p_sale_price" type="number" step="0.01" min="0" value="${p.sale_price??''}" required>
+      <div style="font-size:11px;color:var(--txt3);margin-top:4px">开单默认档位；开单时可切换「零售/批发」档，未设档位时回落到默认售价</div></div>
+    <div><label>零售价（元）</label><input id="p_retail_price" type="number" step="0.01" min="0" value="${p.retail_price??''}" placeholder="未设置时用默认售价"></div>
+    <div><label>批发价（元）</label><input id="p_wholesale_price" type="number" step="0.01" min="0" value="${p.wholesale_price??''}" placeholder="未设置时用默认售价"></div>
+    <div><label>最低售价（元）</label><input id="p_min_sale_price" type="number" step="0.01" min="0" value="${p.min_sale_price??''}" placeholder="开单低于此价将被拦截"></div>
     <div><label>成本价（元）</label><input id="p_cost_price" type="number" step="0.01" min="0" value="${p.cost_price??''}"></div>
     <div><label>计量单位</label><select id="p_unit">
       <option value="个" ${esc(p.unit||'个')==='个'?'selected':''}>个</option>
@@ -2620,6 +2627,8 @@ async function openProductModal(p){
     <div><label>大单位（可选）</label><input id="p_big_unit" value="${esc(p.big_unit||'')}" placeholder="如：箱、包"></div>
     <div><label>换算比（1 大单位 = ? 个基准单位）</label><input id="p_big_ratio" type="number" step="0.01" min="0" value="${p.big_ratio??1}"></div>
     <div><label>低库存预警值</label><input id="p_safety" type="number" min="0" value="${p.safety_stock??0}"></div>
+    <div><label>库存上限（0=不限）</label><input id="p_max_stock" type="number" min="0" value="${p.max_stock??0}">
+      <div style="font-size:11px;color:var(--txt3);margin-top:4px">设置后启用「过高库存预警」，库存 ≥ 上限时在工作台提示</div></div>
     <div class="full"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)">
       <input type="checkbox" id="p_track_batch" ${Number(p.track_batch)||0?'checked':''} style="width:16px;height:16px">
       启用批次 / 保质期管理<span style="color:var(--txt3);font-size:11px">（采购入库建批，销售按到期日先进先出 FEFO）</span></label></div>
@@ -2673,7 +2682,10 @@ async function saveProduct(e){
   const spec=($('#p_spec')?$('#p_spec').value:'').trim();
   const body={name:$('#p_name').value.trim(),code,spec,
     category_id:$('#p_cat').value?Number($('#p_cat').value):null,sale_price:Number($('#p_sale_price').value||0),
-    cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),
+    retail_price:Number(($('#p_retail_price')&&$('#p_retail_price').value)||0),
+    wholesale_price:Number(($('#p_wholesale_price')&&$('#p_wholesale_price').value)||0),
+    min_sale_price:Number(($('#p_min_sale_price')&&$('#p_min_sale_price').value)||0),
+    cost_price:Number($('#p_cost_price').value||0),unit:$('#p_unit').value.trim()||'个',safety_stock:Number($('#p_safety').value||0),max_stock:Number(($('#p_max_stock')&&$('#p_max_stock').value)||0),
     big_unit:$('#p_big_unit').value.trim()||'',big_ratio:Number($('#p_big_ratio').value||1),
     track_batch:($('#p_track_batch')&&$('#p_track_batch').checked)?1:0,
     serial_tracked:($('#p_serial_tracked')&&$('#p_serial_tracked').checked)?1:0,
@@ -2707,13 +2719,12 @@ function openBulkImport(){
   <div class="modal-head"><div class="modal-title">📥 批量导入商品</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="min-width:560px">
     <div style="font-size:12px;color:var(--txt3);line-height:1.7;margin-bottom:8px">
-      每行一个商品，<b>列顺序</b>：名称*, 商品编码, 规格/机型型号, 分类, 单位, 进价, 售价, 预警值, 期初数量<br>
-      🔖 v3.46 起「商品编码 / SKU / 条形码」合并为一列（多个条码别名用空格分隔），「规格 / 机型 / 型号」合并为一列；
-      旧版 8 列 / 11 列模板仍可继续粘贴（自动识别）。<br>
+      每行一个商品，<b>列顺序</b>：名称*, 商品编码, 规格/机型型号, 分类, 单位, 进价, 售价, 零售价, 批发价, 最低售价, 预警值, 期初数量<br>
+      🔖 v3.47 起支持 12 列新模板（含三档价）；v3.46 的 9 列模板、旧 11 列 / 8 列模板仍可继续粘贴（自动识别）。<br>
       支持逗号/制表符分隔（从 Excel 复制粘贴可直接用）。<button class="btn btn-link" style="padding:0" onclick="loadImportTemplate()">载入示例</button>
       <button class="btn btn-link" style="padding:0" onclick="downloadImportTemplate()">📥 下载CSV模板</button>
     </div>
-    <textarea id="impText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.5,3.5,24,120&#10;统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.2,3.0,24,96"></textarea>
+    <textarea id="impText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.5,3.5,3.5,3.2,3.0,24,120&#10;统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.2,3.0,3.2,2.8,2.5,24,96"></textarea>
     <div style="display:flex;gap:12px;margin-top:10px;align-items:center;flex-wrap:wrap">
       <label style="font-size:13px;color:var(--txt2)">期初库存入库到仓库：
         <select id="impWh" style="min-width:140px"><option value="">不入库</option>${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
@@ -2726,15 +2737,15 @@ function openBulkImport(){
 }
 function loadImportTemplate(){
   const t=$('#impText'); if(!t)return;
-  t.value='百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.5,3.5,24,120\n统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.2,3.0,24,96\n乐事原味薯片,LYS,135g包装,零食,包,4.5,6.0,10,40';
+  t.value='百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.5,3.5,3.5,3.2,3.0,24,120\n统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.2,3.0,3.2,2.8,2.5,24,96\n乐事原味薯片,LYS,135g包装,零食,包,4.5,6.0,6.5,5.8,5.5,10,40';
   toast('已填入示例，可自行修改');
 }
 function downloadImportTemplate(){
-  const hdr='名称,商品编码,规格/机型型号,分类,单位,进价,售价,预警值,期初数量';
+  const hdr='名称,商品编码,规格/机型型号,分类,单位,进价,售价,零售价,批发价,最低售价,预警值,期初数量';
   const rows=[
-    '百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.50,3.50,24,120',
-    '统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.20,3.00,24,96',
-    '乐事原味薯片,LYS,135g包装,零食,包,4.50,6.00,10,40',
+    '百事可乐500ml,PEP500 6901234567890,500ml瓶装,饮料,瓶,2.50,3.50,3.50,3.20,3.00,24,120',
+    '统一冰红茶500ml,TEA500,500ml瓶装,饮料,瓶,2.20,3.00,3.20,2.80,2.50,24,96',
+    '乐事原味薯片,LYS,135g包装,零食,包,4.50,6.00,6.50,5.80,5.50,10,40',
   ];
   const csv=[hdr,...rows].join('\n');
   const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
@@ -2772,7 +2783,12 @@ function parseImportRows(raw){
     const cells=splitCsvLine(ln);
     if(!cells.length||!cells[0])continue;
     const c=cells.map(x=>(x||'').trim());
-    if(c.length>=11&&isNum(c[7])&&isNum(c[8])){
+    if(c.length>=12&&isNum(c[5])&&isNum(c[6])&&isNum(c[7])){
+      // v3.47 新 12 列：名称, 商品编码, 规格/机型型号, 分类, 单位, 进价, 售价, 零售价, 批发价, 最低售价, 预警值, 期初数量
+      out.push({ name:c[0], code:c[1]||'', spec:c[2]||'', category:c[3], unit:c[4]||'个',
+        cost_price:+c[5]||0, sale_price:+c[6]||0, retail_price:+c[7]||0, wholesale_price:+c[8]||0, min_sale_price:+c[9]||0,
+        safety_stock:+c[10]||0, initQty:+c[11]||0 });
+    } else if(c.length>=11&&isNum(c[7])&&isNum(c[8])){
       // 旧 11 列 → 编码取物料编码/SKU/条码，规格取 机型/型号
       out.push({ name:c[0], code:[c[1],c[2],c[4]].filter(Boolean).join(' '), spec:[c[3]].filter(Boolean).join(' '),
         category:c[5], unit:c[6]||'个', cost_price:+c[7]||0, sale_price:+c[8]||0, safety_stock:+c[9]||0, initQty:+c[10]||0 });
@@ -2799,10 +2815,11 @@ function splitCsvLine(line){
 
 /* ---------- 库存 ---------- */
 /* ---------- 实时库存（v3.44：真实筛选 + 汇总条 + 分页）---------- */
-function invFilter(){ if(!state.invF)state.invF={q:'',wh:'',low:false,page:1,pageSize:50}; return state.invF; }
+function invFilter(){ if(!state.invF)state.invF={q:'',wh:'',low:false,high:false,page:1,pageSize:50}; return state.invF; }
 const invQInput=debounce(v=>{const f=invFilter();f.q=v;f.page=1;renderInventory()},350);
 function invSet(k,v){const f=invFilter();f[k]=v;if(k!=='page')f.page=1;state.curWh=(f.wh||'');renderInventory();}
 function invToggleLow(){const f=invFilter();f.low=!f.low;f.page=1;renderInventory();}
+function invToggleHigh(){const f=invFilter();f.high=!f.high;f.page=1;renderInventory();}
 function invPage(d){const f=invFilter();f.page=Math.max(1,(Number(f.page)||1)+d);renderInventory();}
 /* v3.50 允许负库存（账套级）开关。
    设计取舍：做成「一次设定、长期生效」的策略，而不是每单弹一次「是否强制出库」——
@@ -2828,6 +2845,7 @@ async function renderInventory(){
   if(f.wh)ps.set('warehouseId',f.wh);
   if(f.q)ps.set('q',f.q);
   if(f.low)ps.set('lowStock','1');
+  if(f.high)ps.set('highStock','1');
   const d=await get('/api/inventory?'+ps.toString());
   const rows=d.rows||[], S=d.summary||{}, total=Number(d.total||rows.length);
   const per=Number(f.pageSize||50), pages=Math.max(1,Math.ceil(total/per));
@@ -2839,6 +2857,7 @@ async function renderInventory(){
     <select id="invWh" onchange="invSet('wh',this.value)" style="width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}" ${String(f.wh)===String(w.id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select>
     <input value="${esc(f.q)}" placeholder="搜品名 / 编码" style="width:170px" oninput="invQInput(this.value)">
     <button class="btn btn-ghost ${f.low?'active':''}" onclick="invToggleLow()">⚠ 仅看低库存</button>
+    <button class="btn btn-ghost ${f.high?'active':''}" onclick="invToggleHigh()" title="设置过库存上限且当前库存≥上限">📦 仅看高库存</button>
     <button class="btn btn-ghost ${negStockOn()?'active':''}" onclick="toggleNegStock()" title="开启后出库不再因库存不足被拦，库存可直接扣为负数（整机与序列号商品除外）">📉 允许负库存${negStockOn()?'：已开':''}</button></div>
     <div class="toolbar-right"><button class="btn btn-ghost" onclick="openStockLedger()">📜 流水台账</button><button class="btn btn-ghost" onclick="recomputeCosts()">⟳ 重算成本</button><button class="btn btn-ghost" onclick="exportInventory()">📤 导出Excel</button><button class="btn btn-ghost" onclick="Rack3D.open()">🧊 3D货架定位</button><button class="btn btn-ghost" onclick="openRackLabel()">🏷️ 库位标签</button><button class="btn btn-primary" onclick="openAdjustModal()">⇄ 库存调整</button></div></div>`;
   const sums=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
@@ -2846,6 +2865,7 @@ async function renderInventory(){
     ${stat('在库数量',num(S.qty||0)+' <span style="font-size:11px;color:var(--txt3)">件</span>')}
     ${stat('库存成本金额',money(S.value||0))}
     ${stat('偏低预警',num(S.low_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.low_cnt>0?'需补货':'库存健康'),S.low_cnt>0?'#d9822b':'var(--txt)')}
+    ${stat('偏高预警',num(S.high_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.high_cnt>0?'超库存上限':'库存正常'),S.high_cnt>0?'#d9822b':'var(--txt)')}
     ${stat('缺货',num(S.out_cnt||0)+' <span style="font-size:11px;color:var(--txt3)">类</span>',(S.out_cnt>0?'需采购':'无缺货'),S.out_cnt>0?'#e53935':'var(--txt)')}
     ${Number(S.neg_cnt||0)>0?stat('负库存',num(S.neg_cnt)+' <span style="font-size:11px;color:var(--txt3)">类</span>','已放行出库，待补货','#e53935'):''}</div>`;
   const body=rows.length?`<div class="panel"><div class="table-wrap"><table>
@@ -3671,14 +3691,15 @@ async function renderOrderItems(){
     return `<div class="item-line" style="position:relative"><div>
       <div style="display:flex;gap:4px;align-items:center">
         <select class="oi-prod" onchange="oiChange(${i})" style="flex:1;min-width:0">
-          <option value="">选择商品…</option>${prodOptList.map(p=>`<option value="${p.id}" ${Number(p.id)===Number(it.product_id)?'selected':''} data-price="${p.sale_price||0}" data-cost="${p.cost_price||0}" data-sku="${esc(p.sku||'')}" data-barcode="${esc(p.barcode||'')}" data-name="${esc(p.name)}">${esc(p.name)}${p.sku?'（'+esc(p.sku)+'）':''}${p.barcode?' [#'+esc(p.barcode)+']':''}</option>`).join('')}
+          <option value="">选择商品…</option>${prodOptList.map(p=>`<option value="${p.id}" ${Number(p.id)===Number(it.product_id)?'selected':''} data-price="${p.sale_price||0}" data-cost="${p.cost_price||0}" data-retail="${p.retail_price||0}" data-wholesale="${p.wholesale_price||0}" data-min="${p.min_sale_price||0}" data-sku="${esc(p.sku||'')}" data-barcode="${esc(p.barcode||'')}" data-name="${esc(p.name)}">${esc(p.name)}${p.sku?'（'+esc(p.sku)+'）':''}${p.barcode?' [#'+esc(p.barcode)+']':''}</option>`).join('')}
         </select>
         <button type="button" class="btn btn-ghost btn-sm" title="按名称/编码/条码搜索商品" onclick="openProdFinder(${i})" style="padding:2px 6px;flex:0 0 auto">🔍</button>
       </div>
       ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
-      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">${purHint}</div>
+      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">
+      ${curOrderType==='sale'?`<select class="oi-tier" onchange="oiTierChange(${i},this.value)" title="切换价格档位" style="font-size:11px;margin-top:3px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt2);padding:2px 4px;max-width:100%"><option value="default" ${(it._tier||'default')==='default'?'selected':''}>默认价</option><option value="retail" ${it._tier==='retail'?'selected':''}>零售价</option><option value="wholesale" ${it._tier==='wholesale'?'selected':''}>批发价</option></select>`:''}${purHint}</div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
       ${batchLineHtml(pp,it,i)}${serialLineHtml(pp,it,i)}</div>`;
@@ -3828,23 +3849,42 @@ function oiChange(i){
   const sel0=box.querySelector('.oi-prod');
   const prod=Number(sel0.value);
   const sel=sel0.selectedOptions[0];
+  const prev=orderItems[i]||{};
+  const keepMach=prev&&Number(prev.product_id)===Number(prod);
+  const tier=keepMach?(prev._tier||'default'):'default';
   let price=Number(box.querySelector('.oi-price').value||0);
   if(prod&&!price&&sel){
-    // v3.31 采购单：该供应商历史最近采购价优先；否则客户价格带，最后默认售价/成本
+    // 多价格体系（v3.47）：客户价格带 > 当前档位价(零售/批发) > 默认售价/成本
     const purM=(curOrderType==='purchase'&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap:null;
+    const tierPrice = tier==='retail'?(Number(sel.dataset.retail)||Number(sel.dataset.price))
+                    : tier==='wholesale'?(Number(sel.dataset.wholesale)||Number(sel.dataset.price))
+                    : 0;
     price=(purM&&purM[prod]!=null)?Number(purM[prod].last)
-         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod]):Number(sel.dataset.price||sel.dataset.cost||0));
+         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod])
+         :(tierPrice||Number(sel.dataset.price||sel.dataset.cost||0)));
   }
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
   let unit=(orderItems[i]&&orderItems[i].unit)||'';
   if(orderItems[i]&&Number(orderItems[i].product_id)!==prod)unit='';
   // 商品变更时重置整机机号选择；未变更则保留（v3.3）
-  const prev=orderItems[i]||{};
-  const keepMach=prev&&Number(prev.product_id)===Number(prod);
   const machId=keepMach?(prev.machine_id||null):null;
-  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,
+  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,_tier:tier,
     batch_no:prev.batch_no||'',produced_at:prev.produced_at||'',expire_at:prev.expire_at||'',machine_id:machId};
   box.querySelector('.oi-price').value=price||'';
+  renderOrderItems();
+}
+/* 多价格体系（v3.47）：切换价格档位，自动取该档价格并回填 */
+function oiTierChange(i,tier){
+  if(!orderItems[i])return;
+  const box=oiRow(i);if(!box)return;
+  const sel0=box.querySelector('.oi-prod');
+  const prod=Number(sel0.value);
+  const sel=sel0.selectedOptions[0];
+  if(!prod||!sel)return;
+  const v = tier==='retail'?(Number(sel.dataset.retail)||Number(sel.dataset.price))
+          : tier==='wholesale'?(Number(sel.dataset.wholesale)||Number(sel.dataset.price))
+          : (Number(sel.dataset.price)||Number(sel.dataset.cost)||0);
+  orderItems[i]={...(orderItems[i]||{}),_tier:tier,price:v};
   renderOrderItems();
 }
 /* 重算合计但不重建下拉（避免失焦）*/
@@ -3854,12 +3894,21 @@ function updateOrderTotal(){
 }
 
 /* ---------- 采购 ---------- */
+// v3.47：订单状态筛选（预订单/正式单状态跟踪：待确认 → 已完成）
+const orderStatusFilter={sale:'',purchase:''};
+function orderStatusSelHtml(ep){
+  const cur=orderStatusFilter[ep]||'';
+  const opts=[['','全部状态'],['draft','待确认'],['confirmed','已完成'],['cancelled','已作废']]
+    .map(([v,t])=>`<option value="${v}" ${cur===v?'selected':''}>${t}</option>`).join('');
+  return `<select onchange="orderStatusFilter['${ep}']=this.value;${ep==='purchase'?'renderPurchase':'renderSale'}()" style="height:32px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--txt);padding:0 8px;font-size:12.5px">${opts}</select>`;
+}
 async function renderPurchase(){
   await ensureBase();await loadParties();
-  const d=await get('/api/purchases?page=1');
+  const st=orderStatusFilter.purchase?('&status='+encodeURIComponent(orderStatusFilter.purchase)):'';
+  const d=await get('/api/purchases?page=1'+st);
   const rows=d.rows||[];
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('purchase')}</div><div class="toolbar-right">
     <button class="btn btn-ghost" onclick="exportOrders('purchase')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openPurReturnsDrawer()">↩️ 进货退货</button>
     <button class="btn btn-primary" onclick="openOrderModal('purchase')">＋ 新增采购单</button></div></div>
@@ -3868,7 +3917,7 @@ async function renderPurchase(){
   <tbody>${rows.map(o=>`<tr class="t-row-click" onclick="openOrderDetail('purchase',${o.id})">
     <td><b>${esc(o.code||('#PO'+o.id))}</b></td><td>${esc(o.supplier_name||'—')}</td><td>${esc(o.warehouse_name||whName(o.warehouse_id))}</td>
     <td class="money" style="text-align:right">${money(o.total)}</td>
-    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done">已入库</span>':'<span class="tag tag-draft">草稿</span>'}</td>
+    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done" title="已确认入库">已完成</span>':'<span class="tag tag-draft" title="预订单，可编辑或确认入库">待确认</span>'}</td>
     <td>${fmtDay(o.created_at)}</td>
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('purchase',${o.id})">详情</button>
     ${o.status==='confirmed'?`<button class="btn btn-sm" onclick="event.stopPropagation();openPurchaseReturn(${o.id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
@@ -3880,10 +3929,11 @@ async function renderPurchase(){
 /* ---------- 销售 ---------- */
 async function renderSale(){
   await ensureBase();await loadParties();
-  const d=await get('/api/sales?page=1');
+  const st=orderStatusFilter.sale?('&status='+encodeURIComponent(orderStatusFilter.sale)):'';
+  const d=await get('/api/sales?page=1'+st);
   const rows=d.rows||[];
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('sale')}</div><div class="toolbar-right">
     <button class="btn btn-ghost" onclick="exportOrders('sale')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openReturnsDrawer()">↩️ 退货记录</button>
     <button class="btn btn-primary" onclick="openOrderModal('sale')">＋ 销售开单</button></div></div>
@@ -3892,7 +3942,7 @@ async function renderSale(){
   <tbody>${rows.map(o=>`<tr class="t-row-click" onclick="openOrderDetail('sale',${o.id})">
     <td><b>${esc(o.code||('#SO'+o.id))}</b></td><td>${esc(o.customer_name||'—')}</td><td>${esc(o.warehouse_name||whName(o.warehouse_id))}</td>
     <td class="money" style="text-align:right">${money(o.total)}</td>
-    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done">已出库</span>':'<span class="tag tag-draft">草稿</span>'}</td>
+    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done" title="已确认出库">已完成</span>':'<span class="tag tag-draft" title="预订单，可编辑或确认出库">待确认</span>'}</td>
     <td>${fmtDay(o.created_at)}</td>
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('sale',${o.id})">详情</button>
     ${o.status==='confirmed'?`<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();cancelOrder('sale',${o.id})" style="background:rgba(229,57,53,.15);color:#ff8088">作废</button>`:''}
@@ -3942,6 +3992,10 @@ async function openOrderModal(type,orderId){
       <div><label>制单人</label>
         <input id="o_maker" value="${makerHint}" disabled style="background:var(--bg2);color:var(--txt2)"></div>
     </div>
+    <div class="form-grid" style="margin-bottom:14px">
+      <div><label>折扣类型</label><select id="o_disc_type"><option value="">无折扣</option><option value="amount">折扣额（元）</option><option value="percent">折扣率（%）</option></select></div>
+      <div><label>折扣值</label><input id="o_disc_val" type="number" step="any" min="0" placeholder="如 100 或 5" autocomplete="off"></div>
+    </div>
     <div class="scan-bar"><span class="scan-ico" onclick="openScanForOrder()" title="用摄像头连续扫码添加" style="cursor:pointer">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>
     ${!isP&&!editing?'<div id="roBar"></div>':''}
     <div class="item-editor"><div id="orderItems"></div></div>
@@ -3967,6 +4021,8 @@ async function loadOrderIntoForm(type,id){
   setV('#o_machine_model', d.machine_model_id||'');
   setV('#o_machine_no', d.machine_no||'');
   setV('#o_receiver', d.receiver_emp_id||'');
+  setV('#o_disc_type', d.discount_type||'');
+  setV('#o_disc_val', d.discount_value||'');
   curOrderExtras.machine_model_id = d.machine_model_id?Number(d.machine_model_id):'';
   const mo=$('#o_machine_model'); if(mo&&mo.selectedOptions&&mo.selectedOptions[0]) curOrderExtras._machine_model_name=mo.selectedOptions[0].getAttribute('data-name')||'';
   curOrderExtras.receiver_emp_id = d.receiver_emp_id?Number(d.receiver_emp_id):'';
@@ -4030,6 +4086,21 @@ async function saveOrder(type){
   if(isPurchaseType(type)&&!party)return toast('请选择供应商','err');
   if(!isPurchaseType(type)&&!party)return toast('请选择客户','err');
   if(!wh)return toast('请选择仓库','err');
+  // 多价格体系（v3.47）：销售单校验最低售价（min_sale_price>0 且单价低于下限时拦截）
+  if(!isPurchaseType(type)){
+    const below=items.filter(it=>{
+      const pp=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
+      const min=pp?Number(pp.min_sale_price||0):0;
+      return min>0 && Number(it.price||0)<min;
+    });
+    if(below.length){
+      const names=below.slice(0,3).map(it=>`「${esc(prodName(it.product_id)||('#'+it.product_id))}」售价¥${num(it.price)}低于最低售价¥${num(state.cache.products.find(x=>Number(x.id)===Number(it.product_id))?.min_sale_price||0)}`).join('、');
+      return toast('以下行低于最低售价：'+names+(below.length>3?' 等 '+below.length+' 行':'')+'，请调整单价或到商品档案下调最低售价','err');
+    }
+  }
+  // 折扣（v3.47）：单头折扣类型+折扣值，后端按折扣额/折扣率重算明细占比与合计
+  const discType=($('#o_disc_type')&&$('#o_disc_type').value)||'';
+  const discVal=($('#o_disc_val')&&Number($('#o_disc_val').value))||0;
   // v3.19：抓取单头扩展字段（机型/机号/领料人），制单人由后端从登录态兜底（前端传空也不影响）
   syncReceiverName();
   const mmid = $('#o_machine_model')?(($('#o_machine_model').value)?Number($('#o_machine_model').value):null):null;
@@ -4048,6 +4119,8 @@ async function saveOrder(type){
     machine_model_id:mmid, machine_no:mno,
     receiver_emp_id:reid,   receiver_name:ren,
     maker_user_id:muid,
+    // v3.47 单头折扣
+    discount_type:discType||null, discount_value:discVal>0?discVal:null,
   };
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
   const ep=isPurchaseType(type)?'purchases':'sales';
@@ -4619,6 +4692,179 @@ async function cancelTransfer(id){
 }
 
 /* ============================================================
+   组装拆卸（v3.70）：父件+子件 BOM，确认后按移动加权更新库存
+   ============================================================ */
+const ASM_ST={draft:['草稿','tag'],confirmed:['已完成','tag tag-ok'],cancelled:['已作废','tag tag-warn']};
+let asmType='assemble';
+let asmFilterState=null;
+function asmFilter(){ if(!asmFilterState)asmFilterState={q:'',type:'',status:'',page:1,pageSize:20}; return asmFilterState; }
+function asmSet(k,v){const f=asmFilter();f[k]=v;if(k!=='page')f.page=1;renderAssemble();}
+const asmQInput=debounce(v=>{const f=asmFilter();f.q=v;f.page=1;renderAssemble()},350);
+function asmPage(d){const f=asmFilter();f.page=Math.max(1,(Number(f.page)||1)+d);renderAssemble();}
+async function renderAssemble(){
+  await ensureBase();
+  const f=asmFilter();
+  const ps=new URLSearchParams({page:String(f.page),pageSize:String(f.pageSize)});
+  if(f.type)ps.set('type',f.type);
+  if(f.status)ps.set('status',f.status);
+  if(f.q)ps.set('q',f.q);
+  const d=await get('/api/assemble-orders?'+ps.toString());
+  const rows=d.rows||[], total=Number(d.total||rows.length);
+  const per=Number(f.pageSize||20), pages=Math.max(1,Math.ceil(total/per));
+  const body=rows.length?`<div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>单号</th><th>类型</th><th>父件</th><th style="text-align:right">父件数量</th><th>仓库</th><th>状态</th><th>创建时间</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.map(o=>{const st=ASM_ST[o.status]||[esc(o.status||''),'tag'];
+    return `<tr>
+    <td><b style="cursor:pointer" onclick="openAssembleDetail(${o.id})">${esc(o.code||('#'+o.id))}</b></td>
+    <td>${o.type==='assemble'?'🧱 组装':'✂️ 拆卸'}</td>
+    <td><b>${esc(o.parent_name||prodName(o.parent_product_id))}</b>${o.parent_sku?`<div style="font-size:11px;color:var(--txt3)">${esc(o.parent_sku)}</div>`:''}</td>
+    <td class="num" style="text-align:right">${num(o.parent_qty||0)}</td>
+    <td>${esc(o.warehouse_name||whName(o.warehouse_id))}</td>
+    <td><span class="${st[1]}">${st[0]}</span></td>
+    <td style="font-size:12px;color:var(--txt3)">${o.created_at?fmtTime(o.created_at):'—'}</td>
+    <td style="text-align:right;white-space:nowrap">
+      <button class="btn btn-ghost btn-sm" onclick="openAssembleDetail(${o.id})">详情</button>
+      ${o.status==='draft'?`<button class="btn btn-primary btn-sm" onclick="openConfirmAssembleModal(${o.id})">${o.type==='assemble'?'确认组装':'确认拆卸'}</button>
+      <button class="btn btn-ghost btn-sm" onclick="delAssembleOrder(${o.id})">删除</button>`:''}
+    </td></tr>`;}).join('')}
+  </tbody></table></div>
+  ${pages>1?`<div class="pager"><button class="btn btn-ghost btn-sm" ${f.page<=1?'disabled':''} onclick="asmPage(-1)">‹ 上一页</button><span style="margin:0 10px;font-size:12px">${f.page} / ${pages} · 共 ${total} 单</span><button class="btn btn-ghost btn-sm" ${f.page>=pages?'disabled':''} onclick="asmPage(1)">下一页 ›</button></div>`:''}
+  </div>`:(f.q||f.type||f.status?'<div class="empty"><div class="e-ico">🔍</div><div class="e-t">没有符合条件的组装/拆卸单</div><div class="e-s">试试清空关键字或筛选条件</div></div>':'<div class="empty"><div class="e-ico">🧩</div><div class="e-t">暂无组装拆卸单</div><div class="e-s">BOM 组合拆分：组装把子件合成父件，拆卸把父件拆回子件，确认后按移动加权更新库存</div></div>');
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <input value="${esc(f.q)}" placeholder="搜单号 / 备注" style="width:180px" oninput="asmQInput(this.value)">
+    <select style="width:120px" onchange="asmSet('type',this.value)">
+      <option value="">全部类型</option>
+      <option value="assemble" ${f.type==='assemble'?'selected':''}>组装</option>
+      <option value="disassemble" ${f.type==='disassemble'?'selected':''}>拆卸</option></select>
+    <select style="width:120px" onchange="asmSet('status',this.value)">
+      <option value="">全部状态</option>
+      <option value="draft" ${f.status==='draft'?'selected':''}>草稿</option>
+      <option value="confirmed" ${f.status==='confirmed'?'selected':''}>已完成</option></select>
+    <span style="font-size:12px;color:var(--txt3);margin-left:8px">共 ${total} 单</span></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="asmSet('type','assemble');asmSet('status','')">🧱 组装</button><button class="btn btn-ghost" onclick="asmSet('type','disassemble');asmSet('status','')">✂️ 拆卸</button><button class="btn btn-primary" onclick="openAssembleModal('assemble')">＋ 新增组装</button><button class="btn btn-primary" style="margin-left:6px" onclick="openAssembleModal('disassemble')">＋ 新增拆卸</button></div></div>
+  ${body}`;
+}
+/* 组装/拆卸行编辑：asmLines 独立于 orderItems，避免与开单编辑器互相污染 */
+let asmLines=[{product_id:'',qty:''}];
+function openAssembleModal(type){
+  if(!can('inventory','edit')){toast('需要「库存管理 · 编辑」权限','err');return}
+  asmType=type==='disassemble'?'disassemble':'assemble';
+  asmLines=[{product_id:'',qty:''}];
+  const isA=asmType==='assemble';
+  const whs=state.cache.warehouses;
+  const prodOpt=p=>`<option value="${p.id}" ${p.name?`data-name="${esc(p.name)}"`:''}>${esc(p.name||('#'+p.id))}${p.sku?' ['+esc(p.sku)+']':''}</option>`;
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${isA?'新增组装单':'新增拆卸单'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:560px">
+    <div style="font-size:12.5px;color:var(--txt3);line-height:1.6;background:rgba(22,119,255,.08);border-radius:8px;padding:10px 12px;margin-bottom:14px">
+      ${isA?'组装：子件 → 父件，确认后扣减子件库存、按移动加权增加父件库存与成本。':'拆卸：父件 → 子件，确认后扣减父件库存、子件按移动加权回库。'}
+    </div>
+    <div class="form-grid" style="margin-bottom:14px">
+      <div><label>${isA?'组装产出（父件）':'拆卸对象（父件）'}</label>
+        <select id="asm_parent" onchange="asmParentSel(this)"><option value="">请选择商品</option>${(state.cache.products||[]).map(prodOpt).join('')}</select></div>
+      <div><label>${isA?'组装数量':'拆卸数量'}</label><input id="asm_parent_qty" type="number" min="1" step="1" value="1" placeholder="数量"></div>
+      <div><label>仓库</label><select id="asm_wh">${whs.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+      <div><label>备注</label><input id="asm_note" placeholder="备注（可选）"></div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div style="font-size:13px;font-weight:700">${isA?'子件明细（耗用）':'子件明细（产出）'}</div>
+      <button class="btn btn-ghost btn-sm" onclick="asmAddLine()">＋ 添加明细行</button></div>
+    <div id="asmLinesBox"></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveAssemble()">保存${isA?'组装':'拆卸'}单</button></div>`;
+  openModal();renderAsmLines();
+}
+function asmParentSel(sel){ const o=sel.options[sel.selectedIndex]; asmParentName=o?o.getAttribute('data-name')||'':''; }
+let asmParentName='';
+function renderAsmLines(){
+  $('#asmLinesBox').innerHTML=asmLines.map((it,i)=>`
+    <div style="display:grid;grid-template-columns:1fr 110px 42px;gap:8px;margin-bottom:8px">
+      <select onchange="asmLineSet(${i},'product_id',this.value)"><option value="">请选择商品</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" ${String(it.product_id)===String(p.id)?'selected':''}>${esc(p.name||('#'+p.id))}${p.sku?' ['+esc(p.sku)+']':''}</option>`).join('')}</select>
+      <input type="number" min="1" step="1" placeholder="数量" value="${esc(it.qty||'')}" oninput="asmLineSet(${i},'qty',this.value)">
+      <button class="btn btn-ghost btn-sm" onclick="asmDelLine(${i})">×</button></div>`).join('');
+}
+function asmLineSet(i,k,v){ if(!asmLines[i])return; asmLines[i][k]=v; }
+function asmAddLine(){ asmLines.push({product_id:'',qty:''}); renderAsmLines(); }
+function asmDelLine(i){ asmLines.splice(i,1); renderAsmLines(); }
+async function saveAssemble(){
+  const parent=Number($('#asm_parent').value||0), pq=Number($('#asm_parent_qty').value||0), wh=Number($('#asm_wh').value||0);
+  const items=asmLines.filter(it=>it.product_id&&Number(it.qty)>0).map(it=>({product_id:Number(it.product_id),qty:Number(it.qty)}));
+  if(!parent)return toast('请选择父件商品','err');
+  if(!(pq>0))return toast('父件数量必须大于 0','err');
+  if(!wh)return toast('请选择仓库','err');
+  if(!items.length)return toast('请至少添加一条明细','err');
+  try{
+    await post('/api/assemble-orders',{type:asmType,parent_product_id:parent,parent_qty:pq,warehouse_id:wh,note:$('#asm_note').value,items});
+    toast('已创建'+(asmType==='assemble'?'组装':'拆卸')+'单（草稿）');
+    closeModal();await renderAssemble();dirty();
+  }catch(e){toastErr(e)}
+}
+/* 组装/拆卸详情：单头 + 明细，草稿可确认/删除 */
+async function openAssembleDetail(id){
+  let d; try{ d=await get('/api/assemble-orders/'+id); }catch(e){ return toastErr(e); }
+  if(!d||d.error)return toast('单据读取失败，请重试','err');
+  const isA=d.type==='assemble';
+  $('#drawerBox').innerHTML=`
+    <div class="drawer-head"><div class="page-title" style="font-size:17px">${isA?'🧱 组装单':'✂️ 拆卸单'} · ${esc(d.code||('#'+id))}</div>
+      <div style="margin-top:4px;font-size:12px;color:var(--txt3)">${fmtTime(d.created_at)} · ${esc(d.warehouse_name||whName(d.warehouse_id))} · ${(ASM_ST[d.status]||[d.status,'tag'])[0]}</div></div>
+    <div class="drawer-body">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin-bottom:14px">
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">${isA?'产出父件':'拆卸父件'}<b style="display:block;font-size:15px;margin-top:2px">${esc(d.parent_name||prodName(d.parent_product_id))}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">数量<b style="display:block;font-size:15px;margin-top:2px">${num(d.parent_qty||0)} ${esc(d.parent_unit||'')}</b></div></div>
+      <div class="panel"><div class="table-wrap"><table>
+        <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th></tr></thead>
+        <tbody>${(d.items||[]).map(it=>`<tr><td><b>${esc(it.name||prodName(it.product_id))}</b>${it.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(it.sku)}</div>`:''}</td>
+          <td class="num" style="text-align:right">${num(it.qty||0)}</td>
+          <td class="num" style="text-align:right">${money(it.cost_price||0)}</td></tr>`).join('')}</tbody></table></div></div>
+      ${d.note?`<div style="font-size:12.5px;color:var(--txt3);margin-top:10px">备注：${esc(d.note)}</div>`:''}
+      ${d.status==='draft'?`<div style="margin-top:16px;display:flex;gap:10px">
+        <button class="btn btn-primary" onclick="closeDrawer();openConfirmAssembleModal(${id})">${isA?'确认组装':'确认拆卸'}</button>
+        <button class="btn btn-ghost" onclick="closeDrawer();delAssembleOrder(${id})">删除</button></div>`:''}
+    </div>`;
+  openDrawer();
+}
+/* 确认组装/拆卸：自定义二次确认弹窗（高风险：确认后更新库存不可撤销） */
+async function openConfirmAssembleModal(id){
+  let d; try{ d=await get('/api/assemble-orders/'+id); }catch(e){ return toastErr(e); }
+  if(!d||d.error)return toast('单据读取失败，请重试','err');
+  const isA=d.type==='assemble';
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">确认${isA?'组装':'拆卸'} · ${esc(d.code||('#'+id))}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="min-width:440px">
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:13px;margin-bottom:14px">
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">${isA?'产出父件':'拆卸父件'}<b style="display:block;font-size:15px;margin-top:2px">${esc(d.parent_name||prodName(d.parent_product_id))}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">数量<b style="display:block;font-size:15px;margin-top:2px">${num(d.parent_qty||0)}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">子件明细<b style="display:block;font-size:15px;margin-top:2px">${(d.items||[]).length} 行</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">仓库<b style="display:block;font-size:15px;margin-top:2px">${esc(d.warehouse_name||whName(d.warehouse_id))}</b></div>
+      </div>
+      <div style="font-size:12.5px;color:var(--txt3);line-height:1.6;background:rgba(224,120,0,.08);border-radius:8px;padding:10px 12px">
+        ⚠️ ${isA?'确认后将扣减子件库存、按移动加权增加父件库存与成本；':'确认后将扣减父件库存、子件按移动加权回库；'}操作不可撤销。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" id="asmCfmBtn" onclick="doConfirmAssemble(${id})">${isA?'确认组装':'确认拆卸'}</button>
+    </div>`;
+  openModal();
+}
+async function doConfirmAssemble(id){
+  const btn=$('#asmCfmBtn');
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>处理中…'}
+  try{
+    const r=await post(`/api/assemble-orders/${id}/confirm`);
+    if(r&&r.error){toast(r.error,'err');if(btn){btn.disabled=false;btn.textContent='确认'};return}
+    toast('已确认，库存已按移动加权更新');
+    closeModal();await renderAssemble();dirty();
+  }catch(e){ if(btn){btn.disabled=false;btn.innerHTML='确认'} toastErr(e); }
+}
+async function delAssembleOrder(id){
+  if(!confirm('确定删除该草稿单？删除后不可恢复。'))return;
+  try{await del('/api/assemble-orders/'+id);toast('已删除');await renderAssemble();dirty()}
+  catch(e){toastErr(e)}
+}
+
+/* ============================================================
    视图渲染层 2.5：客户关系管理（CRM v4.0）
    客户360° / 跟进 / 线索池 / 商机漏斗 / 信用风控预警
    ============================================================ */
@@ -4997,7 +5243,9 @@ async function renderParties(){
   $('#topSearch').placeholder='搜索单位…';
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
-    <button class="btn btn-primary" onclick="openPartyModal('supplier')">＋ 新增供应商</button>
+    <button class="btn btn-ghost" onclick="openPartiesBulkImport('supplier')">📥 批量导入供应商</button>
+    <button class="btn btn-ghost" style="margin-left:8px" onclick="openPartiesBulkImport('customer')">📥 批量导入客户</button>
+    <button class="btn btn-primary" style="margin-left:8px" onclick="openPartyModal('supplier')">＋ 新增供应商</button>
     <button class="btn btn-primary" style="margin-left:8px" onclick="openPartyModal('customer')">＋ 新增客户</button></div></div>
   ${tabs.map(tb=>{const cds=cfListDefs(tb.k);return `
     <div class="panel"><div class="panel-head"><div class="panel-title">${tb.t} (${tb.arr.length})</div></div>
@@ -5014,6 +5262,74 @@ async function renderParties(){
     </div>`}).join('')}`;
 }
 function partyCache(ps){return ps==='supplier'?supList:cusList}
+/* v3.47：往来单位批量导入（客户/供应商建档） */
+let partiesBulkType='customer';
+async function openPartiesBulkImport(type){
+  partiesBulkType=type||'customer';
+  const isC=partiesBulkType==='customer';
+  let tierOpts='<option value="">默认售价</option>';
+  if(isC){try{const tr=await get('/api/price-tiers');tierOpts+=(tr.rows||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');}catch(e){}}
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📥 批量导入${isC?'客户':'供应商'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:560px">
+    <div style="font-size:12px;color:var(--txt3);line-height:1.7;margin-bottom:8px">
+      每行一个${isC?'客户':'供应商'}，<b>列顺序</b>：名称*, 联系人, 电话, 地址, 备注<br>
+      支持逗号/制表符分隔（从 Excel 复制粘贴可直接用）。<button class="btn btn-link" style="padding:0" onclick="loadPartiesTemplate()">载入示例</button>
+      <button class="btn btn-link" style="padding:0" onclick="downloadPartiesTemplate()">📥 下载CSV模板</button>
+    </div>
+    <textarea id="impPartiesText" rows="10" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px" placeholder="${isC?'北京宏图商贸,张经理,13800000001,北京市朝阳区,批发客户&#10;上海恒达贸易,李总,13900000002,上海市浦东新区,月结客户':'山东农资批发部,王老板,13700000003,济南市历下区,化肥供应商&#10;广东五金商行,陈老板,13600000004,广州市天河区,五金配件供应商'}"></textarea>
+    ${isC?`<div style="display:flex;gap:12px;margin-top:10px;align-items:center;flex-wrap:wrap">
+      <label style="font-size:13px;color:var(--txt2)">价格等级（应用于导入的全部客户）：
+        <select id="impPartyTier" style="min-width:140px">${tierOpts}</select></label>
+      <span style="font-size:12px;color:var(--txt3)">等级影响销售开单时客户价格带取值</span>
+    </div>`:''}
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button type="button" class="btn btn-primary" onclick="doPartiesBulkImport()">开始导入</button></div>`;
+  openModal();
+}
+function loadPartiesTemplate(){
+  const t=$('#impPartiesText'); if(!t)return;
+  t.value=partiesBulkType==='customer'
+    ?'北京宏图商贸,张经理,13800000001,北京市朝阳区,批发客户\n上海恒达贸易,李总,13900000002,上海市浦东新区,月结客户\n广州盛源科技,赵工,13500000003,广州市天河区,重点客户'
+    :'山东农资批发部,王老板,13700000003,济南市历下区,化肥供应商\n广东五金商行,陈老板,13600000004,广州市天河区,五金配件供应商\n四川机械总代,刘经理,13600000005,成都市武侯区,整机供应商';
+  toast('已填入示例，可自行修改');
+}
+function downloadPartiesTemplate(){
+  const hdr='名称,联系人,电话,地址,备注';
+  const rows=partiesBulkType==='customer'
+    ?['北京宏图商贸,张经理,13800000001,北京市朝阳区,批发客户','上海恒达贸易,李总,13900000002,上海市浦东新区,月结客户']
+    :['山东农资批发部,王老板,13700000003,济南市历下区,化肥供应商','广东五金商行,陈老板,13600000004,广州市天河区,五金配件供应商'];
+  const csv=[hdr,...rows].join('\n');
+  const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=(partiesBulkType==='customer'?'客户':'供应商')+'导入模板.csv';a.click();URL.revokeObjectURL(a.href);
+  toast('CSV模板已下载');
+}
+async function doPartiesBulkImport(){
+  const raw=($('#impPartiesText').value||'').trim();
+  if(!raw){toast('请先粘贴数据');return}
+  const lines=raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const rows=[];
+  for(const ln of lines){
+    const cells=splitCsvLine(ln).map(x=>(x||'').trim());
+    if(!cells.length||!cells[0])continue;
+    rows.push({name:cells[0],contact:cells[1]||'',phone:cells[2]||'',address:cells[3]||'',note:cells[4]||''});
+  }
+  if(!rows.length){toast('未解析到有效行，请检查格式');return}
+  if(!confirm(`解析到 ${rows.length} 行${partiesBulkType==='customer'?'客户':'供应商'}，开始批量导入？`))return;
+  const tierSel=$('#impPartyTier');
+  const tier_id=tierSel&&tierSel.value?Number(tierSel.value):null;
+  try{
+    const res=await post('/api/parties/bulk',{table:partiesBulkType,rows:tier_id?rows.map(r=>({...r,tier_id})):rows});
+    closeModal();
+    const ok=res.imported||0,fail=res.failed||0;
+    let msg=`✅ 成功导入 ${ok} 个${partiesBulkType==='customer'?'客户':'供应商'}`;
+    if(fail){msg+=`，失败 ${fail} 个`;const er=res.errors||[];msg+='\n'+er.map(s=>`· 第${s.row}行: ${s.msg}`).join('\n')}
+    alert(msg);
+    await loadParties();await renderParties();dirty();
+  }catch(err){toastErr(err)}
+}
 async function openPartyModal(type,p){
   p=p||{};
   const et=(type==='customer')?'customer':'supplier';
@@ -9888,6 +10204,7 @@ let finTab='overview';
 let finCache={};            // 各 tab 缓存，切 tab 不重复拉
 const FIN_NAV=[
   ['overview','💎','资金总览','本月收支结余 · 现金流'],
+  ['daily','🧾','日常收支','非主营业务收入 · 转账 · 流水'],
   ['pnl','🧮','经营损益','收入-成本=毛利-费用=净利'],
   ['ledger','📒','资金流水','收款 · 付款 · 费用 统一台账'],
   ['fee','🧾','费用核算','分类占比 · 录入报销'],
@@ -10926,6 +11243,7 @@ async function renderFinance(){
   $c.innerHTML=`${finSubNav()}<div class="loading-wrap"><span class="spinner"></span>加载财务数据…</div>`;
   try{
     if(finTab==='overview')await finLoadOverview($c);
+    else if(finTab==='daily')await finLoadDaily($c);
     else if(finTab==='pnl')await finLoadPnl($c);
     else if(finTab==='ledger')await finLoadLedger($c);
     else if(finTab==='fee')await finLoadFee($c);
@@ -11191,6 +11509,137 @@ async function saveExpense(e){
 async function voidExpense(id){
   if(!confirm('作废该费用？将不计入损益，可在流水保留痕迹。'))return;
   try{await post('/api/finance/expenses/'+id+'/void',{});toast('已作废');dirty();renderFinance();}catch(err){toastErr(err)}
+}
+/* ============ 日常收支（v3.70）：收入/转账登记 + 非主营业务收支流水 ============ */
+const FIN_INCOME_CATS=['其他收入','利息收入','押金退还','补贴补助','废品/二手处置','退款冲回'];
+let finDailyDays=30;
+async function finLoadDaily($c){
+  const r=finDayRng(finDailyDays);
+  const [inc,trf,exp] = await Promise.all([
+    get(`/api/finance/incomes?from=${r.from}&to=${r.to}`),
+    get(`/api/finance/transfers?from=${r.from}&to=${r.to}`),
+    get(`/api/finance/expenses?from=${r.from}&to=${r.to}`),
+  ]);
+  finCache.daily={inc,trf,exp};
+  const incRows=inc.rows||[], expRows=exp.rows||[], trfRows=trf.rows||[];
+  const incTotal=Number(inc.total||0), expTotal=Number(exp.total||0);
+  const cats=await get(`/api/finance/incomes/categories?from=${r.from}&to=${r.to}`).catch(()=>({rows:[]}));
+  const catRows=cats.rows||[];
+  const catMax=Math.max(...catRows.map(x=>Number(x.amount)),1);
+  const payName=x=>x.party_name?esc(x.party_name):'<span style="color:var(--txt3)">—</span>';
+  const trfTag=voided=>voided?'<span class="tag tag-warn">已作废</span>':'<span class="tag tag-ok">正常</span>';
+  $c.innerHTML=`
+  ${finSubNav()}
+  <div class="toolbar">
+    <div class="toolbar-left"><div class="seg">${[7,30,90,365].map(n=>`<div class="seg-item${finDailyDays===n?' on':''}" onclick="finDailyDays=${n};renderFinance()">${n===365?'一年':n+'天'}</div>`).join('')}</div></div>
+    <div class="toolbar-right">
+      <button class="btn btn-ghost" onclick="finDailyExport()">📤 导出流水</button>
+      <button class="btn btn-ghost" style="margin-left:6px" onclick="openIncomeModal()">＋ 收入登记</button>
+      <button class="btn btn-ghost" style="margin-left:6px" onclick="openExpenseModal()">＋ 支出登记</button>
+      <button class="btn btn-primary" style="margin-left:6px" onclick="openFundTransferModal()">＋ 转账登记</button>
+    </div>
+  </div>
+  <div class="stat-grid">
+    <div class="stat-card"><div class="stat-label">期间收入（非主营业务）</div><div class="stat-value red">${money(incTotal)}</div><div class="stat-foot">${num(incRows.filter(x=>!x.voided).length)} 笔 · 利息/押金/补贴/其他</div></div>
+    <div class="stat-card"><div class="stat-label">期间支出（费用）</div><div class="stat-value">${money(expTotal)}</div><div class="stat-foot">${num(expRows.filter(x=>!x.voided).length)} 笔 · 房租/工资/水电/运费</div></div>
+    <div class="stat-card"><div class="stat-label">期间转账</div><div class="stat-value">${num(trfRows.length)} <span style="font-size:12px;color:var(--txt3)">笔</span></div><div class="stat-foot">金额 ${money(trf.total||0)}（不改变净结余）</div></div>
+    <div class="stat-card"><div class="stat-label">净收支</div><div class="stat-value" style="color:${incTotal-expTotal>=0?'var(--red-hi)':'#2fbf71'}">${money(incTotal-expTotal)}</div><div class="stat-foot">近 ${finDailyDays} 天 · 收入−支出</div></div>
+  </div>
+  ${catRows.length?`<div class="panel"><div class="panel-head"><div class="panel-title">🏷️ 收入分类占比（近 ${finDailyDays} 天）</div></div>
+    <div class="panel-body"><div style="display:flex;align-items:flex-end;gap:10px;height:120px">${catRows.slice(0,9).map(c=>{const pct=Math.round(Number(c.amount)/Math.max(incTotal,1)*100);return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end"><span style="font-size:11px;color:var(--txt3)">${money(c.amount)}</span>
+      <div style="width:58%;min-height:${Number(c.amount)?8:3}px;height:${Math.max(pct*1.2,Number(c.amount)?8:3)}px;background:var(--red);opacity:.85;border-radius:6px 6px 0 0"></div><span style="font-size:12px;font-weight:600;margin-top:4px;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.category)}<br><span style="color:var(--txt3);font-weight:400">${pct}%</span></span></div>`}).join('')}
+    </div></div></div>`:''}
+  <div class="panel"><div class="panel-head"><div class="panel-title">📥 收入流水</div><div class="panel-sub" style="font-size:12px;color:var(--txt3)">非主营业务收入 · 点击可编辑/作废</div></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>分类</th><th>金额</th><th>方式</th><th>往来对象</th><th>备注</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${incRows.length?incRows.map(x=>`<tr><td><span class="tag">${esc(x.category||'其他收入')}</span></td>
+        <td class="money" style="text-align:right;color:var(--red-hi)"><b>${money(x.amount)}</b></td><td style="font-size:12px">${esc(x.method||'现金')}</td><td style="font-size:12px">${payName(x)}</td>
+        <td style="font-size:12px;color:var(--txt2);max-width:220px;white-space:normal">${esc(x.note||'')}</td>
+        <td style="font-size:12px">${new Date(x.created_at).toLocaleString('zh-CN')}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="openIncomeModal(${x.id})">编辑</button><button class="btn btn-danger btn-sm" onclick="voidIncome(${x.id})">作废</button></td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="e-ico">📥</div><div class="e-t">暂无收入登记</div><div class="e-s">利息、押金、补贴等非主营业务收入点右上角录入</div></div></td></tr>'}
+      </tbody></table></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">🔁 转账流水</div><div class="panel-sub" style="font-size:12px;color:var(--txt3)">资金在不同账户/方式间划转，不影响净结余</div></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>转出</th><th>转入</th><th>金额</th><th>备注</th><th>时间</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${trfRows.length?trfRows.map(x=>`<tr><td><span class="tag">${esc(x.from_method||'—')}</span> → <span class="tag">${esc(x.to_method||'—')}</span></td>
+        <td style="font-size:12px">${esc(x.from_method||'—')} → ${esc(x.to_method||'—')}</td>
+        <td class="money" style="text-align:right"><b>${money(x.amount)}</b></td>
+        <td style="font-size:12px;color:var(--txt2);max-width:220px;white-space:normal">${esc(x.note||'')}</td>
+        <td style="font-size:12px">${new Date(x.created_at).toLocaleString('zh-CN')}</td>
+        <td>${trfTag(x.voided)}</td>
+        <td style="text-align:right;white-space:nowrap">${x.voided?'':`<button class="btn btn-danger btn-sm" onclick="voidFundTransfer(${x.id})">作废</button>`}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="e-ico">🔁</div><div class="e-t">暂无转账记录</div><div class="e-s">现金/微信/支付宝/银行之间划转点右上角登记</div></div></td></tr>'}
+      </tbody></table></div></div>`;
+}
+function finDailyExport(){
+  const d=finCache.daily;if(!d)return toast('请先加载数据','err');
+  const rows=[];
+  (d.inc.rows||[]).forEach(x=>rows.push(['收入',x.category||'',Number(x.amount).toFixed(2),x.method||'',x.party_name||'',x.note||'',new Date(x.created_at).toLocaleString('zh-CN'),x.voided?'已作废':'']));
+  (d.exp.rows||[]).forEach(x=>rows.push(['支出',x.category||'',Number(x.amount).toFixed(2),x.method||'',x.party_name||'',x.note||'',new Date(x.created_at).toLocaleString('zh-CN'),x.voided?'已作废':'']));
+  (d.trf.rows||[]).forEach(x=>rows.push(['转账',`${x.from_method}→${x.to_method}`,'',Number(x.amount).toFixed(2),'',x.note||'',new Date(x.created_at).toLocaleString('zh-CN'),x.voided?'已作废':'']));
+  if(!rows.length)return toast('当前区间无流水可导出','err');
+  exportRowsCsv(`日常收支_${new Date().toISOString().slice(0,10)}.csv`,['类型','分类','金额','方式','往来','备注','时间','状态'],rows);
+  toast('已导出 '+rows.length+' 条');
+}
+async function openIncomeModal(id){
+  const ex=id?(finCache.daily&&finCache.daily.inc.rows||[]).find(x=>x.id===Number(id))||{}:{};
+  const cus=await get('/api/customers').catch(()=>({rows:[]}));
+  const custOpts=(cus.rows||[]).map(c=>`<option value="c_${c.id}">客户·${esc(c.name)}</option>`).join('');
+  const curParty=ex.party_id?'c_'+ex.party_id:'';
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${ex.id?'编辑收入':'收入登记'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="saveIncome(event)"><div class="modal-body"><div class="form-grid">
+    <div><label>收入分类 *</label><select id="inc_cat">${FIN_INCOME_CATS.map(c=>`<option value="${c}" ${(ex.category||'其他收入')===c?'selected':''}>${c}</option>`).join('')}</select></div>
+    <div><label>金额(元) *</label><input id="inc_amt" type="number" min="0.01" step="0.01" value="${ex.amount||''}" required></div>
+    <div><label>收款方式</label><select id="inc_method">${FIN_METHODS.map(m=>`<option value="${m}" ${(ex.method||'现金')===m?'selected':''}>${m}</option>`).join('')}</select></div>
+    <div><label>往来对象(可选)</label><select id="inc_party"><option value="">— 不关联 —</option>${custOpts}</select></div>
+    <div class="full"><label>备注</label><input id="inc_note" value="${esc(ex.note||'')}" placeholder="如：银行利息、押金退还…"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  state.incomeId=ex.id||null;openModal();
+  if(ex.id){$('#inc_party').value=curParty;}
+}
+async function saveIncome(e){
+  e.preventDefault();
+  const pv=$('#inc_party').value;
+  const body={category:$('#inc_cat').value,amount:Number($('#inc_amt').value),method:$('#inc_method').value,note:$('#inc_note').value.trim(),party_id:pv?Number(pv.slice(2)):null};
+  try{
+    if(state.incomeId)await put('/api/finance/incomes/'+state.incomeId,body);else await post('/api/finance/incomes',body);
+    toast('收入已保存');closeModal();dirty();renderFinance();
+  }catch(err){toastErr(err)}
+}
+async function voidIncome(id){
+  if(!confirm('作废该收入？将不再计入资金流水（保留痕迹）。'))return;
+  try{await del('/api/finance/incomes/'+id);toast('已作废');dirty();renderFinance();}catch(err){toastErr(err)}
+}
+function openFundTransferModal(){
+  if(!can('finance','create')){toast('需要「财务 · 新增」权限','err');return}
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">转账登记</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="saveFundTransfer(event)"><div class="modal-body"><div class="form-grid">
+    <div><label>转出方式 *</label><select id="ft_from">${FIN_METHODS.map(m=>`<option value="${m}">${m}</option>`).join('')}</select></div>
+    <div><label>转入方式 *</label><select id="ft_to">${FIN_METHODS.map(m=>`<option value="${m}">${m}</option>`).join('')}</select></div>
+    <div><label>金额(元) *</label><input id="ft_amt" type="number" min="0.01" step="0.01" required></div>
+    <div><label>日期</label><input id="ft_date" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+    <div class="full"><label>备注</label><input id="ft_note" placeholder="如：微信提现到银行卡、备用金转出…"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  openModal();
+  const selTo=()=>{const f=$('#ft_from').value;const o=[...$('#ft_to').options].find(x=>x.value===f);if(o){$('#ft_to').value='';if([...$('#ft_to').options].length>1){const rem=[...$('#ft_to').options].filter(x=>x.value!==f);$('#ft_to').value=rem[0].value;}}};
+  $('#ft_from').addEventListener('change',selTo);
+}
+async function saveFundTransfer(e){
+  e.preventDefault();
+  const from=$('#ft_from').value,to=$('#ft_to').value,amt=Number($('#ft_amt').value);
+  if(from===to)return toast('转出与转入方式不能相同','err');
+  if(!(amt>0))return toast('金额必须大于 0','err');
+  try{
+    await post('/api/finance/transfers',{from_method:from,to_method:to,amount:amt,note:$('#ft_note').value.trim()});
+    toast('转账已登记');closeModal();dirty();renderFinance();
+  }catch(err){toastErr(err)}
+}
+async function voidFundTransfer(id){
+  if(!confirm('作废该转账记录？将不再计入资金流水（保留痕迹）。'))return;
+  try{await del('/api/finance/transfers/'+id);toast('已作废');dirty();renderFinance();}catch(err){toastErr(err)}
 }
 /* ============ 应收应付账龄 ============ */
 async function finLoadAging($c){

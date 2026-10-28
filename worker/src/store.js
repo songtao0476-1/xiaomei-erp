@@ -305,10 +305,11 @@ export async function createProduct(db, owner, data) {
     if (dup) return { error: 'model_dup' };
   }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, ncode.sku, data.name, data.category_id || null, nspec.spec, data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, ncode.barcode, data.safety_stock || 0,
+     data.retail_price || 0, data.wholesale_price || 0, data.min_sale_price || 0, data.max_stock || 0,
      data.big_unit || '', data.big_ratio || 1, ncode.material_code, nspec.model, data.note || '',
      data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid,
      data.serial_tracked ? 1 : 0, Number(data.warranty_months || 0), Date.now()]);
@@ -370,7 +371,7 @@ export async function updateProduct(db, owner, id, data) {
   // v3.49 序列号开关与质保月数：强制数值化，避免前端传 "1"/"" 造成 INTEGER 列类型漂移
   if ('serial_tracked' in data) data.serial_tracked = data.serial_tracked ? 1 : 0;
   if ('warranty_months' in data) data.warranty_months = Number(data.warranty_months || 0);
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months']) {
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','retail_price','wholesale_price','min_sale_price','max_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months']) {
     if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
   }
   if (!fields.length) return;
@@ -555,7 +556,7 @@ export async function priceGrid(db, owner, { page = 1, pageSize = 200, q = '' } 
 }
 
 // ---------- 库存 ----------
-export async function listInventory(db, owner, { warehouseId, lowStock, q, page = 1, pageSize = 50 } = {}) {
+export async function listInventory(db, owner, { warehouseId, lowStock, highStock, q, page = 1, pageSize = 50 } = {}) {
   const where = ['p.owner = ?'];
   const params = [owner];
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
@@ -567,7 +568,9 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
   const aggParams = warehouseId ? [owner, warehouseId] : [owner];
   // 低库存筛选：同 listProducts，cannot HAVING without GROUP BY
   if (lowStock) { where.push(`${aggSql} <= p.safety_stock`); params.push(...aggParams); }
-  const baseSql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.cost_price, p.safety_stock,
+  // 高库存筛选：设置过库存上限(max_stock>0)且当前库存 >= 上限
+  if (highStock) { where.push(`p.max_stock > 0 AND ${aggSql} >= p.max_stock`); params.push(...aggParams); }
+  const baseSql = `SELECT p.id, p.name, p.sku, p.unit, p.sale_price, p.cost_price, p.safety_stock, p.max_stock,
                     ${aggSql} AS total_qty
              FROM products p WHERE ${where.join(' AND ')}`;
   const allParams = [...aggParams, ...params];
@@ -580,7 +583,8 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
             COALESCE(SUM(total_qty * cost_price),0) AS value,
             COALESCE(SUM(CASE WHEN total_qty <= 0 THEN 1 ELSE 0 END),0) AS out_cnt,
             COALESCE(SUM(CASE WHEN total_qty < 0 THEN 1 ELSE 0 END),0) AS neg_cnt,
-            COALESCE(SUM(CASE WHEN total_qty > 0 AND total_qty <= safety_stock THEN 1 ELSE 0 END),0) AS low_cnt
+            COALESCE(SUM(CASE WHEN total_qty > 0 AND total_qty <= safety_stock THEN 1 ELSE 0 END),0) AS low_cnt,
+            COALESCE(SUM(CASE WHEN max_stock > 0 AND total_qty >= max_stock THEN 1 ELSE 0 END),0) AS high_cnt
        FROM (${baseSql}) t`, allParams) || {};
   const summary = {
     kinds: Number(agg.kinds || 0),
@@ -589,6 +593,7 @@ export async function listInventory(db, owner, { warehouseId, lowStock, q, page 
     out_cnt: Number(agg.out_cnt || 0),
     neg_cnt: Number(agg.neg_cnt || 0),
     low_cnt: Number(agg.low_cnt || 0),
+    high_cnt: Number(agg.high_cnt || 0),
   };
   return { rows, page, pageSize, total: summary.kinds, summary };
 }
@@ -1138,10 +1143,13 @@ export async function updatePurchase(db, owner, orderId, data, items) {
   const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
   await run(db,
     `UPDATE purchase_orders SET supplier_id=?, warehouse_id=?, note=?,
+       discount_type=?, discount_value=?,
        machine_model_id=?, machine_no=?, receiver_emp_id=?, receiver_name=?,
        maker_emp_id=?, maker_name=?, maker_user_id=? WHERE id=? AND owner=?`,
     [data.supplier_id || null, data.warehouse_id,
      data.note !== undefined ? (data.note || '') : (o.note || ''),
+     data.discount_type !== undefined ? String(data.discount_type || '') : (o.discount_type || ''),
+     data.discount_value !== undefined ? Number(data.discount_value || 0) : (o.discount_value || 0),
      machine_model_id, machine_no, receiver_emp_id, receiver_name,
      maker_emp_id, maker_name, maker_user_id, orderId, owner]);
   await run(db, `DELETE FROM purchase_items WHERE order_id=?`, [orderId]);
@@ -1437,6 +1445,10 @@ async function recomputeSale(db, orderId) {
   const items = await all(db, `SELECT qty, price, cost FROM sales_items WHERE order_id=?`, [orderId]);
   let total = 0, profit = 0;
   for (const it of items) { total += Number(it.qty) * Number(it.price); profit += Number(it.qty) * (Number(it.price) - Number(it.cost)); }
+  const o = await first(db, `SELECT discount_type, discount_value FROM sales_orders WHERE id=?`, [orderId]);
+  const disc = calcDiscount(o?.discount_type, o?.discount_value, total);
+  total = +(total - disc).toFixed(2);
+  profit = +(profit - disc).toFixed(2);
   await run(db, `UPDATE sales_orders SET total=?, profit=? WHERE id=?`, [total, profit, orderId]);
 }
 // v3.33 允许负库存出库：opts.force=true 时放行普通/批次商品不足（inventory 扣成负数、批次记 shortage），
@@ -2237,7 +2249,7 @@ export async function reportTodos(db, owner) {
   const p8 = 8 * 3600 * 1000;                                   // 北京时间偏移
   const day = new Date(now + p8).toISOString().slice(0, 10);     // 今天
   const day30 = new Date(now + p8 + 30 * 86400000).toISOString().slice(0, 10);
-  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, cFollow, svcOpen] = await Promise.all([
+  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, highS, cFollow, svcOpen] = await Promise.all([
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders WHERE owner=? AND status='draft'`, [owner]),
     // 应收：必须挂到具体客户才算「客户欠款」，口径与 reportCockpit.receivable / 账龄分析保持一致。
     // 匿名零售单（customer_id IS NULL）不是会计意义上的应收，单列一项，避免与驾驶舱数字对不上。
@@ -2260,6 +2272,9 @@ export async function reportTodos(db, owner) {
     // 低库存口径与 reportLowStock 保持完全一致（含 safety_stock=0 且零库存者）
     first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=?
                AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock`, [owner]),
+    // 高库存口径：设置过库存上限(max_stock>0)且当前库存 >= 上限
+    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=? AND p.max_stock > 0
+               AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) >= p.max_stock`, [owner]),
     first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, now]),
     first(db, `SELECT COUNT(*) AS n FROM service_orders WHERE owner=? AND status IN ('open','progress','settle')`, [owner]),
   ]);
@@ -2286,6 +2301,7 @@ export async function reportTodos(db, owner) {
   add('batch_expiring', '批次临期（30 天内）', expiring, 'warn', 'batches', '优先出库或做效期处理');
   add('svc_open', '在修工单', svcOpen?.n, 'info', 'service', '待维修 / 维修中 / 待结算');
   add('low_stock', '低库存商品', lowS?.n, 'info', 'inventory', '低于安全库存，建议补货');
+  add('high_stock', '高库存商品', highS?.n, 'info', 'inventory', '超过库存上限，建议促销或调拨');
 
   const total = items.reduce((s, x) => s + x.count, 0);
   const amount = items.reduce((s, x) => s + Number(x.amount || 0), 0);
@@ -3840,6 +3856,15 @@ export async function agingReport(db, owner, dir) {
       const m = map.get(rt.pid);
       if (m) { m.due_total -= Number(rt.t || 0); if (m.due_total < 0) m.due_total = 0; }
     }
+  } else {
+    // 冲减应付账龄（v3.70）：各供应商已确认进货退货金额从应付中扣（退货=供应商退款冲减应付）
+    const rets = await all(db,
+      `SELECT supplier_id AS pid, COALESCE(SUM(total),0) AS t FROM purchase_returns
+       WHERE owner=? AND status='confirmed' AND supplier_id IS NOT NULL GROUP BY supplier_id`, [owner]);
+    for (const rt of rets) {
+      const m = map.get(rt.pid);
+      if (m) { m.due_total -= Number(rt.t || 0); if (m.due_total < 0) m.due_total = 0; }
+    }
   }
   list.sort((a, b) => b.due_total - a.due_total);
   for (const m of list) { m.due_total = +m.due_total.toFixed(2); m.b30 = +m.b30.toFixed(2); m.b60 = +m.b60.toFixed(2); m.b90 = +m.b90.toFixed(2); m.b90p = +m.b90p.toFixed(2); }
@@ -4989,13 +5014,15 @@ export async function createBulkProducts(db, owner, rows, catName2Id) {
     }
     const now = Date.now();
     const pid = lid(await run(db,
-      `INSERT INTO products(owner,sku,name,category_id,spec,model,unit,cost_price,sale_price,image_key,barcode,material_code,safety_stock,created_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO products(owner,sku,name,category_id,spec,model,unit,cost_price,sale_price,image_key,barcode,material_code,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [owner, sku, name, catId, nspec.spec, nspec.model,
        String(r.unit || '').trim() || '个',
        +r.cost_price || 0, +r.sale_price || 0, null, ncode.barcode,
        ncode.material_code,
-       +r.safety_stock || 0, now]));
+       +r.safety_stock || 0,
+       +r.retail_price || 0, +r.wholesale_price || 0, +r.min_sale_price || 0, +r.max_stock || 0,
+       now]));
     // 期初库存（可选）
     const iq = +r.initQty || 0;
     if (iq && r.warehouseId) {
@@ -6941,29 +6968,35 @@ export async function financeOverview(db, owner) {
   // v3.61：月初按站点时区（原 setDate(1)+setHours(0) 在 UTC 运行时下等于 UTC 月初，UTC+8 用户月报少算前 8 小时）
   const monthStart = monthStartTs(now, SITE_TZ_OFFSET_MIN);
   const cut30 = now - 30 * D;
-  const [mIn, mOut, mFee, aIn, aOut, aFee, recv, pay, payByDay, expByDay, overdue] = await Promise.all([
+  const [mIn, mOut, mFee, mInc, aIn, aOut, aFee, aInc, recv, pay, payByDay, incByDay, expByDay, overdue] = await Promise.all([
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='receive' AND voided=0 AND created_at>=?`, [owner, monthStart]),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='pay' AND voided=0 AND created_at>=?`, [owner, monthStart]),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0 AND created_at>=?`, [owner, monthStart]),
+    // v3.70 日常收入登记并入收入口径
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM incomes WHERE owner=? AND voided=0 AND created_at>=?`, [owner, monthStart]),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='receive' AND voided=0`, [owner]),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='pay' AND voided=0`, [owner]),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0`, [owner]),
+    first(db, `SELECT COALESCE(SUM(amount),0) v FROM incomes WHERE owner=? AND voided=0`, [owner]),
     agingReport(db, owner, 'receive'),
     agingReport(db, owner, 'pay'),
     all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
         COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
         COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
       FROM payments WHERE owner=? AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
+    all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(amount),0) AS income
+      FROM incomes WHERE owner=? AND voided=0 AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
     all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(amount),0) AS fee
       FROM expenses WHERE owner=? AND voided=0 AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
   ]);
   const dayMap = new Map();
   payByDay.forEach(r => dayMap.set(r.day, { day: r.day, income: Number(r.income || 0), expense: Number(r.expense || 0), fee: 0 }));
   expByDay.forEach(r => { const d = dayMap.get(r.day) || { day: r.day, income: 0, expense: 0, fee: 0 }; d.fee = Number(r.fee || 0); dayMap.set(r.day, d); });
+  incByDay.forEach(r => { const d = dayMap.get(r.day) || { day: r.day, income: 0, expense: 0, fee: 0 }; d.income = Number(d.income || 0) + Number(r.income || 0); dayMap.set(r.day, d); });
   const byDay = [...dayMap.values()].sort((a, b) => a.day < b.day ? -1 : 1);
   const ov = v => Number(v?.v || 0);
-  const monthIncome = ov(mIn), monthExpense = ov(mOut), monthFee = ov(mFee);
-  const cumIncome = ov(aIn), cumExpense = ov(aOut), cumFee = ov(aFee);
+  const monthIncome = ov(mIn) + ov(mInc), monthExpense = ov(mOut), monthFee = ov(mFee);
+  const cumIncome = ov(aIn) + ov(aInc), cumExpense = ov(aOut), cumFee = ov(aFee);
   const overdueTop = (recv.rows || []).filter(r => r.b90p > 0).slice(0, 6);
   return {
     month: { income: monthIncome, expense: monthExpense, fee: monthFee, net: +(monthIncome - monthExpense - monthFee).toFixed(2) },
@@ -7558,4 +7591,267 @@ export async function listAvailableSerials(db, owner, { productId, warehouseId, 
      WHERE ${w.join(' AND ')} ORDER BY s.id ASC LIMIT ?`,
     [...p, Number(limit) || 200]);
   return { rows, total: rows.length };
+}
+
+// ================= 组装拆卸（v3.70） =================
+async function assembleValidate(db, owner, type, parent_product_id, parent_qty, items) {
+  if (type !== 'assemble' && type !== 'disassemble') return { error: 'type_invalid' };
+  const pq = Number(parent_qty || 0);
+  if (!(pq > 0)) return { error: 'parent_qty_required' };
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const pid0 = Number(parent_product_id || 0);
+  if (!pid0) return { error: 'parent_required' };
+  const p0 = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [pid0, owner]);
+  if (!p0) return { error: 'product_not_found' };
+  const seen = new Set();
+  for (const it of items) {
+    const pid = Number(it.product_id || 0);
+    const qty = Number(it.qty || 0);
+    if (!pid || !(qty > 0)) return { error: 'item_invalid' };
+    if (pid === pid0) return { error: 'parent_as_child' };
+    if (seen.has(pid)) return { error: 'item_dup' };
+    seen.add(pid);
+    const p = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [pid, owner]);
+    if (!p) return { error: 'product_not_found' };
+  }
+  return null;
+}
+
+export async function createAssembleOrder(db, owner, d) {
+  const err = await assembleValidate(db, owner, d.type, d.parent_product_id, d.parent_qty, d.items);
+  if (err) return err;
+  const wh = Number(d.warehouse_id || 0);
+  if (!wh) return { error: 'warehouse_required' };
+  const code = await nextCode(db, owner, 'assemble_orders', d.type === 'assemble' ? 'AS' : 'DS');
+  const r = await run(db,
+    `INSERT INTO assemble_orders(owner,code,type,warehouse_id,parent_product_id,parent_qty,note,status,created_by,created_at)
+     VALUES(?,?,?,?,?,?,?,'draft',?,?)`,
+    [owner, code, d.type, wh, Number(d.parent_product_id), Number(d.parent_qty), String(d.note || '').slice(0, 500),
+     d.created_by || null, Date.now()]);
+  const oid = lid(r);
+  const stmts = [];
+  for (const it of d.items) {
+    stmts.push(db.prepare(`INSERT INTO assemble_items(owner,order_id,product_id,qty,cost_price) VALUES(?,?,?,?,0)`)
+      .bind(owner, oid, Number(it.product_id), Number(it.qty)));
+  }
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { id: oid, code };
+}
+
+export async function listAssembleOrders(db, owner, f = {}) {
+  const conds = ['o.owner=?'];
+  const params = [owner];
+  if (f.type) { conds.push('o.type=?'); params.push(f.type); }
+  if (f.status) { conds.push('o.status=?'); params.push(f.status); }
+  if (f.q) { conds.push('(o.code LIKE ? OR o.note LIKE ?)'); const like = '%' + String(f.q).replace(/[%_\\]/g, m => '\\' + m) + '%'; params.push(like, like); }
+  const where = conds.join(' AND ');
+  const [cnt] = await Promise.all([first(db, `SELECT COUNT(*) n FROM assemble_orders o WHERE ${where}`, params)]);
+  const total = Number(cnt?.n || 0);
+  let sql = `SELECT o.*, pp.name AS parent_name, pp.sku AS parent_sku, pp.unit AS parent_unit, wh.name AS warehouse_name
+    FROM assemble_orders o
+    LEFT JOIN products pp ON pp.id=o.parent_product_id
+    LEFT JOIN warehouses wh ON wh.id=o.warehouse_id
+    WHERE ${where} ORDER BY o.id DESC`;
+  const page = Math.max(1, Number(f.page) || 1), pageSize = Math.min(200, Math.max(1, Number(f.pageSize) || 50));
+  sql += ` LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
+  const rows = await all(db, sql, params);
+  return { rows, total };
+}
+
+export async function getAssembleOrder(db, owner, id) {
+  const o = await first(db, `SELECT o.*, pp.name AS parent_name, pp.sku AS parent_sku, pp.unit AS parent_unit, pp.cost_price AS parent_cost, wh.name AS warehouse_name
+    FROM assemble_orders o
+    LEFT JOIN products pp ON pp.id=o.parent_product_id
+    LEFT JOIN warehouses wh ON wh.id=o.warehouse_id
+    WHERE o.id=? AND o.owner=?`, [id, owner]);
+  if (!o) return null;
+  o.items = await all(db, `SELECT i.*, p.name, p.sku, p.unit, p.cost_price
+    FROM assemble_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.order_id=? AND i.owner=?`, [id, owner]);
+  return o;
+}
+
+export async function deleteAssembleOrder(db, owner, id) {
+  const o = await first(db, `SELECT status FROM assemble_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'draft') return { error: 'not_draft' };
+  await db.batch([
+    db.prepare(`DELETE FROM assemble_items WHERE order_id=? AND owner=?`).bind(id, owner),
+    db.prepare(`DELETE FROM assemble_orders WHERE id=? AND owner=?`).bind(id, owner),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 组装/拆卸确认：按移动加权更新父子件库存，写入 stock_logs（type=assemble/disassemble）
+export async function confirmAssembleOrder(db, owner, id) {
+  const o = await getAssembleOrder(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'draft') return { error: 'already_confirmed' };
+  const wh = Number(o.warehouse_id);
+  const now = Date.now();
+  const stmts = [];
+  let childCost = 0; // 组装：子件合计出库成本 = 父件入库成本
+  if (o.type === 'assemble') {
+    for (const it of o.items) {
+      const inv = await first(db, `SELECT COALESCE(SUM(qty),0) q FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, wh]);
+      if (Number(inv?.q || 0) < Number(it.qty)) {
+        return { error: 'stock_not_enough', product_id: it.product_id, product_name: it.name };
+      }
+      childCost += Number(it.qty) * Number(it.cost_price || 0);
+      stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+        ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty=qty-?`).bind(owner, it.product_id, wh, -Number(it.qty), Number(it.qty)));
+      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, wh, 'assemble', -Number(it.qty), id, now));
+    }
+    const parent = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [o.parent_product_id, owner]);
+    const pinv = await first(db, `SELECT COALESCE(SUM(qty),0) q FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, o.parent_product_id, wh]);
+    const oldQ = Number(pinv?.q || 0), oldCost = Number(parent?.cost_price || 0), addQ = Number(o.parent_qty);
+    const newCost = (oldQ + addQ) > 0 ? (oldQ * oldCost + childCost) / (oldQ + addQ) : (addQ > 0 ? childCost / addQ : 0);
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty=qty+?`).bind(owner, o.parent_product_id, wh, addQ, addQ));
+    stmts.push(db.prepare(`UPDATE products SET cost_price=? WHERE id=? AND owner=?`).bind(newCost, o.parent_product_id, owner));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, o.parent_product_id, wh, 'assemble', addQ, id, now));
+    stmts.push(db.prepare(`UPDATE assemble_orders SET total=? WHERE id=? AND owner=?`).bind(+childCost.toFixed(2), id, owner));
+  } else {
+    const pinv = await first(db, `SELECT COALESCE(SUM(qty),0) q FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, o.parent_product_id, wh]);
+    if (Number(pinv?.q || 0) < Number(o.parent_qty)) {
+      return { error: 'stock_not_enough', product_id: o.parent_product_id, product_name: o.parent_name };
+    }
+    stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+      ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty=qty-?`).bind(owner, o.parent_product_id, wh, -Number(o.parent_qty), Number(o.parent_qty)));
+    stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, o.parent_product_id, wh, 'disassemble', -Number(o.parent_qty), id, now));
+    for (const it of o.items) {
+      const inv = await first(db, `SELECT COALESCE(SUM(qty),0) q FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?`, [owner, it.product_id, wh]);
+      const oldQ = Number(inv?.q || 0), oldCost = Number(it.cost_price || 0), addQ = Number(it.qty);
+      // 子件按自身移动加权成本入库（成本合并后保持不变，避免拆卸扰动成本价）
+      const newCost = (oldQ + addQ) > 0 ? (oldQ * oldCost + addQ * oldCost) / (oldQ + addQ) : oldCost;
+      stmts.push(db.prepare(`INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+        ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty=qty+?`).bind(owner, it.product_id, wh, addQ, addQ));
+      stmts.push(db.prepare(`UPDATE products SET cost_price=? WHERE id=? AND owner=?`).bind(newCost, it.product_id, owner));
+      stmts.push(db.prepare(`INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, it.product_id, wh, 'disassemble', addQ, id, now));
+    }
+    const pc = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [o.parent_product_id, owner]);
+    stmts.push(db.prepare(`UPDATE assemble_orders SET total=? WHERE id=? AND owner=?`).bind(+(Number(o.parent_qty) * Number(pc?.cost_price || 0)).toFixed(2), id, owner));
+  }
+  stmts.push(db.prepare(`UPDATE assemble_orders SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`).bind(now, id, owner));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ================= 日常收支（v3.70） =================
+export async function addIncome(db, owner, d, uid) {
+  const amount = +Math.max(0, Number(d.amount || 0)).toFixed(2);
+  if (!amount || amount <= 0) return { error: 'amount_required' };
+  const r = await run(db,
+    `INSERT INTO incomes(owner,category,amount,method,party_id,note,voided,created_by,created_at)
+     VALUES(?,?,?,?,?,?,0,?,?)`,
+    [owner, String(d.category || '其他'), amount, String(d.method || '现金'),
+     d.party_id ? Number(d.party_id) : null, String(d.note || '').slice(0, 500), uid || null, Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export async function updateIncome(db, owner, id, d) {
+  const ex = await first(db, `SELECT id FROM incomes WHERE id=? AND owner=?`, [id, owner]);
+  if (!ex) return { error: 'not_found' };
+  const amount = +Math.max(0, Number(d.amount || 0)).toFixed(2);
+  if (!amount) return { error: 'amount_required' };
+  await run(db, `UPDATE incomes SET category=?, amount=?, method=?, party_id=?, note=? WHERE id=? AND owner=?`,
+    [String(d.category || '其他'), amount, String(d.method || '现金'),
+     d.party_id ? Number(d.party_id) : null, String(d.note || '').slice(0, 500), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function voidIncome(db, owner, id) {
+  await run(db, `UPDATE incomes SET voided=1 WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function listIncomes(db, owner, f = {}) {
+  const from = Number(f.from || 0), to = Number(f.to || Date.now());
+  const conds = ['owner=?', 'created_at>=?', 'created_at<=?'];
+  const params = [owner, from, to];
+  if (f.category) { conds.push('category=?'); params.push(String(f.category)); }
+  if (f.method) { conds.push('method=?'); params.push(String(f.method)); }
+  const where = conds.join(' AND ');
+  const [rows, agg] = await Promise.all([
+    all(db, `SELECT i.* FROM incomes i WHERE ${where} ORDER BY i.created_at DESC, i.id DESC`, params),
+    first(db, `SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM incomes WHERE ${where} AND voided=0`, params),
+  ]);
+  await fillPartyNames(db, owner, rows);
+  return { rows, total: Number(agg?.v || 0), count: Number(agg?.n || 0) };
+}
+export async function incomesByCategory(db, owner, from = 0, to = Date.now()) {
+  return all(db, `SELECT category, COALESCE(SUM(amount),0) AS amount, COUNT(*) AS cnt
+    FROM incomes WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=?
+    GROUP BY category ORDER BY amount DESC`, [owner, from, to]);
+}
+export async function addFundTransfer(db, owner, d, uid) {
+  const amount = +Math.max(0, Number(d.amount || 0)).toFixed(2);
+  if (!amount || amount <= 0) return { error: 'amount_required' };
+  if (!d.from_method || !d.to_method) return { error: 'method_required' };
+  if (d.from_method === d.to_method) return { error: 'same_method' };
+  const r = await run(db,
+    `INSERT INTO fund_transfers(owner,from_method,to_method,amount,note,voided,created_by,created_at)
+     VALUES(?,?,?,?,?,0,?,?)`,
+    [owner, String(d.from_method), String(d.to_method), amount, String(d.note || '').slice(0, 500), uid || null, Date.now()]);
+  await bumpRevision(db, owner);
+  return { id: lid(r) };
+}
+export async function listFundTransfers(db, owner, f = {}) {
+  const from = Number(f.from || 0), to = Number(f.to || Date.now());
+  const rows = await all(db, `SELECT * FROM fund_transfers WHERE owner=? AND created_at>=? AND created_at<=?
+    ORDER BY created_at DESC, id DESC`, [owner, from, to]);
+  return { rows, total: rows.filter(r => !r.voided).reduce((s, r) => s + Number(r.amount || 0), 0) };
+}
+export async function voidFundTransfer(db, owner, id) {
+  await run(db, `UPDATE fund_transfers SET voided=1 WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ================= 批量导入（v3.70） =================
+// 商品批量导入：rows=[{sku,name,cost_price,sale_price,retail_price,wholesale_price,min_sale_price,safety_stock,max_stock,unit,barcode,spec,category_id,note}]
+export async function bulkImportProducts(db, owner, rows) {
+  if (!Array.isArray(rows) || !rows.length) return { error: 'rows_empty' };
+  let imported = 0;
+  const errors = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || {};
+    if (!String(row.name || '').trim()) { errors.push({ row: i + 2, msg: '缺少商品名称' }); continue; }
+    try {
+      const id = await createProduct(db, owner, {
+        sku: row.sku, name: String(row.name).trim(), category_id: row.category_id,
+        spec: row.spec, unit: row.unit || '个', cost_price: row.cost_price, sale_price: row.sale_price,
+        retail_price: row.retail_price, wholesale_price: row.wholesale_price, min_sale_price: row.min_sale_price,
+        safety_stock: row.safety_stock, max_stock: row.max_stock, barcode: row.barcode, note: row.note,
+      });
+      if (id && typeof id === 'object' && id.error) { errors.push({ row: i + 2, msg: id.error }); continue; }
+      imported++;
+    } catch (e) { errors.push({ row: i + 2, msg: e.message }); }
+  }
+  return { ok: true, imported, failed: errors.length, errors };
+}
+// 客户/供应商批量导入：rows=[{name,contact,phone,note,address,tier_id}]
+export async function bulkImportParties(db, owner, table, rows) {
+  if (table !== 'customers' && table !== 'suppliers') return { error: 'table_invalid' };
+  if (!Array.isArray(rows) || !rows.length) return { error: 'rows_empty' };
+  let imported = 0;
+  const errors = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || {};
+    if (!String(row.name || '').trim()) { errors.push({ row: i + 2, msg: '缺少名称' }); continue; }
+    try {
+      const id = await createParty(db, table, owner, {
+        name: String(row.name).trim(), contact: row.contact, phone: row.phone, note: row.note, address: row.address, tier_id: row.tier_id,
+      });
+      if (id && typeof id === 'object' && id.error) { errors.push({ row: i + 2, msg: id.error }); continue; }
+      imported++;
+    } catch (e) { errors.push({ row: i + 2, msg: e.message }); }
+  }
+  return { ok: true, imported, failed: errors.length, errors };
 }

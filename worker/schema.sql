@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   status TEXT DEFAULT 'draft',       -- draft | confirmed
   total REAL DEFAULT 0,
   settle REAL DEFAULT 0,            -- 已付金额
+  discount_type TEXT DEFAULT '',    -- 折扣类型 amount|rate（v3.70）
+  discount_value REAL DEFAULT 0,
   note TEXT,
   machine_model_id INTEGER,          -- -> machine_models.id (采购整机机型)
   machine_no TEXT DEFAULT '',        -- 采购单关联机号
@@ -1159,3 +1161,63 @@ CREATE INDEX IF NOT EXISTS idx_serev_owner_time ON serial_events(owner, created_
 CREATE INDEX IF NOT EXISTS idx_serials_out_ref ON product_serials(owner, out_ref);
 CREATE INDEX IF NOT EXISTS idx_serials_in_ref  ON product_serials(owner, in_ref);
 CREATE INDEX IF NOT EXISTS idx_serials_pick ON product_serials(owner, product_id, status, warehouse_id);
+
+-- ================= 组装拆卸（v3.70） =================
+CREATE TABLE IF NOT EXISTS assemble_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,                    -- AS-YYYYMMDD-001
+  type TEXT NOT NULL DEFAULT 'assemble', -- assemble | disassemble
+  status TEXT NOT NULL DEFAULT 'draft',  -- draft | confirmed | cancelled
+  warehouse_id INTEGER NOT NULL,
+  parent_product_id INTEGER NOT NULL,    -- 父件商品
+  parent_qty REAL NOT NULL DEFAULT 1,    -- 组装产出 / 拆卸消耗的父件数量
+  total REAL NOT NULL DEFAULT 0,         -- 成本金额（确认时按移动加权计算）
+  note TEXT DEFAULT '',
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  confirmed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_asm_owner ON assemble_orders(owner);
+CREATE INDEX IF NOT EXISTS idx_asm_owner_status ON assemble_orders(owner, status);
+
+CREATE TABLE IF NOT EXISTS assemble_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL,
+  owner INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,           -- 子件商品
+  qty REAL NOT NULL,                     -- 组装消耗 / 拆卸产出数量
+  cost_price REAL NOT NULL DEFAULT 0     -- 确认时的移动加权成本快照
+);
+CREATE INDEX IF NOT EXISTS idx_asm_items_order ON assemble_items(order_id);
+
+-- ================= 日常收入登记（v3.70） =================
+CREATE TABLE IF NOT EXISTS incomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  category TEXT NOT NULL DEFAULT '其他',  -- 租金收入 / 利息收入 / 废品收入 / 其他收入
+  amount REAL NOT NULL,
+  method TEXT DEFAULT '现金',
+  party_id INTEGER,
+  note TEXT,
+  voided INTEGER DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inc_owner ON incomes(owner);
+CREATE INDEX IF NOT EXISTS idx_inc_owner_created ON incomes(owner, created_at);
+
+-- ================= 资金转账登记（v3.70） =================
+CREATE TABLE IF NOT EXISTS fund_transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  from_method TEXT NOT NULL DEFAULT '现金',
+  to_method TEXT NOT NULL DEFAULT '银行转账',
+  amount REAL NOT NULL,
+  note TEXT,
+  voided INTEGER DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ft_owner ON fund_transfers(owner);
+CREATE INDEX IF NOT EXISTS idx_ft_owner_created ON fund_transfers(owner, created_at);
