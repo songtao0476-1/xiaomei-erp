@@ -80,7 +80,7 @@ import {
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
 import { INV_EPS, MONEY_EPS } from './eps.js';
-import { dayStr, tzOffsetOf } from './day.js';
+import { dayStr, tzOffsetOf, fmtDateTime } from './day.js';
 import {
   seedAccounts, listAccounts, createAccount, updateAccount,
   createVoucher, updateVoucher, postVoucher, voidVoucher, getVoucher, listVouchers, deleteVoucher,
@@ -1894,6 +1894,16 @@ export default {
       const payload = JSON.stringify(dump);
       await env.FILES.put(key, payload, { httpMetadata: { contentType: 'application/json' } });
       return json({ ok: true, key, bytes: payload.length });
+    }
+    // 备份历史列表：R2 按 backups/u{wsid}- 前缀枚举，按备份时间倒序（同一天多次备份只留最近一份，key 带日期天然覆盖）
+    if (p === '/api/backups' && method === 'GET') {
+      if (!(await may('backup', 'view'))) return fail('no_permission', 403);
+      let objects = [];
+      try { const lst = await env.FILES.list({ prefix: `backups/u${wsid}-` }); objects = (lst.objects || []).map(o => ({ key: o.key, bytes: o.size, uploaded: o.uploaded })); }
+      catch (e) { return json({ ok: true, rows: [] }); }
+      objects.sort((a, b) => (Number(b.uploaded) || 0) - (Number(a.uploaded) || 0));
+      const rows = objects.map(o => ({ key: o.key, bytes: o.bytes, uploaded: o.uploaded, time_label: fmtDateTime(o.uploaded, tzOffsetOf(env)) }));
+      return json({ ok: true, rows, keep: 20 });
     }
 
     // ---- v2.5 全模块数据导出（UTF-8 BOM CSV，Excel 兼容；owner 隔离 + Bearer 鉴权同上）----

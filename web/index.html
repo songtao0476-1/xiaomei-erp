@@ -3873,7 +3873,7 @@ async function renderPurchase(){
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('purchase',${o.id})">详情</button>
     ${o.status==='confirmed'?`<button class="btn btn-sm" onclick="event.stopPropagation();openPurchaseReturn(${o.id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${o.status==='confirmed'?`<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();cancelOrder('purchase',${o.id})" style="background:rgba(229,57,53,.15);color:#ff8088">作废</button>`:''}
-    ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();confirmOrder('purchase',${o.id})">入库</button>`:''}</td></tr>`).join('')}
+    ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openConfirmOrderModal('purchase',${o.id})">入库</button>`:''}</td></tr>`).join('')}
   </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">⬇️</div><div class="e-t">暂无采购单</div><div class="e-s">点击右上角新增采购单，确认后自动入库</div></div>'}`;
 }
 
@@ -3896,7 +3896,7 @@ async function renderSale(){
     <td>${fmtDay(o.created_at)}</td>
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('sale',${o.id})">详情</button>
     ${o.status==='confirmed'?`<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();cancelOrder('sale',${o.id})" style="background:rgba(229,57,53,.15);color:#ff8088">作废</button>`:''}
-    ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();confirmOrder('sale',${o.id})">出库</button>`:''}</td></tr>`).join('')}
+    ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openConfirmOrderModal('sale',${o.id})">出库</button>`:''}</td></tr>`).join('')}
   </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">🛒</div><div class="e-t">暂无销售单</div><div class="e-s">点击右上角销售开单，确认后自动出库扣减库存</div>'}`;
 }
 
@@ -4023,8 +4023,10 @@ async function oiScanInput(scanCode){
 }
 async function saveOrder(type){
   const party=Number($('#o_party').value),wh=Number($('#o_wh').value);
-  const items=orderItems.filter(it=>it.product_id&&Number(it.qty)>0);
-  if(!items.length)return toast('请至少添加一个有效明细','err');
+  const raw=orderItems.filter(it=>it.product_id);
+  const items=raw.filter(it=>Number(it.qty)>0);
+  if(!raw.length)return toast('请先在下方添加至少一行商品明细','err');
+  if(!items.length){const zero=raw.slice(0,3).map(it=>`「${esc(prodName(it.product_id)||('#'+it.product_id))}」数量为 0`).join('、')+(raw.length>3?' 等 '+raw.length+' 行':'');return toast(zero+'，请填写数量后再保存','err');}
   if(isPurchaseType(type)&&!party)return toast('请选择供应商','err');
   if(!isPurchaseType(type)&&!party)return toast('请选择客户','err');
   if(!wh)return toast('请选择仓库','err');
@@ -4066,24 +4068,57 @@ async function saveOrder(type){
 function isPurchaseType(t){return t==='purchase'}
 
 /* ---------- 确认（入库/出库） ---------- */
-async function confirmOrder(type,id,force){
-  // 基本确认保留（防误触）。注意：账套开了「允许负库存」时后端根本不会回 insufficient，
-  // 下面的二次确认分支自然不触发 —— 前端不需要再判策略，判了反而多一处可能与后端不一致的口径。
-  if(!force&&!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
+// 自定义二次确认弹窗：展示单据关键信息（客户/供应商、仓库、明细数量、金额）后由用户明确确认，
+// 替代原生 confirm（原生弹窗在部分环境被拦截/无信息量，测试报告反馈「出库无二次确认、确认按钮无响应」）。
+async function openConfirmOrderModal(type,id){
+  let d;
+  try{ d=await get(`/api/${type==='purchase'?'purchases':'sales'}/${id}`); }
+  catch(e){ return toastErr(e); }
+  if(!d||d.error)return toast('单据读取失败，请重试','err');
+  const isP=type==='purchase';
+  const qtySum=(d.items||[]).reduce((s,it)=>s+Number(it.qty||0),0);
+  const title=(isP?'确认入库':'确认出库')+' · '+esc(d.code||('#'+id));
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">${title}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="min-width:440px">
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:13px;margin-bottom:14px">
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">${isP?'供应商':'客户'}<b style="display:block;font-size:15px;margin-top:2px">${esc(d.supplier_name||d.customer_name||'—')}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">仓库<b style="display:block;font-size:15px;margin-top:2px">${esc(d.warehouse_name||whName(d.warehouse_id))}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">明细数量<b style="display:block;font-size:15px;margin-top:2px">${num(qtySum)}</b></div>
+        <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">单据金额<b class="money" style="display:block;font-size:15px;margin-top:2px;color:var(--red-hi)">${money(d.total)}</b></div>
+      </div>
+      <div style="font-size:12.5px;color:var(--txt3);line-height:1.6;background:rgba(224,120,0,.08);border-radius:8px;padding:10px 12px">
+        ⚠️ ${isP?'确认后将按单增加库存，并自动生成入库记账凭证；操作不可撤销。':'确认后将扣减库存，并自动生成出库记账凭证；操作不可撤销。'}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" id="cfmOkBtn" onclick="confirmOrder('${type}',${id},false,true)">${isP?'确认入库':'确认出库'}</button>
+    </div>`;
+  openModal();
+}
+async function confirmOrder(type,id,force,fromModal){
+  // 未走自定义弹窗（如列表页快捷按钮）时保留原生 confirm 防误触；从弹窗/强制重试进入则跳过。
+  // 注意：账套开了「允许负库存」时后端根本不会回 insufficient，下面的二次确认分支自然不触发
+  if(!fromModal&&!force&&!confirm('确认该单据并'+(type==='purchase'?'入库':'出库')+'？将扣减/增加库存。'))return;
   const ep=type==='purchase'?'purchases':'sales';
+  const btn=$('#cfmOkBtn');
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>处理中…'}
   try{
     const r=await post(`/api/${ep}/${id}/confirm`,{force:!!force});
     // v3.50：放行负库存后给出明确回执 —— 「已出库」和「已出库，但欠了 3 个商品的货」不是同一件事
     const ni=(r&&r.neg_items)||[];
     if(ni.length)toast('已出库 · '+ni.length+' 个商品库存转为负数，请尽快补货','warn');
-    else toast('已'+(type==='purchase'?'入库':'出库'));
+    else toast('已'+(type==='purchase'?'入库':'出库')+'，凭证已自动生成');
+    closeDrawer();closeModal();
     await (type==='purchase'?renderPurchase():renderSale());dirty();
   }
   catch(e){
+    if(btn){btn.disabled=false;btn.textContent=type==='purchase'?'确认入库':'确认出库'}
     const key=(e&&e.error)||'';
     // v3.33 允许负库存出库：销售出库遇库存不足时，二次确认后带 force 重试（采购入库不受影响）
     if(type==='sale'&&!force&&['insufficient','insufficient_expired','insufficient_expiring'].includes(key)){
-      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖\n\n💡 若该场景是常态，可在「实时库存」页开启「允许负库存」，此后不再逐单询问'))return confirmOrder(type,id,true);
+      if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖\n\n💡 若该场景是常态，可在「实时库存」页开启「允许负库存」，此后不再逐单询问'))return confirmOrder(type,id,true,true);
       return;
     }
     toastErr(e);
@@ -4390,7 +4425,7 @@ async function openOrderDetail(type,id){
     ${d.status==='confirmed'&&type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openPurchaseReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货给供应商</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-ghost btn-sm" title="按单据金额自动生成借贷分录（销售：应收/收入+结转成本；采购：库存/应付）" onclick="closeDrawer();genVoucherFromOrder('${type}',${id},'${type==='purchase'?'该采购单':'该销售单'}')">🧾 生成凭证</button>`:''}
     ${d.status==='confirmed'?`<button class="btn btn-danger" onclick="closeDrawer();cancelOrder('${type}',${id})" style="background:rgba(229,57,53,.18);color:#ff8088">作废单据并回滚库存</button>`:''}
-    ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();confirmOrder('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
+    ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();openConfirmOrderModal('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
     loadBatchTrace(type,id);
@@ -5278,7 +5313,7 @@ async function renderReports(){
   const cards=[
     {l:'期间销售额',v:money(totalRevenue),f:'近 '+days+' 天',c:'red'},
     {l:'销售单数',v:num(bars.reduce((s,b)=>s+Number(b.cnt||0),0)),f:'',c:''},
-    {l:'毛利(估)',v:money(ov.month_sales||0),f:'',c:'green'},
+    {l:'期间毛利',v:money(p.gross||0),f:p.margin>=0?('毛利率 '+p.margin.toFixed(1)+'%'):'近 '+days+' 天',c:(p.gross||0)>=0?'red':'green'},
     {l:'低库存 SKU',v:num(ov.low_stock),f:'需补货',c:ov.low_stock>0?'amber':''},
   ];
   const profitCards=[
@@ -5860,12 +5895,29 @@ async function renderBackup(){
       <div style="font-size:13px;color:var(--txt3);margin-bottom:22px">将你的全部业务数据导出为 JSON，加密保存到云端存储<br>支持随时下载还原，数据永久自主可控</div>
       <button class="btn btn-primary" onclick="doBackup()" id="bkBtn">立即备份到云端</button>
       <div id="bkResult" style="margin-top:16px"></div>
+      <div id="bkHistory"></div>
     </div></div>`;
+    loadBackupHistory();
   };await fresh();
+}
+// 备份历史列表（v3.62）：读取 R2 已存备份，按时间倒序展示，空态引导首备
+async function loadBackupHistory(){
+  const box=$('#bkHistory');if(!box)return;
+  box.innerHTML='<div style="margin-top:14px;font-size:12px;color:var(--txt3)">备份历史加载中…</div>';
+  let r={rows:[]};
+  try{r=await get('/api/backups')}catch(e){box.innerHTML='<div style="margin-top:14px;font-size:12px;color:var(--txt3)">备份历史加载失败</div>';return}
+  const rows=(r&&r.rows)||[];
+  box.innerHTML= rows.length
+    ? `<div class="panel" style="margin-top:18px;text-align:left"><div class="panel-head"><div class="panel-title">🗄 备份历史</div>
+        <span style="font-size:12px;color:var(--txt3)">云端保留最近 ${r.keep||20} 份 · 每天手动/自动备份各一份</span></div>
+        <div class="table-wrap"><table><thead><tr><th>备份时间</th><th style="text-align:right">数据大小</th><th>状态</th></tr></thead>
+        <tbody>${rows.map(x=>`<tr><td>${esc(x.time_label||'—')}</td><td class="num" style="text-align:right">${Number(x.bytes)?(Number(x.bytes)/1024).toFixed(1)+' KB':'—'}</td>
+          <td><span class="tag tag-done">✓ 已备份</span></td></tr>`).join('')}</tbody></table></div></div>`
+    : `<div class="panel" style="margin-top:18px;text-align:left"><div class="panel-body" style="padding:20px;text-align:center;color:var(--txt3);font-size:13px">暂无备份记录，点击上方「立即备份到云端」生成第一份备份</div></div>`;
 }
 async function doBackup(){
   const btn=$('#bkBtn');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>备份中…';
-  try{const r=await post('/api/backup');$('#bkResult').innerHTML=`<div class="tag tag-done" style="font-size:13px;padding:8px 16px">✅ 备份成功 · ${(r.bytes/1024).toFixed(1)}KB · ${esc(r.key)}</div>`;toast('备份完成');}
+  try{const r=await post('/api/backup');$('#bkResult').innerHTML=`<div class="tag tag-done" style="font-size:13px;padding:8px 16px">✅ 备份成功 · ${(r.bytes/1024).toFixed(1)}KB · ${esc(r.key)}</div>`;toast('备份完成');loadBackupHistory();}
   catch(e){$('#bkResult').innerHTML='<div style="color:var(--danger);font-size:13px">备份失败：'+esc(e.error||e)+'</div>';toastErr(e)}
   finally{btn.disabled=false;btn.textContent='立即备份到云端'}
 }
