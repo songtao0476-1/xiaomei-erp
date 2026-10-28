@@ -66,6 +66,8 @@ const num = (v) => Number(v || 0).toLocaleString();
 const fmtTime = () => '2026-09-08 10:00';
 const fmtDay = () => '2026-09-08';
 const confirm = () => true;
+// v3.61：前端金额容差改为全局 FX（由 /api/me 下发，见 web/index.html），渲染样机需注入
+const FX = { moneyEps: 0.005, invEps: 1e-6, today: '2026-09-08', tzOffset: 480 };
 const debounce = (fn) => (...a) => fn(...a);
 const openModal = () => {};
 const closeModal = () => {};
@@ -78,8 +80,8 @@ const src = `(function(){
 })();`;
 
 try {
-  const factory = new Function('state', 'get', 'post', 'put', 'del', 'ensureBase', 'ensureCustomers', 'renderNav', 'toast', 'toastErr', 'esc', 'money', 'num', 'fmtTime', 'fmtDay', 'confirm', 'debounce', 'openModal', 'closeModal', '$', src);
-  factory(state, get, post, put, del, ensureBase, ensureCustomers, renderNav, toast, toastErr, esc, money, num, fmtTime, fmtDay, confirm, debounce, openModal, closeModal, $);
+  const factory = new Function('state', 'get', 'post', 'put', 'del', 'ensureBase', 'ensureCustomers', 'renderNav', 'toast', 'toastErr', 'esc', 'money', 'num', 'fmtTime', 'fmtDay', 'confirm', 'FX', 'debounce', 'openModal', 'closeModal', '$', src);
+  factory(state, get, post, put, del, ensureBase, ensureCustomers, renderNav, toast, toastErr, esc, money, num, fmtTime, fmtDay, confirm, FX, debounce, openModal, closeModal, $);
 } catch (e) {
   console.error('加载行业块失败', e.message);
   process.exit(1);

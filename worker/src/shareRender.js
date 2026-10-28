@@ -2,6 +2,7 @@
 // 出库方生成的短链 /share/:token 与签字确认 /share/:token [POST]
 // 用法：getShareByToken 返回 { doc, share, signatures }，传给 renderShareHtml 输出 HTML。
 import qrcode from './qrcode.js';
+import { dayStr, fmtDateTime, SITE_TZ_OFFSET_MIN } from './day.js';
 
 // 在线确认页二维码：内容为当前分享页完整 URL，扫码直达同一页面（无 DOM 依赖，输出内联 SVG）
 function shareQrSvg(text) {
@@ -14,10 +15,13 @@ function shareQrSvg(text) {
   } catch (e) { return ''; }
 }
 
-export function fmtTs(ts) {
-  const d = new Date(ts);
-  const p = x => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+/**
+ * 时间戳 → 'YYYY-MM-DD'（v3.61：改按站点时区）。
+ * 本函数在 Worker（UTC 运行时）里执行，原先取 getFullYear/getMonth/getDate 得到的是 UTC 日期，
+ * 中国用户看到的分享页/对账单日期会比实际早一天（北京时间 0:00–8:00 渲染时尤甚）。
+ */
+export function fmtTs(ts, offsetMin = SITE_TZ_OFFSET_MIN) {
+  return dayStr(ts, offsetMin);
 }
 
 export function escHtml(s) {
@@ -143,7 +147,8 @@ export function renderShareHtml(r, pageUrl) {
     return `${line}<div class="flow-step ${cls}"><span class="dot"></span><br>${sd.label}${done ? ' ✓' : ''}</div>`;
   }).join('');
   const sigPanelsHtml = neededRoles.map(k => sigPanel(k, roleLabel(k))).join('');
-  const fdt = (ts) => { const x = new Date(ts); const p = n => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`; };
+  // v3.61：签字时间轴同样按站点时区格式化（原先 UTC 运行时下显示的时间比北京时间早 8 小时）
+  const fdt = (ts) => fmtDateTime(ts);
   const evtLabels = { create: '创建分享', regen: '重新生成分享', sign: '签字', revoke: '撤销分享' };
   const evtRoles = { customer: '客户', handler: '经手人', reviewer: '复核' };
   const tlItems = (r.events || []).map(e => {

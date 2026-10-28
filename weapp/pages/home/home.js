@@ -1,5 +1,5 @@
 const api = require('../../utils/request.js');
-const { ensureLogin, toast } = require('../../utils/util.js');
+const { ensureLogin, toast, withToday } = require('../../utils/util.js');
 
 function greeting() {
   const h = new Date().getHours();
@@ -43,7 +43,7 @@ Page({
     // 任一失败只降级自己，不影响另一块展示。
     const [invRes, sumRes] = await Promise.all([
       api.get('/api/inventory?pageSize=1').catch(() => null),
-      api.get('/api/invoices/summary').catch(() => null),
+      api.get(withToday('/api/invoices/summary')).catch(() => null),
     ]);
     const r = invRes;
     if (r != null) {

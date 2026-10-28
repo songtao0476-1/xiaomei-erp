@@ -1,5 +1,6 @@
 // 小莓ERP系统 —— 通用工具：加密 / JWT / CORS / 响应
 // 全用 Web Crypto，零 node:crypto 依赖（Workers 原生）
+import { ymdCompact, SITE_TZ_OFFSET_MIN } from './day.js';
 
 export function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
@@ -121,11 +122,9 @@ export function bearer(req) {
   return null;
 }
 
-// 生成单号 PR/SA/TR-YYYYMMDD-NNN
+// 生成单号 PR/SA/TR-YYYYMMDD-NNN（日期走站点口径，与 store.nextCode 一致）
 export function makeCode(prefix, seq) {
-  const d = new Date();
-  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-  return `${prefix}-${ymd}-${String(seq).padStart(3, '0')}`;
+  return `${prefix}-${ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN)}-${String(seq).padStart(3, '0')}`;
 }
 
 export function now() {

@@ -46,8 +46,8 @@ t('⑨ 卡片用 f.money 渲染金额（不裸拼数字）', /f\.money\(inv\.out
 t('⑩ 隐藏条件含 inv.show 与 inv.pending（接口不可用/无待核票时不显示）',
   /wx:if="\{\{inv\.show && inv\.pending > 0\}\}"/.test(wxml));
 t('⑪ data 中已声明 inv 初值（防 undefined 渲染）', /inv:\s*\{\s*show:\s*false/.test(js));
-t('⑫ 接口异常时降级为隐藏而非报错抛出',
-  /api\.get\('\/api\/invoices\/summary'\)\.catch\(\(\) => null\)/.test(js));
+t('⑫ 接口异常时降级为隐藏而非报错抛出（v3.62：请求带本地 today，catch 语义不变）',
+  /api\.get\(withToday\('\/api\/invoices\/summary'\)\)\.catch\(\(\) => null\)/.test(js));
 t('⑬ 样式类 .invcard 已在 wxss 定义（无样式悬挂）', /\.invcard\s*\{/.test(wxss));
 t('⑭ 首页不新增串行请求（loadStats 内库存与发票概览并发拉取）', (() => {
   const i = js.indexOf('async loadStats');

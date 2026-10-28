@@ -1,5 +1,5 @@
 const api = require('../../utils/request.js');
-const { ensureLogin, toast } = require('../../utils/util.js');
+const { ensureLogin, toast, withToday } = require('../../utils/util.js');
 
 // 核销方式（与 Web 端下拉选项保持同一口径，便于两端流水对得上）
 const METHODS = ['银行转账', '现金', '微信', '支付宝', '承兑汇票', '冲抵'];
@@ -39,7 +39,8 @@ Page({
 
   async loadSummary() {
     try {
-      const r = await api.get('/api/invoices/summary');
+      // v3.62：带上手机本地「今天」，与 Web 端逾期口径一致（服务端仍会兜底站点时区）
+      const r = await api.get(withToday('/api/invoices/summary'));
       this.setData({ summary: r || null });
     } catch (e) { /* 非阻断 */ }
   },
@@ -55,7 +56,7 @@ Page({
       // v3.59：offset 分页——「加载更多」按已加载条数续取被 limit 截断的更早数据
       const loaded = append ? (this.data.list || []).length : 0;
       q.push('limit=500', 'offset=' + loaded);
-      const r = await api.get('/api/invoices?' + q.join('&'));
+      const r = await api.get(withToday('/api/invoices?' + q.join('&')));
       const rows = (r && r.rows) || [];
       this.setData({
         list: append ? (this.data.list || []).concat(rows) : rows,
@@ -120,7 +121,7 @@ Page({
   // 详情 + 核销流水（GET /api/invoices/:id 同时返回 invoice 与 settlements）
   async loadDetail(id) {
     try {
-      const r = await api.get('/api/invoices/' + id);
+      const r = await api.get(withToday('/api/invoices/' + id));
       if (!r || r.error || !r.invoice) return;
       this.applyDetail(r);
     } catch (e) { toast(e.message || '详情加载失败'); }

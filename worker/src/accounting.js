@@ -5,6 +5,10 @@
 //  3. 过账不可逆：posted 凭证禁止改删；作废走 voidVoucher 留痕。
 //  4. 多账套隔离：accounts/vouchers 都带 owner，所有 SQL 必带 owner=?。
 //  5. 报表口径：损益/成本类进利润表；资产/负债/权益进资产负债表。
+//  6. v3.61：借贷平衡容差统一取 eps.js 的 MONEY_EPS（原先本文件内 6 处硬编码「半分钱」，
+//     与前端凭证页各写一份，改一处即漂移）。
+import { MONEY_EPS } from './eps.js';
+import { monthOf, SITE_TZ_OFFSET_MIN } from './day.js';
 
 async function all(db, sql, params = []) {
   return (await db.prepare(sql).bind(...params).all()).results;
@@ -134,10 +138,13 @@ export async function updateAccount(db, owner, id, b) {
 }
 
 // ---------- 凭证：号 / 增改 / 过账 / 作废 ----------
+/**
+ * 会计期间 'YYYY-MM'（v3.61：改按站点时区）。
+ * 原先取本地字段，在 UTC 运行时下等于 UTC 月份 —— 北京时间每月 1 日 0:00–8:00 录的凭证
+ * 会落到上一个期间，月末结账口径随之错位。
+ */
 function periodOf(ts) {
-  const d = new Date(Number(ts) || Date.now());
-  const p = x => String(x).padStart(2, '0');
-  return d.getFullYear() + '-' + p(d.getMonth() + 1);
+  return monthOf(Number(ts) || Date.now(), SITE_TZ_OFFSET_MIN);
 }
 async function nextVoucherCode(db, owner, period) {
   const r = await first(db, 'SELECT COUNT(*) c FROM vouchers WHERE owner=? AND period=?', [owner, period]);
@@ -160,7 +167,7 @@ function normEntries(entries) {
     out.push({ account_id: aid, summary: e.summary || null, debit: +d.toFixed(2), credit: +c.toFixed(2), party_id: e.party_id || null });
   }
   if (!out.length) return { error: 'all_zero' };
-  if (Math.abs(sd - sc) > 0.005) return { error: 'not_balanced', debit: +sd.toFixed(2), credit: +sc.toFixed(2) };
+  if (Math.abs(sd - sc) > MONEY_EPS) return { error: 'not_balanced', debit: +sd.toFixed(2), credit: +sc.toFixed(2) };
   return { entries: out };
 }
 /** 校验分录引用的科目都属于该账套 */
@@ -229,7 +236,7 @@ export async function postVoucher(db, owner, id, user) {
   const s = await first(db,
     'SELECT COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c, COUNT(*) n FROM voucher_entries WHERE voucher_id=?', [id]);
   if (!s || Number(s.n) === 0) return { error: 'no_entries' };
-  if (Math.abs(Number(s.d) - Number(s.c)) > 0.005) return { error: 'not_balanced', debit: Number(s.d), credit: Number(s.c) };
+  if (Math.abs(Number(s.d) - Number(s.c)) > MONEY_EPS) return { error: 'not_balanced', debit: Number(s.d), credit: Number(s.c) };
   await run(db,
     "UPDATE vouchers SET status='posted', poster_user_id=?, poster_name=?, posted_at=? WHERE id=? AND owner=?",
     [(user && user.id) || null, (user && user.name) || null, Date.now(), id, owner]);
@@ -328,7 +335,7 @@ export async function reportTrialBalance(db, owner, opts = {}) {
     period: opts.period || null,
     rows: withData,
     total_debit: sd, total_credit: sc,
-    balanced: Math.abs(sd - sc) < 0.005,
+    balanced: Math.abs(sd - sc) < MONEY_EPS,
     diff: +(sd - sc).toFixed(2),
   };
 }
@@ -516,7 +523,7 @@ export async function closingVoucher(db, owner, period, user) {
   }
   if (!entries.length) return { error: 'nothing_to_close', period: p };
   const pl = +(income - expense).toFixed(2);
-  if (Math.abs(pl) > 0.005) {
+  if (Math.abs(pl) > MONEY_EPS) {
     if (pl > 0) entries.push({ account_id: profitId, summary: '本期利润结转', debit: 0, credit: pl });
     else entries.push({ account_id: profitId, summary: '本期亏损结转', debit: -pl, credit: 0 });
   }
@@ -593,7 +600,7 @@ export async function openingCheck(db, owner) {
   const diff = +(dt - ct).toFixed(2);
   return {
     rows: items, debit_total: dt, credit_total: ct,
-    balanced: Math.abs(diff) < 0.005, diff,
+    balanced: Math.abs(diff) < MONEY_EPS, diff,
     asset_total: +items.filter(i => i.category === 'asset').reduce((s, i) => s + i.balance, 0).toFixed(2),
     liability_total: +items.filter(i => i.category === 'liability').reduce((s, i) => s + i.balance, 0).toFixed(2),
     equity_total: +items.filter(i => i.category === 'equity').reduce((s, i) => s + i.balance, 0).toFixed(2),

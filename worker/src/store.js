@@ -1,6 +1,28 @@
 // 小莓ERP系统 —— 数据访问层（全部走 D1）
 // 约定：所有写操作结束调用 bumpRevision 触发多端实时同步
 import { genToken, bytesToHex } from './util.js';
+// v3.61 口径收敛：金额容差与业务日期都改为「单一真源」
+//   · INV_EPS / MONEY_EPS 定义在 eps.js（前端经 /api/me 下发，不再各写一份）
+//   · 逾期「今天」统一走 day.js（站点时区 + 客户端 today 覆盖，修 UTC 少算 1 天的缺陷）
+import { INV_EPS, MONEY_EPS } from './eps.js';
+import { dayStr, validDay, dayDiff, resolveToday, dayStartTs, monthStartTs, ymdCompact,
+  normOffset, SITE_TZ_OFFSET_MIN } from './day.js';
+
+// ============================================================================
+// 站点日界 SQL（v3.61）
+// ----------------------------------------------------------------------------
+// 真实缺陷：D1 的运行环境 TZ 是 UTC，SQLite 的 'localtime' 修饰符等价于 UTC，
+// 所以 `date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch')` 分出来的「日」其实是 UTC 日：
+// 对 UTC+8 用户，每天 16:00(=UTC 08:00) 之前入账的单据会被算到「前一天」，
+// 报表按日趋势、团队/对账分日、现金流日线全部错位，与页面顶部「今日」口径打架。
+// 现在统一显式加站点偏移秒数，日界 = 站点当天 00:00。
+// 注：偏移取站点默认值（与 day.js SITE_TZ_OFFSET_MIN 同源），部署期如需换时区同步改两处。
+const TZ_SHIFT_SEC = SITE_TZ_OFFSET_MIN * 60;
+/** 站点「日」表达式：date(列/1000 + 站点偏移, 'unixepoch') */
+const daySql = (col) => `date(${col}/1000 + ${TZ_SHIFT_SEC},'unixepoch')`;
+/** 站点「日期时间」表达式：datetime(列/1000 + 站点偏移, 'unixepoch') */
+const dtSql = (col) => `datetime(${col}/1000 + ${TZ_SHIFT_SEC},'unixepoch')`;
+export { INV_EPS, MONEY_EPS };
 
 async function all(db, sql, params = []) {
   return (await db.prepare(sql).bind(...params).all()).results;
@@ -1680,8 +1702,8 @@ async function writeItems(db, table, orderId, items, cols, idCol = 'order_id') {
 
 // 单号自增序号
 async function nextCode(db, owner, table, prefix) {
-  const d = new Date();
-  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  // v3.61：单号里的日期前缀改用站点时区（Workers 是 UTC，原先北京时间 0:00–8:00 建单会写成昨天的日期）
+  const ymd = ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN);
   const like = `${prefix}-${ymd}-%`;
   const row = await first(db, `SELECT COUNT(*) c FROM ${table} WHERE code LIKE ?`, [like]);
   const seq = (row ? row.c : 0) + 1;
@@ -1690,9 +1712,9 @@ async function nextCode(db, owner, table, prefix) {
 
 // ---------- 报表 ----------
 export async function reportOverview(db, owner) {
-  const today0 = new Date(); today0.setHours(0, 0, 0, 0);
-  const t0 = today0.getTime();
-  const month0 = new Date(today0.getFullYear(), today0.getMonth(), 1).getTime();
+  // v3.61：今日/本月聚合起点改按站点时区（原先 setHours(0) 在 UTC 运行时下等于 UTC 零点，对 UTC+8 用户偏移 8 小时）
+  const t0 = dayStartTs(Date.now(), SITE_TZ_OFFSET_MIN);
+  const month0 = monthStartTs(Date.now(), SITE_TZ_OFFSET_MIN);
   const [counts, todaySales, monthSales, low] = await Promise.all([
     first(db, `SELECT
       (SELECT COUNT(*) FROM products WHERE owner=?) AS products,
@@ -1718,7 +1740,7 @@ export async function reportOverview(db, owner) {
 }
 export async function reportSalesByDay(db, owner, days = 14) {
   const rows = await all(db,
-    `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(total),0) AS total, COUNT(*) AS cnt
+    `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(total),0) AS total, COUNT(*) AS cnt
      FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at >= ?
      GROUP BY day ORDER BY day`,
     [owner, Date.now() - days * 86400000]);
@@ -1791,7 +1813,7 @@ export async function reportProfit(db, owner, fromTs = 0, toTs = Date.now()) {
 // 利润表按日下钻（确认销售单逐日收入/毛利/订单，扣减当日确认退货），复用 reportSalesByDay 口径加毛利
 export async function reportProfitByDay(db, owner, fromTs = 0, toTs = Date.now()) {
   const rows = await all(db,
-    `SELECT date(so.created_at/1000,'unixepoch','localtime') AS day,
+    `SELECT date(so.created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
             COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
             COALESCE(SUM(si.qty*si.price),0) AS revenue,
             COUNT(DISTINCT so.id) AS orders
@@ -1800,7 +1822,7 @@ export async function reportProfitByDay(db, owner, fromTs = 0, toTs = Date.now()
      GROUP BY day`, [owner, fromTs, toTs]);
   // 扣减当日确认的销售退货（同一 day 归并）
   const rets = await all(db,
-    `SELECT date(sr.confirmed_at/1000,'unixepoch','localtime') AS day,
+    `SELECT date(sr.confirmed_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
             COALESCE(SUM(sri.qty*(sri.price-sri.cost)),0) AS gross,
             COALESCE(SUM(sri.qty*sri.price),0) AS revenue,
             COUNT(DISTINCT sr.id) AS orders
@@ -2074,7 +2096,7 @@ export async function reportCashFlow(db, owner, days = 30) {
            COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
     FROM payments WHERE owner=? AND created_at>=?`, [owner, cut]);
   const byDay = await all(db, `
-    SELECT date(created_at/1000,'unixepoch','localtime') AS day,
+    SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
       COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
       COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
     FROM payments WHERE owner=? AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut]);
@@ -2169,7 +2191,8 @@ export async function reportInventoryHealth(db, owner, { slowDays = 90, windowDa
 // 并补两笔驾驶舱专属口径：①本月经营费用（expenses 表，用于算净利）②在修服务工单数。
 export async function reportCockpit(db, owner) {
   const now = Date.now();
-  const month0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  // v3.61：驾驶舱「本月经营费用」同样按站点时区取月初
+  const month0 = monthStartTs(now, SITE_TZ_OFFSET_MIN);
   const svcOpen = (await first(db,
     `SELECT COUNT(*) c FROM service_orders WHERE owner=? AND status IN ('progress','settle','done')`, [owner])).c;
   const monthExpense = Number((await first(db,
@@ -5306,7 +5329,7 @@ function toCsv(headers, rows){
 }
 const num2=n=>Number(n||0).toFixed(2);
 const EX_STATUS_LBL={draft:'草稿',confirmed:'已确认',cancelled:'已作废'};
-const EX_DT=t=>`datetime(${t}.created_at/1000,'unixepoch','localtime')`;
+const EX_DT=t=>dtSql(`${t}.created_at`);
 
 export async function exportModuleCsv(db, owner, type){
   let filename='', headers=[], rows=[];
@@ -5427,7 +5450,7 @@ export async function exportModuleCsv(db, owner, type){
     case 'stocklogs': {
       const rs=await all(db,
         `SELECT l.id,
-                datetime(l.created_at/1000,'unixepoch','localtime') AS created_at_str,
+                datetime(l.created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS created_at_str,
                 p.name AS product_name,p.sku AS sku,w.name AS warehouse_name,
                 l.type,l.qty_change,
                 COALESCE(so.code,po.code,tr.code,st.code,sr.code,pr.code) AS ref_code
@@ -6097,7 +6120,8 @@ export async function serviceTransferToSale(db, owner, orderId, lines, saleData 
  * 为什么不新增「核销状态列」：金额本身就是可核验的真相，派生即可，历史发票
  * 零回填就能正确显示「未核销」，也杜绝了「状态列与流水金额对不上」的双写漂移。
  * ========================================================================== */
-export const INV_EPS = 1e-6;
+// INV_EPS / MONEY_EPS 已定义于 eps.js（文件头 import 后统一 re-export），此处不再重复声明，
+// 避免「后端两份常量、改一处漏一处」的老问题重演。
 /** 由金额派生核销状态（纯函数，前后端同口径） */
 export function settleStatusOf(inv) {
   if (!inv) return 'unsettled';
@@ -6108,44 +6132,42 @@ export function settleStatusOf(inv) {
   if (st + INV_EPS >= amt) return 'settled';
   return 'partial';
 }
-/** 本地日期字符串 YYYY-MM-DD（逾期一律按「到期日 < 今天」比较，避免时分秒/时区把当天算成逾期） */
-function dayStr(ts = Date.now()) {
-  const d = new Date(Number(ts) || Date.now());
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-/** 到期日归一化为 YYYY-MM-DD；缺失/非法返回 '' */
+/** 到期日归一化为 YYYY-MM-DD；缺失/非法返回 ''（与 day.js validDay 同口径） */
 function dueDay(v) {
-  const s = String(v || '').trim().slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  return validDay(v);
 }
 /**
  * 逾期天数（v3.60）：>0 表示已逾期。
  * 口径与 invoiceSummary.overdue 完全一致：非作废 + 尚有未核销余额 + 有到期日 + 到期日早于今天。
- * 列表页据此在行内显示「逾期 N 天」，看板据此统计逾期张数/金额，两端不再各算一套。
+ * v3.61：第三参 todayInput 允许显式指定「今天」（客户端本地日期优先，见 day.js），
+ *        未传则回落到站点时区当天 —— 修掉 UTC 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
  */
-export function invoiceOverdueDays(inv, now = Date.now()) {
+export function invoiceOverdueDays(inv, now = Date.now(), todayInput = '') {
   if (!inv || String(inv.status) === 'void') return 0;
   const remain = Number(inv.amount || 0) - Number(inv.settled_amt || 0);
   if (!(remain > INV_EPS)) return 0;
   const due = dueDay(inv.due_date);
   if (!due) return 0;
-  const today = dayStr(now);
+  const today = resolveToday(todayInput, now);
   if (due >= today) return 0;
-  return Math.max(0, Math.round((Date.parse(today + 'T00:00:00') - Date.parse(due + 'T00:00:00')) / 86400000));
+  return Math.max(0, dayDiff(today, due));
 }
 /** 列表/详情统一装饰：补 remain / settle_status / overdue_days 三个派生字段，前端不再各算一遍 */
-function decorateInvoice(inv, now = Date.now()) {
+function decorateInvoice(inv, now = Date.now(), todayInput = '') {
   if (!inv) return inv;
   const amt = Number(inv.amount || 0);
   const st = Number(inv.settled_amt || 0);
   const status = settleStatusOf(inv);
   return { ...inv, settle_status: status, remain: status === 'void' ? 0 : Number(Math.max(0, amt - st).toFixed(2)),
-    overdue_days: invoiceOverdueDays(inv, now) };
+    overdue_days: invoiceOverdueDays(inv, now, todayInput) };
 }
 export async function listInvoices(db, owner, { order_kind = '', order_id = 0, status = '', direction = '',
-  settle = '', party_id = 0, q = '', from = 0, to = 0, limit = 500, offset = 0, overdue = '' } = {}) {
+  settle = '', party_id = 0, q = '', from = 0, to = 0, limit = 500, offset = 0, overdue = '',
+  today: todayInput = '', tz = SITE_TZ_OFFSET_MIN } = {}) {
   const nowTs = Date.now();
+  // v3.61：逾期判定的「今天」单一入口 —— 客户端本地日期（today）优先，否则按站点时区推算，
+  // 不再直接用 UTC 日期（Workers 运行时是 UTC，会让中国用户每天 0:00–8:00 少算 1 天逾期）。
+  const todayStr = resolveToday(todayInput, nowTs, tz);
   let where = `owner=?`;
   const args = [owner];
   if (order_kind) { where += ` AND order_kind=?`; args.push(order_kind); }
@@ -6176,7 +6198,7 @@ export async function listInvoices(db, owner, { order_kind = '', order_id = 0, s
   // 却无法把台账切到「只看逾期」去逐张催收，只能人工比对到期日。
   const wantOverdue = overdue === true || overdue === 1 || String(overdue) === '1'
     || String(overdue).toLowerCase() === 'true' || String(overdue).toLowerCase() === 'overdue';
-  const today = dayStr(nowTs);
+  const today = todayStr;
   // v3.60 修正：SQL 侧原先只判「非空」，形如 '2024/01/01' 这类脏数据会被字典序当成逾期
   // （'2024/01/01' < '2026-09-29'），而 JS 侧 dueDay() 会因格式不合法返回 0，
   // 造成「列表筛选把脏数据算成逾期、行内 overdue_days 却是 0」的自相矛盾。
@@ -6216,7 +6238,7 @@ export async function listInvoices(db, owner, { order_kind = '', order_id = 0, s
   // （顺序写反会让筛选条件整体错位、聚合恒为 0）。
   const hitTotal = Number(aggRow?.n || 0);
   const rows = (await all(db, `SELECT * FROM invoices WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`, [...args, capped, off]))
-    .map((r) => decorateInvoice(r, nowTs));
+    .map((r) => decorateInvoice(r, nowTs, todayStr));
   const money2 = (v) => Number(Number(v || 0).toFixed(2));
   // 看板口径：命中集全量（与 hit_total 同分母），前端不必二次拉取，也不会与「仅显示 M 张」打架
   const summary = {
@@ -6236,14 +6258,18 @@ export async function listInvoices(db, owner, { order_kind = '', order_id = 0, s
   const loaded = off + rows.length;
   return { rows, total: rows.length, hit_total: hitTotal, offset: off, loaded,
     remaining: Math.max(0, hitTotal - loaded), truncated: hitTotal > loaded, limit: capped,
-    summary, inv_eps: INV_EPS };
+    summary, inv_eps: INV_EPS, money_eps: MONEY_EPS,
+    // v3.61：把本次判定用的「今天」原样带回，前端可据此显示口径、也可核对是否被客户端 today 覆盖
+    today: todayStr, tz_offset: normOffset(tz) };
 }
-export async function getInvoice(db, owner, invId) {
+export async function getInvoice(db, owner, invId, { today: todayInput = '', tz = SITE_TZ_OFFSET_MIN } = {}) {
   const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
   if (!inv) return { error: 'not_found' };
   const settlements = await all(db,
     `SELECT * FROM invoice_settlements WHERE owner=? AND invoice_id=? ORDER BY id DESC`, [owner, invId]);
-  return { invoice: decorateInvoice(inv), settlements, inv_eps: INV_EPS };
+  // v3.61：详情行内逾期天数与列表/看板同口径（同一个 today 来源），避免「列表说逾期 3 天、详情说 2 天」
+  const todayStr = resolveToday(todayInput, Date.now(), tz);
+  return { invoice: decorateInvoice(inv, Date.now(), todayStr), settlements, inv_eps: INV_EPS, money_eps: MONEY_EPS, today: todayStr };
 }
 /**
  * 开票（v3.46 扩展）：单据开票（sale/service）+ 手工登记（order_kind='manual'）。
@@ -6408,7 +6434,7 @@ export async function voidInvoice(db, owner, invId, reason = '') {
   return { ok: true };
 }
 /** 可用于核销的收款/付款单池：方向匹配、未作废、且尚未被本票全额认领的建议额 */
-export async function invoiceSettleCandidates(db, owner, invId) {
+export async function invoiceSettleCandidates(db, owner, invId, { today: todayInput = '', tz = SITE_TZ_OFFSET_MIN } = {}) {
   const inv = await first(db, `SELECT * FROM invoices WHERE id=? AND owner=?`, [invId, owner]);
   if (!inv) return { error: 'not_found' };
   const want = inv.direction === 'in' ? 'pay' : 'receive';
@@ -6430,16 +6456,18 @@ export async function invoiceSettleCandidates(db, owner, invId) {
     const left = Number(Math.max(0, Number(r.amount || 0) - Number(usedMap[String(r.id)] || 0)).toFixed(2));
     return { ...r, claimed: Number(usedMap[String(r.id)] || 0), available: left };
   }).filter(r => r.available > INV_EPS);
-  return { invoice: decorateInvoice(inv), direction: inv.direction, want, remain, rows: list };
+  return { invoice: decorateInvoice(inv, Date.now(), resolveToday(todayInput, Date.now(), tz)), direction: inv.direction, want, remain, rows: list, inv_eps: INV_EPS, money_eps: MONEY_EPS };
 }
 /** 核销看板：销项/进项税额、未核销账龄（按到期日/账期）*/
-export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
+export async function invoiceSummary(db, owner, { from = 0, to = 0, today: todayInput = '', tz = SITE_TZ_OFFSET_MIN } = {}) {
   const args = [owner];
   let w = `owner=?`;
   if (from) { w += ` AND created_at>=?`; args.push(Number(from)); }
   if (to) { w += ` AND created_at<=?`; args.push(Number(to)); }
   const now = Date.now();
-  const rows = (await all(db, `SELECT * FROM invoices WHERE ${w}`, args)).map(r => decorateInvoice(r, now));
+  // v3.61：看板与台账共用同一个「今天」（客户端 today 优先 → 站点时区兜底），跨时区不再差 1 天
+  const todayStr = resolveToday(todayInput, now, tz);
+  const rows = (await all(db, `SELECT * FROM invoices WHERE ${w}`, args)).map(r => decorateInvoice(r, now, todayStr));
   const live = rows.filter(r => r.settle_status !== 'void');
   const agg = (rs) => ({
     count: rs.length,
@@ -6450,7 +6478,7 @@ export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
   });
   // v3.60：逾期判定改用共享函数 invoiceOverdueDays（与列表页 overdue_days / 逾期筛选同口径：
   // 到期日「早于今天」才算逾期，当天到期不算），看板与台账不再各算一套。
-  const overdue = live.filter(r => invoiceOverdueDays(r, now) > 0);
+  const overdue = live.filter(r => invoiceOverdueDays(r, now, todayStr) > 0);
   return {
     all: agg(rows), live: agg(live),
     out: agg(live.filter(r => r.direction !== 'in')),
@@ -6461,9 +6489,12 @@ export async function invoiceSummary(db, owner, { from = 0, to = 0 } = {}) {
     void_cnt: rows.length - live.length,
     overdue: { count: overdue.length, amount: Number(overdue.reduce((s, r) => s + r.remain, 0).toFixed(2)),
       // v3.60：top 带上 overdue_days，前端看板「逾期 TOP」直接显示天数，无需再自行推算到期日
-      top: overdue.sort((a, b) => b.remain - a.remain).slice(0, 8).map(r => ({ id: r.id, code: r.code, party: r.customer_name, remain: r.remain, due_date: r.due_date, overdue_days: invoiceOverdueDays(r, now) })) },
+      top: overdue.sort((a, b) => b.remain - a.remain).slice(0, 8).map(r => ({ id: r.id, code: r.code, party: r.customer_name, remain: r.remain, due_date: r.due_date, overdue_days: invoiceOverdueDays(r, now, todayStr) })) },
     net_remain: Number((agg(live.filter(r => r.direction !== 'in')).remain - agg(live.filter(r => r.direction === 'in')).remain).toFixed(2)),
     inv_eps: INV_EPS,
+    money_eps: MONEY_EPS,
+    // v3.61：看板也回传本次判定用的「今天」与站点时区偏移，便于前端核对口径
+    today: todayStr, tz_offset: normOffset(tz),
   };
 }
 
@@ -6636,7 +6667,7 @@ export async function warehouseReportDetail(db, owner, whId) {
   if (!w) return null;
   const t30 = _wrep30d();
   const [trend, lowstock, transferOut, transferIn, recentSales, topParts] = await Promise.all([
-    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(total),0) AS amt, COUNT(*) AS cnt
+    all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(total),0) AS amt, COUNT(*) AS cnt
              FROM sales_orders WHERE owner=? AND status='confirmed' AND warehouse_id=? AND created_at>=?
              GROUP BY day ORDER BY day`, [owner, whId, t30]),
     all(db, `SELECT p.id,p.name,p.sku,p.safety_stock,COALESCE(SUM(i.qty),0) AS qty
@@ -6907,7 +6938,8 @@ export async function financeTransactions(db, owner, f = {}) {
 // 财务概览：本月收支/费用、累计结余、应收应付、近30天现金流
 export async function financeOverview(db, owner) {
   const now = Date.now(), D = 86400000;
-  const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0); const monthStart = ms.getTime();
+  // v3.61：月初按站点时区（原 setDate(1)+setHours(0) 在 UTC 运行时下等于 UTC 月初，UTC+8 用户月报少算前 8 小时）
+  const monthStart = monthStartTs(now, SITE_TZ_OFFSET_MIN);
   const cut30 = now - 30 * D;
   const [mIn, mOut, mFee, aIn, aOut, aFee, recv, pay, payByDay, expByDay, overdue] = await Promise.all([
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM payments WHERE owner=? AND dir='receive' AND voided=0 AND created_at>=?`, [owner, monthStart]),
@@ -6918,11 +6950,11 @@ export async function financeOverview(db, owner) {
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0`, [owner]),
     agingReport(db, owner, 'receive'),
     agingReport(db, owner, 'pay'),
-    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day,
+    all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
         COALESCE(SUM(CASE WHEN dir='receive' AND voided=0 THEN amount END),0) AS income,
         COALESCE(SUM(CASE WHEN dir='pay' AND voided=0 THEN amount END),0) AS expense
       FROM payments WHERE owner=? AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
-    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(amount),0) AS fee
+    all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(amount),0) AS fee
       FROM expenses WHERE owner=? AND voided=0 AND created_at>=? GROUP BY day ORDER BY day`, [owner, cut30]),
   ]);
   const dayMap = new Map();
@@ -6953,7 +6985,7 @@ export async function financePnl(db, owner, days = 30, from = 0, to = 0) {
     reportProfit(db, owner, fromTs, t2),
     first(db, `SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=?`, [owner, fromTs, t2]),
     reportProfitByDay(db, owner, fromTs, t2),
-    all(db, `SELECT date(created_at/1000,'unixepoch','localtime') AS day, COALESCE(SUM(amount),0) v FROM expenses
+    all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day, COALESCE(SUM(amount),0) v FROM expenses
       WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=? GROUP BY day`, [owner, fromTs, t2]),
   ]);
   const fees = Number(feeAgg?.v || 0);
@@ -7064,23 +7096,29 @@ export function normSn(raw) {
   return String(raw == null ? '' : raw).replace(/\s+/g, '').toUpperCase();
 }
 
-/** 时间戳 → 'YYYY-MM-DD'（UTC，与批次效期同口径） */
+/**
+ * 时间戳 → 'YYYY-MM-DD'（v3.61：改为「站点时区」口径，与发票逾期 / 业务日期统一）。
+ * 此前用 UTC 字段：Workers 运行时是 UTC，中国用户每天 00:00–08:00 生成/比较出来的
+ * 日期仍是昨天 —— 质保到期日少 1 天、质保临期/过期统计也少算一天。
+ */
 function snYmd(ts) {
-  const d = new Date(Number(ts) || Date.now());
-  const p = (n) => String(n).padStart(2, '0');
-  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+  return dayStr(ts, SITE_TZ_OFFSET_MIN);
 }
 /** 质保到期日：基准时间 + N 个月（月末对齐，如 1/31 + 1 月 = 2/28） */
 export function warrantyUntil(baseTs, months) {
   const m = Number(months) || 0;
   if (m <= 0) return null;
-  const d = new Date(Number(baseTs) || Date.now());
+  const OFF = SITE_TZ_OFFSET_MIN * 60000;
+  const ts = Number(baseTs) || Date.now();
+  // v3.61：先在「站点本地时间轴」上做月末对齐（否则北京时间 20:00 之后建单会算成次日基准），
+  // 再平移回真实时间轴交给 snYmd 取日期。
+  const d = new Date(ts + OFF);
   const day = d.getUTCDate();
   d.setUTCDate(1);
   d.setUTCMonth(d.getUTCMonth() + m);
   const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
   d.setUTCDate(Math.min(day, last));
-  return snYmd(d.getTime());
+  return snYmd(d.getTime() - OFF);
 }
 
 /** 写一条流水（内部）。失败不影响主流程 —— 流水是审计增强，不是业务前提。 */

@@ -77,6 +77,10 @@ import {
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
+// v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
+// day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
+import { INV_EPS, MONEY_EPS } from './eps.js';
+import { dayStr, tzOffsetOf } from './day.js';
 import {
   seedAccounts, listAccounts, createAccount, updateAccount,
   createVoucher, updateVoucher, postVoucher, voidVoucher, getVoucher, listVouchers, deleteVoucher,
@@ -225,7 +229,8 @@ function isFreeTierEnv(env) { return String((env && env.FREE_TIER) || '') === '1
 /** 每日备份（分片；付费档保持原聚合单文件语义）。 */
 async function runDailyBackup(env) {
   const db = env.DB;
-  const date = new Date().toISOString().slice(0, 10);
+  // v3.61：备份按「站点时区日期」分片，与账套业务日期同口径（原先 UTC 日期，中国用户早上看到的是昨天的备份目录）
+  const date = dayStr(Date.now(), tzOffsetOf(env));
   const free = isFreeTierEnv(env);
   const owners = (await db.prepare('SELECT id FROM users').all()).results.map((u) => u.id);
   const done = new Set();
@@ -277,7 +282,7 @@ async function runDailyBackup(env) {
  */
 async function maybeDailyBackup(env, ctx) {
   if (!env || !env.FILES || !env.DB) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = dayStr(Date.now(), tzOffsetOf(env));
   if (globalThis.__xmBackupDone === today) return;
   const now = Date.now();
   if (globalThis.__xmBackupCheckAt && now - globalThis.__xmBackupCheckAt < 5 * 60 * 1000) return;
@@ -604,6 +609,11 @@ export default {
         industry: ind,
         terms: industryTerms(ind),
         features_enabled: act && act.features_enabled !== undefined ? act.features_enabled : null,
+        // v3.61：金额容差与「今天」口径一次性下发 —— 前端不再各自硬编码 0.005、也不再自行按本机时区算逾期基准日
+        inv_eps: INV_EPS,
+        money_eps: MONEY_EPS,
+        tz_offset: tzOffsetOf(env),
+        today: dayStr(Date.now(), tzOffsetOf(env)),
       });
     }
     // ---- 演示账号：切换演示账套的行业模板（v3.56）----
@@ -1879,7 +1889,7 @@ export default {
         const args = noOwner.has(t) ? [] : [wsid];
         dump[t] = (await db.prepare(sql).bind(...args).all()).results;
       }
-      const date = new Date().toISOString().slice(0, 10);
+      const date = dayStr(Date.now(), tzOffsetOf(env));
       const key = `backups/u${wsid}-${date}.json`;
       const payload = JSON.stringify(dump);
       await env.FILES.put(key, payload, { httpMetadata: { contentType: 'application/json' } });
@@ -2752,12 +2762,17 @@ export default {
         limit: Number(url.searchParams.get('limit') || 500),
         offset: Number(url.searchParams.get('offset') || 0),
         overdue: url.searchParams.get('overdue') || '',
+        // v3.61：客户端可传本地日期 today=YYYY-MM-DD 覆盖服务端站点日期（跨时区逾期口径一致）；
+        // tz 为站点时区偏移兜底（env.TZ_OFFSET，默认 UTC+8），非法值在 day.js 内回落
+        today: url.searchParams.get('today') || '',
+        tz: tzOffsetOf(env),
       }));
     }
     // 核销看板（须排在 /api/invoices/:id 之前，避免 'summary' 被当作 id）
     if (p === '/api/invoices/summary' && method === 'GET') {
       return json(await invoiceSummary(db, wsid, {
         from: Number(url.searchParams.get('from') || 0), to: Number(url.searchParams.get('to') || 0),
+        today: url.searchParams.get('today') || '', tz: tzOffsetOf(env),
       }));
     }
     if (p === '/api/invoices' && method === 'POST') {
@@ -2818,7 +2833,7 @@ export default {
     {
       const cM = p.match(/^\/api\/invoices\/(\d+)\/candidates$/);
       if (cM && method === 'GET') {
-        const r = await invoiceSettleCandidates(db, wsid, +cM[1]);
+        const r = await invoiceSettleCandidates(db, wsid, +cM[1], { today: url.searchParams.get('today') || '', tz: tzOffsetOf(env) });
         if (r.error) return fail(svcErrMsg(r), 400);
         return json(r);
       }
@@ -2827,7 +2842,7 @@ export default {
     {
       const gM = p.match(/^\/api\/invoices\/(\d+)$/);
       if (gM && method === 'GET') {
-        const r = await getInvoice(db, wsid, +gM[1]);
+        const r = await getInvoice(db, wsid, +gM[1], { today: url.searchParams.get('today') || '', tz: tzOffsetOf(env) });
         if (r.error) return fail(svcErrMsg(r), 404);
         return json(r);
       }

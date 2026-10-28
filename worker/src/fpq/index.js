@@ -10,6 +10,8 @@
 // ============================================================================
 
 import { json, fail } from '../util.js';
+// v3.61：退款/超额收款的容差统一取 eps.js 的 MONEY_EPS（原先本文件 4 处硬编码 0.005）
+import { MONEY_EPS } from '../eps.js';
 import { FPQ_PATHS, fpqConfig, fpqEnabled, fpqMissing, fpqPrivateKey, fpqPublicKey } from './config.js';
 import { fpqRequest, isSuccess, decodeBody } from './client.js';
 import { parseXml } from './xml.js';
@@ -261,7 +263,7 @@ export async function handleFpqRoutes({ request, env, db, url, p, method, wsid, 
       const ck = await checkLocalOrder(db, wsid, orderKind, +b.order_id);
       if (ck.error) return fail(ck.error === 'not_found' ? '本地单据不存在' : '单据类型无效', 400);
       orderId = +b.order_id;
-      if (ck.due + 0.005 < amount) return fail(`收款金额超过该单据未结余额 ${ck.due}`, 400);
+      if (ck.due + MONEY_EPS < amount) return fail(`收款金额超过该单据未结余额 ${ck.due}`, 400);
       if (!partyId) partyId = ck.row.customer_id || null;
     }
 
@@ -319,7 +321,7 @@ export async function handleFpqRoutes({ request, env, db, url, p, method, wsid, 
       const ck = await checkLocalOrder(db, wsid, orderKind, +b.order_id);
       if (ck.error) return fail(ck.error === 'not_found' ? '本地单据不存在' : '单据类型无效', 400);
       orderId = +b.order_id;
-      if (ck.due + 0.005 < amount) return fail(`收款金额超过该单据未结余额 ${ck.due}`, 400);
+      if (ck.due + MONEY_EPS < amount) return fail(`收款金额超过该单据未结余额 ${ck.due}`, 400);
       if (!partyId) partyId = ck.row.customer_id || null;
     }
 
@@ -435,7 +437,7 @@ export async function handleFpqRoutes({ request, env, db, url, p, method, wsid, 
       const left = +(Number(o.amount) - done).toFixed(2);
       const amount = b.amount === undefined || b.amount === '' ? left : Number(b.amount);
       if (!(amount > 0)) return fail('退款金额必须大于 0');
-      if (amount > left + 0.005) return fail(`退款金额超过可退余额 ${left}`, 400);
+      if (amount > left + MONEY_EPS) return fail(`退款金额超过可退余额 ${left}`, 400);
 
       const seq = (await listFpqRefunds(db, wsid, { order_id: o.id, limit: 500 })).length + 1;
       const refundNo = childNo(o.out_order_no, 'R', seq);
@@ -465,7 +467,7 @@ export async function handleFpqRoutes({ request, env, db, url, p, method, wsid, 
       }
       const newLeft = +(left - amount).toFixed(2);
       await updateFpqOrder(db, wsid, o.id, {
-        status: newLeft <= 0.005 ? 'refunded' : 'partial_refunded', trans_stat: 'REFUND',
+        status: newLeft <= MONEY_EPS ? 'refunded' : 'partial_refunded', trans_stat: 'REFUND',
       });
       broadcast(env, wsid, 'fpq-orders');
       broadcast(env, wsid, 'payments');

@@ -1177,7 +1177,24 @@ $('#regForm').addEventListener('submit',async e=>{
   }catch(e2){err.textContent=e2&&e2.message?e2.message:(typeof e2==='string'?e2:'开通失败');err.style.display='block';}
   finally{btn.disabled=false;btn.textContent='开通账号';}
 });
+/* v3.61：金额容差与「今天」口径 —— 前端不再各处硬编码 0.005 与自行推算逾期基准日。
+   容差由 /api/me 下发（worker/src/eps.js 单一真源）；today 取客户端本地日期（用户感知一致），
+   请求发票接口时随 today 参数带回，服务端按该日期判定逾期，跨时区不再差 1 天。 */
+const FX={moneyEps:0.005,invEps:1e-6,today:'',tzOffset:480};
+function fxApply(d){
+  if(!d)return;
+  const me=Number(d.money_eps); if(me>0&&me<1)FX.moneyEps=me;
+  const ie=Number(d.inv_eps);   if(ie>0&&ie<1)FX.invEps=ie;
+  if(d.tz_offset!==undefined&&d.tz_offset!==null&&!isNaN(Number(d.tz_offset)))FX.tzOffset=Number(d.tz_offset);
+  const local=fmtDay(Date.now());
+  FX.today=/^\d{4}-\d{2}-\d{2}$/.test(local)?local:(/^\d{4}-\d{2}-\d{2}$/.test(String(d.today||''))?String(d.today):'');
+}
+/* 发票类请求的 today 参数（本地日期优先，缺失则不传 → 服务端用站点时区兜底） */
+function fxTodayQS(){return FX.today?('today='+encodeURIComponent(FX.today)):'';}
+/* 给请求 URL 追加 today 参数（自动判定用 ? 还是 &） */
+function fxQ(url){const t=fxTodayQS();return t?(url+(url.indexOf('?')>=0?'&':'?')+t):url;}
 async function enterApp(d){
+  fxApply(d);
   if(d.token){state.token=d.token;localStorage.setItem('erp_token',d.token);}
   state.user=d.user;
   state.activeWs=d.active_workspace_id;state.role=d.role;state.wsName=(d.workspace&&d.workspace.name)||'';
@@ -1534,7 +1551,7 @@ async function switchWs(id){
     await ensureBase();
     // update /api/me check for need_setup
     const me=await get('/api/me');
-    applyPerms(me);state.wsName=(me.workspace&&me.workspace.name)||'';
+    applyPerms(me);fxApply(me);state.wsName=(me.workspace&&me.workspace.name)||'';
     if(me.workspace&&me.workspace.industry)state.regIndustry=me.workspace.industry;
     await loadFeatures();   // v3.26：切账套后重新拉取该账套的功能模块开关
     renderWsSwitch();renderUser();
@@ -5030,7 +5047,7 @@ async function openStatement(kind,id,name){
         <tbody>${(st.orders||[]).map(o=>`<tr><td><b>${esc(o.code)}</b></td>
           <td class="money" style="text-align:right">${money(o.total)}</td><td class="money" style="text-align:right">${money(o.settle)}</td>
           <td class="money" style="text-align:right;color:${o.due>0?'var(--red-hi)':'var(--txt2)'}">${money(o.due)}</td>
-          <td>${o.due>0.005?`<button class="btn btn-ghost btn-sm" onclick="partyPay('${kind}',${o.id},'${esc(o.code)}',${o.due},${st.party.id})">${kind==='customer'?'登记收款':'登记付款'}</button>`:'<span style="color:var(--txt3);font-size:12px">✓结清</span>'}</td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center;color:#999;padding:14px">暂无单据</td></tr>'}
+          <td>${o.due>FX.moneyEps?`<button class="btn btn-ghost btn-sm" onclick="partyPay('${kind}',${o.id},'${esc(o.code)}',${o.due},${st.party.id})">${kind==='customer'?'登记收款':'登记付款'}</button>`:'<span style="color:var(--txt3);font-size:12px">✓结清</span>'}</td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center;color:#999;padding:14px">暂无单据</td></tr>'}
         </tbody></table></div>
       ${(st.payments||[]).length?`<div style="margin-top:12px"><div style="font-size:13px;color:var(--txt2);margin-bottom:6px">收${kind==='customer'?'款':'付款'}记录 ${(st.payments||[]).length} 笔 · 可逐笔补记账凭证</div>
       <div class="table-wrap" style="max-height:26vh;overflow:auto"><table>
@@ -5066,13 +5083,13 @@ async function partyPay(kind,orderId,orderCode,due,partyId){
     </div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
-    <button class="btn btn-primary" onclick="doPartyPay('${kind}',${orderId},${due},'${kind==='customer'?'receive':'pay'}','${kind==='customer'?'sale':'purchase'}')">✓ 确认${label} ${money(due>0.005?due:'')}</button></div>`;
+    <button class="btn btn-primary" onclick="doPartyPay('${kind}',${orderId},${due},'${kind==='customer'?'receive':'pay'}','${kind==='customer'?'sale':'purchase'}')">✓ 确认${label} ${money(due>FX.moneyEps?due:'')}</button></div>`;
   openModal();
 }
 async function doPartyPay(kind,orderId,due,dir,okk){
   const amt=Number($('#pp_amt').value);
   if(!(amt>0))return toast('请输入大于 0 的金额','err');
-  if(amt>due+0.005)return toast(`${dir==='receive'?'收款':'付款'}金额超过未结余额 ${money(due)}`,'err');
+  if(amt>due+FX.moneyEps)return toast(`${dir==='receive'?'收款':'付款'}金额超过未结余额 ${money(due)}`,'err');
   const pid=(state._ppParty&&state._ppParty.id)||null;
   try{
     const r=await post('/api/payments',{dir:dir,order_kind:okk,order_id:orderId,party_id:pid,
@@ -9219,7 +9236,7 @@ function svcPayCell(s){
   if(s.status==='open'||s.status==='cancelled')return '<span style="color:var(--txt3);font-size:12px">—</span>';
   const total=Number(s.total||0), rec=Number(s.settle||0), due=Math.max(0,+(total-rec).toFixed(2));
   if(total<=0)return '<span style="color:var(--txt3);font-size:12px">—</span>';
-  const paidAll=due<=0.005;
+  const paidAll=due<=FX.moneyEps;
   return `<div style="font-size:12px">已收 <b class="money" style="color:${paidAll?'var(--ok,#1a9e63)':'inherit'}">${money(rec)}</b>
     ${paidAll?'<span style="color:var(--ok,#1a9e63)">✓结清</span>':`<div style="color:var(--warn,#e07800)">欠 ${money(due)}</div>`}</div>`;
 }
@@ -9241,14 +9258,14 @@ async function openSvcPay(id){
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:13px;margin-bottom:12px">
       <div style="background:var(--bg2);border-radius:8px;padding:8px;text-align:center">应收<b class="money" style="display:block;font-size:16px">${money(total)}</b></div>
       <div style="background:var(--bg2);border-radius:8px;padding:8px;text-align:center">已收<b class="money" style="display:block;font-size:16px;color:var(--ok,#1a9e63)">${money(rec)}</b></div>
-      <div style="background:var(--bg2);border-radius:8px;padding:8px;text-align:center">欠款<b class="money" style="display:block;font-size:16px;color:${due>0.005?'var(--warn,#e07800)':'inherit'}">${money(due)}</b></div>
+      <div style="background:var(--bg2);border-radius:8px;padding:8px;text-align:center">欠款<b class="money" style="display:block;font-size:16px;color:${due>FX.moneyEps?'var(--warn,#e07800)':'inherit'}">${money(due)}</b></div>
     </div>
-    ${due>0.005?`<div class="form-grid" style="margin-bottom:12px">
+    ${due>FX.moneyEps?`<div class="form-grid" style="margin-bottom:12px">
       <div><label>收款金额 *</label><input id="svp_amt" type="number" step="any" value="${due}" min="0" max="${due}"></div>
       <div><label>收款方式</label><select id="svp_method"><option>现金</option><option>微信</option><option>支付宝</option><option>银行转账</option><option>其他</option></select></div>
       <div class="full"><label>备注</label><input id="svp_note" placeholder="如：尾款 / 预付定金等"></div>
     </div>
-    <button class="btn btn-primary" style="margin-bottom:12px" onclick="svcRecordPay(${so.id})">✓ 登记收款 ${money(due>0.005?due:'')}</button>`
+    <button class="btn btn-primary" style="margin-bottom:12px" onclick="svcRecordPay(${so.id})">✓ 登记收款 ${money(due>FX.moneyEps?due:'')}</button>`
     :'<div style="color:var(--ok,#1a9e63);font-size:13px;margin-bottom:12px">✓ 本单已结清，无需再收。</div>'}
     <div style="font-size:13px;margin-bottom:6px"><b>收款记录</b></div>
     ${state._svcPays.length?`<div class="table-wrap"><table><thead><tr><th style="text-align:right">金额</th><th>方式</th><th>时间</th><th>备注</th><th></th></tr></thead>
@@ -9267,7 +9284,7 @@ async function svcRecordPay(id){
   const total=Number(so.total||0),rec=Number(so.settle||0),due=Math.max(0,+(total-rec).toFixed(2));
   const amt=Number($('#svp_amt').value);
   if(!(amt>0))return toast('请输入大于 0 的收款金额','err');
-  if(amt>due+0.005)return toast(`收款金额超过欠款 ${money(due)}`,'err');
+  if(amt>due+FX.moneyEps)return toast(`收款金额超过欠款 ${money(due)}`,'err');
   try{
     const r=await post('/api/payments',{dir:'receive',order_kind:'service',order_id:id,
       party_id:so.customer_id||null,amount:amt,method:$('#svp_method').value,note:$('#svp_note').value.trim()});
@@ -9298,7 +9315,7 @@ async function openSvcDetail(id){
     <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">单价</th><th style="text-align:right">小计</th></tr></thead>
     <tbody>${(so.items||[]).map(it=>`<tr><td>${esc(it.product_name)}</td><td style="text-align:right">${num(it.qty)}</td><td style="text-align:right">${money(it.price)}</td><td style="text-align:right">${money(Number(it.qty)*Number(it.price))}</td></tr>`).join('')}</tbody></table></div>
     <div style="text-align:right;margin-top:8px;font-size:13px">配件 <span class="money">${money(so.parts_total)}</span> ＋ 工时 <span class="money">${money(so.labor_fee)}</span><br><b style="font-size:15px">应付 <span class="money">${money(so.total)}</span></b>
-      ${so.status!=='open'&&so.status!=='cancelled'&&Number(so.total)>0?`<div style="margin-top:4px;color:${(Number(so.total)-Number(so.settle||0))>0.005?'var(--warn,#e07800)':'var(--ok,#1a9e63)'}">已收 ${money(Number(so.settle||0))} · ${(Number(so.total)-Number(so.settle||0))>0.005?('欠 '+money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))):'✓ 已结清'}</div>`:''}
+      ${so.status!=='open'&&so.status!=='cancelled'&&Number(so.total)>0?`<div style="margin-top:4px;color:${(Number(so.total)-Number(so.settle||0))>FX.moneyEps?'var(--warn,#e07800)':'var(--ok,#1a9e63)'}">已收 ${money(Number(so.settle||0))} · ${(Number(so.total)-Number(so.settle||0))>FX.moneyEps?('欠 '+money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))):'✓ 已结清'}</div>`:''}
     </div>
   </div>
   <div class="modal-foot">
@@ -9429,7 +9446,7 @@ async function svcFlowRender(){
       <div style="font-weight:700;margin-bottom:6px">② 财务核销收款</div>
       ${so.status==='open'||so.status==='cancelled'?'<div style="color:var(--txt3);font-size:12px">未开工/已取消，暂不可收款</div>':
         `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <span style="font-size:13px">应收 <b class="money">${money(so.total)}</b> · 已收 <b class="money">${money(Number(so.settle||0))}</b> · 欠 <b class="money" style="color:${(Number(so.total)-Number(so.settle||0))>0.005?'#e07800':'#1a9e63'}">${money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))}</b></span>
+          <span style="font-size:13px">应收 <b class="money">${money(so.total)}</b> · 已收 <b class="money">${money(Number(so.settle||0))}</b> · 欠 <b class="money" style="color:${(Number(so.total)-Number(so.settle||0))>FX.moneyEps?'#e07800':'#1a9e63'}">${money(Math.max(0,+(Number(so.total)-Number(so.settle||0)).toFixed(2)))}</b></span>
           <button class="btn btn-primary btn-sm" onclick="openSvcPay(${so.id})">💴 收款</button></div>`}
     </div>
 
@@ -10365,13 +10382,13 @@ function renderVoucherModal(accs,id){
         <td></td></tr></tbody></table></div>
       <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
         <button class="btn btn-ghost btn-sm" onclick="vchAddRow()">＋ 加一行</button>
-        <span id="v_bal" style="font-size:12.5px;font-weight:600;color:${Math.abs(diff)<0.005?'var(--up)':'var(--danger)'}">${Math.abs(diff)<0.005?'✅ 借贷平衡':('⚠ 差额 '+money(diff))}</span>
+        <span id="v_bal" style="font-size:12.5px;font-weight:600;color:${Math.abs(diff)<FX.moneyEps?'var(--up)':'var(--danger)'}">${Math.abs(diff)<FX.moneyEps?'✅ 借贷平衡':('⚠ 差额 '+money(diff))}</span>
       </div>
     </div>
   </div>
   <div class="modal-foot">
     <button class="btn btn-ghost" onclick="closeModal()">取消</button>
-    <button class="btn btn-primary" id="v_save" onclick="saveVoucher(${id||0})" ${Math.abs(diff)<0.005?'':'disabled'}>${id?'保存修改':'保存草稿'}</button>
+    <button class="btn btn-primary" id="v_save" onclick="saveVoucher(${id||0})" ${Math.abs(diff)<FX.moneyEps?'':'disabled'}>${id?'保存修改':'保存草稿'}</button>
   </div>`;
   openModal();
 }
@@ -10381,7 +10398,7 @@ function vchRecalc(){
   const td=vchDraft.entries.reduce((s,e)=>s+(Number(e.debit)||0),0);
   const tc=vchDraft.entries.reduce((s,e)=>s+(Number(e.credit)||0),0);
   const diff=+(td-tc).toFixed(2);
-  const ok=Math.abs(diff)<0.005;
+  const ok=Math.abs(diff)<FX.moneyEps;
   const e1=$('#v_td'),e2=$('#v_tc'),e3=$('#v_bal'),e4=$('#v_save');
   if(e1)e1.textContent=money(td); if(e2)e2.textContent=money(tc);
   if(e3){e3.textContent=ok?'✅ 借贷平衡':('⚠ 差额 '+money(diff));e3.style.color=ok?'var(--up)':'var(--danger)';}
@@ -10588,7 +10605,7 @@ async function renderBsheet(){
  * 交互闭环：手工登记/单据开票 → 选收付款单勾稽核销 → 反核销留痕 → 作废护栏。
  * ========================================================================== */
 let invxFilter={direction:'',settle:'',q:'',overdue:false};
-/* v3.59：台账已加载行（跨「加载更多」累积）+ 后端下发核销容差（与 worker INV_EPS 同源，避免前端 0.005 误判） */
+/* v3.59：台账已加载行（跨「加载更多」累积）+ 后端下发核销容差（与 worker INV_EPS 同源，避免前端 FX.moneyEps 误判） */
 let invxRows=[],invxEps=1e-6;
 const INV_SETTLE_LABEL={unsettled:'未核销',partial:'部分核销',settled:'已核销',void:'已作废'};
 const INV_SETTLE_CLS={unsettled:'tag-warn',partial:'tag-blue',settled:'tag-done',void:'tag-cancel'};
@@ -10615,7 +10632,7 @@ async function renderInvoices(append){
     if(invxFilter.settle)qs+='&settle='+encodeURIComponent(invxFilter.settle);
     if(invxFilter.q)qs+='&q='+encodeURIComponent(invxFilter.q);
     if(invxFilter.overdue)qs+='&overdue=1';
-    const [d,sum]=await Promise.all([get('/api/invoices'+qs),get('/api/invoices/summary')]);
+    const [d,sum]=await Promise.all([get(fxQ('/api/invoices'+qs)),get(fxQ('/api/invoices/summary'))]);
     const rows=append?invxRows.concat(d.rows||[]):(d.rows||[]);
     invxRows=rows;
     invxEps=Number(d.inv_eps)||invxEps;
@@ -10726,7 +10743,7 @@ async function saveInvoice(e){
 /* 发票详情 + 核销（票面 / 进度 / 流水 / 核销表单 / 反核销 / 作废） */
 async function openInvoiceDetail(id){
   let d;
-  try{d=await get('/api/invoices/'+id);}catch(e){return toastErr(e)}
+  try{d=await get(fxQ('/api/invoices/'+id));}catch(e){return toastErr(e)}
   const v=d.invoice||{},sts=d.settlements||[];
   state._ivCur=v;
   const live=sts.filter(s=>!Number(s.voided));
@@ -10784,7 +10801,7 @@ async function openInvoiceDetail(id){
 async function invLoadPayPool(id,dir){
   const sel=$('#ivs_pay'),hint=$('#ivs_payhint');if(!sel)return;
   try{
-    const d=await get(`/api/invoices/${id}/candidates`);
+    const d=await get(fxQ(`/api/invoices/${id}/candidates`));
     const rows=d.rows||[];
     sel.innerHTML='<option value="">— 不关联，纯手工核销 —</option>'+rows.map(r=>
       `<option value="${r.id}" data-avail="${r.available}">#${r.id} ${esc(r.party_name||'')} 可用 ${money(r.available)}（${esc(r.method||'')}）</option>`).join('');
@@ -10831,7 +10848,7 @@ async function invExport(){
     if(invxFilter.q)qs+='&q='+encodeURIComponent(invxFilter.q);
     // v3.60：导出与当前筛选口径保持一致（此前切「只看逾期」再导出仍会带出非逾期行）
     if(invxFilter.overdue)qs+='&overdue=1';
-    const d=await get('/api/invoices'+qs);
+    const d=await get(fxQ('/api/invoices'+qs));
     const stamp=new Date().toISOString().slice(0,10);
     // exportListCsv 只认 {k,label,type}，故先把派生口径压成字面字段再导出
     const rows=(d.rows||[]).map(r=>({...r,
@@ -11214,7 +11231,7 @@ async function renderFpq(){
     catch(e){fpqErr(e);}
   }else if(!fpqCache.sales){
     try{const d=await get('/api/sales?status=confirmed&pageSize=100');
-      fpqCache.sales=(d.rows||[]).filter(o=>Number(o.total||0)-Number(o.settle||0)>0.005);
+      fpqCache.sales=(d.rows||[]).filter(o=>Number(o.total||0)-Number(o.settle||0)>FX.moneyEps);
     }catch(e){fpqCache.sales=[];}
   }
   fpqCache.rows=rows;

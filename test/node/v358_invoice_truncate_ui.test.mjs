@@ -16,17 +16,21 @@ let pass = 0, fail = 0;
 const t = (n, c, extra = '') => { if (c) { pass++; console.log(`  ✅ ${n}`); } else { fail++; console.log(`  ❌ ${n} ${extra}`); } };
 
 const storeSrc = readFileSync(join(ROOT, 'worker/src/store.js'), 'utf8');
+const epsSrc = readFileSync(join(ROOT, 'worker/src/eps.js'), 'utf8');
 const webHtml = readFileSync(join(ROOT, 'web/index.html'), 'utf8');
 const js = readFileSync(join(ROOT, 'weapp/pages/invoices/invoices.js'), 'utf8');
 const wxml = readFileSync(join(ROOT, 'weapp/pages/invoices/invoices.wxml'), 'utf8');
 const wxss = readFileSync(join(ROOT, 'weapp/pages/invoices/invoices.wxss'), 'utf8');
 
 /* ---------- 1. 后端契约字段 ---------- */
-t('store 导出 INV_EPS（容差单一真源）', /export const INV_EPS = 1e-6;/.test(storeSrc));
+// v3.61：容差常量迁到 eps.js（单一真源），store 只做转出；发票核销 INV_EPS / 收付款 MONEY_EPS 分列
+t('容差单一真源：eps.js 定义 INV_EPS / MONEY_EPS，store 转出',
+  /export const INV_EPS = 1e-6;/.test(epsSrc) && /export const MONEY_EPS = 0\.005;/.test(epsSrc)
+  && /export \{ INV_EPS, MONEY_EPS \};/.test(storeSrc));
 t('store 返回 hit_total / offset / loaded / remaining / truncated / limit / inv_eps',
   /hit_total: hitTotal, offset: off, loaded,/.test(storeSrc)
   && /remaining: Math\.max\(0, hitTotal - loaded\), truncated: hitTotal > loaded, limit: capped,/.test(storeSrc)
-  && /summary, inv_eps: INV_EPS \};/.test(storeSrc));
+  && /summary, inv_eps: INV_EPS, money_eps: MONEY_EPS,/.test(storeSrc));
 t('hit_total 与看板聚合合并为一条 SQL（COUNT(*) AS n + SUM 口径）',
   /COUNT\(\*\) AS n,/.test(storeSrc) && /const hitTotal = Number\(aggRow\?\.n \|\| 0\)/.test(storeSrc));
 t('聚合复用同一 where/args（核销三态 4 个 + 逾期 4 个 ? 按出现顺序前置于 args）',
