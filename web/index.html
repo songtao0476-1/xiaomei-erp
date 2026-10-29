@@ -332,6 +332,16 @@ label{font-size:12.5px;color:var(--txt2);display:block;margin-bottom:6px}
 .nav-sub{padding:8px 10px;font-size:13.5px}
 .nav-sub::before{content:'';position:absolute;left:-12px;top:50%;width:12px;height:1px;background:var(--line)}
 .nav-sub.active::before{left:-12px;top:8px;bottom:8px;width:3px;height:auto;border-radius:3px;background:var(--red)}
+/* v3.55 三级菜单：二级功能组（组标题 + 组内页面） */
+.nav-grp{margin:4px 0 6px}
+.nav-grp-h{display:flex;align-items:center;gap:6px;padding:5px 10px 3px;font-size:11px;font-weight:700;color:var(--txt4);letter-spacing:.4px;user-select:none}
+.nav-grp-h .grp-n{margin-left:auto;font-size:10px;font-weight:600;color:var(--txt4);background:var(--panel2);border-radius:8px;padding:0 6px;line-height:15px;flex-shrink:0}
+.nav-grp-bd .nav-item{margin-bottom:1px}
+.nav-grp-bd .nav-sub{padding:7px 10px 7px 18px;font-size:13px}
+/* v3.55 演示模式横幅（侧栏顶部） */
+.nav-demo{display:flex;flex-direction:column;gap:2px;margin:0 0 10px;padding:9px 12px;border-radius:10px;background:linear-gradient(120deg,#26333f,#3a4f63);color:#fff;font-size:12px;line-height:1.5}
+.nav-demo b{font-size:12.5px;letter-spacing:.5px}
+.nav-demo span{opacity:.75;font-size:11px}
 .side-foot{padding:14px 16px;border-top:1px solid var(--line)}
 .user-box{display:flex;align-items:center;gap:10px;padding:8px}
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--line2),var(--line));display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--red-hi);font-size:14px;flex-shrink:0}
@@ -864,8 +874,9 @@ tbody tr:last-child td{border-bottom:none}
     </div>
     <!-- v3.56 演示模式条：仅演示账号（mbbm）可见，可自由切换行业模板并重建演示数据 -->
     <div id="demoBar" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 14px;background:linear-gradient(90deg,#26333f,#3a4f63);color:#fff;font-size:12px" data-page-node-id="demoBar_v356">
-      <b data-page-node-id="demoBarTitle_v356">演示模式</b>
-      <span data-page-node-id="demoBarCurWrap_v356">当前行业：<b id="demoBarCur" data-page-node-id="demoBarCur_v356">—</b></span>
+      <b id="demoBarTitle" data-page-node-id="demoBarTitle_v356">演示模式</b>
+      <button type="button" class="btn btn-sm" id="demoBarExit" style="display:none;height:26px;font-size:12px" onclick="exitDemoPreview()" data-page-node-id="demoBarExit_v355">返回正式版</button>
+      <span id="demoBarCurWrap" data-page-node-id="demoBarCurWrap_v356">当前行业：<b id="demoBarCur" data-page-node-id="demoBarCur_v356">—</b></span>
       <select id="demoBarSel" class="input" style="width:auto;height:26px;font-size:12px;padding:2px 6px" data-page-node-id="demoBarSel_v356"></select>
       <button type="button" class="btn btn-sm" id="demoBarBtn" style="height:26px;font-size:12px" onclick="switchDemoIndustryUI()" data-page-node-id="demoBarBtn_v356">切换行业并重建演示数据</button>
       <span id="demoBarMsg" style="opacity:.85" data-page-node-id="demoBarMsg_v356"></span>
@@ -1078,12 +1089,20 @@ async function enterDemo(){
     alert('进入演示失败：'+((e&&e.message)||e));
   }
 }
-/* 演示浮条：仅演示账号可见（按用户名/邮箱判别），展示当前行业并提供切换入口 */
+/* v3.55 演示浮条：演示账号 或 ?demo=1 预览 均显示；
+   演示账号展示当前行业并提供切换入口；预览模式展示「返回正式版」并隐藏行业切换 */
 function renderDemoBar(){
   const bar=$('#demoBar');if(!bar)return;
-  const u=state.user||{};
-  const isDemo=!!(state.demo&&state.demo.enabled&&((u.username||'')==='mbbm'||(u.email||'')==='demo@mbbm.asia'));
-  bar.style.display=isDemo?'flex':'none';
+  const isDemo=isDemoAccount();
+  const isPrev=isDemoPreview();
+  const show=isDemo||isPrev;
+  bar.style.display=show?'flex':'none';
+  if(!show)return;
+  const exitBtn=$('#demoBarExit');if(exitBtn)exitBtn.style.display=isPrev?'inline-block':'none';
+  const indWrap=$('#demoBarCurWrap');if(indWrap)indWrap.style.display=isPrev?'none':'';
+  const sel=$('#demoBarSel');if(sel)sel.style.display=isPrev?'none':'';
+  const btn=$('#demoBarBtn');if(btn)btn.style.display=isPrev?'none':'';
+  const title=$('#demoBarTitle');if(title)title.textContent=isPrev?'演示模式预览 · 演示数据只读体验':'演示模式';
   if(!isDemo)return;
   const ind=String(state.wsName||'').replace(/^演示账套\s*·\s*/,'')||state.demo.industry||'';
   const cur=$('#demoBarCur');if(cur)cur.textContent=ind||'—';
@@ -1091,6 +1110,14 @@ function renderDemoBar(){
   let flash='';
   try{flash=sessionStorage.getItem('demo_flash')||'';if(flash)sessionStorage.removeItem('demo_flash');}catch(e){}
   const msg=$('#demoBarMsg');if(msg&&flash)msg.textContent=flash;
+}
+/* v3.55 退出演示预览：移除 ?demo=1 参数后回到正式版完整导航 */
+function exitDemoPreview(){
+  try{
+    const u=new URL(location.href);
+    u.searchParams.delete('demo');
+    location.replace(u.pathname+u.search+u.hash);
+  }catch(e){location.reload()}
 }
 async function switchDemoIndustryUI(){
   const sel=$('#demoBarSel');const industry=sel?sel.value:'';if(!industry)return;
@@ -1676,6 +1703,62 @@ const DOMAIN_KEYWORDS=[
   ['sys',['系统','设置','备份','模块','配置','参数','日志','账号']],
 ];
 const GROUPS=DOMAINS;   // 兼容旧引用名
+/* ================= v3.55 三级菜单：二级功能组定义 =================
+   一级 = DOMAINS（进销存/财务/人员/报表/系统 + AI/工作台直达）；
+   二级 = MENU_GROUPS（功能组，按 order 排序，未命中的页落入域内「其他」组）；
+   三级 = PAGES[id]（具体页面）。
+   新增页面只需在 PAGES 加一行 + PAGE_GROUP 归组，菜单自动升级为三级。 */
+const MENU_GROUPS={
+  // —— 进销存业务（isc）——
+  'grp-purchase': {domain:'isc', order:1,  label:'采购进货'},
+  'grp-sale':     {domain:'isc', order:2,  label:'销售开单'},
+  'grp-customer': {domain:'isc', order:3,  label:'客户与往来'},
+  'grp-mkt':      {domain:'isc', order:4,  label:'营销活动'},
+  'grp-product':  {domain:'isc', order:5,  label:'商品与价格'},
+  'grp-stock':    {domain:'isc', order:6,  label:'库存管理'},
+  'grp-warehouse':{domain:'isc', order:7,  label:'仓配基础'},
+  'grp-print':    {domain:'isc', order:8,  label:'打印中心'},
+  // —— 财务管理（fin）——
+  'grp-account':  {domain:'fin', order:1,  label:'记账核算'},
+  'grp-fund':     {domain:'fin', order:2,  label:'资金与收付'},
+  // —— 人员管理（hr）——
+  'grp-org':      {domain:'hr',  order:1,  label:'组织与权限'},
+  'grp-service':  {domain:'hr',  order:2,  label:'售后与服务'},
+  // —— 报表管理（rpt）——
+  'grp-oprpt':    {domain:'rpt', order:1,  label:'经营分析'},
+  'grp-wsrpt':    {domain:'rpt', order:2,  label:'网点报表'},
+  'grp-export':   {domain:'rpt', order:3,  label:'数据出口'},
+  // —— 系统管理（sys）——
+  'grp-sysrun':   {domain:'sys', order:1,  label:'功能与运维'},
+  'grp-sysbase':  {domain:'sys', order:2,  label:'基础设置'},
+  'grp-sysaudit': {domain:'sys', order:3,  label:'审计日志'},
+};
+/* v3.55 页面 → 二级组映射（PAGES 保持单一数据源，导航归属在此统一声明） */
+const PAGE_GROUP={
+  purchase:'grp-purchase',
+  sale:'grp-sale', pos:'grp-sale', pickings:'grp-sale',
+  parties:'grp-customer', crm:'grp-customer',
+  promotions:'grp-mkt', members:'grp-mkt',
+  products:'grp-product', models:'grp-product', combos:'grp-product', mcard:'grp-product',
+  inventory:'grp-stock', transfer:'grp-stock', stocktake:'grp-stock', batches:'grp-stock',
+  serials:'grp-stock', assemble:'grp-stock', borrows:'grp-stock',
+  warehouse:'grp-warehouse', racks:'grp-warehouse',
+  printq:'grp-print', label:'grp-print', racklabel:'grp-print',
+  vouchers:'grp-account', accounts:'grp-account', ledger:'grp-account',
+  balances:'grp-account', bsheet:'grp-account',
+  finance:'grp-fund', fpq:'grp-fund', invoices:'grp-fund',
+  employees:'grp-org', rbac:'grp-org', commission:'grp-org',
+  service:'grp-service', machines:'grp-service',
+  reports:'grp-oprpt', goals:'grp-oprpt', dues:'grp-oprpt',
+  wreport:'grp-wsrpt',
+  export:'grp-export',
+  modules:'grp-sysrun', backup:'grp-sysrun',
+  output:'grp-sysbase', fields:'grp-sysbase',
+  auditlogs:'grp-sysaudit',
+};
+/* v3.55 演示版保留页面：未列入的页面在演示模式下隐藏（ai/dash 恒显示）。
+   演示版 = 独立精简导航：核心开单/收银/采购/库存/商品/客户/营销/财务/报表/系统入口。 */
+const DEMO_PAGES=new Set(['sale','pos','purchase','inventory','products','members','promotions','combos','parties','crm','finance','vouchers','invoices','reports','goals','dues','modules','auditlogs']);
 
 const PAGES={
   // —— 直达页（top，无二级菜单）——
@@ -1755,18 +1838,41 @@ function domainOfPage(id){
 function syncDerived(){
   NAV_GROUPS=[];
   PAGE_DOMAIN=Object.fromEntries(Object.keys(PAGES).map(id=>[id,domainOfPage(id)]));
-  // 一级菜单顺序由 DOMAINS.order 自动决定，域内二级按页面 order 自动排序
+  // 一级菜单顺序由 DOMAINS.order 自动决定；三级结构：域 → 二级组(MENU_GROUPS) → 页面(PAGES)
   const gids=Object.keys(DOMAINS).sort((a,b)=>(DOMAINS[a].order==null?99:DOMAINS[a].order)-(DOMAINS[b].order==null?99:DOMAINS[b].order));
   for(const gid of gids){
     const g=DOMAINS[gid];
-    const pages=Object.keys(PAGES).filter(id=>PAGE_DOMAIN[id]===gid)
-      .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order))
-      .map(id=>[id,PAGES[id].title,PAGES[id].icon]);
-    if(!pages.length)continue;                    // 空域不出现（如暂无页面的兜底域）
-    NAV_GROUPS.push({id:gid,label:g.label,icon:g.icon,top:!!g.top,big:gid==='ai',desc:g.desc,pages});
+    const gpages=Object.keys(PAGES).filter(id=>PAGE_DOMAIN[id]===gid);
+    if(!gpages.length)continue;                    // 空域不出现（如暂无页面的兜底域）
+    if(g.top){
+      // 直达页（AI/工作台）：无二级组，直接平铺
+      const pages=gpages
+        .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order))
+        .map(id=>[id,PAGES[id].title,PAGES[id].icon]);
+      NAV_GROUPS.push({id:gid,label:g.label,icon:g.icon,top:true,big:gid==='ai',desc:g.desc,pages,groups:[]});
+      continue;
+    }
+    // v3.55 三级：域内页面按 PAGE_GROUP 归入二级组；未声明组 → 域内「其他」组
+    const byG={};
+    for(const id of gpages){
+      const gk=PAGE_GROUP[id]||'grp-other';
+      (byG[gk]=byG[gk]||[]).push(id);
+    }
+    const gkeys=Object.keys(byG).sort((a,b)=>{
+      const oa=MENU_GROUPS[a]?MENU_GROUPS[a].order:999, ob=MENU_GROUPS[b]?MENU_GROUPS[b].order:999;
+      return oa-ob || (MENU_GROUPS[a]?MENU_GROUPS[a].label:'').localeCompare(MENU_GROUPS[b]?MENU_GROUPS[b].label:'');
+    });
+    const groups=gkeys.map(gk=>{
+      const gm=MENU_GROUPS[gk]||{label:'其他',order:999};
+      const pages=byG[gk]
+        .sort((a,b)=>(PAGES[a].order==null?99:PAGES[a].order)-(PAGES[b].order==null?99:PAGES[b].order))
+        .map(id=>[id,PAGES[id].title,PAGES[id].icon]);
+      return {id:gk,label:gm.label,domain:gid,pages};
+    });
+    NAV_GROUPS.push({id:gid,label:g.label,icon:g.icon,top:false,big:false,desc:g.desc,pages:[],groups});
   }
   // 兼容旧引用：NAV 展开为全扁平（供未重构逻辑/调试用）
-  NAV=NAV_GROUPS.flatMap(g=>g.pages.map(([id,label,icon])=>({id,label,icon})));
+  NAV=NAV_GROUPS.flatMap(g=>g.groups&&g.groups.length?g.groups.flatMap(x=>x.pages.map(([id,label,icon])=>({id,label,icon}))):g.pages.map(([id,label,icon])=>({id,label,icon})));
   PAGE_META=Object.fromEntries(Object.keys(PAGES).map(id=>[id,[PAGES[id].title,PAGES[id].sub]]));
   RENDER_MAP=Object.fromEntries(Object.keys(PAGES).map(id=>[id,PAGES[id].render]));
   PAGE_MOD=Object.fromEntries(Object.keys(PAGES).map(id=>[id,PAGES[id].mod||'']));
@@ -1798,13 +1904,30 @@ function pageEnabled(id){
   if(feat==null||feat==='')return true;          // 未声明 feature = 不受模块开关限制（如纯设置页）
   return f.indexOf(feat)>=0;
 }
+/* v3.55 演示模式判定：演示账号（state.demo.enabled + mbbm/demo@mbbm.asia）
+   或 URL 参数 ?demo=1（正式账号可预览演示版精简导航）均进入演示模式。 */
+function isDemoAccount(){
+  const u=state.user||{};
+  return !!(state.demo&&state.demo.enabled&&((u.username||'')==='mbbm'||(u.email||'')==='demo@mbbm.asia'));
+}
+function isDemoPreview(){
+  try{return /[?&]demo=1(\&|$)/.test(location.search||'')}catch(e){return false}
+}
+function demoModeActive(){return isDemoAccount()||isDemoPreview()}
+function demoPageVisible(id){
+  return id==='ai'||id==='dash'||DEMO_PAGES.has(id);
+}
 function groupVisible(g){
   // top 组(AI)恒显示；其它组按 模块开关 + 成员页 view 权限 过滤（全部隐藏则整组隐藏）
   if(g.top)return true;
-  return g.pages.some(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  const gps=g.groups&&g.groups.length?g.groups:g.pages.map(p=>({id:'',label:'',pages:[p]}));
+  return gps.some(x=>groupItemsVisible(x).length>0);
 }
-function groupItemsVisible(g){
-  return g.pages.filter(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+function groupItemsVisible(x){
+  // x = 二级组（{pages:[[id,label,icon]]}）或兼容旧结构（pages 为 [[id,label,icon]] 的域）
+  const list=x.pages.filter(([id])=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  if(demoModeActive())return list.filter(([id])=>demoPageVisible(id));
+  return list;
 }
 /** 应用模块清单（服务端下发 / 本地缓存），并重绘导航 */
 async function applyFeatures(list){
@@ -1861,8 +1984,12 @@ function curPage(){return state.act||state.page}
 function renderNav(){
   const active=curPage();
   const html=[];
+  // v3.55 演示模式横幅：预览入口（?demo=1）时侧栏顶部显眼标注 + 说明（返回正式版按钮在顶部浮条）
+  if(isDemoPreview()){
+    html.push('<div class="nav-demo"><b>演示模式</b><span>当前为演示版精简菜单</span></div>');
+  }
   // v3.41 置顶快捷入口（快速开单）：始终位于侧栏最顶部，同样受模块开关与 view 权限约束
-  const pins=PINNED_PAGES.filter(id=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view')));
+  const pins=PINNED_PAGES.filter(id=>pageEnabled(id)&&(!PAGE_MOD[id]||can(PAGE_MOD[id],'view'))&&(!demoModeActive()||demoPageVisible(id)));
   if(pins.length){
     html.push('<div class="nav-quick">'+pins.map(id=>{
       const pg=PAGES[id],lb=pg.pin===true?pg.title:pg.pin;
@@ -1874,25 +2001,36 @@ function renderNav(){
     if(g.top){
       // 直达页（AI 助手 / 工作台）：无二级菜单，侧栏直接呈现
       for(const [id,label,icon] of g.pages){
-        if(!pageEnabled(id)||!can(PAGE_MOD[id]||'','view'))continue;
+        if(!pageEnabled(id)||!can(PAGE_MOD[id]||'','view')||(demoModeActive()&&!demoPageVisible(id)))continue;
         const b=navBadge(id);
         html.push(`<div class="nav-item${id==='ai'?' nav-ai':''}${id===active?' active':''}" onclick="showPage('${id}')" title="${esc(label)}">
           <span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:(id==='ai'?'<span class="nav-hint">问经营</span>':'')}</div>`);
       }
       continue;
     }
-    const items=groupItemsVisible(g);
-    if(!items.length)continue;
-    // v3.47 精简侧栏：一级域默认折叠（首屏只剩「快速开单 + AI 助手 + 工作台 + 5 行域」），
-    //        点域才展开二级；当前页所在域恒展开（否则刷新后会「菜单里找不到自己」）
-    const effOpen=state.openGroups[g.id]===true||items.some(([id])=>id===active);
+    // v3.55 三级：域展开后按二级组（MENU_GROUPS）分组渲染；未分组页兜底进「其他」组
+    const groups=g.groups&&g.groups.length?g.groups:[{id:'',label:'',domain:g.id,pages:g.pages}];
+    const effOpen=state.openGroups[g.id]===true||groups.some(x=>groupItemsVisible(x).some(([id])=>id===active));
+    let bd='';
+    if(effOpen){
+      bd='<div class="nav-group-bd">'+groups.map(x=>{
+        const items=groupItemsVisible(x);
+        if(!items.length)return '';
+        const sub='<div class="nav-grp">'
+          +`<div class="nav-grp-h"><span class="nav-grp-label">${esc(x.label||'')}</span><span class="grp-n">${items.length}</span></div>`
+          +'<div class="nav-grp-bd">'+items.map(([id,label,icon])=>{
+            const b=navBadge(id);
+            const tip=(PAGE_META[id]||['',''])[1]||label;
+            return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')" title="${esc(tip)}"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
+          }).join('')+'</div></div>';
+        return sub;
+      }).join('')+'</div>';
+    }
+    const total=groups.reduce((s,x)=>s+groupItemsVisible(x).length,0);
+    if(!total)continue;
     html.push(`<div class="nav-group${effOpen?' open':''}">
-      <div class="nav-group-h" onclick="toggleGroup('${g.id}')" title="${esc(g.desc||g.label)}"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span><span class="grp-n">${items.length}</span></div>
-      ${effOpen?`<div class="nav-group-bd">`+items.map(([id,label,icon])=>{
-        const b=navBadge(id);
-        const tip=(PAGE_META[id]||['',''])[1]||label;
-        return `<div class="nav-item nav-sub${id===active?' active':''}" onclick="showPage('${id}')" title="${esc(tip)}"><span class="ico">${icon}</span><span>${label}</span>${b?`<span class="nav-badge">${b}</span>`:''}</div>`;
-      }).join('')+`</div>`:''}
+      <div class="nav-group-h" onclick="toggleGroup('${g.id}')" title="${esc(g.desc||g.label)}"><span class="grp-caret">${effOpen?'▾':'▸'}</span><span class="grp-ico">${g.icon}</span><span class="grp-label">${g.label}</span><span class="grp-n">${total}</span></div>
+      ${bd}
     </div>`);
   }
   $('#sideNav').innerHTML=html.join('');
