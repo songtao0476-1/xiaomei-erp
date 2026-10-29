@@ -85,6 +85,14 @@ import {
   createPosSale,
   listBorrowOrders, getBorrowOrder, getBorrowItems, createBorrowOrder, returnBorrowOrder, deleteBorrowOrder,
   commissionStats, commissionDetail,
+  // v3.72 对标智慧商贸：套餐/智能开单/BI客户排行/账单确认/待出入库/云打印
+  listCombos, getCombo, createCombo, updateCombo, deleteCombo,
+  recommendForCustomer,
+  reportTopCustomers, reportInventoryDistribution,
+  confirmShare, listConfirmationsForOrder,
+  markOrderShipped, markOrderReceived,
+  createPrintTask, listPrintTasks, reprintPrintTask, finishPrintTask, getPrintTaskByToken,
+  getWaitIOOrders,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
@@ -100,7 +108,7 @@ import {
   // v3.30 期初开账：期初余额录入 / 试算平衡 / 一键平衡
   OPENING_CORE, saveOpeningBalances, getOpeningBalance, openingCheck, autoBalanceOpening,
 } from './accounting.js';
-import { renderShareHtml, renderShareError } from './shareRender.js';
+import { renderShareHtml, renderShareError, renderPrintShareHtml } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
 import { aiAnswer, aiForecast } from './ai.js';
 import { moduleOfPath, gateModule } from './moduleGate.js';
@@ -324,7 +332,7 @@ export default {
     if (method === 'OPTIONS') return corsPreflight();
     if (p === '/api' || p === '/api/') return json({ name: '小莓ERP系统 API', ok: true });
     // 静态前端由 ASSETS 提供（同域一体：erp.mbbm.asia/ 即 SPA，/api/* 与 /share/* 走下方业务）
-    if (!p.startsWith('/api/') && !p.startsWith('/share/')) {
+    if (!p.startsWith('/api/') && !p.startsWith('/share/') && !p.startsWith('/print/t/')) {
       if (method === 'GET' || method === 'HEAD') {
         try {
           const a = await env.ASSETS.fetch(request);
@@ -408,6 +416,23 @@ export default {
       }
     }
 
+    // v3.72 账单确认：下游客户免鉴权确认收货/收款并留言，回写单据 customer_confirmed_at / supplier_confirmed_at
+    {
+      const m = p.match(/^\/share\/([a-f0-9]+)\/confirm$/);
+      if (m && method === 'POST') {
+        const b = await body(request);
+        const ip = request.headers.get('cf-connecting-ip') || '';
+        const r = await confirmShare(env.DB, m[1], { confirmType: String(b.confirm_type || ''), name: b.name, comment: b.comment, ip });
+        if (r.error) {
+          if (r.error === 'already_confirmed') return json({ error: '该确认类型已提交过' }, 409);
+          if (r.error === 'revoked') return json({ error: '该分享已被撤销' }, 410);
+          if (r.error === 'expired') return json({ error: '该分享链接已过期' }, 410);
+          return json({ error: r.error }, 400);
+        }
+        return json({ ok: true });
+      }
+    }
+
     // ---- 免鉴权：往来对账单自助门户（/share/s/:token）----
     {
       const m = p.match(/^\/share\/s\/([a-f0-9]+)$/);
@@ -416,6 +441,16 @@ export default {
         if (st.error) return new Response(renderStatementError(st.error), { status: st.error === 'not_found' ? 404 : 410, headers: { 'content-type': 'text/html; charset=utf-8' } });
         // 传当前完整 URL 供打印版对账单渲染二维码（扫码直达电子对账单）
         return new Response(renderStatementHtml(st, new URL(request.url).href), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+      }
+    }
+
+    // ---- 免鉴权：云打印分享页（/print/t/:token）----
+    {
+      const m = p.match(/^\/print\/t\/([a-z0-9]+)$/);
+      if (m && method === 'GET') {
+        const t = await getPrintTaskByToken(env.DB, m[1]);
+        if (!t) return new Response('打印分享不存在或已失效', { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        return new Response(renderPrintShareHtml(t), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       }
     }
 
@@ -1884,6 +1919,56 @@ export default {
         if (method === 'GET') { const o = await getPurchaseReturnDetail(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseReturnItems(db, id); return json(o); }
       }
     }
+    // v3.72 商品套餐/组合销售
+    if (p === '/api/combos' && method === 'GET') return json(await listCombos(db, wsid, url.searchParams.get('kw') || ''));
+    if (p === '/api/combos' && method === 'POST') {
+      if (!(await may('inventory', 'write'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      const r = await createCombo(db, wsid, { name: b.name, price: b.price, note: b.note, items: b.items });
+      if (r.error) return fail(r.error, 400);
+      return json({ id: r.id });
+    }
+    {
+      const m = p.match(/^\/api\/combos\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') { const c = await getCombo(db, wsid, id); if (!c) return fail('not found', 404); return json(c); }
+        if (method === 'PUT') { const b = await body(request); const r = await updateCombo(db, wsid, id, { name: b.name, price: b.price, note: b.note, status: b.status, items: b.items }); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+        if (method === 'DELETE') { const r = await deleteCombo(db, wsid, id); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+      }
+    }
+    // v3.72 智能开单：客户常购商品推荐（频次 + 最近成交价）
+    if (p === '/api/sales/recommend' && method === 'GET') {
+      const cid = +(url.searchParams.get('customer_id') || 0);
+      if (!cid) return json({ rows: [] });
+      return json({ rows: await recommendForCustomer(db, wsid, cid, +(url.searchParams.get('limit') || 12)) });
+    }
+    // v3.72 待出入库：销售单标记出库 / 采购单标记入库
+    {
+      const m = p.match(/^\/api\/sales\/(\d+)\/ship$/);
+      if (m && method === 'POST') { const r = await markOrderShipped(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+    }
+    {
+      const m = p.match(/^\/api\/purchases\/(\d+)\/receive$/);
+      if (m && method === 'POST') { const r = await markOrderReceived(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+    }
+    // v3.72 云打印队列
+    if (p === '/api/print-tasks' && method === 'GET') return json(await listPrintTasks(db, wsid, url.searchParams.get('status') || ''));
+    if (p === '/api/print-tasks' && method === 'POST') {
+      const b = await body(request);
+      const r = await createPrintTask(db, wsid, { ref_type: b.ref_type, ref_id: b.ref_id, doc_code: b.doc_code, created_by: auth.user.id });
+      if (r.error) return fail(r.error, 400);
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/print-tasks\/(\d+)\/reprint$/);
+      if (m && method === 'POST') { const r = await reprintPrintTask(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+    }
+    {
+      const m = p.match(/^\/api\/print-tasks\/(\d+)\/finish$/);
+      if (m && method === 'POST') { const b = await body(request); const r = await finishPrintTask(db, wsid, +m[1], b.ok !== false); if (r.error) return fail(r.error, 400); return json({ ok: true }); }
+    }
     // 退货单打印数据：销售退货 /api/returns/:id/print（kind=sale）、采购退货 /api/purchase-returns/:id/print（kind=purchase）
     {
       const m = p.match(/^\/api\/returns\/(\d+)\/print$/);
@@ -2065,6 +2150,9 @@ export default {
     if (p === '/api/reports/overview' && method === 'GET') return json(await reportOverview(db, wsid));
     if (p === '/api/reports/sales' && method === 'GET') return json(await reportSalesByDay(db, wsid, +(url.searchParams.get('days') || 14)));
     if (p === '/api/reports/top' && method === 'GET') return json(await reportTopProducts(db, wsid, +(url.searchParams.get('limit') || 10)));
+    if (p === '/api/reports/top-customers' && method === 'GET') return json(await reportTopCustomers(db, wsid, +(url.searchParams.get('limit') || 10)));
+    if (p === '/api/reports/inventory-distribution' && method === 'GET') return json(await reportInventoryDistribution(db, wsid));
+    if (p === '/api/reports/wait-io' && method === 'GET') return json(await getWaitIOOrders(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/low' && method === 'GET') return json(await reportLowStock(db, wsid, +(url.searchParams.get('limit') || 50)));
     if (p === '/api/reports/profit' && method === 'GET') {
       const now = Date.now();

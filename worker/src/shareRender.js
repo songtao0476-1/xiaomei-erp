@@ -158,6 +158,11 @@ export function renderShareHtml(r, pageUrl) {
   const underSignHint = stKey === 'signed'
     ? '<div style="margin-top:12px"><b style="color:#10B981">✅ 所需签字方已全部签署完成，本单电子签署完结。</b></div>'
     : `<div style="color:#666">当前等待 <b>${stepDefs[firstUnsigned >= 0 ? firstUnsigned : 0].label}</b> 签字</div>`;
+  // v3.72 收货/收款确认记录
+  const confirmHistHtml = (r.confirmations || []).map(c => {
+    const cLabel = c.confirm_type === 'receive' ? '确认收货' : '确认收款';
+    return `<div class="cf-item"><b>${cLabel}</b>${c.name ? ` · ${escHtml(c.name)}` : ''}<div class="tl-time">${fdt(c.confirmed_at)}</div>${c.comment ? `<div>留言：${escHtml(c.comment)}</div>` : ''}</div>`;
+  }).join('') || '<div style="color:#888;font-size:13px">暂无确认记录</div>';
 
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escHtml(title)} ${escHtml(d.code || '')} · 在线确认</title>
@@ -252,6 +257,19 @@ export function renderShareHtml(r, pageUrl) {
       .sm-head,.sm-body,.sm-foot{padding-left:14px;padding-right:14px}
     }
     @media print{ .act-bar,.tip,.flow-steps,.sm-modal{display:none!important} .sheet{box-shadow:none;page-break-inside:avoid} .table-wrap{overflow:visible} table{font-size:12px} }
+    /* v3.72 收货/收款确认 */
+    .confirm-block{display:flex;flex-direction:column;gap:12px}
+    .confirm-form{display:flex;flex-direction:column;gap:8px;max-width:420px}
+    .confirm-form input{height:36px;padding:0 10px;border:1px solid #d8dbe2;border-radius:6px;font-size:14px}
+    .confirm-btns{display:flex;gap:10px;flex-wrap:wrap}
+    .cf-btn{flex:1;min-width:120px;height:38px;border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;background:#5B7CFA}
+    .cf-btn[data-type="receipt"]{background:#10B981}
+    .cf-btn:disabled{opacity:.5;cursor:not-allowed}
+    .cf-msg{margin-top:2px;font-size:13px}
+    .confirm-history{display:flex;flex-direction:column;gap:6px}
+    .cf-item{border:1px solid #eef0f4;border-radius:6px;padding:8px 10px;font-size:13px;background:#fafbfc}
+    .cf-item b{color:#10B981}
+    .cf-item .tl-time{font-size:12px;color:#888}
   </style></head><body><div class="wrap">
   <div class="act-bar">
     <button onclick="window.print()">🖨 打印本单 / 存为 PDF</button>
@@ -294,6 +312,21 @@ export function renderShareHtml(r, pageUrl) {
     <div style="font-size:14px;font-weight:600;margin-bottom:10px">✍ 在线签字确认（${totalN === 3 ? '三方独立签名' : (totalN === 1 ? '单方签名' : '签字确认')}${totalN < 3 ? ' · 未启用的角色无需签字' : ''}）</div>
     <div class="sign-block">
       ${sigPanelsHtml}
+    </div>
+  </div>
+  <div class="sheet">
+    <div style="font-size:14px;font-weight:600;margin-bottom:10px">✅ 收货/收款确认（${escHtml(title)}）</div>
+    <div class="confirm-block">
+      <div class="confirm-form">
+        <input id="cfName" placeholder="您的称呼（选填）" maxlength="30">
+        <input id="cfComment" placeholder="留言（选填，如：已收到货，数量无误）" maxlength="100">
+        <div class="confirm-btns">
+          <button class="cf-btn" data-type="receive" type="button">确认收货</button>
+          <button class="cf-btn" data-type="receipt" type="button">确认收款</button>
+        </div>
+        <div class="cf-msg" id="cfMsg"></div>
+      </div>
+      <div class="confirm-history" id="cfHist"><div style="font-size:13px;color:#666;margin-bottom:4px">确认记录</div>${confirmHistHtml}</div>
     </div>
   </div>
   <div class="sheet">
@@ -397,6 +430,93 @@ export function renderShareHtml(r, pageUrl) {
         b.addEventListener('click', function(){ open(b.getAttribute('data-role'), b.getAttribute('data-label')); });
       })(btns[i]);
     }
+    // v3.72 收货/收款确认提交
+    var cfBtns = document.querySelectorAll('.cf-btn');
+    var cfToken = window.location.pathname.split('/').filter(Boolean).pop();
+    for (var j = 0; j < cfBtns.length; j++) {
+      (function(b){
+        b.addEventListener('click', function(){
+          var type = b.getAttribute('data-type');
+          var name = (document.getElementById('cfName').value || '').trim();
+          var comment = (document.getElementById('cfComment').value || '').trim();
+          var msg = document.getElementById('cfMsg');
+          msg.textContent = '提交中…'; msg.style.color = '#666';
+          b.disabled = true;
+          fetch('/share/' + cfToken + '/confirm', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ confirm_type: type, name: name, comment: comment })
+          })
+            .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(d){ return { ok: r.ok, d: d }; }); })
+            .then(function(res){
+              if (!res.ok) throw new Error((res.d && res.d.error) || '提交失败');
+              msg.textContent = '✅ 确认成功，状态已回写单据'; msg.style.color = '#10B981';
+              for (var k = 0; k < cfBtns.length; k++) cfBtns[k].disabled = true;
+            })
+            .catch(function(e){ msg.textContent = '提交失败：' + e.message; msg.style.color = '#E5484D'; b.disabled = false; });
+        });
+      })(cfBtns[j]);
+    }
   })();
   </script></body></html>`;
+}
+
+// v3.72 云打印分享页：/print/t/:token 免鉴权只读页（供外出扫码查看/打印单据）
+export function renderPrintShareHtml(t) {
+  const o = t.order || {};
+  const isSale = t.ref_type === 'sales';
+  const party = isSale ? (o.customer_name || '') : (o.supplier_name || '');
+  const title = o.kind_title || (isSale ? '销售单' : '采购单');
+  const total = Number(o.total || 0), settle = Number(o.settle || 0), due = total - settle;
+  const items = t.items || [];
+  const rowsHtml = items.map((it, i) => `<tr>
+    <td class="c">${i + 1}</td>
+    <td>${escHtml(it.product_name || '')}</td>
+    <td class="c">${escHtml(it.unit || '')}</td>
+    <td class="r">${Number(it.qty).toFixed(2)}</td>
+    <td class="r">${Number(it.price).toFixed(2)}</td>
+    <td class="r">${Number(it.qty * it.price).toFixed(2)}</td>
+  </tr>`).join('');
+  const statusLabel = { queued: '排队中', done: '已打印', failed: '打印失败' }[t.status] || t.status;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>打印分享 · ${escHtml(title)} ${escHtml(o.code || '')}</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#111;line-height:1.5}
+    .wrap{max-width:720px;margin:0 auto;padding:16px}
+    .sheet{background:#fff;border-radius:10px;padding:24px 24px 16px;box-shadow:0 2px 12px rgba(0,0,0,.06);margin-bottom:16px}
+    .act-bar{display:flex;justify-content:flex-end;margin-bottom:12px}
+    .act-bar button{background:#5B7CFA;color:#fff;border:none;border-radius:6px;padding:10px 18px;font-size:14px;cursor:pointer}
+    h1{font-size:20px;text-align:center;letter-spacing:3px}
+    h2{font-size:16px;text-align:center;margin:8px 0 14px;letter-spacing:2px}
+    .kv{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px;margin-bottom:10px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{border:1px solid #e5e7eb;padding:6px 8px}
+    th{background:#f6f7f9}
+    .c{text-align:center}.r{text-align:right}
+    .sum{font-size:13px;margin-top:10px;display:flex;flex-direction:column;gap:4px}
+    .amt{font-size:15px;color:#E5484D;font-weight:700}
+    .meta{margin-top:12px;font-size:12px;color:#888;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+    .badge{display:inline-block;background:#eef4ff;color:#3b5bdb;border-radius:10px;padding:2px 10px;font-size:12px}
+    @media print{ .act-bar{display:none!important} .sheet{box-shadow:none;page-break-inside:avoid} }
+  </style></head><body><div class="wrap">
+  <div class="act-bar"><button onclick="window.print()">🖨 打印 / 存为 PDF</button></div>
+  <div class="sheet">
+    <h1>小莓ERP · 打印分享</h1>
+    <h2>${escHtml(title)} ${escHtml(o.code || '')}</h2>
+    <div class="kv">
+      ${party ? `<span>${isSale ? '客户' : '供应商'}：<b>${escHtml(party)}</b></span>` : ''}
+      <span>单据日期：${fmtTs(o.created_at)}</span>
+      <span>分享时间：${fmtTs(t.created_at)}</span>
+      <span>状态：<span class="badge">${statusLabel}</span></span>
+    </div>
+    <table><thead><tr>
+      <th class="c">序号</th><th>商品名称</th><th class="c">单位</th><th class="r">数量</th><th class="r">单价</th><th class="r">金额</th>
+    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="6" style="text-align:center;color:#888;padding:14px">无明细</td></tr>`}</tbody></table>
+    <div class="sum">
+      <div>合计：<span class="amt">¥ ${total.toFixed(2)}</span>${settle > 0 ? `　已${isSale ? '收' : '付'}：¥ ${settle.toFixed(2)}　未${isSale ? '收' : '付'}：¥ ${due.toFixed(2)}` : ''}</div>
+      ${o.note ? `<div>备注：${escHtml(o.note)}</div>` : ''}
+    </div>
+    <div class="meta"><span>小莓ERP · erp.mbbm.asia</span><span>本页仅用于打印查看，请以正式单据为准</span></div>
+  </div>
+  </div></body></html>`;
 }

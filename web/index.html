@@ -1111,7 +1111,7 @@ function fillIndustrySelect(sel, selected){
   rgIndHint();
 }
 /* v3.26：注册时提示该行业会自动启用/关闭哪些功能模块 */
-const MOD_LABEL_CN={dash:'工作台',reports:'报表分析',wreport:'网点报表',finance:'财务管理',vouchers:'记账凭证',accounts:'会计科目',ledger:'明细账',balances:'试算平衡',bsheet:'资产负债表',products:'商品管理',purchase:'采购进货',sale:'销售开单',inventory:'库存管理',racks:'货位管理',crm:'客户关系',service:'售后工单',machines:'整机档案',models:'机型适配',parties:'往来单位',employees:'员工管理',rbac:'角色与权限',backup:'数据备份',export:'数据导出'};
+const MOD_LABEL_CN={dash:'工作台',reports:'报表分析',wreport:'网点报表',finance:'财务管理',vouchers:'记账凭证',accounts:'会计科目',ledger:'明细账',balances:'试算平衡',bsheet:'资产负债表',products:'商品管理',purchase:'采购进货',sale:'销售开单',combos:'商品套餐',printq:'云打印队列',inventory:'库存管理',racks:'货位管理',crm:'客户关系',service:'售后工单',machines:'整机档案',models:'机型适配',parties:'往来单位',employees:'员工管理',rbac:'角色与权限',backup:'数据备份',export:'数据导出'};
 function rgIndHint(){
   const box=$('#rgIndHint');if(!box)return;
   const sel=$('#rgInd');if(!sel)return;
@@ -1662,12 +1662,14 @@ const PAGES={
   // —— 进销存管理（15 项）——
   sale:     {domain:'isc', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale', pin:'快速开单'},
   pos:      {domain:'isc', title:'零售收银', sub:'POS 收银 · 扫码 · 会员 · 小票',      icon:'🛎️', render:'renderPos',     order:1.5, feature:'sale', mod:'sale'},
+  combos:   {domain:'isc', title:'商品套餐', sub:'套餐组合 · 销售整选 · 定价',          icon:'🧩', render:'renderCombos',   order:2.3, feature:'sale', mod:'sale'},
   products: {domain:'isc', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:2, feature:'products', mod:'products', search:true},
   members:  {domain:'isc', title:'会员营销', sub:'会员档案 · 积分储值 · 优惠券 · 消费记录', icon:'🎁', render:'renderMembers', order:2.5, feature:'sale', mod:'sale'},
   purchase: {domain:'isc', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:3, feature:'purchase', mod:'purchase'},
   inventory:{domain:'isc', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:4, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
   assemble:{domain:'isc', title:'组装拆卸', sub:'BOM 组装 · 拆卸 · 移动加权更新库存', icon:'🧩', render:'renderAssemble', order:4.5, feature:'inventory', mod:'inventory', inv:true},
   borrows: {domain:'isc', title:'借入借出', sub:'借入单 · 借出单 · 归还回写库存',    icon:'🔁', render:'renderBorrows',  order:4.6, feature:'inventory', mod:'inventory', inv:true},
+  printq:  {domain:'isc', title:'云打印队列', sub:'打印任务 · 重打 · 分享码',          icon:'🖨️', render:'renderPrintQ',   order:4.8, feature:'sale', mod:'sale'},
   transfer: {domain:'isc', title:'库存调拨', sub:'跨仓调拨',                      icon:'🔁', render:'renderTransfer', order:5, feature:'inventory', mod:'inventory', inv:true},
   stocktake:{domain:'isc', title:'库存盘点', sub:'账实核对 · 盘盈盘亏 · 抽盘',      icon:'🔍', render:'renderStockTake', order:6, feature:'inventory', mod:'inventory', inv:true},
   batches:  {domain:'isc', title:'批次效期', sub:'批次台账 · 临期过期预警 · FEFO 出库', icon:'🏷️', render:'renderBatches', order:7, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.expireAlertCount||null},
@@ -2067,10 +2069,10 @@ function showTodos(){
    ③ 顺序/显隐落账套级 KV（/api/settings/dash-layout），换设备登录排版一致；
    ④ 桌面用 HTML5 拖拽，触摸端另有 ◀ ▶ 按钮兜底 —— 仓管用平板是常态，
       只做拖拽等于在平板上完全没法用。 */
-const DASH_DEF_ORDER=['quick','todo','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
+const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
 const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','high_stock','service_open'];
 /* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
-const DASH_W={quick:2,todo:2,kpi:2,ai:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1};
+const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1};
 function dashMeta(){
   const m=state.dashMeta;
   return {
@@ -2258,6 +2260,9 @@ async function renderDash(){
   const frag={
     quick:    aiOrderCardHTML(true),      // 置顶：工作台首屏就能一句话开单
     todo:     `${todoCardHTML(td)}`,
+    waitio:   `<div class="panel"><div class="panel-head"><div class="panel-title">📦 待出入库</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('sale')">销售 →</button></div>
+      <div class="panel-body" id="waitioBox" style="color:var(--txt3);font-size:12.5px">加载中…</div></div>`,
     kpi:      dashKpiGridHTML(kpis),
     ai:       `<div class="ai-card" style="cursor:pointer" onclick="showPage('ai')">
     <div class="ai-head">🤖 小莓 AI 助手</div>
@@ -2328,6 +2333,26 @@ async function renderDash(){
   $('#content').innerHTML=(editing?dashEditBarHTML():'')+(editing?dashTrayHTML(L):'')
     +`<div class="dash-grid${editing?' dash-edit':''}" id="dashGrid">${body}</div>`;
   if(editing)dashBindDnD();
+  loadWaitIOPanel();
+}
+/* 待出入库面板：列出待出库销售单/待入库采购单，点击直达单据抽屉 */
+async function loadWaitIOPanel(){
+  const box=$('#waitioBox'); if(!box)return;
+  try{
+    const r=await get('/api/reports/wait-io?limit=8');
+    const ship=(r&&r.wait_ship)||[], inn=(r&&r.wait_in)||[];
+    if(!ship.length&&!inn.length){box.innerHTML='<div style="color:var(--txt3)">暂无待出库销售单 / 待入库采购单 ✅</div>';return;}
+    const row=(o,kind)=>`<tr style="cursor:pointer" onclick="openOrderDetail('${kind}',${o.id})">
+      <td>${esc(o.code)}</td><td>${esc(o.customer_name||o.supplier_name||'—')}</td>
+      <td style="text-align:right">${money(o.total)}</td><td style="text-align:right">${(o.created_at?new Date(o.created_at).toLocaleDateString():'—')}</td></tr>`;
+    box.innerHTML=`<div class="table-wrap" style="margin:0"><table style="font-size:12.5px">
+      <thead><tr><th>单号</th><th>往来单位</th><th style="text-align:right">金额</th><th style="text-align:right">日期</th></tr></thead>
+      <tbody>
+        ${ship.length?`<tr><td colspan="4" style="background:var(--bg2);font-weight:700;color:var(--amber,#f59e0b)">🚚 待出库销售单（${ship.length}）</td></tr>`+ship.map(o=>row(o,'sale')).join(''):''}
+        ${inn.length?`<tr><td colspan="4" style="background:var(--bg2);font-weight:700;color:var(--txt2)">📥 待入库采购单（${inn.length}）</td></tr>`+inn.map(o=>row(o,'purchase')).join(''):''}
+      </tbody></table></div>
+      <div style="font-size:11px;color:var(--txt3);margin-top:4px">点击行直达单据；在单据详情中可标记出库/入库，或发起云打印</div>`;
+  }catch(e){ box.innerHTML='<div style="color:var(--txt3)">待出入库数据加载失败</div>'; }
 }
 
 /* ================= 自定义字段（v3.45 UDF 全链路）：商品 / 客户 / 供应商 =================
@@ -3525,7 +3550,7 @@ let orderPriceMap=null; // 当前销售单客户的价格带 map {product_id: ti
 // 销售开单选中客户 → 拉取其价格带 map 并应用到已加明细（仅当明细价仍是默认自动价时替换）
 async function onPartyChange(sel){
   const v=Number(sel.value);orderPriceMap=null;
-  state.custReorder=null;renderRoBar();
+  state.custReorder=null;state.custRecommend=null;renderRoBar();
   if(v){
     // v3.52：档价与「出库记忆」互不依赖，并行拉；记忆慢一点不能拖住档价回填
     loadCustReorder(v);
@@ -3559,6 +3584,16 @@ async function loadCustReorder(cid){
     if(!cur||Number(cur.value)!==Number(cid))return;
     state.custReorder=r||null;
   }catch(e){ state.custReorder=null; }
+  // v3.72 智能开单：无「上次出库」记忆时，按历史交易聚合推荐常购商品（带最近成交价）
+  if(!state.custReorder||!state.custReorder.last){
+    state.custRecommend=null;
+    try{
+      const rr=await get('/api/sales/recommend?customer_id='+Number(cid)+'&limit=10');
+      const cur2=$('#o_party');
+      if(!cur2||Number(cur2.value)!==Number(cid))return;
+      state.custRecommend=(rr&&rr.rows)||rr||[];
+    }catch(e){ state.custRecommend=[]; }
+  }else{ state.custRecommend=null; }
   renderRoBar();
 }
 function roUnitFor(x){
@@ -3570,7 +3605,17 @@ function roUnitFor(x){
 function renderRoBar(){
   const box=document.getElementById('roBar'); if(!box)return;
   const r=state.custReorder;
-  if(!r||!r.last){box.innerHTML='';return;}
+  if(!r||!r.last){
+    // v3.72 智能开单：无「上次出库」记忆时，展示历史常购推荐（最近成交价聚合）
+    const rec=state.custRecommend||[];
+    if(rec.length){
+      box.innerHTML=`<div class="ro-bar"><span style="font-size:15px">💡</span>
+        <span class="ro-t">常购推荐 <b>${rec.length}</b> 项 · 按历史交易聚合</span>
+        <span style="flex:1;min-width:120px">${rec.slice(0,6).map(x=>`<span class="ro-chip" style="cursor:pointer" onclick="roAddRec(${x.id})" title="最近成交价 ¥${num(x.last_price)} · 买过 ${x.times} 次">${esc(x.name)} ×${num(x.qty)}</span>`).join('')}</span>
+        </div>`;
+    } else box.innerHTML='';
+    return;
+  }
   const items=r.last.items||[];
   const ok=items.filter(x=>!x.missing&&x.product_id).length;
   const chips=items.slice(0,5).map(x=>`<span class="ro-chip${x.missing?' miss':''}">${esc(x.product_name||'商品已删')} ×${num(x.qty)}</span>`).join('')
@@ -3612,6 +3657,21 @@ function roAddFreq(pid){
   }
   renderOrderItems();
   toast('已加入「'+(f.product_name||'')+'」');
+}
+/* v3.72 智能开单：历史常购推荐芯片 → 加入明细（带最近成交价） */
+function roAddRec(pid){
+  const rec=state.custRecommend||[];
+  const f=rec.filter(x=>String(x.id)===String(pid))[0];
+  if(!f)return;
+  const hit=orderItems.filter(x=>String(x.product_id)===String(pid))[0];
+  if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(f.qty)||1); }
+  else{
+    const row={product_id:f.id,qty:Number(f.qty||1)||1,price:Number(f.last_price||0)||0,unit:''};
+    const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0];
+    if(blank)Object.assign(blank,row); else orderItems.push(row);
+  }
+  renderOrderItems();
+  toast('已加入「'+(f.name||'')+'」');
 }
 /* v3.31 采购开单进阶：选供应商后拉取其全部商品历史采购价映射（最近价/均价/次数），
    已存在明细中「价为空或=成本价」的行自动刷新为该商品最近采购价，手动改过的价保留；
@@ -3934,10 +3994,11 @@ function orderStatusSelHtml(ep){
 async function renderPurchase(){
   await ensureBase();await loadParties();
   const st=orderStatusFilter.purchase?('&status='+encodeURIComponent(orderStatusFilter.purchase)):'';
-  const d=await get('/api/purchases?page=1'+st);
+  const [d,tdR]=await Promise.all([get('/api/purchases?page=1'+st), get('/api/reports/todos').catch(()=>null)]);
+  const waitInN=((tdR&&tdR.items)||[]).find(x=>x.key==='pur_wait_in')?.count||0;
   const rows=d.rows||[];
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('purchase')}</div><div class="toolbar-right">
+  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('purchase')}${waitInN?`<span class="tag tag-warn" style="cursor:pointer" onclick="showPage('dash')" title="点击前往工作台处理">待入库 ${waitInN}</span>`:''}</div><div class="toolbar-right">
     <button class="btn btn-ghost" onclick="exportOrders('purchase')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openPurReturnsDrawer()">↩️ 进货退货</button>
     <button class="btn btn-primary" onclick="openOrderModal('purchase')">＋ 新增采购单</button></div></div>
@@ -3946,9 +4007,10 @@ async function renderPurchase(){
   <tbody>${rows.map(o=>`<tr class="t-row-click" onclick="openOrderDetail('purchase',${o.id})">
     <td><b>${esc(o.code||('#PO'+o.id))}</b></td><td>${esc(o.supplier_name||'—')}</td><td>${esc(o.warehouse_name||whName(o.warehouse_id))}</td>
     <td class="money" style="text-align:right">${money(o.total)}</td>
-    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done" title="已确认入库">已完成</span>':'<span class="tag tag-draft" title="预订单，可编辑或确认入库">待确认</span>'}</td>
+    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?(o.supplier_confirmed_at?`<span class="tag tag-done" title="已确认入库">已完成</span><span class="tag tag-info" title="上游已确认发货/收款">已确认</span>`:`<span class="tag tag-done" title="已确认入库">已完成</span>`):'<span class="tag tag-draft" title="预订单，可编辑或确认入库">待确认</span>'}</td>
     <td>${fmtDay(o.created_at)}</td>
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('purchase',${o.id})">详情</button>
+    <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();enqueuePrintTask('purchases',${o.id},'${esc(o.code||('#PO'+o.id))}')" title="加入云打印队列">🖨️</button>
     ${o.status==='confirmed'?`<button class="btn btn-sm" onclick="event.stopPropagation();openPurchaseReturn(${o.id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
     ${o.status==='confirmed'?`<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();cancelOrder('purchase',${o.id})" style="background:rgba(229,57,53,.15);color:#ff8088">作废</button>`:''}
     ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openConfirmOrderModal('purchase',${o.id})">入库</button>`:''}</td></tr>`).join('')}
@@ -3959,10 +4021,11 @@ async function renderPurchase(){
 async function renderSale(){
   await ensureBase();await loadParties();
   const st=orderStatusFilter.sale?('&status='+encodeURIComponent(orderStatusFilter.sale)):'';
-  const d=await get('/api/sales?page=1'+st);
+  const [d,tdR]=await Promise.all([get('/api/sales?page=1'+st), get('/api/reports/todos').catch(()=>null)]);
+  const waitShipN=((tdR&&tdR.items)||[]).find(x=>x.key==='sale_wait_ship')?.count||0;
   const rows=d.rows||[];
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('sale')}</div><div class="toolbar-right">
+  <div class="toolbar"><div class="toolbar-left">${orderStatusSelHtml('sale')}${waitShipN?`<span class="tag tag-warn" style="cursor:pointer" onclick="showPage('dash')" title="点击前往工作台处理">待出库 ${waitShipN}</span>`:''}</div><div class="toolbar-right">
     <button class="btn btn-ghost" onclick="exportOrders('sale')">📤 导出Excel</button>
     <button class="btn btn-ghost" onclick="openReturnsDrawer()">↩️ 退货记录</button>
     <button class="btn btn-primary" onclick="openOrderModal('sale')">＋ 销售开单</button></div></div>
@@ -3971,9 +4034,10 @@ async function renderSale(){
   <tbody>${rows.map(o=>`<tr class="t-row-click" onclick="openOrderDetail('sale',${o.id})">
     <td><b>${esc(o.code||('#SO'+o.id))}</b></td><td>${esc(o.customer_name||'—')}</td><td>${esc(o.warehouse_name||whName(o.warehouse_id))}</td>
     <td class="money" style="text-align:right">${money(o.total)}</td>
-    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?'<span class="tag tag-done" title="已确认出库">已完成</span>':'<span class="tag tag-draft" title="预订单，可编辑或确认出库">待确认</span>'}</td>
+    <td>${o.status==='cancelled'?'<span class="tag tag-cancel">已作废</span>':o.status==='confirmed'?(o.customer_confirmed_at?`<span class="tag tag-done" title="已确认出库">已完成</span><span class="tag tag-info" title="下游已确认收货/收款">已确认</span>`:`<span class="tag tag-done" title="已确认出库">已完成</span>`):'<span class="tag tag-draft" title="预订单，可编辑或确认出库">待确认</span>'}</td>
     <td>${fmtDay(o.created_at)}</td>
     <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openOrderDetail('sale',${o.id})">详情</button>
+    <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();enqueuePrintTask('sales',${o.id},'${esc(o.code||('SO'+o.id))}')" title="加入云打印队列">🖨️</button>
     ${o.status==='confirmed'?`<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();cancelOrder('sale',${o.id})" style="background:rgba(229,57,53,.15);color:#ff8088">作废</button>`:''}
     ${o.status!=='confirmed'&&o.status!=='cancelled'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openConfirmOrderModal('sale',${o.id})">出库</button>`:''}</td></tr>`).join('')}
   </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">🛒</div><div class="e-t">暂无销售单</div><div class="e-s">点击右上角销售开单，确认后自动出库扣减库存</div>'}`;
@@ -4031,6 +4095,7 @@ async function openOrderModal(type,orderId){
     </div>
     <div class="scan-bar"><span class="scan-ico" onclick="openScanForOrder()" title="用摄像头连续扫码添加" style="cursor:pointer">📷</span><input id="scanCode" placeholder="扫描或输入商品条码 / SKU 后回车自动添加" autocomplete="off"><span id="scanHint" style="font-size:12px;color:var(--txt3)"></span></div>
     ${!isP&&!editing?'<div id="roBar"></div>':''}
+    ${!isP&&!editing?'<div class="combo-bar" id="comboBar" style="display:none;margin-bottom:10px;background:var(--bg2);border:1px dashed var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px"></div>':''}
     <div class="item-editor"><div id="orderItems"></div></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
@@ -4038,6 +4103,7 @@ async function openOrderModal(type,orderId){
   openModal();
   const sc=$('#scanCode');if(sc){sc.focus();sc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();oiScanInput();}});}
   renderOrderItems();
+  if(!isP&&!editing){ loadCombos().then(()=>renderComboBar()); }
   if(editing) await loadOrderIntoForm(type,curEditOrderId); // v3.33 草稿回填
 }
 // v3.33 草稿再编辑：拉取草稿单回填单头与明细（整机行保留 machine_id，采购行保留批次字段）
@@ -4529,8 +4595,9 @@ async function openOrderDetail(type,id){
       <div id="printLogBox"></div>
     </div>
     <div class="drawer-foot" style="flex-wrap:wrap">${type==='sale'||type==='purchase'?`<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-ghost" onclick="closeDrawer();openPrintOrder('${type}',${id})">🖨 打印${type==='sale'?'出库':'入库'}单</button>
+    <button class="btn btn-ghost btn-sm" title="加入云打印队列" onclick="closeDrawer();enqueuePrintTask('${type}',${id},'${esc(d.code||(''+type+id))}')">🖨️ 云打印</button>
     <button class="btn btn-ghost btn-sm" title="自定义打印模板" onclick="openPrintSettings('${type}')">⚙ 模板</button></span>`:''}
-    ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享在线签字</button>`:''}
+    ${type==='sale'||type==='purchase'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openShareDialog('${type}',${id})">📤 分享账单（客户可确认）</button>`:''}
     ${type==='sale'||type==='purchase'?`<button class="btn btn-ghost btn-sm" title="复制本单信息，改数量即可再开" onclick="closeDrawer();copyOpenOrder('${type}',${id})">📋 复制本单</button>`:''}
     ${d.status==='draft'?`<button class="btn btn-primary btn-sm" title="继续编辑该草稿（保留原单号与明细）" onclick="closeDrawer();openOrderModal('${type}',${id})">✏ 编辑草稿</button>`:''}
     ${d.status==='confirmed'&&type==='sale'?`<button class="btn btn-primary btn-sm" onclick="closeDrawer();openSaleReturn(${id})" style="background:rgba(230,81,0,.16);color:#ffa94d;border-color:rgba(230,81,0,.4)">↩️ 退货</button>`:''}
@@ -5647,9 +5714,266 @@ async function renderSearch(v){
    ============================================================ */
 
 /* ---------- 报表 ---------- */
+
+/* ===== v3.72 商品套餐：套餐定义 CRUD + 销售开单整选展开 ===== */
+let comboList=[];
+async function loadCombos(){ try{ const r=await get('/api/combos'); comboList=(r&&r.rows)||[]; return comboList; }catch(e){ comboList=[]; return comboList; } }
+async function renderCombos(){
+  await loadCombos();
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><span class="page-title">🧩 商品套餐</span><span style="font-size:12px;color:var(--txt3);margin-left:10px">定义可重复销售的套餐组合，销售开单时可整选展开为明细</span></div><div class="toolbar-right">
+    <button class="btn btn-primary" onclick="openComboModal()">＋ 新建套餐</button></div></div>
+  ${comboList.length?`<div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>套餐名称</th><th style="text-align:right">套餐售价</th><th>包含商品明细</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${comboList.map(c=>`<tr>
+    <td><b>${esc(c.name)}</b></td>
+    <td class="money" style="text-align:right">${money(c.price)}</td>
+    <td style="max-width:520px">${(c.items||[]).map(it=>`<span class="ro-chip">${esc(it.product_name||('#'+it.product_id))} ×${num(it.qty)}</span>`).join('')||'<span style="color:var(--txt3)">无明细</span>'}</td>
+    <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openComboModal(${c.id})">编辑</button>
+    <button class="btn btn-danger btn-sm" onclick="deleteCombo(${c.id})" style="background:rgba(229,57,53,.15);color:#ff8088">删除</button></td></tr>`).join('')}</tbody></table></div></div>`:'<div class="panel" style="padding:36px;text-align:center;color:var(--txt3)">暂无套餐，点右上角「新建套餐」定义第一个组合</div>'}`;
+}
+function openComboModal(id){
+  const c=id?comboList.find(x=>Number(x.id)===Number(id)):null;
+  let items=[{product_id:'',qty:'1'}];
+  if(c&&c.items&&c.items.length) items=c.items.map(it=>({product_id:String(it.product_id),qty:it.qty}));
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${c?'✏ 编辑套餐':'＋ 新建套餐'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div class="form-grid" style="margin-bottom:12px">
+      <div><label>套餐名称</label><input id="c_name" value="${esc(c?c.name:'')}" placeholder="如 主机保养套装" autocomplete="off"></div>
+      <div><label>套餐售价（元）</label><input id="c_price" type="number" step="any" min="0" value="${c?c.price:''}" placeholder="套餐整售价" autocomplete="off"></div>
+    </div>
+    <div class="scan-bar" style="margin-bottom:10px"><span style="font-size:12px;color:var(--txt3)">包含商品明细（每行一个商品 + 数量）</span></div>
+    <div class="item-editor"><div id="comboItems"></div></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+  <button class="btn btn-primary" onclick="saveCombo(${c?c.id:'0'})">保存</button></div>`;
+  openModal();
+  renderComboItems(items);
+}
+function renderComboItems(items){
+  comboDraftItems=items||[{product_id:'',qty:'1'}];
+  const prodOpts=()=>`<option value="">选择商品…</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" data-name="${esc(p.name)}">${esc(p.name)}${p.sku?(' ['+esc(p.sku)+']'):''}</option>`).join('')}`;
+  $('#comboItems').innerHTML=comboDraftItems.map((it,i)=>`
+    <div class="oi-row">
+      <select class="oi-prod" onchange="comboDraftItems[${i}].product_id=this.value;comboDraftItems[${i}]._name=this.selectedOptions[0]?this.selectedOptions[0].getAttribute('data-name'):''">${prodOpts()}</select>
+      <input class="oi-qty" type="number" min="0" step="any" value="${it.qty}" onchange="comboDraftItems[${i}].qty=this.value" title="数量">
+      <button class="btn btn-ghost btn-sm" onclick="comboDraftItems.splice(${i},1);renderComboItems()">✕</button>
+    </div>`).join('')
+    +`<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="comboDraftItems.push({product_id:'',qty:'1'});renderComboItems()">＋ 添加一行</button></div>`;
+}
+let comboDraftItems=[];
+async function saveCombo(id){
+  const name=($('#c_name').value||'').trim(); const price=Number($('#c_price').value||0);
+  if(!name)return toast('请填写套餐名称','err');
+  if(!(price>0))return toast('请填写套餐售价','err');
+  const items=comboDraftItems.filter(x=>x.product_id).map(x=>({product_id:Number(x.product_id),qty:Number(x.qty||0)>0?Number(x.qty):1}));
+  if(!items.length)return toast('套餐至少包含一行商品明细','err');
+  const body={name,price,items};
+  try{
+    if(id)await put('/api/combos/'+id,body); else await post('/api/combos',body);
+    toast(id?'套餐已更新':'套餐已创建');
+    closeModal(); renderCombos();
+  }catch(e){toastErr(e)}
+}
+async function deleteCombo(id){
+  if(!confirm('删除该套餐定义？已开单明细不受影响。'))return;
+  try{ await del('/api/combos/'+id); toast('套餐已删除'); renderCombos(); }catch(e){toastErr(e)}
+}
+/* 销售开单整选套餐：把套餐明细展开为 orderItems 行（按当前客户档价/默认售价带出单价） */
+async function applyComboToOrder(id){
+  if(!id){ toast('请先选择套餐','err'); return; }
+  const c=comboList.find(x=>Number(x.id)===Number(id)); if(!c)return;
+  const items=(c.items||[]).filter(x=>x.product_id);
+  if(!items.length)return toast('该套餐无可用明细','err');
+  const filled=orderItems.filter(x=>x.product_id).length;
+  if(filled&&!confirm('当前明细已有 '+filled+' 行内容，展开套餐会追加而不是覆盖，继续？'))return;
+  for(const it of items){
+    const p=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
+    if(!p){ toast('套餐内含已删除商品 #'+it.product_id+'，已跳过','err'); continue; }
+    let price=Number(p.sale_price||p.cost_price||0);
+    if(orderPriceMap&&orderPriceMap[p.id]!=null)price=Number(orderPriceMap[p.id]);
+    const hit=orderItems.filter(x=>Number(x.product_id)===Number(p.id))[0];
+    if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(it.qty)||1); }
+    else{ const row={product_id:p.id,qty:Number(it.qty)||1,price:price,unit:''}; const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0]; if(blank)Object.assign(blank,row); else orderItems.push(row); }
+  }
+  renderOrderItems();
+  toast('已展开套餐「'+(c.name||'')+'」共 '+items.length+' 行明细');
+}
+/* 销售开单表单内的套餐整选条 */
+function renderComboBar(){
+  const box=document.getElementById('comboBar'); if(!box)return;
+  if(!comboList.length){ box.style.display='none'; return; }
+  box.style.display='block';
+  box.innerHTML=`<span style="color:var(--txt2)">🧩 套餐整选：</span>
+    <select id="comboPick" style="max-width:220px;margin-right:8px"><option value="">选择套餐…</option>${comboList.map(c=>`<option value="${c.id}">${esc(c.name)} · ¥${num(c.price)}（${(c.items||[]).length} 项）</option>`).join('')}</select>
+    <button class="btn btn-primary btn-sm" onclick="applyComboToOrder(Number($('#comboPick').value))">展开为明细</button>
+    <a href="javascript:void(0)" style="font-size:12px;color:var(--blue);margin-left:10px" onclick="showPage('combos')">管理套餐 ›</a>`;
+}
+
+/* ===== v3.72 云打印队列：打印任务记录 / 重打 / 打印分享码 ===== */
+let printTaskList=[];
+async function renderPrintQ(){
+  try{ const r=await get('/api/print-tasks'); printTaskList=(r&&r.rows)||[]; }catch(e){ printTaskList=[]; }
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><span class="page-title">🖨️ 云打印队列</span><span style="font-size:12px;color:var(--txt3);margin-left:10px">单据打印任务留痕，可重打、可分享打印页</span></div><div class="toolbar-right">
+    <button class="btn btn-ghost" onclick="renderPrintQ()">🔄 刷新</button></div></div>
+  ${printTaskList.length?`<div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>单据类型</th><th>单号</th><th>创建时间</th><th>状态</th><th>打印分享码</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${printTaskList.map(t=>{
+    const statusHtml=t.status==='done'?`<span class="tag tag-done">已打印</span>`:t.status==='failed'?`<span class="tag tag-cancel">失败</span>`:`<span class="tag tag-draft">排队中</span>`;
+    return `<tr>
+    <td>${t.ref_type==='sales'?'销售单':t.ref_type==='purchases'?'采购单':'其他'}</td>
+    <td><b>${esc(t.doc_code||('#ref'+t.ref_id))}</b></td>
+    <td>${fmtDay(t.created_at)}</td>
+    <td>${statusHtml}</td>
+    <td>${t.share_token?`<code style="font-size:12px">${t.share_token}</code> <button class="btn btn-ghost btn-sm" onclick="copyPrintCode(${t.id})">复制</button>`:'—'}</td>
+    <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openPrintShare(${t.id})">分享页</button>
+    <button class="btn btn-primary btn-sm" onclick="reprintTask(${t.id})">重打</button>
+    ${t.status!=='done'?`<button class="btn btn-ghost btn-sm" onclick="finishTask(${t.id})">完成</button>`:''}</td></tr>`}).join('')}</tbody></table></div></div>`:'<div class="panel" style="padding:36px;text-align:center;color:var(--txt3)">暂无打印任务。在销售单/采购单详情点「云打印」即可加入队列</div>'}`;
+}
+function copyPrintCode(id){
+  const t=printTaskList.find(x=>Number(x.id)===Number(id)); if(!t||!t.share_token)return toast('该任务暂无分享码','err');
+  const url=location.origin+'/print/t/'+t.share_token;
+  if(navigator.clipboard){ navigator.clipboard.writeText(url).then(()=>toast('打印分享链接已复制：'+url)).catch(()=>toast('请手动复制：'+url)); }
+  else toast('打印分享链接：'+url);
+}
+async function openPrintShare(id){
+  const t=printTaskList.find(x=>Number(x.id)===Number(id)); if(!t||!t.share_token)return toast('该任务暂无分享码','err');
+  window.open('/print/t/'+t.share_token,'_blank');
+}
+async function reprintTask(id){ try{ await post('/api/print-tasks/'+id+'/reprint',{}); toast('已重新排队'); renderPrintQ(); }catch(e){toastErr(e)} }
+async function finishTask(id){ try{ await post('/api/print-tasks/'+id+'/finish',{}); toast('已标记完成'); renderPrintQ(); }catch(e){toastErr(e)} }
+async function enqueuePrintTask(refType,refId,docCode){
+  try{
+    const r=await post('/api/print-tasks',{ref_type:refType,ref_id:refId,doc_code:docCode||''});
+    if(r&&r.id){ toast('已加入云打印队列'+(r.share_token?('，分享码 '+r.share_token):'')); if(r.share_token){ setTimeout(()=>toast('打印分享链接：'+location.origin+'/print/t/'+r.share_token),200); } return r; }
+    toast('加入打印队列失败','err');
+  }catch(e){ toastErr(e); }
+}
+
+/* ===== v3.72 BI 可视化：纯 canvas 渲染（不引外部库） ===== */
+function biPrepare(c, w, h){
+  const dpr=window.devicePixelRatio||1;
+  c.width=w*dpr; c.height=h*dpr;
+  c.style.width=w+'px'; c.style.height=h+'px';
+  const ctx=c.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  return ctx;
+}
+function biAxis(ctx, W, H, padL, padB, labels, maxV){
+  ctx.strokeStyle='#E5E7EB'; ctx.fillStyle='#6B7280'; ctx.font='11px "PingFang SC",sans-serif'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(padL,8); ctx.lineTo(padL,H-padB); ctx.lineTo(W-8,H-padB); ctx.stroke();
+  // y 网格
+  const steps=4;
+  for(let i=0;i<=steps;i++){
+    const v=maxV*(1-i/steps), y=8+(H-padB-8)*i/steps;
+    ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(W-8,y); ctx.strokeStyle='#F1F3F5'; ctx.stroke();
+    ctx.fillStyle='#9CA3AF'; ctx.textAlign='right'; ctx.fillText(biNum(v), padL-6, y+4);
+  }
+  // x 标签
+  ctx.textAlign='center';
+  const step=Math.max(1,Math.ceil(labels.length/8));
+  labels.forEach((lb,i)=>{ if(i%step===0) ctx.fillText(lb, padL+(W-padL-8)*(i/(Math.max(labels.length-1,1))), H-padB+16); });
+}
+function biNum(v){ return v>=10000 ? (v/10000).toFixed(1)+'w' : (v>=1000 ? (v/1000).toFixed(1)+'k' : Math.round(v).toString()); }
+function biLine(ctx, pts, color, fill){
+  ctx.beginPath(); pts.forEach((p,i)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.strokeStyle=color; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  if(fill){
+    ctx.lineTo(pts[pts.length-1].x, pts[pts.length-1].y+1); ctx.lineTo(pts[0].x, pts[0].y+1); ctx.closePath();
+    const g=ctx.createLinearGradient(0,pts[0].y,0,pts[pts.length-1].y); g.addColorStop(0,color+'33'); g.addColorStop(1,color+'00');
+    ctx.fillStyle=g; ctx.fill();
+  }
+  pts.forEach(p=>{ ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fillStyle=color; ctx.fill(); });
+}
+function drawBiTrend(c, days, bars){
+  const W=760,H=300,ctx=biPrepare(c,W,H),padL=52,padB=30;
+  const labels=bars.map(b=>String(b.day||'').slice(5));
+  const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
+  biAxis(ctx,W,H,padL,padB,labels,maxV);
+  const pts=bars.map((b,i)=>({x:padL+(W-padL-8)*(i/(Math.max(bars.length-1,1))),y:8+(H-padB-8)*(1-Number(b.total)/maxV)}));
+  biLine(ctx,pts,'#5B7CFA',true);
+  ctx.fillStyle='#5B7CFA'; ctx.font='600 13px "PingFang SC",sans-serif'; ctx.textAlign='left'; ctx.fillText('销售额趋势（近'+days+'天）',padL,22);
+}
+function drawBiProfit(c, byDay){
+  const W=760,H=300,ctx=biPrepare(c,W,H),padL=52,padB=30;
+  const arr=(byDay||[]).filter(b=>b.gross!=null); const labels=arr.map(b=>String(b.day||'').slice(5));
+  const vals=arr.map(b=>Number(b.gross)); const maxV=Math.max(...vals.map(v=>Math.abs(v)),1);
+  biAxis(ctx,W,H,padL,padB,labels,maxV);
+  const pts=arr.map((b,i)=>({x:padL+(W-padL-8)*(i/(Math.max(arr.length-1,1))),y:8+(H-padB-8)*(1-(Number(b.gross)+maxV)/(2*maxV))}));
+  biLine(ctx,pts,'#10B981',false);
+  ctx.fillStyle='#10B981'; ctx.font='600 13px "PingFang SC",sans-serif'; ctx.textAlign='left'; ctx.fillText('利润趋势（按日，毛利）',padL,22);
+}
+function drawBiBar(c, title, arr, valKey, color){
+  const W=760,H=300,ctx=biPrepare(c,W,H),padL=52,padB=30;
+  const labels=arr.map(r=>String(r.name||r.customer_name||'').slice(0,8));
+  const vals=arr.map(r=>Number(r[valKey]||r.revenue||0));
+  const maxV=Math.max(...vals,1);
+  biAxis(ctx,W,H,padL,padB,labels,maxV);
+  const n=vals.length, step=(W-padL-8)/n, bw=Math.min(step*0.55,42);
+  vals.forEach((v,i)=>{
+    const h=(H-padB-8)*(v/maxV), x=padL+step*i+(step-bw)/2, y=8+(H-padB-8)-h;
+    ctx.fillStyle=color; ctx.globalAlpha=0.85+i*0.01; ctx.fillRect(x,y,bw,h); ctx.globalAlpha=1;
+    ctx.fillStyle='#374151'; ctx.font='11px "PingFang SC",sans-serif'; ctx.textAlign='center';
+    if(h>18) ctx.fillText(biNum(v), x+bw/2, y-4); else ctx.fillText(biNum(v), x+bw/2, y+12);
+  });
+  ctx.fillStyle=color; ctx.font='600 13px "PingFang SC",sans-serif'; ctx.textAlign='left'; ctx.fillText(title,padL,22);
+}
+function drawBiHBar(c, title, arr, valKey, color){
+  const W=760,H=Math.max(300,arr.length*34+40),ctx=biPrepare(c,W,H),padL=130,padR=64;
+  const vals=arr.map(r=>Number(r[valKey]||r.revenue||0));
+  const maxV=Math.max(...vals,1);
+  const rowH=(H-40)/Math.max(arr.length,1);
+  ctx.font='11px "PingFang SC",sans-serif'; ctx.fillStyle='#6B7280';
+  arr.forEach((r,i)=>{
+    const y=20+i*rowH;
+    ctx.textAlign='right'; ctx.fillText(String(r.name||r.customer_name||'').slice(0,12), padL-8, y+rowH/2+4);
+    const bw=(W-padL-padR)*(vals[i]/maxV);
+    ctx.fillStyle=color; ctx.fillRect(padL, y+rowH/2-7, Math.max(bw,2), 14);
+    ctx.fillStyle='#374151'; ctx.textAlign='left'; ctx.fillText(biNum(vals[i]), padL+bw+6, y+rowH/2+4);
+  });
+  ctx.fillStyle=color; ctx.font='600 13px "PingFang SC",sans-serif'; ctx.textAlign='left'; ctx.fillText(title,padL,16);
+}
+function drawBiPie(c, title, arr){
+  const W=760,H=300,ctx=biPrepare(c,W,H);
+  const cx=200,cy=H/2,R=100;
+  const vals=arr.map(r=>Number(r.value||r.stock_value||0));
+  const total=vals.reduce((s,v)=>s+v,0)||1;
+  const palette=['#5B7CFA','#10B981','#F59E0B','#EF4444','#8B5CF6','#06B6D4','#F97316','#EC4899'];
+  let a0=-Math.PI/2;
+  ctx.font='12px "PingFang SC",sans-serif';
+  arr.forEach((r,i)=>{
+    const ang=vals[i]/total*Math.PI*2;
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,R,a0,a0+ang); ctx.closePath();
+    ctx.fillStyle=palette[i%palette.length]; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.stroke();
+    a0+=ang;
+  });
+  ctx.fillStyle='#374151'; ctx.textAlign='left'; ctx.fillText(title+'（'+biNum(total)+'）',cx+R+40,16);
+  a0=-Math.PI/2; let ly=40;
+  arr.forEach((r,i)=>{
+    const ang=vals[i]/total*Math.PI*2;
+    const pct=(vals[i]/total*100).toFixed(1);
+    ctx.fillStyle=palette[i%palette.length]; ctx.fillRect(cx+R+40,ly,14,14);
+    ctx.fillStyle='#374151'; ctx.textAlign='left'; ctx.fillText(String(r.name||r.label||'').slice(0,10)+'  '+pct+'%',cx+R+60,ly+12);
+    ly+=24; a0+=ang;
+  });
+}
+let BI_TAB='trend';
+function biRender(){
+  const c=document.getElementById('biChart'); if(!c||!state.lastBi)return;
+  const d=state.lastBi;
+  const tabs=document.querySelectorAll('.bi-tab');
+  tabs.forEach(t=>t.classList.toggle('active',t.getAttribute('data-tab')===BI_TAB));
+  if(BI_TAB==='trend') drawBiTrend(c,d.days,d.byDay||[]);
+  else if(BI_TAB==='profit') drawBiProfit(c,d.profitByDay);
+  else if(BI_TAB==='top') drawBiBar(c,'商品销售排行 TOP10',(d.top||[]).slice(0,10),'revenue','#F59E0B');
+  else if(BI_TAB==='cust') drawBiHBar(c,'客户销售排行 TOP10',(d.topC||[]).slice(0,10),'revenue','#10B981');
+  else if(BI_TAB==='inv') drawBiPie(c,'库存分布',(d.invDist||[]).slice(0,8));
+}
+function biTab(tab){ BI_TAB=tab; biRender(); }
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low,profit,cash,comp,recv,pay,health,exp]=await Promise.all([
+  const [ov,byDay,top,low,profit,cash,comp,recv,pay,health,exp,topC,invDist]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
     get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
     get('/api/reports/profit?days='+days).catch(()=>null),
@@ -5658,13 +5982,16 @@ async function renderReports(){
     get('/api/aging/receive').catch(()=>null),
     get('/api/aging/pay').catch(()=>null),
     get('/api/reports/inventory-health').catch(()=>null),
-    get('/api/batches/expiring?days=30').catch(()=>null)]);
+    get('/api/batches/expiring?days=30').catch(()=>null),
+    get('/api/reports/top-customers?days='+days).catch(()=>null),
+    get('/api/reports/inventory-distribution').catch(()=>null)]);
   state.lastHealth=health||null;state.lastExpiring=exp||null;
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
   const p=profit||{revenue:totalRevenue,orders:0,cost:0,gross:0,margin:0,byDay:[]};
   const pMax=Math.max(...(p.byDay||[]).map(b=>Number(b.gross)),1);
   state.lastReport={days,ov:ov||{},byDay:bars,totalRevenue,profit:p,top:top||[],low:low||[],comp:comp||null,recv:recv||null,pay:pay||null}; // 供导出复用
+  state.lastBi={days,byDay:bars,profitByDay:(p.byDay||[]),top:top||[],topC:(topC&&topC.rows)||topC||[],invDist:(invDist&&invDist.rows)||invDist||[]}; // 供 canvas 图表复用
   const cards=[
     {l:'期间销售额',v:money(totalRevenue),f:'近 '+days+' 天',c:'red'},
     {l:'销售单数',v:num(bars.reduce((s,b)=>s+Number(b.cnt||0),0)),f:'',c:''},
@@ -5678,6 +6005,15 @@ async function renderReports(){
     {l:'库存货值',v:money(p.inventory_value||0),f:'期末账面成本',c:''},
   ];
   $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">📊 BI 可视化看板 · 纯 canvas 渲染</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm bi-tab" data-tab="trend" onclick="biTab('trend')">销售额趋势</button>
+      <button class="btn btn-ghost btn-sm bi-tab" data-tab="profit" onclick="biTab('profit')">利润趋势</button>
+      <button class="btn btn-ghost btn-sm bi-tab" data-tab="top" onclick="biTab('top')">商品TOP10</button>
+      <button class="btn btn-ghost btn-sm bi-tab" data-tab="cust" onclick="biTab('cust')">客户TOP10</button>
+      <button class="btn btn-ghost btn-sm bi-tab" data-tab="inv" onclick="biTab('inv')">库存分布</button>
+    </div></div>
+    <div class="panel-body"><canvas id="biChart"></canvas><div id="biHint" style="font-size:12px;color:var(--txt3);margin-top:4px"></div></div></div>
   <div class="stat-grid">${cards.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div>
     <div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}</div>
   <div class="panel"><div class="panel-head"><div class="panel-title">🧮 经营利润表</div>
@@ -5708,6 +6044,7 @@ async function renderReports(){
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
   </div>${healthHtml(health)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
+  setTimeout(biRender, 30); // canvas 需在 DOM 挂载后绘制
 }
 /* —— 库存健康度（v3.0）：库龄分桶 / 呆滞资金 / 周转天数 —— */
 function healthHtml(h){
@@ -6012,7 +6349,7 @@ function aiOrderRenderDraft(){
   const total=d.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0),0);
   const matchedN=d.items.filter(x=>x.status==='matched').length;
   const warns=[...(d.warnings||[])].map(w=>`<div style="color:var(--amber,#f59e0b);font-size:12px">· ${esc(w)}</div>`).join('');
-  box.innerHTML=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+  box.innerHTML=`${d.party&&d.type==='sale'?'<div id="aiRecBar"></div>':''}<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
       <span class="btn btn-ghost btn-sm" style="cursor:default">${bar}</span>
       ${d.source==='last_order'?'<span class="btn btn-ghost btn-sm" style="cursor:default" title="明细自动搬自该客户最近一张已确认单据">📋 来自上次出库</span>':''}
       <span style="font-size:13px">${pName}：</span>
@@ -6032,8 +6369,34 @@ function aiOrderRenderDraft(){
       <button class="btn btn-primary" style="margin-left:auto" onclick="aiOrderCommit()">✅ 生成草稿单</button>
     </div>
     ${aiOrderAliasBarHTML()}`;
+  if(d.party&&d.type==='sale')loadAiRecBar();
 }
-/* ---------- v3.43 别名自学习：台账 + 就地建档 ---------- */
+/* 快速开单：识别到客户后，按其历史交易聚合常购推荐（最近成交价），点击加入草稿明细 */
+async function loadAiRecBar(){
+  const d=state.aiDraft;const box=$('#aiRecBar');
+  if(!d||!d.party||d.type!=='sale'||!box)return;
+  try{
+    const rr=await get('/api/sales/recommend?customer_id='+Number(d.party.id)+'&limit=6');
+    const rows=(rr&&rr.rows)||rr||[];
+    if(!rows.length){return;}
+    if(!state.aiDraft||!state.aiDraft.party||String(state.aiDraft.party.id)!==String(d.party.id))return;
+    state.aiRecRows=rows;
+    box.innerHTML=`<div style="margin:8px 0;padding:8px 10px;border:1px dashed var(--line);border-radius:10px;font-size:12.5px;background:var(--bg2)">
+      <span style="color:var(--txt2)">💡 该客户常购推荐（最近成交价）：</span>
+      ${rows.map(r=>`<span class="ro-chip" style="cursor:pointer" onclick="aiOrderRecAdd(${r.id})" title="最近成交价 ¥${num(r.last_price)} · 买过 ${r.times} 次">${esc(r.name)} ×${num(r.qty)} ¥${num(r.last_price)}</span>`).join('')}
+      <span style="font-size:11px;color:var(--txt3);margin-left:6px">点击加入草稿明细</span></div>`;
+  }catch(e){}
+}
+function aiOrderRecAdd(pid){
+  const d=state.aiDraft;if(!d)return;
+  const f=(state.aiRecRows||[]).filter(x=>String(x.id)===String(pid))[0];
+  if(!f)return;
+  const hit=d.items.find(x=>x.status==='matched'&&String(x.product_id)===String(pid));
+  if(hit){ hit.qty=(Number(hit.qty)||0)+1; }
+  else d.items.push({name:f.name,product_name:f.name,qty:Number(f.qty||1)||1,price:Number(f.last_price||0)||0,status:'matched',product_id:f.id,price_source:'上次成交'});
+  aiOrderRenderDraft();
+  toast('已加入「'+(f.name||'')+'」');
+}
 function aiOrderAliasBarHTML(){
   const list=state.aiAliases;
   if(!list||!list.length)return '';

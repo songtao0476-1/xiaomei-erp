@@ -2281,7 +2281,7 @@ export async function reportTodos(db, owner) {
   const p8 = 8 * 3600 * 1000;                                   // 北京时间偏移
   const day = new Date(now + p8).toISOString().slice(0, 10);     // 今天
   const day30 = new Date(now + p8 + 30 * 86400000).toISOString().slice(0, 10);
-  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, highS, cFollow, svcOpen] = await Promise.all([
+  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, highS, cFollow, svcOpen, sWaitShip, pWaitIn] = await Promise.all([
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders WHERE owner=? AND status='draft'`, [owner]),
     // 应收：必须挂到具体客户才算「客户欠款」，口径与 reportCockpit.receivable / 账龄分析保持一致。
     // 匿名零售单（customer_id IS NULL）不是会计意义上的应收，单列一项，避免与驾驶舱数字对不上。
@@ -2309,6 +2309,12 @@ export async function reportTodos(db, owner) {
                AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) >= p.max_stock`, [owner]),
     first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, now]),
     first(db, `SELECT COUNT(*) AS n FROM service_orders WHERE owner=? AND status IN ('open','progress','settle')`, [owner]),
+    // v3.72 待出库销售单：已确认但未标记出库（shipped_at IS NULL）
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders
+               WHERE owner=? AND status='confirmed' AND shipped_at IS NULL`, [owner]),
+    // v3.72 待入库采购单：已确认但未标记入库（received_at IS NULL）
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM purchase_orders
+               WHERE owner=? AND status='confirmed' AND received_at IS NULL`, [owner]),
   ]);
 
   const items = [];
@@ -2322,6 +2328,8 @@ export async function reportTodos(db, owner) {
 
   add('batch_expired', '批次已过期', expired, 'danger', 'batches', '立即隔离，禁止出库');
   add('stk_review', '盘点待复核', stkReview?.n, 'danger', 'stocktakes', '复核后过账生成盈亏');
+  add('sale_wait_ship', '待出库销售单', sWaitShip?.n, 'warn', 'sale', '已确认未出库，请安排发货', sWaitShip?.amt);
+  add('pur_wait_in', '待入库采购单', pWaitIn?.n, 'warn', 'purchase', '已确认未入库，请收货入库', pWaitIn?.amt);
   add('sale_draft', '待确认销售单', sDraft?.n, 'warn', 'sale', '确认后才会扣库存', sDraft?.amt);
   add('pur_draft', '待确认采购单', pDraft?.n, 'warn', 'purchase', '确认后才会入库', pDraft?.amt);
   add('tr_draft', '待确认调拨单', tDraft?.n, 'warn', 'transfer', '确认后才会移库');
@@ -4285,6 +4293,7 @@ async function negAllowed(db, owner, force) {
 export const DASH_BLOCKS = [
   { id: 'quick',    label: '快速开单',          pin: true },   // pin：唯一的开单入口，不允许被藏掉
   { id: 'todo',     label: '待办事项' },
+  { id: 'waitio',   label: '待出入库' },
   { id: 'kpi',      label: '经营概况' },
   { id: 'ai',       label: '小莓 AI 助手' },
   { id: 'trend14',  label: '近 14 日销售趋势' },
@@ -4447,6 +4456,8 @@ export async function getShareByToken(db, token) {
     `SELECT role, signer_name, signed_at FROM shared_signatures WHERE share_id=?`, [s.id]);
   const events = await all(db,
     `SELECT event, role, actor_name, detail, created_at, ip FROM shared_events WHERE share_id=? ORDER BY id DESC`, [s.id]);
+  const confirmations = await all(db,
+    `SELECT confirm_type, name, comment, confirmed_at FROM share_confirmations WHERE share_id=? ORDER BY id DESC`, [s.id]);
   // 仅对启用角色计数：signed 需启用角色全部签完
   const enabledRoles = await getShareRoles(db, s.owner);
   const need = Math.max(1, enabledRoles.length);
@@ -4459,6 +4470,7 @@ export async function getShareByToken(db, token) {
              needed_roles: neededRoles, required_count: requiredCount },
     signatures: sigs,
     events,
+    confirmations,
   };
 }
 
@@ -8322,4 +8334,221 @@ export async function returnPrintData(db, owner, id, kind) {
     due: Number(o.total || 0) - Number(o.refund || 0),
     qty_total: qtyTotal, items,
   };
+}
+
+// ================= v3.72 对标智慧商贸：外围能力6项 =================
+
+// ---- 1) 商品套餐/组合销售 ----
+export async function listCombos(db, owner, keyword = '') {
+  const like = `%${keyword}%`;
+  const where = `owner=?${keyword ? ' AND (name LIKE ? OR note LIKE ?)' : ''}`;
+  const args = keyword ? [owner, like, like] : [owner];
+  const total = (await first(db, `SELECT COUNT(*) AS n FROM combos WHERE ${where}`, args)).n;
+  const rows = await all(db,
+    `SELECT c.*, COALESCE((SELECT COUNT(*) FROM combo_items ci WHERE ci.combo_id=c.id),0) AS item_kinds,
+            COALESCE((SELECT SUM(ci.qty * p.cost_price) FROM combo_items ci LEFT JOIN products p ON p.id=ci.product_id WHERE ci.combo_id=c.id),0) AS cost_total
+     FROM combos c WHERE ${where} ORDER BY c.id DESC`, args);
+  for (const r of rows) {
+    r.items = await all(db,
+      `SELECT ci.id, ci.product_id, ci.qty, p.name AS product_name, p.unit, p.sku, p.cost_price,
+              COALESCE((SELECT SUM(inv.qty) FROM inventory inv WHERE inv.product_id=ci.product_id),0) AS stock
+       FROM combo_items ci LEFT JOIN products p ON p.id=ci.product_id WHERE ci.combo_id=? ORDER BY ci.id`, [r.id]);
+    r.cost = Number(r.cost_total || 0);
+  }
+  return { rows, total };
+}
+export async function getCombo(db, owner, id) {
+  const c = await first(db, `SELECT * FROM combos WHERE id=? AND owner=?`, [id, owner]);
+  if (!c) return null;
+  c.items = await all(db,
+    `SELECT ci.id, ci.product_id, ci.qty, p.name AS product_name, p.unit, p.sku, p.cost_price
+     FROM combo_items ci LEFT JOIN products p ON p.id=ci.product_id WHERE ci.combo_id=? ORDER BY ci.id`, [id]);
+  return c;
+}
+export async function createCombo(db, owner, { name, price, note = '', items = [] }) {
+  if (!name || !String(name).trim()) return { error: 'name_required' };
+  const n = (items || []).filter(i => i.product_id && Number(i.qty) > 0).length;
+  if (!n) return { error: 'items_required' };
+  const now = Date.now();
+  const r = await run(db, `INSERT INTO combos(owner,name,price,note,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+    [owner, String(name).trim(), Number(price || 0), note || '', 'active', now, now]);
+  for (const it of items) {
+    if (!it.product_id || !(Number(it.qty) > 0)) continue;
+    await run(db, `INSERT INTO combo_items(owner,combo_id,product_id,qty,created_at) VALUES(?,?,?,?,?)`,
+      [owner, r.lastID, it.product_id, Number(it.qty), now]);
+  }
+  return { id: r.lastID };
+}
+export async function updateCombo(db, owner, id, { name, price, note = '', status, items }) {
+  const c = await first(db, `SELECT id FROM combos WHERE id=? AND owner=?`, [id, owner]);
+  if (!c) return { error: 'not_found' };
+  if (name && !String(name).trim()) return { error: 'name_required' };
+  const now = Date.now();
+  if (items) {
+    const valid = (items || []).filter(i => i.product_id && Number(i.qty) > 0);
+    if (!valid.length) return { error: 'items_required' };
+    await run(db, `DELETE FROM combo_items WHERE combo_id=?`, [id]);
+    for (const it of valid) {
+      await run(db, `INSERT INTO combo_items(owner,combo_id,product_id,qty,created_at) VALUES(?,?,?,?,?)`,
+        [owner, id, it.product_id, Number(it.qty), now]);
+    }
+  }
+  await run(db,
+    `UPDATE combos SET name=?, price=?, note=?, status=?, updated_at=? WHERE id=?`,
+    [name !== undefined ? String(name).trim() : c.name, price !== undefined ? Number(price) : c.price,
+     note !== undefined ? note : c.note, status !== undefined ? status : c.status, now, id]);
+  return { ok: true };
+}
+export async function deleteCombo(db, owner, id) {
+  const c = await first(db, `SELECT id FROM combos WHERE id=? AND owner=?`, [id, owner]);
+  if (!c) return { error: 'not_found' };
+  await run(db, `DELETE FROM combo_items WHERE combo_id=?`, [id]);
+  await run(db, `DELETE FROM combos WHERE id=?`, [id]);
+  return { ok: true };
+}
+
+// ---- 2) 智能开单：客户常购商品推荐（频次 + 最近成交价） ----
+export async function recommendForCustomer(db, owner, customerId, limit = 12) {
+  const rows = await all(db,
+    `SELECT p.id, p.name, p.unit, p.sku, p.cost_price,
+            SUM(si.qty) AS total_qty, COUNT(DISTINCT so.id) AS times,
+            (SELECT si2.price FROM sales_items si2 JOIN sales_orders so2 ON so2.id=si2.order_id
+              WHERE si2.product_id=p.id AND so2.owner=? AND so2.customer_id=? AND so2.status='confirmed'
+              ORDER BY so2.created_at DESC LIMIT 1) AS last_price,
+            (SELECT so2.created_at FROM sales_orders so2 WHERE so2.id=(
+              SELECT MAX(so3.id) FROM sales_orders so3 JOIN sales_items si3 ON si3.order_id=so3.id
+              WHERE so3.owner=? AND so3.customer_id=? AND so3.status='confirmed' AND si3.product_id=p.id)) AS last_at
+     FROM sales_items si
+     JOIN sales_orders so ON so.id=si.order_id
+     JOIN products p ON p.id=si.product_id
+     WHERE so.owner=? AND so.customer_id=? AND so.status='confirmed'
+     GROUP BY p.id ORDER BY times DESC, total_qty DESC, last_at DESC LIMIT ?`,
+    [owner, customerId, owner, customerId, owner, customerId, limit]);
+  return rows.map(r => ({ ...r, last_price: Number(r.last_price || 0) }));
+}
+
+// ---- 3) BI 报表：客户销售排行 + 库存分布 ----
+export async function reportTopCustomers(db, owner, limit = 10) {
+  return all(db,
+    `SELECT c.id, c.name, COUNT(DISTINCT so.id) AS orders, SUM(si.qty) AS qty,
+            SUM(si.qty*si.price) AS revenue, SUM(si.qty*(si.price-si.cost)) AS profit
+     FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+     LEFT JOIN customers c ON c.id=so.customer_id
+     WHERE so.owner=? AND so.status='confirmed' AND so.customer_id IS NOT NULL
+     GROUP BY c.id ORDER BY revenue DESC LIMIT ?`,
+    [owner, limit]);
+}
+export async function reportInventoryDistribution(db, owner) {
+  return all(db,
+    `SELECT COALESCE(NULLIF(p.category,''),'未分类') AS category,
+            COUNT(DISTINCT p.id) AS skus,
+            COALESCE(SUM(inv.qty),0) AS qty,
+            COALESCE(SUM(inv.qty * p.cost_price),0) AS value
+     FROM products p LEFT JOIN inventory inv ON inv.product_id=p.id
+     WHERE p.owner=?
+     GROUP BY category ORDER BY value DESC`,
+    [owner]);
+}
+
+// ---- 4) 账单分享：确认收货/收款 + 留言，回写单据 ----
+export async function confirmShare(db, token, { confirmType, name = '', comment = '', ip = '' }) {
+  if (!['receive', 'receipt'].includes(confirmType)) return { error: 'bad_type' };
+  const tokenHash = await hashTokenHex(token);
+  const s = await first(db, `SELECT * FROM shared_docs WHERE token_hash=?`, [tokenHash]);
+  if (!s) return { error: 'not_found' };
+  if (s.revoked) return { error: 'revoked' };
+  if (s.expires_at && Date.now() > Number(s.expires_at)) return { error: 'expired' };
+  if (s.order_kind !== 'sales' && s.order_kind !== 'purchases') return { error: 'bad_order' };
+  const exist = await first(db,
+    `SELECT id FROM share_confirmations WHERE share_id=? AND confirm_type=?`, [s.id, confirmType]);
+  if (exist) return { error: 'already_confirmed' };
+  const now = Date.now();
+  await run(db,
+    `INSERT INTO share_confirmations(owner,share_id,order_kind,order_id,confirm_type,name,comment,confirmed_at,ip)
+     VALUES(?,?,?,?,?,?,?,?,?)`,
+    [s.owner, s.id, s.order_kind, s.order_id, confirmType, String(name || '').trim(), String(comment || '').trim(), now, ip]);
+  const tbl = s.order_kind === 'sales' ? 'sales_orders' : 'purchase_orders';
+  const col = s.order_kind === 'sales' ? 'customer_confirmed_at' : 'supplier_confirmed_at';
+  await run(db, `UPDATE ${tbl} SET ${col}=? WHERE id=? AND owner=?`, [now, s.order_id, s.owner]);
+  await logShareEvent(db, s.id, 'confirm', confirmType, name, `${confirmType === 'receive' ? '确认收货' : '确认收款'}${comment ? '，留言：' + comment : ''}`, ip);
+  return { ok: true, order_kind: s.order_kind, order_id: s.order_id };
+}
+export async function listConfirmationsForOrder(db, owner, orderKind, orderId) {
+  return all(db,
+    `SELECT * FROM share_confirmations WHERE owner=? AND order_kind=? AND order_id=? ORDER BY id DESC`,
+    [owner, orderKind, orderId]);
+}
+
+// ---- 5) 待出入库：标记出库/入库 ----
+export async function markOrderShipped(db, owner, id) {
+  const o = await first(db, `SELECT id,status,shipped_at FROM sales_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'confirmed') return { error: 'not_confirmed' };
+  if (o.shipped_at) return { error: 'already_shipped' };
+  await run(db, `UPDATE sales_orders SET shipped_at=? WHERE id=?`, [Date.now(), id]);
+  return { ok: true };
+}
+export async function markOrderReceived(db, owner, id) {
+  const o = await first(db, `SELECT id,status,received_at FROM purchase_orders WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'confirmed') return { error: 'not_confirmed' };
+  if (o.received_at) return { error: 'already_received' };
+  await run(db, `UPDATE purchase_orders SET received_at=? WHERE id=?`, [Date.now(), id]);
+  return { ok: true };
+}
+
+// ---- 6) 云打印队列 ----
+export async function createPrintTask(db, owner, { ref_type, ref_id, doc_code = '', created_by }) {
+  if (!ref_type || !ref_id) return { error: 'bad_ref' };
+  const token = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const r = await run(db,
+    `INSERT INTO print_tasks(owner,ref_type,ref_id,doc_code,status,share_token,created_by,created_at)
+     VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, ref_type, ref_id, doc_code, 'queued', token, created_by || null, Date.now()]);
+  return { id: r.lastID, share_token: token };
+}
+export async function listPrintTasks(db, owner, status = '') {
+  const where = status ? `owner=? AND status=?` : `owner=?`;
+  const args = status ? [owner, status] : [owner];
+  const total = (await first(db, `SELECT COUNT(*) AS n FROM print_tasks WHERE ${where}`, args)).n;
+  const rows = await all(db,
+    `SELECT * FROM print_tasks WHERE ${where} ORDER BY id DESC LIMIT 200`, args);
+  return { rows, total };
+}
+export async function reprintPrintTask(db, owner, id) {
+  const t = await first(db, `SELECT id FROM print_tasks WHERE id=? AND owner=?`, [id, owner]);
+  if (!t) return { error: 'not_found' };
+  await run(db, `UPDATE print_tasks SET status='queued', printed_at=NULL WHERE id=?`, [id]);
+  return { ok: true };
+}
+export async function finishPrintTask(db, owner, id, ok = true) {
+  const t = await first(db, `SELECT id FROM print_tasks WHERE id=? AND owner=?`, [id, owner]);
+  if (!t) return { error: 'not_found' };
+  await run(db, `UPDATE print_tasks SET status=?, printed_at=? WHERE id=?`, [ok ? 'done' : 'failed', Date.now(), id]);
+  return { ok: true };
+}
+export async function getPrintTaskByToken(db, token) {
+  const t = await first(db, `SELECT * FROM print_tasks WHERE share_token=?`, [token]);
+  if (!t) return null;
+  const meta = { sales: { tbl: 'sales_orders', title: '销售单' }, purchases: { tbl: 'purchase_orders', title: '采购单' } }[t.ref_type];
+  if (!meta) return { ...t, order: null, items: [] };
+  const order = await first(db, `SELECT * FROM ${meta.tbl} WHERE id=? AND owner=?`, [t.ref_id, t.owner]);
+  if (!order) return { ...t, order: null, items: [] };
+  const items = await all(db,
+    `SELECT p.name AS product_name, p.unit, oi.qty, oi.price FROM ${t.ref_type === 'sales' ? 'sales_items' : 'purchase_items'} oi
+     LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=? ORDER BY oi.id`, [t.ref_id]);
+  return { ...t, order: { ...order, kind_title: meta.title }, items };
+}
+
+// ---- 7) 待出入库面板：列出待出库销售单 / 待入库采购单（工作台直达） ----
+export async function getWaitIOOrders(db, owner, limit = 10) {
+  const [ship, inn] = await Promise.all([
+    all(db, `SELECT o.id,o.code,o.customer_name,o.total,o.created_at,o.customer_confirmed_at
+             FROM sales_orders o WHERE o.owner=? AND o.status='confirmed' AND o.shipped_at IS NULL
+             ORDER BY o.id DESC LIMIT ?`, [owner, limit]),
+    all(db, `SELECT o.id,o.code,o.supplier_name,o.total,o.created_at,o.supplier_confirmed_at
+             FROM purchase_orders o WHERE o.owner=? AND o.status='confirmed' AND o.received_at IS NULL
+             ORDER BY o.id DESC LIMIT ?`, [owner, limit]),
+  ]);
+  return { wait_ship: ship, wait_in: inn };
 }

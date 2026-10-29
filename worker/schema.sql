@@ -202,6 +202,8 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   salesperson_emp_id INTEGER,               -- v3.71 经手业务员（业绩提成归属）
   commission_rate REAL DEFAULT 0,           -- v3.71 提成比例(%)
   commission_amount REAL DEFAULT 0,         -- v3.71 提成金额
+  shipped_at INTEGER,                       -- v3.72 出库时间（NULL=待出库）
+  customer_confirmed_at INTEGER,            -- v3.72 下游客户确认收货时间（账单分享回写）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -1318,3 +1320,58 @@ CREATE TABLE IF NOT EXISTS borrow_items (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_borrow_items_order ON borrow_items(order_id);
+
+-- ========== 对标智慧商贸补齐外围能力6项（v3.72） ==========
+-- 1) 商品套餐/组合销售
+CREATE TABLE IF NOT EXISTS combos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  price REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  status TEXT DEFAULT 'active',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_combo_owner ON combos(owner);
+
+CREATE TABLE IF NOT EXISTS combo_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  combo_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty REAL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(combo_id) REFERENCES combos(id)
+);
+CREATE INDEX IF NOT EXISTS idx_ci_combo ON combo_items(combo_id);
+
+-- 2) 账单分享确认（确认收货/确认收款+留言，回写单据）
+CREATE TABLE IF NOT EXISTS share_confirmations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  share_id INTEGER NOT NULL,
+  order_kind TEXT NOT NULL,
+  order_id INTEGER NOT NULL,
+  confirm_type TEXT NOT NULL,       -- receive=确认收货 | receipt=确认收款
+  name TEXT DEFAULT '',
+  comment TEXT DEFAULT '',
+  confirmed_at INTEGER NOT NULL,
+  ip TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sc_order ON share_confirmations(order_kind, order_id);
+
+-- 3) 云打印队列（打印任务记录 + 打印分享码）
+CREATE TABLE IF NOT EXISTS print_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  doc_code TEXT DEFAULT '',
+  status TEXT DEFAULT 'queued',     -- queued | printing | done | failed
+  share_token TEXT DEFAULT '',
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  printed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pt_owner ON print_tasks(owner, status);
