@@ -147,8 +147,26 @@ function periodOf(ts) {
   return monthOf(Number(ts) || Date.now(), SITE_TZ_OFFSET_MIN);
 }
 async function nextVoucherCode(db, owner, period) {
-  const r = await first(db, 'SELECT COUNT(*) c FROM vouchers WHERE owner=? AND period=?', [owner, period]);
-  const n = Number(r && r.c ? r.c : 0) + 1;
+  // v3.77（038）：优先按编号规则（doc_type='voucher'）生成，未配置回退 '记-YYYYMM-XXX'
+  const r = await first(db, `SELECT prefix, date_format, seq_digits, include_wh FROM doc_number_rules WHERE owner=? AND doc_type='voucher'`, [owner]);
+  if (r) {
+    const now = Date.now();
+    const fmt = r.date_format || 'YYYYMM';
+    const tz = SITE_TZ_OFFSET_MIN * 60000;
+    const d = new Date(now + tz);
+    const y = d.getUTCFullYear(), mo = String(d.getUTCMonth() + 1).padStart(2, '0'), da = String(d.getUTCDate()).padStart(2, '0');
+    let datePart = '';
+    if (fmt === 'YYYYMM') datePart = period.replace('-', '');
+    else if (fmt === 'YYYYMMDD') datePart = period.replace('-', '') + da;
+    else if (fmt === 'YYMMDD') datePart = String(y).slice(2) + mo + da;
+    const prefix = (r.prefix || '记-');
+    const like = `${prefix}${datePart ? '-' + datePart : ''}-%`;
+    const row = await first(db, 'SELECT COUNT(*) c FROM vouchers WHERE owner=? AND code LIKE ?', [owner, like]);
+    const seq = (row ? row.c : 0) + 1;
+    return `${prefix}${datePart ? '-' + datePart : ''}-${String(seq).padStart(Number(r.seq_digits) || 3, '0')}`;
+  }
+  const r2 = await first(db, 'SELECT COUNT(*) c FROM vouchers WHERE owner=? AND period=?', [owner, period]);
+  const n = Number(r2 && r2.c ? r2.c : 0) + 1;
   return '记-' + period.replace('-', '') + '-' + String(n).padStart(3, '0');
 }
 /** 校验并规整分录：返回 { entries } 或 { error } */

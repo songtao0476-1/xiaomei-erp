@@ -1633,3 +1633,17 @@ CREATE TABLE IF NOT EXISTS care_records (
 );
 CREATE INDEX IF NOT EXISTS idx_care_customer ON care_records(owner, customer_id, id);
 CREATE INDEX IF NOT EXISTS idx_care_next ON care_records(owner, next_follow_at);
+
+-- 038 单据编号规则（v3.77：按单据类型配置前缀/日期格式/流水位数/仓库标识，新单生效不回溯）
+CREATE TABLE IF NOT EXISTS doc_number_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  doc_type TEXT NOT NULL,                -- purchase采购 | sale销售 | stock出入库 | transfer调拨 | stocktake盘点 | payment收付款 | voucher凭证
+  prefix TEXT NOT NULL DEFAULT '',       -- 单号前缀（空=沿用系统默认 PR/SA/...）
+  date_format TEXT NOT NULL DEFAULT 'YYYYMMDD', -- YYYYMMDD | YYYYMM | YYMMDD | NONE
+  seq_digits INTEGER NOT NULL DEFAULT 3, -- 流水位数
+  include_wh INTEGER NOT NULL DEFAULT 0, -- 是否含仓库/网点标识
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner, doc_type)
+);
+CREATE INDEX IF NOT EXISTS idx_dnr_owner ON doc_number_rules(owner);

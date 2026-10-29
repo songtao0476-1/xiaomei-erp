@@ -1770,8 +1770,58 @@ async function writeItems(db, table, orderId, items, cols, idCol = 'order_id') {
 }
 
 // 单号自增序号
+// 038 单据编号规则：doc_type → 单据表名映射（未配置规则时沿用系统默认前缀）
+const DOC_RULE_TABLES = {
+  purchase:  ['purchase_orders'],
+  sale:      ['sales_orders'],
+  stock:     ['sales_returns', 'purchase_returns', 'service_orders'],
+  transfer:  ['transfers'],
+  stocktake: ['stock_takes'],
+  payment:   ['invoices'],
+};
+const DOC_RULE_DEFAULT_PREFIX = { purchase: 'PR', sale: 'SA', stock: 'RT', transfer: 'TR', stocktake: 'PD', payment: 'INV', voucher: '记-' };
+async function docRulesMap(db, owner) {
+  const rows = await all(db, `SELECT doc_type, prefix, date_format, seq_digits, include_wh FROM doc_number_rules WHERE owner=?`, [owner]);
+  const m = {};
+  rows.forEach(r => { m[r.doc_type] = r; });
+  return m;
+}
+function docDatePart(date_format, ts) {
+  if (!date_format || date_format === 'NONE') return '';
+  const d = new Date(ts + SITE_TZ_OFFSET_MIN * 60000);
+  const y = d.getUTCFullYear(), mo = String(d.getUTCMonth() + 1).padStart(2, '0'), da = String(d.getUTCDate()).padStart(2, '0');
+  if (date_format === 'YYYYMM') return `${y}${mo}`;
+  if (date_format === 'YYMMDD') return `${String(y).slice(2)}${mo}${da}`;
+  return `${y}${mo}${da}`;
+}
+// 按编号规则生成下一号：prefix[+日期][+仓库标识]-流水。规则变更对新单生效不回溯（旧单号不变）
+async function nextCodeByRule(db, owner, docType, fallbackPrefix, opts = {}) {
+  const rules = await docRulesMap(db, owner);
+  const r = rules[docType];
+  if (!r) {
+    // 未配置规则：沿用旧格式 prefix-YYYYMMDD-XXX
+    const ymd = ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN);
+    const table = (DOC_RULE_TABLES[docType] || [])[0] || 'sales_orders';
+    const like = `${fallbackPrefix}-${ymd}-%`;
+    const row = await first(db, `SELECT COUNT(*) c FROM ${table} WHERE code LIKE ?`, [like]);
+    const seq = (row ? row.c : 0) + 1;
+    return `${fallbackPrefix}-${ymd}-${String(seq).padStart(3, '0')}`;
+  }
+  const prefix = (r.prefix || fallbackPrefix);
+  const datePart = docDatePart(r.date_format, Date.now());
+  const whPart = Number(r.include_wh) ? (opts.wh ? `-${String(opts.wh).replace(/[^0-9A-Za-z]/g, '').slice(0, 6)}` : '') : '';
+  const table = (DOC_RULE_TABLES[docType] || [])[0] || 'sales_orders';
+  const like = `${prefix}${datePart ? '-' + datePart : ''}${whPart}-%`;
+  const row = await first(db, `SELECT COUNT(*) c FROM ${table} WHERE code LIKE ?`, [like]);
+  const seq = (row ? row.c : 0) + 1;
+  return `${prefix}${datePart ? '-' + datePart : ''}${whPart}-${String(seq).padStart(Number(r.seq_digits) || 3, '0')}`;
+}
 async function nextCode(db, owner, table, prefix) {
   // v3.61：单号里的日期前缀改用站点时区（Workers 是 UTC，原先北京时间 0:00–8:00 建单会写成昨天的日期）
+  // v3.77（038）：优先按 doc_number_rules 规则生成；未配置回退旧格式
+  const map = { purchase_orders: 'purchase', sales_orders: 'sale', transfers: 'transfer', stock_takes: 'stocktake', sales_returns: 'stock', purchase_returns: 'stock', service_orders: 'stock', invoices: 'payment' };
+  const dt = map[table];
+  if (dt) return nextCodeByRule(db, owner, dt, prefix);
   const ymd = ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN);
   const like = `${prefix}-${ymd}-%`;
   const row = await first(db, `SELECT COUNT(*) c FROM ${table} WHERE code LIKE ?`, [like]);
@@ -9712,4 +9762,151 @@ export async function softDeleteOrder(db, owner, { ref_type = '', ref_id = 0 } =
   await run(db, `DELETE FROM approval_logs WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
   await bumpRevision(db, owner);
   return { ok: true };
+}
+
+// ================= 038 高价值 6 项（v3.77） =================
+
+// ---- 1) 单据编号规则 ----
+export async function getDocNumberRules(db, owner) {
+  const rows = await all(db, `SELECT id, doc_type, prefix, date_format, seq_digits, include_wh, updated_at FROM doc_number_rules WHERE owner=? ORDER BY id ASC`, [owner]);
+  const base = [
+    { doc_type: 'purchase',  label: '采购单',  defaultPrefix: 'PR', table: 'purchase_orders' },
+    { doc_type: 'sale',      label: '销售单',  defaultPrefix: 'SA', table: 'sales_orders' },
+    { doc_type: 'stock',     label: '出入库单', defaultPrefix: 'RT', table: 'sales_returns' },
+    { doc_type: 'transfer',  label: '调拨单',  defaultPrefix: 'TR', table: 'transfers' },
+    { doc_type: 'stocktake', label: '盘点单',  defaultPrefix: 'PD', table: 'stock_takes' },
+    { doc_type: 'payment',   label: '收付款单', defaultPrefix: 'INV', table: 'invoices' },
+    { doc_type: 'voucher',   label: '记账凭证', defaultPrefix: '记-', table: 'vouchers' },
+  ];
+  return base.map(b => {
+    const r = rows.find(x => x.doc_type === b.doc_type);
+    return {
+      doc_type: b.doc_type, label: b.label, default_prefix: b.defaultPrefix, table: b.table,
+      prefix: r ? r.prefix : b.defaultPrefix,
+      date_format: r ? r.date_format : 'YYYYMMDD',
+      seq_digits: r ? r.seq_digits : 3,
+      include_wh: r ? Number(r.include_wh) : 0,
+      configured: !!r, updated_at: r ? r.updated_at : 0,
+    };
+  });
+}
+export async function saveDocNumberRule(db, owner, { doc_type = '', prefix = '', date_format = 'YYYYMMDD', seq_digits = 3, include_wh = 0 } = {}) {
+  const allowed = ['purchase', 'sale', 'stock', 'transfer', 'stocktake', 'payment', 'voucher'];
+  if (!allowed.includes(doc_type)) return { error: 'bad_doc_type' };
+  const cleanPrefix = String(prefix || '').replace(/[^0-9A-Za-z\u4e00-\u9fa5_-]/g, '').slice(0, 12);
+  const digits = Math.min(Math.max(Number(seq_digits) || 3, 2), 6);
+  const fmt = ['YYYYMMDD', 'YYYYMM', 'YYMMDD', 'NONE'].includes(date_format) ? date_format : 'YYYYMMDD';
+  await run(db, `INSERT INTO doc_number_rules(owner,doc_type,prefix,date_format,seq_digits,include_wh,updated_at) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(owner,doc_type) DO UPDATE SET prefix=excluded.prefix, date_format=excluded.date_format, seq_digits=excluded.seq_digits, include_wh=excluded.include_wh, updated_at=excluded.updated_at`,
+    [owner, doc_type, cleanPrefix, fmt, digits, include_wh ? 1 : 0, Date.now()]);
+  await bumpRevision(db, owner);
+  return { ok: true, doc_type };
+}
+// 各类型下一号预览（按当前规则计算，新单即按此号生成）
+export async function previewNextNumbers(db, owner) {
+  const rules = await docRulesMap(db, owner);
+  const out = [];
+  for (const [dt, meta] of Object.entries({
+    purchase: { prefix: 'PR', table: 'purchase_orders' },
+    sale: { prefix: 'SA', table: 'sales_orders' },
+    stock: { prefix: 'RT', table: 'sales_returns' },
+    transfer: { prefix: 'TR', table: 'transfers' },
+    stocktake: { prefix: 'PD', table: 'stock_takes' },
+    payment: { prefix: 'INV', table: 'invoices' },
+    voucher: { prefix: '记-', table: 'vouchers' },
+  })) {
+    const r = rules[dt];
+    const prefix = (r && r.prefix) || meta.prefix;
+    const datePart = r ? docDatePart(r.date_format, Date.now()) : docDatePart('YYYYMMDD', Date.now());
+    const whPart = (r && Number(r.include_wh)) ? '-W1' : '';
+    const like = `${prefix}${datePart ? '-' + datePart : ''}${whPart}-%`;
+    const row = await first(db, `SELECT COUNT(*) c FROM ${meta.table} WHERE code LIKE ?`, [like]);
+    const seq = (row ? row.c : 0) + 1;
+    const digits = (r && r.seq_digits) || 3;
+    out.push({ doc_type: dt, next_code: `${prefix}${datePart ? '-' + datePart : ''}${whPart}-${String(seq).padStart(digits, '0')}` });
+  }
+  return out;
+}
+
+// ---- 2) 系统参数设置（持久化于 workspace_settings key='sys_params'） ----
+const SYS_PARAMS_DEFAULT = { currency: '¥', money_digits: 2, qty_digits: 2, default_warehouse: 0, default_branch: '', cost_method: 'moving_avg', approval_enabled: 1, notify_enabled: 1, print_copies: 1 };
+export async function getSysParams(db, owner) {
+  const row = await first(db, `SELECT value FROM workspace_settings WHERE owner=? AND key='sys_params'`, [owner]);
+  let v = {};
+  try { v = row && row.value ? JSON.parse(row.value) : {}; } catch (e) { v = {}; }
+  return { ...SYS_PARAMS_DEFAULT, ...v };
+}
+export async function saveSysParams(db, owner, p = {}) {
+  const cur = await getSysParams(db, owner);
+  const next = { ...cur };
+  if ('currency' in p) next.currency = String(p.currency || '¥').slice(0, 4);
+  if ('money_digits' in p) next.money_digits = Math.min(Math.max(Number(p.money_digits) || 2, 0), 4);
+  if ('qty_digits' in p) next.qty_digits = Math.min(Math.max(Number(p.qty_digits) || 2, 0), 4);
+  if ('default_warehouse' in p) next.default_warehouse = Number(p.default_warehouse) || 0;
+  if ('default_branch' in p) next.default_branch = String(p.default_branch || '');
+  if ('cost_method' in p) next.cost_method = (p.cost_method === 'fifo' ? 'fifo' : 'moving_avg');
+  if ('approval_enabled' in p) next.approval_enabled = p.approval_enabled ? 1 : 0;
+  if ('notify_enabled' in p) next.notify_enabled = p.notify_enabled ? 1 : 0;
+  if ('print_copies' in p) next.print_copies = Math.min(Math.max(Number(p.print_copies) || 1, 1), 9);
+  await setWorkspaceSetting(db, owner, 'sys_params', JSON.stringify(next));
+  await bumpRevision(db, owner);
+  return next;
+}
+
+// ---- 4) 业绩排行看板增强：员工业绩榜 + 时段热力 ----
+export async function reportStaffRanking(db, owner, { days = 30, limit = 10 } = {}) {
+  const from = Date.now() - Math.max(days, 1) * 86400000;
+  return all(db, `SELECT COALESCE(e.name, so.maker_name, '未署名') AS staff,
+      COUNT(DISTINCT so.id) AS orders,
+      COALESCE(SUM(so.total),0) AS revenue,
+      COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross
+    FROM sales_orders so
+    LEFT JOIN sales_items si ON si.order_id=so.id AND si.deleted_at IS NULL
+    LEFT JOIN employees e ON e.id=so.salesperson_emp_id
+    WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL
+      AND so.created_at>=? AND so.created_at<=?
+    GROUP BY staff ORDER BY revenue DESC LIMIT ?`, [owner, from, Date.now(), limit]);
+}
+export async function reportSalesHourly(db, owner, { days = 30 } = {}) {
+  const from = Date.now() - Math.max(days, 1) * 86400000;
+  return all(db, `SELECT CAST(strftime('%H', datetime(so.created_at + ?, 'unixepoch')) AS INTEGER) AS hour,
+      COUNT(*) AS orders, COALESCE(SUM(so.total),0) AS revenue
+    FROM sales_orders so
+    WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL
+      AND so.created_at>=? AND so.created_at<=?
+    GROUP BY hour ORDER BY hour ASC`, [SITE_TZ_OFFSET_MIN * 60, owner, from, Date.now()]);
+}
+
+// ---- 5) 成本核算增强：移动加权口径汇总 + 近30天成本变动明细 ----
+export async function reportCostSummary(db, owner) {
+  const params = await getSysParams(db, owner);
+  const [byWh, byCat, totalRow] = await Promise.all([
+    all(db, `SELECT i.warehouse_id, w.name AS wh_name, COUNT(*) AS skus,
+        COALESCE(SUM(i.qty),0) AS qty, COALESCE(SUM(i.qty*p.cost_price),0) AS value
+      FROM inventory i JOIN products p ON p.id=i.product_id
+      LEFT JOIN warehouses w ON w.id=i.warehouse_id
+      WHERE i.owner=? AND p.deleted_at IS NULL
+      GROUP BY i.warehouse_id ORDER BY value DESC`, [owner]),
+    all(db, `SELECT p.category_id, c.name AS cat_name, COUNT(*) AS skus,
+        COALESCE(SUM(i.qty),0) AS qty, COALESCE(SUM(i.qty*p.cost_price),0) AS value
+      FROM inventory i JOIN products p ON p.id=i.product_id
+      LEFT JOIN categories c ON c.id=p.category_id
+      WHERE i.owner=? AND p.deleted_at IS NULL
+      GROUP BY p.category_id ORDER BY value DESC`, [owner]),
+    first(db, `SELECT COALESCE(SUM(i.qty*p.cost_price),0) AS value, COUNT(DISTINCT p.id) AS skus
+      FROM inventory i JOIN products p ON p.id=i.product_id WHERE i.owner=? AND p.deleted_at IS NULL`, [owner]),
+  ]);
+  return { byWh, byCat, total: totalRow ? totalRow.value : 0, skus: totalRow ? totalRow.skus : 0, cost_method: params.cost_method };
+}
+export async function reportCostChanges(db, owner, { days = 30, limit = 200 } = {}) {
+  const from = Date.now() - Math.max(days, 1) * 86400000;
+  return all(db, `SELECT l.id, l.created_at, l.type, l.qty_change, l.warehouse_id,
+      w.name AS wh_name, p.name AS product_name, p.sku, p.cost_price AS unit_cost,
+      ROUND(l.qty_change * p.cost_price, 2) AS amount
+    FROM stock_logs l
+    LEFT JOIN products p ON p.id=l.product_id
+    LEFT JOIN warehouses w ON w.id=l.warehouse_id
+    WHERE l.owner=? AND l.type IN ('purchase','transfer_in','transfer_out','adjust')
+      AND l.created_at>=? AND l.created_at<=?
+    ORDER BY l.created_at DESC LIMIT ?`, [owner, from, Date.now(), limit]);
 }

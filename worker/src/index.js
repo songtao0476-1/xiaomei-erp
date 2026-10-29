@@ -114,6 +114,11 @@ import {
   saveCareRecord, listCareRecords, careTodoList,
   recycleList, restoreDeleted, purgeDeleted,
   softDeleteProduct, softDeleteParty, softDeleteOrder,
+  // v3.77 高价值功能3（迁移038）：单据编号规则 / 系统参数 / 业绩排行增强 / 成本核算 / 快捷收藏
+  getDocNumberRules, saveDocNumberRule, previewNextNumbers,
+  getSysParams, saveSysParams,
+  reportStaffRanking, reportSalesHourly,
+  reportCostSummary, reportCostChanges,
 } from './store.js';
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
@@ -1689,6 +1694,42 @@ export default {
       notify(env, wsid, 'products');
       return json({ rule, sample: formatRackCode(rule, 'A', 1, 2, 3) });
     }
+    // v3.77（038）系统参数设置：货币符号/小数位/默认仓库/成本算法/审批通知开关/打印份数（workspace_settings key='sys_params'）
+    if (p === '/api/settings/system' && method === 'GET') {
+      return json(await getSysParams(db, wsid));
+    }
+    if (p === '/api/settings/system' && method === 'POST') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      const p = await saveSysParams(db, wsid, await body(request));
+      notify(env, wsid, 'settings');
+      return json(p);
+    }
+    // v3.77（038）单据编号规则：读规则列表 / 保存单条 / 各类型下一号预览
+    if (p === '/api/settings/doc-rules' && method === 'GET') {
+      const [rules, preview] = await Promise.all([getDocNumberRules(db, wsid), previewNextNumbers(db, wsid)]);
+      return json({ rules, preview });
+    }
+    if (p === '/api/settings/doc-rules' && method === 'POST') {
+      if (!(await may('inventory','edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await saveDocNumberRule(db, wsid, b);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'settings');
+      return json({ ok: true });
+    }
+    // v3.77（038）快捷操作中心：收藏配置存用户偏好（workspace_settings key='quick_favs'，含排序）
+    if (p === '/api/settings/quick-favs' && method === 'GET') {
+      const v = await getWorkspaceSetting(db, wsid, 'quick_favs', null);
+      let favs = []; try { favs = v ? JSON.parse(v) : []; } catch (e) { favs = []; }
+      return json({ favs });
+    }
+    if (p === '/api/settings/quick-favs' && method === 'POST') {
+      const b = await body(request);
+      if (!Array.isArray(b.favs)) return fail('favs 必填数组', 400);
+      await setWorkspaceSetting(db, wsid, 'quick_favs', JSON.stringify(b.favs.slice(0, 30)));
+      notify(env, wsid, 'settings');
+      return json({ ok: true });
+    }
     // ---- 输出设置（v3.37 标签与打印）：企业标识 / 常用尺寸 / 蓝牙热敏打印机参数 ----
     // 存 workspace_settings 通用 KV（key='print_output'），账套级、多端共享，无需迁移。
     if (p === '/api/settings/print' && method === 'GET') {
@@ -2183,6 +2224,12 @@ export default {
     if (p === '/api/reports/top' && method === 'GET') return json(await reportTopProducts(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/top-customers' && method === 'GET') return json(await reportTopCustomers(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/inventory-distribution' && method === 'GET') return json(await reportInventoryDistribution(db, wsid));
+    // v3.77（038）业绩排行看板增强：员工业绩榜 / 时段热力（时间范围切换）
+    if (p === '/api/reports/staff-ranking' && method === 'GET') return json(await reportStaffRanking(db, wsid, { days: +(url.searchParams.get('days') || 30), limit: +(url.searchParams.get('limit') || 10) }));
+    if (p === '/api/reports/sales-hourly' && method === 'GET') return json(await reportSalesHourly(db, wsid, { days: +(url.searchParams.get('days') || 30) }));
+    // v3.77（038）成本核算增强：移动加权口径汇总（仓库/分类）+ 近30天成本变动明细
+    if (p === '/api/costing/summary' && method === 'GET') return json(await reportCostSummary(db, wsid));
+    if (p === '/api/costing/changes' && method === 'GET') return json(await reportCostChanges(db, wsid, { days: +(url.searchParams.get('days') || 30), limit: +(url.searchParams.get('limit') || 200) }));
     if (p === '/api/reports/wait-io' && method === 'GET') return json(await getWaitIOOrders(db, wsid, +(url.searchParams.get('limit') || 10)));
     if (p === '/api/reports/low' && method === 'GET') return json(await reportLowStock(db, wsid, +(url.searchParams.get('limit') || 50)));
     if (p === '/api/reports/profit' && method === 'GET') {
@@ -2680,6 +2727,9 @@ export default {
     }
     if (p === '/api/approvals/submit' && method === 'POST') {
       if (!(await may('sale', 'create'))) return fail('no_permission', 403);
+      // v3.77（038）审批总开关：系统参数关闭时直接拒绝
+      const sp = await getSysParams(db, wsid);
+      if (!sp.approval_enabled) return fail('approval_disabled', 403, '审批总开关已关闭');
       const b = await body(request);
       return json(await submitApproval(db, wsid, { ...b, operator_id: wsid, operator_name: (url.searchParams.get('op') || '') }));
     }
