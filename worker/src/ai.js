@@ -125,3 +125,23 @@ export async function aiForecast(db, owner, AI, model, fallback, env) {
   } catch (e) {}
   return { ...data, advice: narrative.trim() || `按当前趋势，未来7天预计销售约 ¥${fmt(next7)}，建议据此安排补货。` };
 }
+
+// 月度销售预测洞察：基于 12 月历史 + 规则预测结果，Workers AI 生成一句经营建议；失败回退规则文本
+export async function genForecastInsight(data, AI, model, fallback, env) {
+  const m = pickFreeModel(model, fallback, env);
+  const fb = pickFreeModel(fallback, FREE_TIER_FALLBACK, env);
+  const fc = (data && data.forecast) || [];
+  const line = fc.map(x => `${x.ym} ¥${fmt(x.amount)}`).join('、');
+  const prompt = `小莓ERP 智能销售预测：基于历史12个月，规则预测未来3个月销量与金额如下：${line}。用一句简洁口语化中文给出备货/库存建议（不超过40字）：`;
+  try {
+    let out = await AI.run(m, { prompt, max_tokens: 120 });
+    let t = out?.response || out?.text || out?.result || '';
+    if (!t.trim() && fb) { out = await AI.run(fb, { prompt, max_tokens: 120 }); t = out?.response || out?.text || out?.result || ''; }
+    if (t && t.trim()) return t.trim();
+  } catch (e) { /* 降级 */ }
+  if (!fc.length) return '历史数据不足，暂无法给出预测建议，请先积累至少 3 个月销售记录。';
+  const last = fc[fc.length - 1];
+  const first = fc[0];
+  const pct = first.amount > 0 ? ((last.amount / first.amount - 1) * 100).toFixed(1) : 0;
+  return `预计未来3个月销售额呈${pct >= 0 ? '上升' : '回落'}趋势（${pct >= 0 ? '+' : ''}${pct}%），${last.ym} 预计约 ¥${fmt(last.amount)}，建议按此幅度提前备货并关注热销品类库存。`;
+}

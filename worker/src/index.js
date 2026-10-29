@@ -119,6 +119,9 @@ import {
   getSysParams, saveSysParams,
   reportStaffRanking, reportSalesHourly,
   reportCostSummary, reportCostChanges,
+  listSupplierQuotes, saveSupplierQuote, deleteSupplierQuote, quoteCompareForProduct, bestQuoteMap,
+  reportWarehouseValue, salesMonthly, forecastRule,
+  getGoalSplit, suggestGoalWeeks, saveGoalWeeks, saveGoalAssignments, goalStaffProgress,
 } from './store.js';
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
@@ -134,7 +137,7 @@ import {
 } from './accounting.js';
 import { renderShareHtml, renderShareError, renderPrintShareHtml } from './shareRender.js';
 import { renderStatementHtml, renderStatementError } from './statementRender.js';
-import { aiAnswer, aiForecast } from './ai.js';
+import { aiAnswer, aiForecast, genForecastInsight } from './ai.js';
 import { moduleOfPath, gateModule } from './moduleGate.js';
 // 富掌柜（富友）在线收款模块（v3.29）：独立子模块，凭据走环境变量，未配置时自动停用
 import { handleFpqRoutes, handleFpqNotify } from './fpq/index.js';
@@ -1747,6 +1750,20 @@ export default {
       await setWorkspaceSetting(db, wsid, 'print_output', v);
       return json({ ok: true, value: v });
     }
+    // ---- 打印模板自定义（039）：按单据类型配置公司名/LOGO/页眉页脚/字段显隐/纸张方向 ----
+    // 存 workspace_settings 通用 KV（key='print_templates'），未配置前端回退默认模板，无需迁移。
+    if (p === '/api/print-templates' && method === 'GET') {
+      const value = await getWorkspaceSetting(db, wsid, 'print_templates', {});
+      return json({ config: value || {} });
+    }
+    if (p === '/api/print-templates' && method === 'POST') {
+      const b = await body(request);
+      const cfg = (b && typeof b.config === 'object' && b.config) ? b.config : {};
+      const j = JSON.stringify(cfg);
+      if (j.length > 64 * 1024) return fail('too_large', 400);
+      await setWorkspaceSetting(db, wsid, 'print_templates', cfg);
+      return json({ ok: true });
+    }
     // 全量移动加权平均成本重算（修复历史毛利漂移）。仅 owner/admin。
     if (p === '/api/costs/recompute' && method === 'POST') {
       if (wsGate.role !== 'owner' && wsGate.role !== 'admin') return fail('no_permission', 403);
@@ -1788,6 +1805,35 @@ export default {
       const sid = Number(url.searchParams.get('supplier_id')) || 0;
       const map = sid ? await supplierPriceMap(db, wsid, sid) : {};
       return json({ map });
+    }
+    // 039 供应商报价与比价：列表（?supplier_id / ?product_id；mode=compare 返回含过期标记+最低价高亮）
+    if (p === '/api/supplier-quotes' && method === 'GET') {
+      const sid = Number(url.searchParams.get('supplier_id')) || 0;
+      const pid = Number(url.searchParams.get('product_id')) || 0;
+      if (url.searchParams.get('mode') === 'compare') {
+        if (!pid) return fail('请指定商品');
+        return json({ rows: await quoteCompareForProduct(db, wsid, pid) });
+      }
+      return json({ rows: await listSupplierQuotes(db, wsid, { supplier_id: sid, product_id: pid }) });
+    }
+    if (p === '/api/supplier-quotes' && method === 'POST') {
+      if (!(await may('parties', 'edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await saveSupplierQuote(db, wsid, b || {});
+      if (r.error) return fail(r.error, 400);
+      return json(r);
+    }
+    if (p === '/api/supplier-quotes' && method === 'DELETE') {
+      if (!(await may('parties', 'delete'))) return fail('no_permission', 403);
+      const id = Number(url.searchParams.get('id')) || 0;
+      if (!id) return fail('缺少报价ID');
+      await deleteSupplierQuote(db, wsid, id);
+      return json({ ok: true });
+    }
+    // 039 有效期内最低报价映射（采购开单选品参考：?ids=1,2,3）
+    if (p === '/api/supplier-quotes/best-map' && method === 'GET') {
+      const ids = (url.searchParams.get('ids') || '').split(',').map(s => Number(s)).filter(Boolean);
+      return json({ map: await bestQuoteMap(db, wsid, ids) });
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
@@ -2581,6 +2627,50 @@ export default {
     if (p === '/api/hr/available-users' && method === 'GET') {
       if (!(await hasPerm(db, wsid, wsGate.role, 'employees', 'view'))) return fail('forbidden', 403);
       return json({ rows: await availableMemberUsers(db, wsid, { keyword: url.searchParams.get('keyword') || '' }) });
+    }
+
+    // ---- 039 经营目标拆解 / 驾驶舱 / 销售预测 ----
+    if (p === '/api/goals/split' && method === 'GET') {
+      const ym = url.searchParams.get('ym') || '';
+      if (!ym) return fail('缺少目标月份');
+      return json(await getGoalSplit(db, wsid, ym));
+    }
+    if (p === '/api/goals/split/suggest' && method === 'GET') {
+      const ym = url.searchParams.get('ym') || '';
+      if (!ym) return fail('缺少目标月份');
+      const weeks = await suggestGoalWeeks(db, wsid, ym);
+      const goal = await db.prepare(`SELECT sale_goal FROM monthly_goals WHERE owner=? AND ym=?`).bind(wsid, ym).first();
+      const goalAmount = goal ? Number(goal.sale_goal || 0) : 0;
+      return json({ weeks: weeks.map((w, i) => ({ ...w, week_no: i + 1, amount: goalAmount > 0 ? +(goalAmount * w.weight / 100).toFixed(2) : 0 })) });
+    }
+    if (p === '/api/goals/split/weeks' && method === 'POST') {
+      if (!(await may('goals', 'edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      if (!b || !b.ym) return fail('缺少目标月份');
+      const r = await saveGoalWeeks(db, wsid, b.ym, b.rows || []);
+      if (r.error) return fail(r.error, 400);
+      return json(r);
+    }
+    if (p === '/api/goals/split/assign' && method === 'POST') {
+      if (!(await may('goals', 'edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      if (!b || !b.ym) return fail('缺少目标月份');
+      const r = await saveGoalAssignments(db, wsid, b.ym, b.rows || []);
+      if (r.error) return fail(r.error, 400);
+      return json(r);
+    }
+    if (p === '/api/goals/staff-progress' && method === 'GET') {
+      const ym = url.searchParams.get('ym') || '';
+      return json({ rows: await goalStaffProgress(db, wsid, ym) });
+    }
+    if (p === '/api/reports/warehouse-value' && method === 'GET') {
+      return json({ rows: await reportWarehouseValue(db, wsid) });
+    }
+    if (p === '/api/ai/sales-forecast' && method === 'GET') {
+      const months = Math.max(12, Number(url.searchParams.get('months') || 12));
+      const data = await forecastRule(db, wsid, months);
+      const insight = await genForecastInsight(data, env.AI, env.AI_MODEL, env.AI_FALLBACK, env);
+      return json({ ...data, insight });
     }
 
     // ---- AI ----

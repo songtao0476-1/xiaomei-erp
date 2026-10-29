@@ -466,6 +466,13 @@ tbody tr:last-child td{border-bottom:none}
 .chart-col{width:100%;background:linear-gradient(180deg,var(--red),var(--red-deep));border-radius:6px 6px 2px 2px;min-height:3px;transition:height .5s ease;position:relative}
 .chart-col.empty{background:var(--line2)}
 .chart-col.neg{background:linear-gradient(180deg,var(--green),#0d8a5f)}
+.chart-col.pred{background:repeating-linear-gradient(45deg,var(--red),var(--red) 6px,transparent 6px,transparent 12px);opacity:.55}
+.q-exp{opacity:.55}
+.q-exp td:last-child{opacity:1}
+.ck-grid,.ck-grid2{display:grid;gap:12px}
+.ck-grid{grid-template-columns:2fr 1fr}
+.ck-grid2{grid-template-columns:1fr 1fr}
+@media(max-width:1100px){.ck-grid,.ck-grid2{grid-template-columns:1fr}}
 .chart-x{font-size:10.5px;color:var(--txt3);white-space:nowrap;transform:scale(.95)}
 .chart-val{font-size:11px;color:var(--txt2);font-weight:600}
 
@@ -636,6 +643,8 @@ tbody tr:last-child td{border-bottom:none}
   .chart-x{display:none}
   .grid-3{grid-template-columns:1fr}
 }
+/* v3.79 移动端底部 TabBar（桌面端默认隐藏，仅 ≤768px 显示；声明在 media 之前保证层叠优先） */
+.tabbar{display:none}
 @media(max-width:768px){
   .content{padding:12px}
   .panel{padding:12px}
@@ -657,10 +666,74 @@ tbody tr:last-child td{border-bottom:none}
   .stat-value{font-size:19px}
   .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .side-foot{display:none}
+  /* v3.79 移动端底部 TabBar：手机端替代侧栏作为主导航，桌面端不显示 */
+  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;height:56px;z-index:120;
+    background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.18);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  .tabbar .tb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    font-size:10.5px;color:var(--txt2);cursor:pointer;padding:6px 2px;min-height:52px;
+    border:none;background:transparent;-webkit-tap-highlight-color:transparent;user-select:none}
+  .tabbar .tb .tb-ico{font-size:20px;line-height:1;position:relative}
+  .tabbar .tb.on{color:var(--red);font-weight:700}
+  .tabbar .tb .tb-badge{position:absolute;top:-4px;right:-10px;background:var(--red);color:#fff;font-size:10px;
+    min-width:16px;height:16px;border-radius:8px;line-height:16px;padding:0 4px;text-align:center}
+  .content{padding-bottom:86px}
+  /* 首页卡片流：单列堆叠、大字号、触控友好 */
+  .dash-grid{gap:10px}
+  .stat-grid{grid-template-columns:1fr}
+  .stat-card{padding:14px 12px}
+  .stat-value{font-size:24px}
+  .stat-foot{font-size:11.5px}
+  /* 开单流程移动优化：数字输入框放大防 iOS 缩放、按钮加大 */
+  .order-modal .oi-qty,.order-modal .oi-price{font-size:16px;padding:10px 8px}
+  .order-modal .btn{padding:12px 16px;font-size:15px}
+  .order-modal .add-line-btn{padding:12px}
+  /* 表格触控适配：行高加大、按钮更易点按 */
+  .table-wrap td,.table-wrap th{padding:12px 10px}
+  .table-wrap .btn{padding:8px 11px}
+  /* 全局移动细节：触控区/抽屉/弹窗 */
+  .drawer{width:min(86vw,320px)}
+  .dash-warnbar{flex-wrap:wrap}
+  .warn-chip{flex:1 0 auto}
 }
+/* v3.79 首页精简模式：核心卡片 + 更多折叠抽屉 */
+.dash-core-sum{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:10px 14px;
+  background:var(--panel);border:1px solid var(--line);border-radius:10px;font-size:12.5px;color:var(--txt2)}
+.dash-core-sum b{font-size:15px;margin-left:2px}
+.dash-core-sum .red{color:var(--red)}
+.dash-warnbar{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:10px 14px;font-size:12.5px;
+  background:linear-gradient(90deg,var(--red-soft),transparent);border:1px solid var(--red);border-radius:10px;
+  color:var(--txt);cursor:pointer}
+.dash-warnbar .warn-chip{background:#fff;border:1px solid var(--line);color:var(--red);border-radius:12px;
+  padding:3px 10px;font-size:12px;white-space:nowrap}
+.dash-warnbar .warn-go{margin-left:auto;color:var(--red);font-weight:600;white-space:nowrap}
+.dash-simple-tip{margin:0 0 10px;padding:8px 14px;font-size:12px;color:var(--txt2);
+  background:var(--bg2);border:1px dashed var(--line2);border-radius:8px}
+.dash-more-head{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13px;font-weight:600;
+  background:var(--bg2);border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.dash-more-head .btn{margin-left:auto}
+.dash-more-body{margin-top:10px;display:block}
+/* 移动端「我的」页 */
+.me-page{max-width:640px;margin:0 auto}
+.me-user{display:flex;align-items:center;gap:14px;padding:18px 16px;background:var(--panel);
+  border:1px solid var(--line);border-radius:14px;margin-bottom:14px}
+.me-avatar{width:52px;height:52px;border-radius:50%;background:var(--red);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700}
+.me-list{display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;padding:6px 4px}
+.me-item{display:flex;align-items:center;gap:12px;padding:14px 12px;font-size:14px;cursor:pointer;
+  border-radius:10px}
+.me-item:active{background:var(--bg2)}
+.me-item .mi-ico{font-size:18px;width:26px;text-align:center}
+.me-item .mi-go{margin-left:auto;color:var(--txt3)}
+.me-quick{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
+.me-quick .mq{display:flex;align-items:center;gap:8px;padding:16px 14px;background:var(--panel);
+  border:1px solid var(--line);border-radius:12px;font-size:14px;cursor:pointer}
+.me-quick .mq:active{background:var(--bg2)}
+.me-quick .mq .mq-ico{font-size:20px}
 @media(max-width:480px){
-  .stat-grid{grid-template-columns:1fr 1fr}
-  .stat-value{font-size:20px}
+  .stat-grid{grid-template-columns:1fr}
+  .stat-value{font-size:24px}
   .page-sub{display:none}
 }
 
@@ -904,6 +977,8 @@ tbody tr:last-child td{border-bottom:none}
 <div class="drawer-mask" id="drawerMask" onclick="closeDrawer()" data-page-node-id="CqvmgKpnwHfGXf56bhFpnG"></div>
 <div class="drawer" id="drawer" data-page-node-id="HanuQe9Ih3Szrs0irhhFAH"><div id="drawerBox" data-page-node-id="EyDkg3lmo6hWgOHdrR4A6K"></div></div>
 <div class="toast-wrap" id="toastWrap" data-page-node-id="JtLZkrv3xeqnieH7nuLtpf"></div>
+<!-- v3.79 移动端底部 TabBar：手机端主导航（首页/开单/库存/报表/我的），桌面端 CSS 隐藏 -->
+<nav class="tabbar" id="tabBar" data-page-node-id="tabBar_v379"></nav>
 
 <div class="mbbm-copyright" style="text-align:center;font-size:11.5px;line-height:1.8;opacity:.55;padding:12px 12px">© 2026 松涛工作室 · 保留所有权利</div>
 <script>
@@ -1819,7 +1894,12 @@ const PAGES={
   commission:{domain:'hr', title:'业绩提成', sub:'按业务员销售额 · 提成规则 · 报表', icon:'💸', render:'renderCommission', order:5, feature:'employees'},
   // —— 报表管理（3 项）——
   reports:  {domain:'rpt', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
-  goals:    {domain:'rpt', title:'经营目标', sub:'月度销售 · 毛利 · 回款目标与完成进度', icon:'🎯', render:'renderGoals', order:1.2, feature:'reports'},
+  goals:    {domain:'rpt', title:'经营目标', sub:'月度销售 · 毛利 · 回款目标 · 按周拆解 · 按人分配 · 完成进度', icon:'🎯', render:'renderGoals', order:1.2, feature:'reports'},
+  // —— 039 高价值4：经营驾驶舱 / 销售预测 / 供应商报价 / 打印模板 ——
+  cockpit:  {domain:'rpt', title:'经营驾驶舱', sub:'KPI 卡片 · 30天趋势 · 品类/仓库占比 · 快捷跳转 · 实时刷新', icon:'🚀', render:'renderCockpit', order:0.2, feature:'reports', pin:'经营驾驶舱'},
+  forecast: {domain:'rpt', title:'销售预测', sub:'历史12月 → 未来3月销量/金额 · AI 洞察 · 备货参考（估算值）', icon:'🔮', render:'renderForecast', order:1.05, feature:'reports'},
+  quotes:   {domain:'isc', title:'供应商报价', sub:'多供应商报价 · 商品比价 · 有效期管理', icon:'🤝', render:'renderQuotes', order:2.6, feature:'parties', mod:'parties'},
+  printset: {domain:'sys', title:'打印模板', sub:'单据打印模板自定义 · 公司LOGO · 字段显隐 · 纸张方向', icon:'🖨️', render:'renderPrintSet', order:1.3, mod:'rbac'},
   dues:     {domain:'rpt', title:'应收应付到期', sub:'到期 · 逾期高亮 · 一键催收留痕',   icon:'⏰', render:'renderDues',   order:1.4, feature:'reports', badge:()=>state.dueBadge||null},
   alerts:   {domain:'rpt', title:'智能预警中心', sub:'低库存 · 超储 · 呆滞 · 应收应付 · 信用 · 会员 · 促销', icon:'🚨', render:'renderAlerts', order:1.5, feature:'reports', badge:()=>state.alertBadge||null},
   brief:    {domain:'rpt', title:'经营快报', sub:'今日快报 · 区间简报 · 销售/毛利/品类构成', icon:'📈', render:'renderBrief', order:1.6, feature:'reports'},
@@ -2058,6 +2138,82 @@ function renderNav(){
 }
 function toggleSidebar(){$('#sidebar').classList.toggle('open')}
 function closeSidebar(){$('#sidebar').classList.remove('open')}
+/* ================= v3.79 移动端底部 TabBar =================
+   首页/开单/库存/报表/我的 五项；桌面端 CSS 隐藏（.tabbar{display:none}），仅 ≤768px 显示。
+   state.page 高亮当前项；角标复用导航 badge 口径（待办/低库存/审批/预警）。 */
+const TAB_ITEMS=[
+  {id:'dash',label:'首页',icon:'📊'},
+  {id:'sale',label:'开单',icon:'🛒'},
+  {id:'inventory',label:'库存',icon:'🗃️'},
+  {id:'reports',label:'报表',icon:'📈'},
+  {id:'me',label:'我的',icon:'👤'},
+];
+function tabBadgeFor(id){
+  if(id==='dash')return state.todoBadge||null;
+  if(id==='sale')return state.apprBadge||null;
+  if(id==='inventory')return state.lowCount||null;
+  if(id==='reports')return state.alertBadge||null;
+  return null;
+}
+function renderTabBar(){
+  const el=$('#tabBar');if(!el)return;
+  const active=(state.page||'dash');
+  el.innerHTML=TAB_ITEMS.map(t=>{
+    const b=tabBadgeFor(t.id);
+    return `<div class="tb${active===t.id?' on':''}" onclick="tabGo('${t.id}')">
+      <span class="tb-ico">${t.icon}${b?`<span class="tb-badge">${b}</span>`:''}</span><span>${t.label}</span></div>`;
+  }).join('');
+}
+function tabGo(id){
+  if(id==='me'){
+    state.act='me';state.page='me';closeSidebar();
+    $('#pageTitle').textContent='我的';$('#pageSub').textContent='';
+    document.title='小莓ERP系统 · 我的';
+    $('#topSearchWrap').style.display='none';
+    renderTabBar();renderMe();
+    return;
+  }
+  showPage(id);
+}
+/* v3.79 移动端「我的」页：用户信息 + 常用入口（桌面端不可达，仅 TabBar 进入） */
+async function renderMe(){
+  const $c=$('#content');
+  const u=state.user||{};
+  const meItems=[
+    {id:'messages',ico:'🔔',label:'消息中心',sub:state.alertBadge?('预警 '+state.alertBadge):''},
+    {id:'output',ico:'🖨️',label:'打印输出设置',sub:''},
+    {id:'sysparams',ico:'⚙️',label:'系统参数',sub:''},
+    {id:'backup',ico:'💾',label:'数据备份',sub:''},
+    {id:'modules',ico:'🧩',label:'功能模块',sub:''},
+    {id:'recycle',ico:'🗑️',label:'回收站',sub:''},
+  ].filter(x=>pageEnabled(x.id)&&(!PAGE_MOD[x.id]||can(PAGE_MOD[x.id],'view')));
+  $c.innerHTML=`
+  <div class="me-page">
+    <div class="me-user">
+      <div class="me-avatar">${esc((u.name||'?').slice(0,1).toUpperCase())}</div>
+      <div style="flex:1">
+        <div style="font-size:17px;font-weight:700">${esc(u.name||'商户')}</div>
+        <div style="font-size:12.5px;color:var(--txt3);margin-top:2px">${esc(u.biz_name||'未命名商户')}</div>
+        <div style="font-size:11.5px;color:var(--txt3);margin-top:1px">${esc(u.email||'')}</div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="logout()">退出</button>
+    </div>
+    <div class="me-quick">
+      <div class="mq" onclick="openOrderModal('sale')"><span class="mq-ico">🛒</span><span>销售开单</span></div>
+      <div class="mq" onclick="openOrderModal('purchase')"><span class="mq-ico">⬇️</span><span>采购开单</span></div>
+      <div class="mq" onclick="showPage('products')"><span class="mq-ico">📦</span><span>商品档案</span></div>
+      <div class="mq" onclick="showPage('parties')"><span class="mq-ico">👥</span><span>往来单位</span></div>
+      <div class="mq" onclick="openGlobalScan()"><span class="mq-ico">📷</span><span>扫码速查</span></div>
+      <div class="mq" onclick="showPage('reports')"><span class="mq-ico">📈</span><span>经营报表</span></div>
+    </div>
+    <div class="me-list">
+      ${meItems.map(x=>`<div class="me-item" onclick="showPage('${x.id}')">
+        <span class="mi-ico">${x.ico}</span><span style="flex:1">${x.label}${x.sub?`<span style="color:var(--red);margin-left:6px">${x.sub}</span>`:''}</span>
+        <span class="mi-go">›</span></div>`).join('')}
+      <div class="me-item" onclick="openThemePanel()"><span class="mi-ico">🎨</span><span style="flex:1">外观主题</span><span class="mi-go">›</span></div>
+    </div>
+  </div>`;
+}
 function renderUser(){
   const u=state.user||{};$('#uName').textContent=u.name||'商户';
   $('#uBiz').textContent=u.biz_name||'未命名商户';
@@ -2091,6 +2247,7 @@ async function showPage(id){
     document.title='小莓ERP系统 · 库存管理 · '+(p.title||'');
   }else{state.invSub=null;setTitle(id);}
   renderNav();
+  renderTabBar();
   $('#content').innerHTML='<div class="loading-wrap"><span class="spinner"></span>加载中…</div>';
   // v3.37+ 顶栏全局搜索的显示范围也由 PAGES[id].search 声明（商品/往来单位/客户），不再硬编码 id 判断
   $('#topSearchWrap').style.display=(PAGES[id]&&PAGES[id].search)?'block':'none';
@@ -2118,6 +2275,8 @@ async function ensureBase(){
       try{localStorage.setItem('erpDashLayout',JSON.stringify(state.dashLayout))}catch(e){}})
     .catch(()=>{}));
   if(jobs.length)await Promise.all(jobs);
+  // v3.78(039) 打印模板自定义：全局预载落库模板，保证打印引擎随时可用（失败回退默认/本地配置不阻塞）
+  if(_ptCache===undefined){ try{ await loadPrintTemplates(); }catch(e){ _ptCache={}; } }
 }
 /** 是否允许负库存（账套级长期策略）。任何「库存不足要不要拦」的判断都走这里，不要各写各的。 */
 function negStockOn(){return !!(state.stockPolicy&&Number(state.stockPolicy.neg)===1)}
@@ -2558,16 +2717,68 @@ async function renderDash(){
   };
   const L=dashLay(), editing=!!state.dashEdit, M=dashMeta();
   const shown=L.order.filter(id=>editing||L.hidden.indexOf(id)<0);
-  const body=shown.map((id,idx)=>{
+  /* v3.79 首页精简：默认仅渲染核心区块（指标卡/快捷操作/待办），其余区块折叠进「更多」抽屉；
+     可一键切换完整布局；布局编辑模式（dashEdit）恒显示完整区块便于拖拽配置。 */
+  const CORE_IDS=['kpi','quick','todo'];
+  const simple=(state.dashSimple!==false)&&!editing;
+  const inCore=id=>CORE_IDS.indexOf(id)>=0;
+  const blk=(id,idx)=>{
     const html=frag[id]; if(!html)return '';
     const mb=M.blocks.filter(b=>b.id===id)[0]||{id:id,label:id};
     return `<div class="dash-b${DASH_W[id]||2}" data-bid="${id}">`
       +(editing?dashGripHTML(id,mb.label,!!mb.pinned,idx,shown.length):'')+html+'</div>';
-  }).join('');
+  };
+  const coreIds=shown.filter(inCore), moreIds=shown.filter(id=>!inCore(id));
+  let body='', tip='';
+  if(simple){
+    body=coreIds.map((id,idx)=>blk(id,shown.indexOf(id))).join('');
+    if(moreIds.length){
+      body+=`<div class="dash-b2" data-bid="__more" style="grid-column:1/-1">
+        <div class="dash-more-head" onclick="dashToggleMore()">
+          <span>📂 更多模块（${moreIds.length}）</span>
+          <span id="dashMoreArrow" style="font-size:12px;transition:transform .2s">▾</span>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation();dashToggleSimple()" title="切换到完整布局">显示全部</button>
+        </div>
+        <div class="dash-more-body" id="dashMoreBody" style="display:none">${moreIds.map(id=>blk(id,shown.indexOf(id))).join('')}</div>
+      </div>`;
+    }
+    tip=`<div class="dash-simple-tip">精简模式：默认仅显示核心卡片，其余模块已折叠 · <a onclick="dashToggleSimple()" style="cursor:pointer;color:var(--red);text-decoration:underline">恢复完整布局</a></div>`;
+  }else{
+    body=shown.map((id,idx)=>blk(id,idx)).join('');
+    if(state.dashSimple===false)tip=`<div class="dash-simple-tip">已恢复完整布局 · <a onclick="dashToggleSimple()" style="cursor:pointer;color:var(--red);text-decoration:underline">回到精简模式</a></div>`;
+  }
+  /* v3.79 关键预警摘要条：低/高库存 + 应收应付逾期 + 到期笔数（仅精简模式展示） */
+  const warnItems=[];
+  if(Number(ov.low_stock||0)>0)warnItems.push(`低库存 ${num(ov.low_stock)}`);
+  if(Number(highStockN||0)>0)warnItems.push(`高库存 ${num(highStockN)}`);
+  const odA=(aging&&aging.ar&&aging.ar.overdue)||0, odP=(aging&&aging.ap&&aging.ap.overdue)||0;
+  if(Number(odA||0)>0)warnItems.push(`应收逾期 ¥${money(odA)}`);
+  if(Number(odP||0)>0)warnItems.push(`应付逾期 ¥${money(odP)}`);
+  if(Number((duesP&&duesP.overdue_count)||0)>0)warnItems.push(`到期 ${num(duesP.overdue_count)} 笔`);
+  const warnBar=warnItems.length?`<div class="dash-warnbar" onclick="showPage('messages')">
+    <span>⚠️ 关键预警</span>${warnItems.map(w=>`<span class="warn-chip">${w}</span>`).join('')}
+    <span class="warn-go">查看 →</span></div>`:'';
+  const coreSum=`<div class="dash-core-sum">
+    <span>今日销售额 <b class="red">${money(ov.today_sales||0)}</b></span>
+    <span>本月毛利 <b>${money(profit.gross||0)}</b></span>
+    <span>本月回款 <b>${money((goalsP&&goalsP.collection)||0)}</b></span>
+  </div>`;
   $('#content').innerHTML=(editing?dashEditBarHTML():'')+(editing?dashTrayHTML(L):'')
+    +(simple?(coreSum+warnBar):'')
+    +tip
     +`<div class="dash-grid${editing?' dash-edit':''}" id="dashGrid">${body}</div>`;
   if(editing)dashBindDnD();
   loadWaitIOPanel();
+}
+function dashToggleMore(){
+  const b=$('#dashMoreBody');if(!b)return;
+  const open=b.style.display!=='none';
+  b.style.display=open?'none':'block';
+  const a=$('#dashMoreArrow');if(a)a.textContent=open?'▾':'▴';
+}
+function dashToggleSimple(){
+  state.dashSimple=(state.dashSimple===false)?true:false;
+  renderDash();
 }
 /* 待出入库面板：列出待出库销售单/待入库采购单，点击直达单据抽屉 */
 async function loadWaitIOPanel(){
@@ -4020,14 +4231,18 @@ async function onPurPartyChange(sel){
   const v=Number(sel.value);
   curOrderExtras.supplier_id = v || '';
   curOrderExtras.purPriceMap = null;
+  curOrderExtras.purBestMap = null;
   if(!v){ renderOrderItems(); return; }
   try{
-    const r = await get('/api/purchase-price-map?supplier_id='+v);
+    // v3.78(039) 供应商报价比价：拉历史成交价 + 有效最低报价参考
+    const [r,b]=await Promise.all([get('/api/purchase-price-map?supplier_id='+v), get('/api/supplier-quotes/best-map')]);
     const map = (r&&r.map)||{};
+    const best = (b&&b.map)||{};
     curOrderExtras.purPriceMap = map;
-    if(!Object.keys(map).length){ toast('该供应商暂无已确认采购记录，按成本价带出'); }
+    curOrderExtras.purBestMap = best;
+    if(!Object.keys(map).length && !Object.keys(best).length){ toast('该供应商暂无已确认采购记录，按成本价带出'); }
     if(orderItems && orderItems.length){
-      let changed=false;
+      let changed=false, quoteHit=false;
       orderItems=orderItems.map(it=>{
         if(!it.product_id) return it;
         const p=state.cache.products.find(x=>Number(x.id)===Number(it.product_id));
@@ -4036,9 +4251,15 @@ async function onPurPartyChange(sel){
         if((!cur||Math.abs(cur-def)<0.001) && map[it.product_id]!=null){
           changed=true; return {...it, price: map[it.product_id].last};
         }
+        if((!cur||Math.abs(cur-def)<0.001) && best[it.product_id]!=null){
+          const bq=best[it.product_id];
+          changed=true; quoteHit=true;
+          return {...it, price: Number(bq.price), _quoteSup: bq.supplier_name||''};
+        }
         return it;
       });
       if(changed) renderOrderItems();
+      if(quoteHit) toast('已按有效最低报价参考带出进价（可手动修改）','ok');
     }
   }catch(e){ curOrderExtras.purPriceMap=null; toastErr(e); }
 }
@@ -7257,6 +7478,318 @@ async function renderReports(){
   </div>${healthHtml(health)}${goalsHtml(goalsP)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
   setTimeout(()=>{biRender(); if(BI_TAB==='staff'||BI_TAB==='hour') loadBiExtra(BI_TAB); }, 30); // canvas 需在 DOM 挂载后绘制
 }
+/* —— 039 高价值4：经营驾驶舱（全屏看板） —— */
+let _ckTimer=null;
+async function renderCockpit(){
+  clearInterval(_ckTimer);
+  $('#content').innerHTML=`<div class="panel"><div class="panel-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <b style="font-size:15px">🚀 经营驾驶舱</b>
+    <span style="font-size:12.5px;color:var(--txt3)" id="ckTime"></span>
+    <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="loadCockpit(true)">🔄 刷新数据</button>
+    <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">报表分析</button>
+    <button class="btn btn-ghost btn-sm" onclick="showPage('dash')">工作台</button>
+  </div></div>
+  <div id="ckBody"><div class="empty"><div class="e-ico">🚀</div><div class="e-t">驾驶舱加载中…</div></div></div>`;
+  await loadCockpit(false);
+}
+async function loadCockpit(manual){
+  try{
+    if(manual) toast('正在刷新驾驶舱数据…');
+    const [ck,s30,p30,brief,whVal,payments]=await Promise.all([
+      get('/api/reports/cockpit').catch(()=>null),
+      get('/api/reports/sales?days=30').catch(()=>null),
+      get('/api/reports/profit?days=30').catch(()=>null),
+      get('/api/reports/brief').catch(()=>null),
+      get('/api/reports/warehouse-value').catch(()=>null),
+      get('/api/payments?dir=receive&limit=500').catch(()=>null),
+    ]);
+    const ov=(ck&&ck.overview)||{};
+    const month0=new Date();month0.setDate(1);month0.setHours(0,0,0,0);
+    const t0=month0.getTime(), now=Date.now(), day0=new Date();day0.setHours(0,0,0,0);
+    const recvRows=(payments&&payments.rows)||[];
+    const monthRecv=recvRows.filter(r=>r&&Number(r.created_at)>=t0).reduce((s,r)=>s+Number(r.amount||0),0);
+    const todayRecv=recvRows.filter(r=>r&&Number(r.created_at)>=day0.getTime()).reduce((s,r)=>s+Number(r.amount||0),0);
+    const kpis=[
+      {l:'今日销售',v:money(ov.today_sales||0),f:'今日回款 '+money(todayRecv),c:'red'},
+      {l:'本月销售',v:money(ov.month_sales||0),f:'本月回款 '+money(monthRecv),c:'red'},
+      {l:'本月毛利',v:money(ck&&ck.profit?ck.profit.gross:0),f:(ck&&ck.profit&&ck.profit.margin!=null)?('毛利率 '+(ck.profit.margin).toFixed(1)+'%'):'',c:(ck&&ck.profit&&ck.profit.gross>=0)?'red':'green'},
+      {l:'库存金额',v:money(ov.inventory_value||0),f:'低库存 SKU '+num(ov.low_stock||0),c:''},
+      {l:'应收余额',v:money(ov.receivable||0),f:'应收未收',c:(ov.receivable||0)>0?'amber':''},
+      {l:'应付余额',v:money(ov.payable||0),f:'应付未付',c:(ov.payable||0)>0?'amber':''},
+    ];
+    const bars30=(s30&&s30.rows)||(s30&&s30.length?s30:[])||[];
+    const profitByDay=(p30&&(p30.byDay||[]))||[];
+    const catTop=(brief&&brief.category_top)||[];
+    const whs=(whVal&&whVal.rows)||[];
+    const donutColors=['#e23','#2a9','#3a7','#c93','#63e','#59c','#e76','#9b2','#888','#5ad'];
+    const catSegs=catTop.map((c,i)=>({value:Number(c.revenue)||0,color:donutColors[i%donutColors.length]}));
+    const whSegs=whs.map((w,i)=>({value:Number(w.value)||0,color:donutColors[(i+3)%donutColors.length]}));
+    const catTotal=catSegs.reduce((s,x)=>s+x.value,0);
+    const whTotal=whSegs.reduce((s,x)=>s+x.value,0);
+    const profitTotal=profitByDay.reduce((s,x)=>s+Number(x.gross||0),0);
+    const quickLinks=[
+      ['sale','销售开单'],['purchase','采购开单'],['products','商品管理'],['inventory','库存查询'],['reports','报表分析'],['goals','经营目标'],['quotes','供应商报价'],['forecast','销售预测']];
+    $('#ckTime').textContent='更新于 '+new Date().toLocaleString('zh-CN',{hour12:false});
+    $('#ckBody').innerHTML=`
+    <div class="panel"><div class="panel-body"><div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      ${kpis.map(c=>`<div class="stat-card"><div class="stat-label">${c.l}</div><div class="stat-value ${c.c}">${c.v}</div><div class="stat-foot">${c.f}</div></div>`).join('')}
+    </div></div></div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px" class="ck-grid">
+      <div class="panel"><div class="panel-head"><div class="panel-title">📈 近30天销售 / 毛利曲线</div><span class="tag">销售额 合计 ${money(bars30.reduce((s,b)=>s+Number(b.total||0),0))}</span></div>
+        <div class="panel-body"><div style="height:190px">${svgLine(bars30.map(b=>({day:b.day,total:Number(b.total||0)})),600,170)}</div>
+        <div style="height:150px;margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">${svgLine(profitByDay.map(b=>({day:b.day,total:Number(b.gross||0)})),600,130)}</div></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">🍩 品类销售构成</div><span class="tag">${catTotal?'合计 '+money(catTotal):'近30天'}</span></div>
+        <div class="panel-body">${catTotal?`<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><div>${svgDonut(catSegs,132)}</div>
+        <div style="flex:1;min-width:130px">${catTop.map((c,i)=>`<div style="display:flex;align-items:center;gap:6px;font-size:12px;margin:3px 0"><i style="width:9px;height:9px;border-radius:50%;background:${donutColors[i%donutColors.length]};display:inline-block"></i><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span><b>${(c.share||0).toFixed(1)}%</b></div>`).join('')}</div></div>`:'<div class="empty">近30天暂无品类销售数据</div>'}
+        <div style="font-size:11.5px;color:var(--txt3);margin-top:8px;border-top:1px dashed var(--line);padding-top:6px">本月毛利合计 ${money(profitTotal)} · 环比口径与经营快报一致</div></div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px" class="ck-grid2">
+      <div class="panel"><div class="panel-head"><div class="panel-title">🏭 仓库库存占比</div><span class="tag">${whs.length+' 个仓库'}</span></div>
+        <div class="panel-body">${whTotal?`<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><div>${svgDonut(whSegs,132)}</div>
+        <div style="flex:1;min-width:140px">${whs.map((w,i)=>`<div style="display:flex;align-items:center;gap:6px;font-size:12px;margin:3px 0"><i style="width:9px;height:9px;border-radius:50%;background:${donutColors[(i+3)%donutColors.length]};display:inline-block"></i><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.name)}</span><b>${money(w.value)}</b></div>`).join('')}</div></div>`:'<div class="empty">暂无仓库库存数据</div>'}
+        <div style="font-size:11.5px;color:var(--txt3);margin-top:8px;border-top:1px dashed var(--line);padding-top:6px">按成本价 × 在库数量估算</div></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">⚡ 快捷跳转</div></div>
+        <div class="panel-body"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+          ${quickLinks.map(([pg,t])=>`<button class="btn btn-ghost btn-sm" style="justify-content:flex-start" onclick="showPage('${pg}')">${esc(t)}</button>`).join('')}
+        </div>
+        <div style="font-size:11.5px;color:var(--txt3);margin-top:10px">KPI 数据由工作台/报表同源接口实时计算，刷新按钮仅重拉当前页数据。</div></div></div>
+    </div>`;
+    if(manual) toast('驾驶舱数据已刷新');
+  }catch(e){ toastErr(e); $('#ckBody').innerHTML='<div class="empty"><div class="e-t">驾驶舱加载失败：'+esc(String(e&&e.message||e))+'</div></div>'; }
+}
+
+/* —— 039 高价值4：智能销售预测（历史12月 → 未来3月） —— */
+async function renderForecast(){
+  $('#content').innerHTML=`<div class="panel"><div class="panel-head"><div class="panel-title">🔮 智能销售预测</div>
+    <span class="tag">估算值 · 仅供备货决策参考</span>
+    <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="loadForecast()">🔄 重新预测</button></div>
+    <div class="panel-body"><div id="fcBody"><div class="empty"><div class="e-ico">🔮</div><div class="e-t">预测计算中…</div></div></div></div></div>`;
+  await loadForecast();
+}
+async function loadForecast(){
+  try{
+    const r=await get('/api/ai/sales-forecast?months=12');
+    const hist=r.history||[], fc=r.forecast||[], ins=r.insight||'';
+    const histSum=hist.reduce((s,x)=>s+Number(x.amount||0),0), histQty=hist.reduce((s,x)=>s+Number(x.qty||0),0);
+    const fcSum=fc.reduce((s,x)=>s+Number(x.amount||0),0), fcQty=fc.reduce((s,x)=>s+Number(x.qty||0),0);
+    const maxV=Math.max(...hist.map(h=>Number(h.amount||0)),...fc.map(f=>Number(f.amount||0)),1);
+    $('#fcBody').innerHTML=`
+    <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <div class="stat-card"><div class="stat-label">历史12月销售额</div><div class="stat-value red">${money(histSum)}</div><div class="stat-foot">${hist.length+' 个月有数据'}</div></div>
+      <div class="stat-card"><div class="stat-label">未来3月预测额</div><div class="stat-value red">${money(fcSum)}</div><div class="stat-foot">估算值</div></div>
+      <div class="stat-card"><div class="stat-label">未来3月预测量</div><div class="stat-value">${num(fcQty)}</div><div class="stat-foot">估算值</div></div>
+      <div class="stat-card"><div class="stat-label">趋势系数</div><div class="stat-value ${Number(r.trend_pct||0)>=0?'red':'green'}">${r.trend_pct!=null?((r.trend_pct>=0?'+':'')+r.trend_pct+'%'):'—'}</div><div class="stat-foot">近3月 vs 前3月</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">📈 历史 vs 预测（金额）</div><span class="tag">红=历史实绩 · 虚线=预测</span></div>
+      <div class="panel-body"><div class="chart-bars" style="height:200px">
+      ${[...hist.map(h=>({ym:h.ym,v:Number(h.amount||0),pred:false})),...fc.map(f=>({ym:f.ym,v:Number(f.amount||0),pred:true}))].map(b=>{
+        const barH=Math.max(b.v/maxV*100,b.v?4:1);
+        return `<div class="chart-bar" title="${esc(b.ym)}：${money(b.v)}"><span class="chart-val">${Number(b.v)?Number(b.v).toFixed(0):''}</span>
+          <div class="chart-col${b.pred?' pred':''}" style="height:${barH}%"></div><span class="chart-x">${esc(b.ym.slice(5))}</span></div>`;
+      }).join('')}
+      </div></div></div>
+    <div class="table-wrap"><table><thead><tr><th>预测月份</th><th style="text-align:right">预测销量</th><th style="text-align:right">预测金额</th><th style="text-align:right">vs 上年同月</th><th>说明</th></tr></thead>
+    <tbody>${fc.length?fc.map(f=>`<tr><td><b>${esc(f.ym)}</b></td><td class="num" style="text-align:right">${num(f.qty)}</td><td class="money" style="text-align:right">${money(f.amount)}</td>
+      <td class="num" style="text-align:right">${f.vs_last_pct!=null?((f.vs_last_pct>=0?'+':'')+f.vs_last_pct+'%'):'—'}</td>
+      <td style="font-size:12px;color:var(--txt3)">${f.season_used?'参考去年同月季节系数':'无历史同月，按近期趋势外推'}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">暂无预测数据</td></tr>'}</tbody></table></div>
+    ${ins?`<div class="panel"><div class="panel-head"><div class="panel-title">🤖 AI 洞察摘要</div><span class="tag">Workers AI · 失败回退规则</span></div>
+      <div class="panel-body" style="white-space:pre-wrap;font-size:13px;line-height:1.7">${esc(ins)}</div></div>`:''}
+    <div style="font-size:11.5px;color:var(--txt3);margin-top:8px">⚠ 预测为算法估算值：基于最近 12 个月月度销量/金额（趋势率 + 去年同月季节系数），仅供参考，实际请结合订单、促销与库存情况。</div>`;
+  }catch(e){ toastErr(e); $('#fcBody').innerHTML='<div class="empty"><div class="e-t">预测失败：'+esc(String(e&&e.message||e))+'</div></div>'; }
+}
+
+/* —— 039 高价值4：供应商报价与比价管理 —— */
+async function renderQuotes(){
+  await ensureBase();
+  const [quotes,supList]=await Promise.all([
+    get('/api/supplier-quotes').catch(()=>({rows:[]})),
+    get('/api/suppliers').catch(()=>({rows:[]})),
+  ]);
+  const rows=quotes.rows||[];
+  const supRows=supList.rows||[];state.cache.suppliers=supRows;
+  const now=Date.now();
+  const supOpt=supRows.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">🤝 供应商报价管理</div>
+    <button class="btn btn-primary btn-sm" onclick="openQuoteModal()">＋ 新增报价</button></div>
+    <div class="panel-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <select id="qSupFilter" onchange="renderQuotes()" style="min-width:160px"><option value="">全部供应商</option>${supOpt}</select>
+      <input id="qProdFilter" placeholder="按商品搜索" style="flex:1;min-width:200px" oninput="filterQuoteTable()">
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>供应商</th><th>商品</th><th style="text-align:right">报价</th><th>有效期</th><th>状态</th><th>备注</th><th style="width:120px">操作</th></tr></thead>
+    <tbody id="qTbody">${rows.map(q=>quoteRowHTML(q,now)).join('')}</tbody></table></div></div></div>`;
+  state.lastQuotes=rows;
+}
+function quoteRowHTML(q,now){
+  const expired=!!(q.valid_until&&Number(q.valid_until)<now);
+  return `<tr class="${expired?'q-exp':''}" data-name="${esc((q.product_name||'')+' '+(q.supplier_name||''))}">
+    <td><b>${esc(q.supplier_name||'—')}</b></td><td>${esc(q.product_name||'—')}<span style="color:var(--txt3);font-size:11px">${q.product_sku?(' · '+esc(q.product_sku)):''}</span></td>
+    <td class="money" style="text-align:right"><b>${money(q.price)}</b></td>
+    <td style="font-size:12px">${q.valid_from?day(q.valid_from):'—'} ~ ${q.valid_until?day(q.valid_until):'长期'}</td>
+    <td>${expired?'<span class="tag">已过期</span>':'<span class="tag tag-ok">有效</span>'}</td>
+    <td style="font-size:12px;color:var(--txt3)">${esc(q.note||'—')}</td>
+    <td><button class="btn btn-ghost btn-sm" onclick="openQuoteModal(${q.id})">编辑</button>
+      <button class="btn btn-danger btn-sm" onclick="delQuote(${q.id})">删除</button></td></tr>`;
+}
+function filterQuoteTable(){
+  const q=String((document.getElementById('qProdFilter')||{}).value||'').trim().toLowerCase();
+  const sup=Number((document.getElementById('qSupFilter')||{}).value||0);
+  const rows=state.lastQuotes||[];
+  const now=Date.now();
+  const html=rows.filter(r=>{
+    if(sup&&Number(r.supplier_id)!==sup)return false;
+    if(q&&!String((r.product_name||'')+' '+(r.supplier_name||'')).toLowerCase().includes(q))return false;
+    return true;
+  }).map(r=>quoteRowHTML(r,now)).join('');
+  document.getElementById('qTbody').innerHTML=html||'<tr><td colspan="7" class="empty">无匹配报价</td></tr>';
+}
+async function openQuoteModal(id,pid){
+  const q=(state.lastQuotes||[]).find(x=>Number(x.id)===Number(id))||{};
+  const prePid=Number(pid)||0;
+  const supList=state.cache.suppliers||[];
+  const prods=state.cache.products||[];
+  const supOpt=supList.map(s=>`<option value="${s.id}" ${Number(q.supplier_id)===Number(s.id)?'selected':''}>${esc(s.name)}</option>`).join('');
+  const prodOpt=prods.map(p=>`<option value="${p.id}" ${(Number(q.product_id)===Number(p.id))||(!q.id&&prePid===Number(p.id))?'selected':''}>${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${q.id?'编辑报价':'新增报价'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="saveQuote(event,${q.id||0})"><div class="modal-body"><div class="form-grid">
+    <div class="full"><label>供应商 *</label><select id="qSup" required>${supOpt}</select></div>
+    <div class="full"><label>商品 *</label><select id="qProd" required>${prodOpt}</select></div>
+    <div><label>报价（元）*</label><input id="qPrice" type="number" step="0.01" min="0.01" value="${q.price??''}" required></div>
+    <div><label>有效期至</label><input id="qUntil" type="date" value="${q.valid_until?new Date(q.valid_until).toISOString().slice(0,10):''}"></div>
+    <div class="full"><label>备注</label><input id="qNote" value="${esc(q.note||'')}"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary">保存</button></div></form>`;
+  openModal();
+}
+async function saveQuote(e,id){
+  e.preventDefault();
+  const supplier_id=Number(document.getElementById('qSup').value);
+  const product_id=Number(document.getElementById('qProd').value);
+  const price=Number(document.getElementById('qPrice').value);
+  const valid_until=(document.getElementById('qUntil').value||'')?new Date(document.getElementById('qUntil').value+'T23:59:59').getTime():null;
+  if(!supplier_id||!product_id||!(price>0)){toast('供应商、商品与报价必填');return;}
+  try{
+    const r=await post('/api/supplier-quotes',{id,supplier_id,product_id,price,valid_until,note:document.getElementById('qNote').value});
+    if(r&&r.error){toast(r.error);return;}
+    toast('报价已保存');closeModal();renderQuotes();
+  }catch(e){toastErr(e);}
+}
+async function delQuote(id){
+  if(!confirm('确定删除该报价？'))return;
+  try{await del('/api/supplier-quotes?id='+id);toast('已删除');renderQuotes();}catch(e){toastErr(e);}
+}
+
+/* —— 039 高价值4：打印模板自定义（落库） —— */
+var _ptCfg=null,_ptCache=null,_ptType='sale',_ptLogoData='';
+async function loadPrintTemplates(){
+  try{const r=await get('/api/print-templates');_ptCfg=(r&&r.config)||{};}catch(e){_ptCfg={};}
+  return _ptCfg;
+}
+async function renderPrintSet(){
+  await ensureBase();await outCfgInit();
+  _ptCache=await loadPrintTemplates();
+  const types=['sale','purchase','material','label','rack','stocktake','statement'];
+  const names={sale:'销售单',purchase:'采购单',material:'物料卡',label:'商品标签',rack:'货位标签',stocktake:'盘点单',statement:'对账单'};
+  const o=_ptCache||{};
+  $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">🖨️ 单据打印模板自定义</div>
+    <span class="tag">未配置项自动回退默认模板</span>
+    <button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="printTplReset()">恢复默认</button></div>
+    <div class="panel-body"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+      ${types.map(t=>`<button class="btn ${(_ptType||'sale')===t?'btn-primary':'btn-ghost'} btn-sm" onclick="printTplType('${t}')">${names[t]}</button>`).join('')}
+    </div>
+    <div id="ptForm"></div></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">👁 预览效果（即时）</div></div>
+    <div class="panel-body"><div id="ptPrev" class="out-prev" style="max-width:640px;margin:0 auto"></div></div></div>`;
+  printTplType(_ptType||'sale');
+}
+function printTplType(t){
+  _ptType=t;
+  const cfg=(_ptCache&&_ptCache[t])||{};
+  const f=cfg.fields||{};
+  const dir=cfg.dir||'portrait';
+  $('#ptForm').innerHTML=`
+  <div class="form-grid">
+    <div class="full"><label>公司名称</label><input id="ptCo" value="${esc(cfg.co||'')}" placeholder="未填写则用账套默认"></div>
+    <div><label>联系电话</label><input id="ptTel" value="${esc(cfg.tel||'')}" placeholder="页眉电话"></div>
+    <div><label>地址</label><input id="ptAddr" value="${esc(cfg.addr||'')}" placeholder="页眉地址"></div>
+    <div class="full"><label>页脚文字</label><input id="ptFoot" value="${esc(cfg.foot||'')}" placeholder="如：谢谢惠顾 · 送货电话"></div>
+    <div><label>纸张方向</label><select id="ptDir"><option value="portrait" ${dir==='portrait'?'selected':''}>纵向</option><option value="landscape" ${dir==='landscape'?'selected':''}>横向</option></select></div>
+    <div><label>纸张规格</label><select id="ptSize"><option value="A4" ${(cfg.size||'A4')==='A4'?'selected':''}>A4</option><option value="58mm" ${cfg.size==='58mm'?'selected':''}>58mm 热敏</option></select></div>
+    <div class="full"><label>LOGO（图片）</label>
+      <div style="display:flex;gap:8px;align-items:center"><label class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer">📷 上传 LOGO<input type="file" id="ptLogoFile" accept="image/*" style="display:none" onchange="ptLogoUpload(this)"></label>
+      <button type="button" class="btn btn-danger btn-sm" onclick="ptLogoClear()">移除 LOGO</button><span style="font-size:11px;color:var(--txt3)">PNG/JPG ≤ 1MB</span></div></div>
+    <div class="full"><label>字段显隐</label><div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px">
+      ${['customer','code','date','maker','note'].map(k=>`<label style="display:flex;align-items:center;gap:4px"><input type="checkbox" class="ptf" data-k="${k}" ${f[k]===0?'':'checked'} style="width:14px;height:14px"> ${({customer:'客户/供应商',code:'单号',date:'日期',maker:'经手人',note:'备注'})[k]}</label>`).join('')}
+      <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" class="ptf" data-k="price" ${f.price===0?'':'checked'} style="width:14px;height:14px"> 单价</label>
+      <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" class="ptf" data-k="foot" ${f.foot===0?'':'checked'} style="width:14px;height:14px"> 页脚</label>
+    </div></div>
+    <div class="full" style="display:flex;gap:8px"><button class="btn btn-primary" onclick="savePrintTpl()">💾 保存模板</button>
+      <button class="btn btn-ghost" onclick="printTplPreview()">刷新预览</button></div>
+  </div>`;
+  printTplPreview();
+}
+function ptLogoUpload(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  if(f.size>1024*1024){toast('LOGO 图片需 ≤ 1MB');return;}
+  const rd=new FileReader();
+  rd.onload=()=>{ _ptLogoData=String(rd.result); toast('LOGO 已载入，保存模板后生效'); printTplPreview(); };
+  rd.readAsDataURL(f);
+}
+function ptLogoClear(){ _ptLogoData=''; toast('已清除 LOGO'); printTplPreview(); }
+function printTplCollect(){
+  const cfg=(_ptCache&&_ptCache[_ptType])||{};
+  const f=cfg.fields||{};
+  const g=id=>document.getElementById(id);
+  const pick=k=>{const el=document.querySelector('.ptf[data-k="'+k+'"]');return el?el.checked:true;};
+  const next={
+    co:g('ptCo')?g('ptCo').value:'', tel:g('ptTel')?g('ptTel').value:'', addr:g('ptAddr')?g('ptAddr').value:'',
+    foot:g('ptFoot')?g('ptFoot').value:'', dir:g('ptDir')?g('ptDir').value:'portrait', size:g('ptSize')?g('ptSize').value:'A4',
+    logo:cfg.logo||_ptLogoData||'', fields:{customer:pick('customer'),code:pick('code'),date:pick('date'),maker:pick('maker'),note:pick('note'),price:pick('price'),foot:pick('foot')},
+  };
+  return next;
+}
+function printTplPreview(){
+  const t=_ptType||'sale';
+  const cfg=(_ptCache&&_ptCache[t])||{};
+  const o=printTplCollect&&document.getElementById('ptCo')?printTplCollect():cfg;
+  const f=o.fields||{};
+  const logo=o.logo?`<img src="${o.logo}" style="max-height:44px;max-width:120px;object-fit:contain;margin-bottom:6px">`:'';
+  const body=`
+  <div style="font-family:inherit;border:1px solid var(--line);padding:16px;border-radius:8px;background:var(--bg2)">
+    ${logo}<div style="font-size:16px;font-weight:700">${esc(o.co||'我的公司')}</div>
+    ${o.tel?'<div style="font-size:11px;color:var(--txt3)">电话：'+esc(o.tel)+'</div>':''}
+    ${o.addr?'<div style="font-size:11px;color:var(--txt3)">地址：'+esc(o.addr)+'</div>':''}
+    <div style="font-size:13px;font-weight:700;margin:8px 0">${({sale:'销售单',purchase:'采购单',material:'物料卡',label:'商品标签',rack:'货位标签',stocktake:'盘点单',statement:'对账单'})[t]||'单据'}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:11.5px"><thead><tr>
+      ${f.customer===0?'':'<th style="border:1px solid var(--line);padding:4px">客户/供应商</th>'}
+      ${f.code===0?'':'<th style="border:1px solid var(--line);padding:4px">单号</th>'}
+      ${f.date===0?'':'<th style="border:1px solid var(--line);padding:4px">日期</th>'}
+      ${f.maker===0?'':'<th style="border:1px solid var(--line);padding:4px">经手人</th>'}
+      ${f.price===0?'':'<th style="border:1px solid var(--line);padding:4px">单价</th>'}</tr></thead>
+    <tbody><tr>${f.customer===0?'':'<td style="border:1px solid var(--line);padding:4px">示例客户</td>'}${f.code===0?'':'<td style="border:1px solid var(--line);padding:4px">SO-20261029-001</td>'}${f.date===0?'':'<td style="border:1px solid var(--line);padding:4px">2026-10-29</td>'}${f.maker===0?'':'<td style="border:1px solid var(--line);padding:4px">张三</td>'}${f.price===0?'':'<td style="border:1px solid var(--line);padding:4px">¥12.00</td>'}</tr></tbody></table>
+    ${f.note===0?'':'<div style="font-size:11px;color:var(--txt3);margin-top:6px">备注：示例备注文字</div>'}
+    ${f.foot===0?'':'<div style="font-size:11px;color:var(--txt3);margin-top:8px;border-top:1px dashed var(--line);padding-top:4px">'+esc(o.foot||'页脚示例')+'</div>'}
+  </div>`;
+  $('#ptPrev').innerHTML=body;
+}
+async function savePrintTpl(){
+  const t=_ptType||'sale';
+  const next=printTplCollect();
+  _ptCache=_ptCache||{}; _ptCache[t]=next;
+  try{
+    const r=await post('/api/print-templates',{config:_ptCache});
+    if(r&&r.error){toast(r.error);return;}
+    toast('模板已保存（'+t+'）');
+  }catch(e){toastErr(e);}
+}
+function printTplReset(){
+  if(!confirm('恢复默认模板将清空全部单据类型的自定义配置，确定？'))return;
+  _ptCache={};
+  post('/api/print-templates',{config:{}}).then(()=>{toast('已恢复默认');printTplType(_ptType||'sale');}).catch(toastErr);
+}
+
 /* —— 经营目标：本月实际 vs 目标（v3.74） —— */
 function goalBarHTML(label,goal,cur,pct,cls){
   if(goal==null)return '';
@@ -8470,7 +9003,7 @@ async function printStockTakeReport(takeId){
   const rb=(rep&&rep.reason_breakdown||[]).map(x=>`${esc(x.reason)}:${num(x.qty)}（${money(x.amount)}）`).join('　');
   const doc=`<!doctype html><html><head><meta charset="utf-8"><style>
   *{box-sizing:border-box;margin:0;padding:0}body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
-  @page{size:A4;margin:12mm}.sheet{width:100%;max-width:186mm;margin:0 auto}
+  @page{size:${cfg.size==='58'?'58mm 210mm':(cfg.dir==='landscape'?'A4 landscape':'A4')};margin:${cfg.size==='58'?'8mm':'12mm'}}.sheet{width:100%;max-width:186mm;margin:0 auto}
   h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}.meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
   h2.title{text-align:center;font-size:18px;letter-spacing:6px;margin:8px 0 6px;border-bottom:2px solid #111;padding-bottom:6px}
   .row{display:flex;justify-content:space-between;font-size:13px;margin:4px 0}.kv{display:flex;gap:20px;font-size:13px;margin:5px 0;flex-wrap:wrap}
@@ -8487,6 +9020,7 @@ async function printStockTakeReport(takeId){
   .signoff{margin-top:20px;font-size:15.5px;font-weight:700;letter-spacing:.5px}
   .cofoot{margin-top:14px;text-align:center;font-size:11.5px;color:#555;border-top:1px solid #ccc;padding-top:7px;line-height:1.7}
   @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><div class="sheet">
+    ${cfg.logo?`<div style="text-align:center"><img src="${cfg.logo}" style="max-height:56px;max-width:150px;object-fit:contain"></div>`:''}
     <h1 class="co">${esc(cfg.co||'')}</h1>
     <h2 class="title">库 存 盘 点 差 异 报 告</h2>
     <div class="row"><span>报告编号：${esc((rep&&rep.report_no)||t.code+'-R')}</span><span>日期：${printFmtDate(rep?rep.created_at:t.created_at)}</span></div>
@@ -8564,7 +9098,7 @@ async function printStockTakeSheet(id){
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
-    @page{size:A4;margin:12mm}
+    @page{size:${cfg.size==='58'?'58mm 210mm':(cfg.dir==='landscape'?'A4 landscape':'A4')};margin:${cfg.size==='58'?'8mm':'12mm'}}
     .sheet{width:100%;max-width:186mm;margin:0 auto}
     h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}
     .meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
@@ -8588,6 +9122,7 @@ async function printStockTakeSheet(id){
     .cofoot{margin-top:14px;text-align:center;font-size:11.5px;color:#555;border-top:1px solid #ccc;padding-top:7px;line-height:1.7}
     @media print{ body{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
   </style></head><body><div class="sheet">
+    ${cfg.logo?`<div style="text-align:center"><img src="${cfg.logo}" style="max-height:56px;max-width:150px;object-fit:contain"></div>`:''}
     <h1 class="co">${esc(cfg.co||'')}</h1>
     ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
     <h2 class="title">库 存 盘 点 表</h2>
@@ -8636,6 +9171,23 @@ function printCfg(type){
   if(key){
     try{ const mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; mod=(mods&&mods[key])||{}; }catch(e){ mod={}; }
   }
+  // v3.78(039) 打印模板自定义：后端落库配置优先（跨端共享、支持 LOGO/字段显隐/纸张方向），未配置回退 localStorage/默认
+  const tpl=(_ptCache&&_ptCache[key])||{};
+  const tf=tpl.fields||{};
+  if(tpl.co!==undefined||tpl.tel!==undefined||tpl.foot!==undefined||tf.customer!==undefined){
+    return Object.assign({},def,{
+      co:(tpl.co!==undefined&&tpl.co!=='')?tpl.co:base.co||def.co,
+      tel:tpl.tel!==undefined?tpl.tel:(base.tel||def.tel),
+      addr:tpl.addr!==undefined?tpl.addr:(base.addr||def.addr),
+      foot:tpl.foot!==undefined?tpl.foot:(base.foot||def.foot),
+      size:tpl.size?((tpl.size==='58mm'||tpl.size==='58')?'58':'A4'):(mod.size||base.size||def.size),
+      dir:tpl.dir||mod.dir||'portrait',
+      logo:tpl.logo||mod.logo||'',
+      showPrice:tf.price===0?0:(mod.showPrice!==undefined?mod.showPrice:(base.showPrice!==undefined?base.showPrice:1)),
+      showFoot:tf.foot===0?0:(mod.showFoot!==undefined?mod.showFoot:(base.showFoot!==undefined?base.showFoot:1)),
+      showCust:tf.customer===0?0:1,showCode:tf.code===0?0:1,showDate:tf.date===0?0:1,showMaker:tf.maker===0?0:1,showNote:tf.note===0?0:1,
+    });
+  }
   return Object.assign({},def,base,mod);
 }
 function printCfgSave(type,c){
@@ -8645,6 +9197,18 @@ function printCfgSave(type,c){
   try{ mods=JSON.parse(localStorage.getItem('erpPrintCfgModules')||'{}')||{}; }catch(e){ mods={}; }
   mods[key]=c;
   localStorage.setItem('erpPrintCfgModules',JSON.stringify(mods));
+  // 同步写入后端 print_templates（039 打印模板自定义），供打印引擎与打印设置页共享
+  const t=(_ptCache&&_ptCache[key])||{};
+  const tf=t.fields||{};
+  const next=Object.assign({},t,{
+    co:c.co,tel:c.tel,addr:c.addr,foot:c.foot,size:(c.size==='58')?'58mm':(c.size||'A4'),
+    dir:(c.dir||t.dir||'portrait'),
+    fields:{customer:tf.customer===0?0:1,code:tf.code===0?0:1,date:tf.date===0?0:1,maker:tf.maker===0?0:1,note:tf.note===0?0:1,
+            price:c.showPrice?1:0,foot:c.showFoot?1:0},
+  });
+  if(c.logo)next.logo=c.logo;
+  _ptCache=_ptCache||{};_ptCache[key]=next;
+  try{post('/api/print-templates',{config:_ptCache}).catch(()=>{});}catch(e){}
 }
 function num2chn(n){
   n=Math.round((Number(n)||0)*100)/100;
@@ -8759,6 +9323,7 @@ async function openPrintOrder(type,id){
   try{ d=await get(apiBase+id+'/print'); }
   catch(e){toastErr(e);return}
   if(!d){toast('无单据打印数据','err');return}
+  if(_ptCache===undefined){try{await loadPrintTemplates()}catch(e){_ptCache={}}}
   const cfg=printCfg(type);
   // v3.29 打印次数标记：每次发起打印自增一次，版式回显「第 N 次打印」；接口异常不阻塞打印（回退用已存次数）
   // 退货单打印暂不计数（复用同一预览通道，跳过 print-count）
@@ -8818,7 +9383,7 @@ async function openPrintOrder(type,id){
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#111;line-height:1.5}
-    @page{size:A4;margin:12mm}
+    @page{size:${cfg.size==='58'?'58mm 210mm':(cfg.dir==='landscape'?'A4 landscape':'A4')};margin:${cfg.size==='58'?'8mm':'12mm'}}
     .sheet{width:100%;max-width:186mm;margin:0 auto}
     h1.co{font-size:21px;text-align:center;letter-spacing:3px;font-weight:800}
     .meta-co{text-align:center;font-size:12px;color:#555;margin:5px 0 2px}
@@ -8872,15 +9437,16 @@ async function openPrintOrder(type,id){
     body._58 .mut{font-size:9px}
   </style></head>
   <body class="${cfg.size==='58'?'_58':''}"><div class="sheet">
+    ${cfg.logo?`<div style="text-align:center"><img src="${cfg.logo}" style="max-height:56px;max-width:150px;object-fit:contain"></div>`:''}
     <h1 class="co">${esc(cfg.co||'')}</h1>
     ${cfg.tel||cfg.addr?`<div class="meta-co">${[cfg.tel&&('电话:'+cfg.tel),cfg.addr&&('地址:'+cfg.addr)].filter(Boolean).join('　')}</div>`:''}
     <h2 class="title">${type==='pos'?'零 售 小 票':(isReturn?(type==='return'?'销 售 退 货 单':'采 购 退 货 单'):(isSale?'销 售 出 库 单':'采 购 入 库 单'))}</h2>
-    <div class="row"><span>单据编号：<b>${esc(d.code||'')}</b></span>${d.source_code?`<span>来源单号：<b>${esc(d.source_code)}</b></span>`:''}<span>日期：${printFmtDate(d.created_at)}</span></div>
-    <div class="kv">
+    <div class="row">${cfg.showCode===0?'':`<span>单据编号：<b>${esc(d.code||'')}</b></span>`}${d.source_code&&cfg.showCode!==0?`<span>来源单号：<b>${esc(d.source_code)}</b></span>`:''}${cfg.showDate===0?'':`<span>日期：${printFmtDate(d.created_at)}</span>`}</div>
+    ${cfg.showCust===0?'':`<div class="kv">
       ${isSale?`<span>客户名称：<b class="party" style="display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(partyName)}</b></span>`:`<span>供应商：<b class="party">${esc(partyName)}</b></span>`}
       ${whName?`<span>仓库：${esc(whName)}</span>`:''}
       ${whLoc?`<span>仓库地址：${esc(whLoc)}</span>`:''}
-    </div>
+    </div>`}
     ${(d.machine_model_name||d.machine_no)?`<div class="kv mach">
       ${d.machine_model_name?`<span>机型：<b>${esc(d.machine_model_name)}</b></span>`:''}
       ${d.machine_no?`<span>机号：<b>${esc(d.machine_no)}</b></span>`:''}
@@ -8895,8 +9461,8 @@ async function openPrintOrder(type,id){
       <div class="line total"><span>${isReturn?'退货款（大写）':'合计金额（大写）'}：${num2chn(total)}</span><span>￥${total.toFixed(2)}</span></div>
       ${isReturn?`<div class="line"><span>已退款：￥${Number(d.refund||0).toFixed(2)}</span><span>${type==='return'?'应退客户':'应退供应商'}（未退）：￥${(Number(d.total||0)-Number(d.refund||0)).toFixed(2)}</span></div>`:(isSale?`<div class="line"><span>已收款：￥${settle.toFixed(2)}</span><span>未收款（应收）：￥${due.toFixed(2)}</span></div>`:`<div class="line"><span>已付款：￥${settle.toFixed(2)}</span><span>未付款（应付）：￥${due.toFixed(2)}</span></div>`)}
     </div>
-    ${d.reason?`<div class="note"><b>退货原因：</b>${esc(d.reason)}</div>`:''}
-    ${d.note?`<div class="note"><b>备注：</b>${esc(d.note)}</div>`:''}
+    ${d.reason&&cfg.showNote!==0?`<div class="note"><b>退货原因：</b>${esc(d.reason)}</div>`:''}
+    ${d.note&&cfg.showNote!==0?`<div class="note"><b>备注：</b>${esc(d.note)}</div>`:''}
     <div class="cap">本单所列商品经当面清点无误后签收；如对数量、规格有异议，请于签收后 <b>7 日</b>内以书面方式提出，逾期视为验收合格。</div>
     ${isSale&&stmtQrImg?`<div style="display:flex;align-items:center;justify-content:flex-start;gap:12px;margin-top:14px"><img src="${stmtQrImg}" style="width:74px;height:74px;display:block"><div style="font-size:12px;color:#555;line-height:1.7"><b>扫码查看电子对账单</b><br><span style="font-size:10px;color:#888">免登录 · 核对往来/应收明细</span></div></div>`:''}
     ${cfg.showFoot!==false?`${(()=>{
@@ -9920,6 +10486,7 @@ async function openMaterialCard(id){
     <div class="mc-kv">
       ${mcCell('售价',money(sale),'acc')}
     </div>
+    <div id="mcQuote"></div>
     <div id="ieZone"></div>
   </div>
   <div class="modal-foot" style="justify-content:space-between">
@@ -14387,21 +14954,46 @@ function labelRowsHTML(list){
     <span class="lp-pr">¥${Number(p.sale_price||0).toFixed(2)}</span></label>`).join('')
     ||'<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">暂无商品</div></div>';
 }
+// v3.78(039) 条码价签批量：分类/供应商筛选 + 每品份数
+var _lbCat='',_lbSup='',_lbCopies=1,_lbSupMap={},_lbSupList=[];
 function labelFilter(q){
   q=String(q||'').trim().toLowerCase();
-  const list=!q?_labelCache:_labelCache.filter(p=>String(p.name||'').toLowerCase().includes(q)||String(p.material_code||p.sku||'').toLowerCase().includes(q));
+  const cat=Number(_lbCat)||0, sup=Number(_lbSup)||0;
+  const list=_labelCache.filter(p=>{
+    if(cat&&Number(p.category_id)!==cat)return false;
+    if(sup){const ss=_lbSupMap[Number(p.id)]||[];if(!ss.includes(sup))return false;}
+    if(q&&!(String(p.name||'').toLowerCase().includes(q)||String(p.material_code||p.sku||'').toLowerCase().includes(q)||String(p.model||'').toLowerCase().includes(q)))return false;
+    return true;
+  });
   const el=$('#lbList');if(el)el.innerHTML=labelRowsHTML(list);
 }
+function labelCatSet(v){_lbCat=v||'';labelFilter($('#lbQ')&&$('#lbQ').value||'')}
+function labelSupSet(v){_lbSup=v||'';labelFilter($('#lbQ')&&$('#lbQ').value||'')}
+function labelCopiesSet(v){_lbCopies=Math.max(1,Math.min(99,Math.round(+v||1)))}
 async function renderLabel(){
   await ensureBase();await outCfgInit();await outLogoDataURL();
   const d=await get('/api/products?pageSize=500');
   _labelCache=d.rows||[];
   if(!(_labelSel instanceof Set)||!_labelSel.size)_labelSel=new Set(_labelCache.map(p=>Number(p.id)));
+  // v3.78(039) 供应商报价关系：供「按供应商筛选」使用（无报价记录则显示全部）
+  try{
+    const [sRes,qRes]=await Promise.all([get('/api/suppliers'),get('/api/supplier-quotes')]);
+    _lbSupList=(sRes&&sRes.rows)||[];
+    const qs=(qRes&&qRes.rows)||[];
+    _lbSupMap={};
+    for(const q of qs){const pid=Number(q.product_id);if(!pid)continue;(_lbSupMap[pid]=_lbSupMap[pid]||[]).push(Number(q.supplier_id));}
+  }catch(e){_lbSupList=[];_lbSupMap={};}
   const o=labelOpt('product'),D=labelDims(o);
   $('#content').innerHTML=`
     <div class="panel"><div class="panel-body" style="padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <button class="btn btn-ghost btn-sm" onclick="labelSelAll(true)">全选</button>
       <button class="btn btn-ghost btn-sm" onclick="labelSelAll(false)">清空</button>
+      <select id="lbCat" onchange="labelCatSet(this.value)" style="min-width:130px;font-size:12.5px">
+        <option value="">全部分类</option>${(state.cache.categories||[]).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <select id="lbSup" onchange="labelSupSet(this.value)" style="min-width:140px;font-size:12.5px">
+        <option value="">全部供应商</option>${_lbSupList.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
+      <span style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--txt3)">每品份数
+        <input id="lbCopies" type="number" min="1" max="99" value="${_lbCopies}" style="width:64px;font-size:12.5px" onchange="labelCopiesSet(this.value)"></span>
       <span style="font-size:12.5px;color:var(--txt3)">已选 <b id="labelSelN">${_labelSel.size}</b> / ${_labelCache.length} 项</span>
       <span class="bt-badge ${btReady()?'on':''}" style="margin-left:auto">${btReady()?('蓝牙已连 · '+esc((btInfo()||{}).name||'')):'系统打印'}</span>
       <span style="font-size:12.5px;color:var(--txt3)">出纸 <b>${D.w}×${D.h} mm</b></span>
@@ -14427,7 +15019,10 @@ async function renderLabel(){
   outPreview();
 }
 function printSelfProduct(){
-  const items=_labelCache.filter(p=>_labelSel.has(Number(p.id)));
+  let items=_labelCache.filter(p=>_labelSel.has(Number(p.id)));
+  if(!items.length)return toast('请先选择要打印的商品','err');
+  const copies=Math.max(1,Math.min(99,Math.round(_lbCopies||1)));
+  if(copies>1){const rep=[];for(const it of items)for(let i=0;i<copies;i++)rep.push(it);items=rep;}
   return printLabels('product',items,labelOpt('product'));
 }
 

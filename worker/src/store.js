@@ -9910,3 +9910,202 @@ export async function reportCostChanges(db, owner, { days = 30, limit = 200 } = 
       AND l.created_at>=? AND l.created_at<=?
     ORDER BY l.created_at DESC LIMIT ?`, [owner, from, Date.now(), limit]);
 }
+
+// ===================== 039 高价值 6 项（v3.78） =====================
+// ---- 1) 供应商报价与比价：supplier_quotes 增删查 + 有效期内最低报价映射 ----
+export async function listSupplierQuotes(db, owner, { supplier_id = 0, product_id = 0 } = {}) {
+  const cond = ['owner=?'], args = [owner];
+  if (supplier_id) { cond.push('supplier_id=?'); args.push(supplier_id); }
+  if (product_id) { cond.push('product_id=?'); args.push(product_id); }
+  return all(db, `SELECT sq.id, sq.supplier_id, s.name AS supplier_name, sq.product_id,
+      p.name AS product_name, p.sku AS product_sku, p.unit AS product_unit,
+      sq.price, sq.valid_from, sq.valid_until, sq.note, sq.created_at, sq.updated_at
+    FROM supplier_quotes sq
+    LEFT JOIN suppliers s ON s.id=sq.supplier_id
+    LEFT JOIN products p ON p.id=sq.product_id
+    WHERE ${cond.join(' AND ')}
+    ORDER BY sq.updated_at DESC, sq.id DESC`, args);
+}
+export async function saveSupplierQuote(db, owner, d = {}) {
+  const id = Number(d.id || 0);
+  const supplier_id = Number(d.supplier_id || 0);
+  const product_id = Number(d.product_id || 0);
+  const price = Number(d.price || 0);
+  const now = Date.now();
+  if (!supplier_id || !product_id) return { error: '供应商与商品必填' };
+  if (!(price > 0)) return { error: '报价需大于 0' };
+  const sup = await first(db, `SELECT id FROM suppliers WHERE id=? AND owner=? AND deleted_at IS NULL`, [supplier_id, owner]);
+  if (!sup) return { error: '供应商不存在' };
+  const prod = await first(db, `SELECT id FROM products WHERE id=? AND owner=? AND deleted_at IS NULL`, [product_id, owner]);
+  if (!prod) return { error: '商品不存在' };
+  const valid_from = d.valid_from ? Number(d.valid_from) : null;
+  const valid_until = d.valid_until ? Number(d.valid_until) : null;
+  if (valid_from && valid_until && valid_until <= valid_from) return { error: '失效日期需晚于生效日期' };
+  if (id > 0) {
+    await run(db, `UPDATE supplier_quotes SET supplier_id=?, product_id=?, price=?, valid_from=?, valid_until=?, note=?, updated_at=? WHERE id=? AND owner=?`,
+      [supplier_id, product_id, price, valid_from, valid_until, String(d.note || ''), now, id, owner]);
+    return { ok: true, id };
+  }
+  const r = await run(db, `INSERT INTO supplier_quotes(owner, supplier_id, product_id, price, valid_from, valid_until, note, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`,
+    [owner, supplier_id, product_id, price, valid_from, valid_until, String(d.note || ''), now, now]);
+  return { ok: true, id: r.lastID };
+}
+export async function deleteSupplierQuote(db, owner, id) {
+  await run(db, `DELETE FROM supplier_quotes WHERE id=? AND owner=?`, [id, owner]);
+  return { ok: true };
+}
+/** 有效期内最低报价映射：{product_id: {price, supplier_id, supplier_name, valid_until}}；无有效报价则返回 null 值 */
+export async function bestQuoteMap(db, owner, productIds = []) {
+  const now = Date.now();
+  const cond = ['owner=?', '(valid_from IS NULL OR valid_from<=?)', '(valid_until IS NULL OR valid_until>=?)'];
+  const args = [owner, now, now];
+  if (productIds && productIds.length) { cond.push('product_id IN (' + productIds.map(() => '?').join(',') + ')'); args.push(...productIds); }
+  const rows = await all(db, `SELECT sq.product_id, MIN(sq.price) AS price, sq.supplier_id, s.name AS supplier_name, sq.valid_until
+    FROM supplier_quotes sq LEFT JOIN suppliers s ON s.id=sq.supplier_id
+    WHERE ${cond.join(' AND ')}
+    GROUP BY sq.product_id`, args);
+  const map = {};
+  for (const r of rows) map[r.product_id] = { price: Number(r.price), supplier_id: r.supplier_id, supplier_name: r.supplier_name, valid_until: r.valid_until };
+  return map;
+}
+/** 商品比价列表（含已过期报价，标记过期），供商品详情展示：最低价高亮 */
+export async function quoteCompareForProduct(db, owner, product_id) {
+  const now = Date.now();
+  const rows = await all(db, `SELECT sq.id, sq.supplier_id, s.name AS supplier_name, sq.price, sq.valid_from, sq.valid_until, sq.note
+    FROM supplier_quotes sq LEFT JOIN suppliers s ON s.id=sq.supplier_id
+    WHERE sq.owner=? AND sq.product_id=? ORDER BY sq.price ASC, sq.valid_until DESC`, [owner, product_id]);
+  const valid = rows.filter(r => (!r.valid_until || Number(r.valid_until) >= now) && (!r.valid_from || Number(r.valid_from) <= now));
+  const minPrice = valid.length ? Math.min(...valid.map(r => Number(r.price))) : 0;
+  return rows.map(r => ({ ...r, expired: !(Number(r.valid_until) >= now && (r.valid_from ? Number(r.valid_from) <= now : true)), is_min: !!(valid.length && Number(r.price) === minPrice && Number(r.valid_until) >= now) }));
+}
+
+// ---- 2) 经营驾驶舱辅助：仓库库存价值占比（只读，无新表） ----
+export async function reportWarehouseValue(db, owner) {
+  return all(db, `SELECT i.warehouse_id, COALESCE(w.name,'未命名仓') AS name,
+      COUNT(DISTINCT p.id) AS skus, COALESCE(SUM(i.qty),0) AS qty,
+      COALESCE(SUM(i.qty * COALESCE(p.cost_price,0)),0) AS value
+    FROM inventory i JOIN products p ON p.id=i.product_id
+    LEFT JOIN warehouses w ON w.id=i.warehouse_id
+    WHERE i.owner=? AND p.deleted_at IS NULL
+    GROUP BY i.warehouse_id ORDER BY value DESC`, [owner]);
+}
+
+// ---- 3) 智能销售预测：历史 N 个月月度销量/金额聚合 ----
+export async function salesMonthly(db, owner, months = 12) {
+  const start = Date.now() - Math.max(months, 3) * 31 * 86400000;
+  return all(db, `SELECT strftime('%Y-%m', datetime(so.created_at/1000 + ${TZ_SHIFT_SEC}, 'unixepoch')) AS ym,
+      COALESCE(SUM(si.qty),0) AS qty, COALESCE(SUM(so.total),0) AS amount, COUNT(DISTINCT so.id) AS orders
+    FROM sales_orders so LEFT JOIN sales_items si ON si.order_id=so.id AND si.deleted_at IS NULL
+    WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL AND so.created_at>=?
+    GROUP BY ym ORDER BY ym ASC`, [owner, start]);
+}
+/** 规则预测：历史12月 → 未来3月（趋势率 + 去年同月季节系数）；返回历史序列与预测序列 */
+export async function forecastRule(db, owner, months = 12) {
+  const hist = await salesMonthly(db, owner, months);
+  const out = [];
+  const now = new Date(Date.now() + TZ_SHIFT_SEC * 1000);
+  const cy = now.getUTCFullYear(), cm = now.getUTCMonth() + 1;
+  const ymOf = (y, m) => `${y}-${String(m).padStart(2, '0')}`;
+  const prev3 = hist.slice(-4, -1), last3 = hist.slice(-3);   // 更早3月 与 最近3月
+  const avg = arr => arr.length ? arr.reduce((s, x) => s + Number(x.amount || 0), 0) / arr.length : 0;
+  const avgQ = arr => arr.length ? arr.reduce((s, x) => s + Number(x.qty || 0), 0) / arr.length : 0;
+  const base = avg(last3), baseQ = avgQ(last3), older = avg(prev3);
+  const trend = older > 0 ? (base - older) / older : 0;       // 近3月相对前3月增长率
+  const histAvg = hist.length ? hist.reduce((s, x) => s + Number(x.amount || 0), 0) / hist.length : 0;
+  const histAvgQ = hist.length ? hist.reduce((s, x) => s + Number(x.qty || 0), 0) / hist.length : 0;
+  for (let i = 1; i <= 3; i++) {
+    let y = cy, m = cm + i;
+    if (m > 12) { m -= 12; y += 1; }
+    const ym = ymOf(y, m);
+    const lastYear = hist.find(h => h.ym === ymOf(y - 1, m));
+    const season = lastYear && histAvg > 0 ? Number(lastYear.amount) / histAvg : 1;   // 去年同月相对均值
+    const seasonQ = lastYear && histAvgQ > 0 ? Number(lastYear.qty) / histAvgQ : 1;
+    const amount = Math.max(0, Math.round((base * (1 + trend) * season) * 100) / 100);
+    const qty = Math.max(0, Math.round(baseQ * (1 + trend) * seasonQ));
+    const prevAmount = lastYear ? Number(lastYear.amount) : (hist.length ? Number(hist[hist.length - 1].amount) : 0);
+    out.push({ ym, qty, amount, vs_last_pct: prevAmount > 0 ? +((amount / prevAmount - 1) * 100).toFixed(1) : null, season_used: !!lastYear });
+  }
+  return { history: hist.slice(-13), forecast: out, trend_pct: +(trend * 100).toFixed(1), base_amount: +base.toFixed(2) };
+}
+
+// ---- 4) 经营目标拆解：周拆分 + 按人分配 + 员工完成度 ----
+export async function getGoalSplit(db, owner, ym) {
+  const [weeks, assign] = await Promise.all([
+    all(db, `SELECT * FROM goal_weeks WHERE owner=? AND ym=? ORDER BY week_no ASC`, [owner, ym]),
+    all(db, `SELECT ga.id, ga.emp_id, ga.emp_name, ga.amount, ga.note
+      FROM goal_assignments ga LEFT JOIN employees e ON e.id=ga.emp_id
+      WHERE ga.owner=? AND ga.ym=? ORDER BY ga.amount DESC, ga.id ASC`, [owner, ym]),
+  ]);
+  return { weeks, assign };
+}
+/** 历史周权重建议：取最近 12 个月同月日销售额按周窗口聚合占比（无历史则均分） */
+export async function suggestGoalWeeks(db, owner, ym) {
+  const [y, m] = String(ym).split('-').map(Number);
+  const now = Date.now();
+  const buckets = [0, 0, 0, 0, 0];
+  for (let back = 1; back <= 12; back++) {
+    let yy = y, mm = m - back;
+    while (mm <= 0) { mm += 12; yy -= 1; }
+    const from = new Date(Date.UTC(yy, mm - 1, 1)).getTime() - TZ_SHIFT_SEC * 1000;
+    const to = new Date(Date.UTC(yy, mm, 1)).getTime() - TZ_SHIFT_SEC * 1000;
+    const rows = await all(db, `SELECT date(created_at/1000 + ${TZ_SHIFT_SEC}, 'unixepoch') AS day, SUM(total) AS total
+      FROM sales_orders WHERE owner=? AND status='confirmed' AND deleted_at IS NULL AND created_at>=? AND created_at<? GROUP BY day`, [owner, from, to]);
+    if (!rows.length) continue;
+    rows.forEach(r => {
+      const d = new Date((r.day + 'T00:00:00Z').replace(/-/g, '/'));  // date 字符串转周窗口
+      const dom = Number(r.day.slice(8, 10));
+      const idx = Math.min(4, Math.floor((dom - 1) / 7));
+      buckets[idx] += Number(r.total || 0);
+    });
+  }
+  const total = buckets.reduce((s, x) => s + x, 0);
+  if (!total) return buckets.map((_, i) => ({ week_no: i + 1, weight: +(100 / 5).toFixed(1), amount: 0 }));
+  return buckets.map((x, i) => ({ week_no: i + 1, weight: +(x / total * 100).toFixed(1), amount: 0 }));
+}
+export async function saveGoalWeeks(db, owner, ym, rows = []) {
+  const goal = await first(db, `SELECT sale_goal FROM monthly_goals WHERE owner=? AND ym=?`, [owner, ym]);
+  const goalAmount = goal ? Number(goal.sale_goal || 0) : 0;
+  await run(db, `DELETE FROM goal_weeks WHERE owner=? AND ym=?`, [owner, ym]);
+  const now = Date.now();
+  for (const r of rows) {
+    const week_no = Number(r.week_no || 0);
+    if (week_no < 1 || week_no > 6) continue;
+    const weight = Number(r.weight || 0);
+    await run(db, `INSERT INTO goal_weeks(owner, ym, week_no, weight, amount, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+      [owner, ym, week_no, weight, goalAmount > 0 ? +(goalAmount * weight / 100).toFixed(2) : 0, String(r.note || ''), now, now]);
+  }
+  return { ok: true, goal_amount: goalAmount };
+}
+export async function saveGoalAssignments(db, owner, ym, rows = []) {
+  await run(db, `DELETE FROM goal_assignments WHERE owner=? AND ym=?`, [owner, ym]);
+  const now = Date.now();
+  for (const r of rows) {
+    const amount = Number(r.amount || 0);
+    if (!(amount > 0)) continue;
+    await run(db, `INSERT INTO goal_assignments(owner, ym, emp_id, emp_name, amount, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+      [owner, ym, r.emp_id ? Number(r.emp_id) : null, String(r.emp_name || ''), amount, String(r.note || ''), now, now]);
+  }
+  return { ok: true };
+}
+/** 员工目标完成度：分配目标 vs 当月实际销售额（salesperson_emp_id 归属） */
+export async function goalStaffProgress(db, owner, ym) {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if (!y || !m) return [];
+  const from = new Date(Date.UTC(y, m - 1, 1)).getTime() - TZ_SHIFT_SEC * 1000;
+  const to = new Date(Date.UTC(y, m, 1)).getTime() - TZ_SHIFT_SEC * 1000;
+  const [assign, sales] = await Promise.all([
+    all(db, `SELECT ga.id, ga.emp_id, ga.emp_name, ga.amount FROM goal_assignments ga WHERE ga.owner=? AND ga.ym=?`, [owner, ym]),
+    all(db, `SELECT COALESCE(e.id, 0) AS emp_id, COALESCE(e.name, so.maker_name, '未署名') AS emp_name,
+        COUNT(DISTINCT so.id) AS orders, COALESCE(SUM(so.total),0) AS revenue
+      FROM sales_orders so LEFT JOIN employees e ON e.id=so.salesperson_emp_id
+      WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL AND so.created_at>=? AND so.created_at<?
+      GROUP BY emp_id, emp_name ORDER BY revenue DESC`, [owner, from, to]),
+  ]);
+  const salesMap = new Map(sales.map(s => [String(s.emp_id), s]));
+  return assign.map(a => {
+    const s = salesMap.get(String(a.emp_id || 0)) || salesMap.get(String(a.emp_name)) || { orders: 0, revenue: 0, emp_name: a.emp_name };
+    const revenue = Number(s.revenue || 0);
+    return { emp_id: a.emp_id, emp_name: a.emp_name || s.emp_name || '未署名', target: Number(a.amount || 0), revenue, orders: Number(s.orders || 0), pct: Number(a.amount) > 0 ? +(revenue / Number(a.amount) * 100).toFixed(1) : 0 };
+  });
+}

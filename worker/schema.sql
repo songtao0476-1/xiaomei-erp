@@ -1647,3 +1647,50 @@ CREATE TABLE IF NOT EXISTS doc_number_rules (
   UNIQUE(owner, doc_type)
 );
 CREATE INDEX IF NOT EXISTS idx_dnr_owner ON doc_number_rules(owner);
+
+-- 039 供应商报价与比价（v3.78：供应商+商品+报价+有效期+备注；商品详情比价/采购开单参考）
+CREATE TABLE IF NOT EXISTS supplier_quotes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  supplier_id INTEGER NOT NULL,          -- -> suppliers.id
+  product_id INTEGER NOT NULL,           -- -> products.id
+  price REAL NOT NULL DEFAULT 0,         -- 含税报价
+  valid_from INTEGER,                    -- 报价生效日（Unix 毫秒，可空=不限）
+  valid_until INTEGER,                   -- 报价失效日（Unix 毫秒，可空=不限）
+  note TEXT DEFAULT '',                  -- 报价备注（账期/起订量等）
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner, supplier_id, product_id, valid_from, valid_until)
+);
+CREATE INDEX IF NOT EXISTS idx_sq_supplier ON supplier_quotes(owner, supplier_id, product_id);
+CREATE INDEX IF NOT EXISTS idx_sq_product ON supplier_quotes(owner, product_id);
+
+-- 039 经营目标拆解-周权重（自动按周拆分；weight 0-100 之和为100）
+CREATE TABLE IF NOT EXISTS goal_weeks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ym TEXT NOT NULL,                      -- 'YYYY-MM' 目标月份
+  week_no INTEGER NOT NULL,              -- 1~5（该月第几周）
+  weight REAL NOT NULL DEFAULT 0,        -- 周权重（%）
+  amount REAL NOT NULL DEFAULT 0,        -- 该周目标金额（= 月销售目标 × weight%）
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner, ym, week_no)
+);
+CREATE INDEX IF NOT EXISTS idx_gw_owner ON goal_weeks(owner, ym);
+
+-- 039 经营目标拆解-按人分配（手动把月目标分到员工）
+CREATE TABLE IF NOT EXISTS goal_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ym TEXT NOT NULL,                      -- 'YYYY-MM' 目标月份
+  emp_id INTEGER,                        -- -> employees.id（可空=未署名）
+  emp_name TEXT DEFAULT '',              -- 员工姓名快照
+  amount REAL NOT NULL DEFAULT 0,        -- 分配目标金额
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner, ym, emp_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ga_owner ON goal_assignments(owner, ym);
