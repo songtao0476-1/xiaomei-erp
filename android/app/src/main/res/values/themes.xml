@@ -11,5 +11,11 @@
         <item name="android:textColorSecondary">@color/text_sub</item>
         <item name="colorSurface">@color/bg_panel</item>
         <item name="android:windowLightStatusBar">false</item>
+
+        <!-- Android 12+ 系统启动闪屏：深色底 + 品牌图标，衔接 windowBackground 首帧，避免白闪 -->
+        <item name="android:windowSplashScreenBackground">@color/bg_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">250</item>
     </style>
 </resources>

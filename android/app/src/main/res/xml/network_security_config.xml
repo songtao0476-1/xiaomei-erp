@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <!-- 仅 HTTPS：应用全部请求经 https://erp.mbbm.asia（Api.BASE），关闭明文流量，避免弱网/劫持场景数据泄露 -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

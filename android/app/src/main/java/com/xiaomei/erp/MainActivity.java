@@ -223,6 +223,56 @@ public class MainActivity extends AppCompatActivity {
         toast("已退出登录");
     }
 
+    /**
+     * 版本更新检测：查询后端 /api/app/version（约定返回 {version,url,notes}）。
+     * 后端接口未配置时提示当前已是最新，不阻塞使用；发现新版本且有下载地址时拉起系统浏览器。
+     */
+    public void checkUpdate() {
+        toast("正在检查更新…");
+        bg(() -> {
+            JSONObject o;
+            try {
+                o = Api.get(this, "/api/app/version");
+            } catch (Exception e) {
+                ui(() -> toast("更新服务未配置，当前已是最新 v" + BuildConfig.VERSION_NAME));
+                return;
+            }
+            final String v = o.optString("version", "");
+            final String url = o.optString("url", "");
+            final String notes = o.optString("notes", "");
+            ui(() -> {
+                if (v.isEmpty()) { toast("已是最新版本 v" + BuildConfig.VERSION_NAME); return; }
+                boolean newer = compareVersion(v, BuildConfig.VERSION_NAME) > 0;
+                if (!newer) { toast("已是最新版本 v" + BuildConfig.VERSION_NAME); return; }
+                String msg = "发现新版本 v" + v + (notes.isEmpty() ? "" : "：" + notes);
+                if (!url.isEmpty()) {
+                    try {
+                        startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                    } catch (Exception ignore) { toast(msg); }
+                } else {
+                    toast(msg);
+                }
+            });
+        });
+    }
+
+    /** 语义化版本比较：a 高于 b 返回正数 */
+    private static int compareVersion(String a, String b) {
+        String[] pa = a.replace("v", "").split("\\.");
+        String[] pb = b.replace("v", "").split("\\.");
+        int n = Math.max(pa.length, pb.length);
+        for (int i = 0; i < n; i++) {
+            int x = i < pa.length ? parseIntSafe(pa[i]) : 0;
+            int y = i < pb.length ? parseIntSafe(pb[i]) : 0;
+            if (x != y) return x - y;
+        }
+        return 0;
+    }
+
+    private static int parseIntSafe(String s) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; }
+    }
+
     private void refreshWsList() {
         bg(() -> {
             try {

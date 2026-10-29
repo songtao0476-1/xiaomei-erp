@@ -275,6 +275,8 @@ public class ScreenMine {
         about.addView(ar, k.full(12));
         about.addView(k.txt("数据云端一体存储，手机与网页实时一致；"
             + "账套之间数据完全隔离，可随时导出备份。", Kit.T_CAP, th.SUB), k.full(12));
+        about.addView(k.listRow(Ico.REFRESH, th.ACC, "检查更新", "当前版本 v" + BuildConfig.VERSION_NAME, null, h::checkUpdate), k.full(0));
+        about.addView(k.divider(), k.full(0));
         TextView logout = k.ghostBtn("退出登录", h::logout);
         logout.setTextColor(th.DANGER);
         about.addView(logout, k.full(0));
