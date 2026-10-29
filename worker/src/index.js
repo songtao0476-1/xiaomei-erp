@@ -1727,7 +1727,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmPurchase(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'purchase', target_id: +m[1], detail: '采购单确认入库' }); notify(env, wsid, 'purchases'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmPurchase(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'purchase', target_id: +m[1], detail: '采购单确认入库' }); notify(env, wsid, 'purchases'); return json({ ok: true, forced: !!r.forced }); }
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/cancel$/);
@@ -1780,7 +1780,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'sale', target_id: +m[1], detail: '销售单确认出库' }); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches, neg: !!r.neg, neg_items: r.negItems || [] }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'sale', target_id: +m[1], detail: '销售单确认出库' + (r.forced ? '（信用超限强制通过）' : '') }); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches, neg: !!r.neg, neg_items: r.negItems || [] }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);
@@ -3364,6 +3364,63 @@ export default {
         const r = await saveCreditDays(db, m[1], wsid, +m[2], b.days);
         notify(env, wsid, 'crm'); return json(r);
       }
+    }
+
+    // ---- v3.74 信用额度 ----
+    {
+      const m = p.match(/^\/api\/(customers|suppliers)\/(\d+)\/credit-limit$/);
+      if (m && method === 'POST') {
+        if (!(await may('crm','update'))) return fail('no_permission', 403);
+        const b = await body(request);
+        const r = await setPartyCreditLimit(db, wsid, m[1], +m[2], b.limit);
+        notify(env, wsid, 'crm'); return json(r);
+      }
+    }
+    if (p === '/api/credits/overview' && method === 'GET') {
+      const kind = (new URL(request.url)).searchParams.get('kind') === 'supplier' ? 'supplier' : 'customer';
+      return json(await creditOverview(db, wsid, kind));
+    }
+
+    // ---- v3.74 经营目标（月度：销售/毛利/回款）----
+    if (p === '/api/goals' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      const year = Number(sp.get('year') || 0);
+      return json(await listMonthlyGoals(db, wsid, { year }));
+    }
+    if (p === '/api/goals/progress' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      const ym = sp.get('ym') || dayStr(Date.now(), tzOffsetOf(env)).slice(0, 7);
+      return json(await goalProgress(db, wsid, ym));
+    }
+    if (p === '/api/goals' && method === 'POST') {
+      if (!(await may('finance','update'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await saveMonthlyGoal(db, wsid, b.ym, b);
+      notify(env, wsid, 'reports'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/goals\/(\d+)$/);
+      if (m && method === 'DELETE') {
+        if (!(await may('finance','delete'))) return fail('no_permission', 403);
+        const r = await deleteMonthlyGoal(db, wsid, +m[1]);
+        notify(env, wsid, 'reports'); return json(r);
+      }
+    }
+
+    // ---- v3.74 应收应付到期提醒 + 催收记录 ----
+    if (p === '/api/dues' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      return json(await dueSummary(db, wsid, { days: Number(sp.get('days') || 7), todayInput: sp.get('today') || '' }));
+    }
+    if (p === '/api/collections' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      return json(await listCollectionRecords(db, wsid, { direction: sp.get('direction') || '', party_id: Number(sp.get('party_id') || 0) }));
+    }
+    if (p === '/api/collections' && method === 'POST') {
+      if (!(await may('finance','update'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await addCollectionRecord(db, wsid, b);
+      notify(env, wsid, 'reports'); return json(r);
     }
 
     return fail('not_found', 404);

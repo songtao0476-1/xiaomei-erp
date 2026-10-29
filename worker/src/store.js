@@ -201,11 +201,14 @@ export async function deleteWarehouse(db, owner, id) {
 
 // ---------- 商品 ----------
 export async function listProducts(db, owner, opts = {}) {
-  const { categoryId, warehouseId, q, lowStock, page = 1, pageSize = 50 } = opts;
+  const { categoryId, warehouseId, q, lowStock, enabled, page = 1, pageSize = 50 } = opts;
   const where = ['p.owner = ?'];
   const params = [owner];
   if (categoryId) { where.push('p.category_id = ?'); params.push(categoryId); }
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
+  // v3.74 商品启停筛选：active=启用 active0 停用（旧数据 enabled 默认 1 视为启用）
+  if (enabled === 'active') { where.push('COALESCE(p.enabled,1) = 1'); }
+  else if (enabled === 'inactive') { where.push('COALESCE(p.enabled,1) = 0'); }
   if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ? OR p.model LIKE ?)'); const like = `%${q}%`; params.push(like, like, like, like, like, like); }
   // 低库存筛选：无 GROUP BY 时不能使用 HAVING（workerd/SQLite 均报 "HAVING clause on a non-aggregate query"），
   // 改为等价 WHERE 子查询条件
@@ -305,15 +308,16 @@ export async function createProduct(db, owner, data) {
     if (dup) return { error: 'model_dup' };
   }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,attrs,barcodes,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,attrs,barcodes,enabled,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, ncode.sku, data.name, data.category_id || null, nspec.spec, data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, ncode.barcode, data.safety_stock || 0,
      data.retail_price || 0, data.wholesale_price || 0, data.min_sale_price || 0, data.max_stock || 0,
      data.big_unit || '', data.big_ratio || 1, ncode.material_code, nspec.model, data.note || '',
      data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid,
      data.serial_tracked ? 1 : 0, Number(data.warranty_months || 0),
-     JSON.stringify(data.attrs || []), JSON.stringify(data.barcodes || []), Date.now()]);
+     JSON.stringify(data.attrs || []), JSON.stringify(data.barcodes || []),
+     data.enabled === 0 ? 0 : 1, Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -412,10 +416,10 @@ export async function createParty(db, table, owner, data) {
   const isCus = table === 'customers';
   const r = await run(db,
     isCus
-      ? `INSERT INTO ${table}(owner,name,contact,phone,note,address,tier_id) VALUES(?,?,?,?,?,?,?)`
-      : `INSERT INTO ${table}(owner,name,contact,phone,note,address) VALUES(?,?,?,?,?,?)`,
-    isCus ? [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null]
-          : [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '']);
+      ? `INSERT INTO ${table}(owner,name,contact,phone,note,address,tier_id,credit_limit) VALUES(?,?,?,?,?,?,?,?)`
+      : `INSERT INTO ${table}(owner,name,contact,phone,note,address,credit_limit) VALUES(?,?,?,?,?,?,?)`,
+    isCus ? [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null, Number(data.credit_limit) || 0]
+          : [owner, data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', Number(data.credit_limit) || 0]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -423,10 +427,10 @@ export async function updateParty(db, table, owner, id, data) {
   const isCus = table === 'customers';
   await run(db,
     isCus
-      ? `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=?, tier_id=? WHERE id=? AND owner=?`
-      : `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=? WHERE id=? AND owner=?`,
-    isCus ? [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null, id, owner]
-          : [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', id, owner]);
+      ? `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=?, tier_id=?, credit_limit=? WHERE id=? AND owner=?`
+      : `UPDATE ${table} SET name=?, contact=?, phone=?, note=?, address=?, credit_limit=? WHERE id=? AND owner=?`,
+    isCus ? [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', data.tier_id || null, Number(data.credit_limit) || 0, id, owner]
+          : [data.name, data.contact || '', data.phone || '', data.note || '', data.address || '', Number(data.credit_limit) || 0, id, owner]);
   await bumpRevision(db, owner);
 }
 export async function deleteParty(db, table, owner, id) {
@@ -1165,11 +1169,17 @@ async function recomputePurchase(db, orderId) {
   const total = items.reduce((s, it) => s + (Number(it.qty) * Number(it.price)), 0);
   await run(db, `UPDATE purchase_orders SET total=? WHERE id=?`, [total, orderId]);
 }
-export async function confirmPurchase(db, owner, orderId) {
+export async function confirmPurchase(db, owner, orderId, opts = {}) {
+  const force = !!(opts && opts.force);
   const o = await getPurchase(db, orderId, owner);
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
+  // v3.74 信用额度：供应商应付未结 + 本单金额 超信用额度拦截（force 强制通过并记审计）
+  if (!force) {
+    const cc = await creditCheckForOrder(db, owner, 'supplier', o.supplier_id, o.total);
+    if (cc) return cc;
+  }
   const items = await all(db, `SELECT * FROM purchase_items WHERE order_id=?`, [orderId]);
   const stmts = [];
   const batchOps = [];  // v3.0 批次入库操作（库存总账 batch 执行后再落批次明细）
@@ -1220,7 +1230,7 @@ export async function confirmPurchase(db, owner, orderId) {
   const pser = await applyPurchaseSerials(db, owner, o, items, '');
   if (pser && pser.error) return pser;
   await bumpRevision(db, owner);
-  return { ok: true, batches: batchIds.length, serials: pser || { registered: 0, sns: [] } };
+  return { ok: true, batches: batchIds.length, forced: force, serials: pser || { registered: 0, sns: [] } };
 }
 
 // 全量成本重算（移动加权平均，v2.0）：按已确认采购单时间顺序回放入库，重建每个商品成本
@@ -1503,6 +1513,11 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
+  // v3.74 信用额度：客户应收未结 + 本单金额 超信用额度拦截（force 强制通过并记审计）
+  if (!force) {
+    const cc = await creditCheckForOrder(db, owner, 'customer', o.customer_id, o.total);
+    if (cc) return cc;
+  }
   const items = await all(db, `SELECT * FROM sales_items WHERE order_id=?`, [orderId]);
   // 一次性解析各商品是否为整机商品(machine_model_id)，避免循环内重复查询
   const prodInfo = new Map();
@@ -3850,6 +3865,161 @@ export async function partyBalance(db, owner, kind, partyId) {
   return { party_id: partyId, total: +receivable.toFixed(2), settled: +settled.toFixed(2), due: +(receivable - settled).toFixed(2) };
 }
 
+/* ================= v3.74 运营层能力（迁移035） ================= */
+
+// 信用额度校验：kind customer|supplier；due 为该单位当前未结余额，本单后超 credit_limit 返回拦截错误
+export async function creditCheckForOrder(db, owner, kind, partyId, orderTotal) {
+  if (!partyId) return null;
+  const tbl = kind === 'supplier' ? 'suppliers' : 'customers';
+  const p = await first(db, `SELECT id, name, credit_limit FROM ${tbl} WHERE id=? AND owner=?`, [partyId, owner]);
+  if (!p) return null;
+  const limit = Number(p.credit_limit || 0);
+  if (!(limit > 0)) return null; // 0=不限额
+  const bal = await partyBalance(db, owner, kind, partyId);
+  const due = Number(bal?.due || 0);
+  const after = due + Number(orderTotal || 0);
+  if (after > limit + 0.001) {
+    return { error: 'credit_exceeded', party_id: partyId, party_name: p.name || '', limit, due: +due.toFixed(2),
+      order_total: +Number(orderTotal || 0).toFixed(2), after: +after.toFixed(2) };
+  }
+  return null;
+}
+
+// 设置客户/供应商信用额度（0=取消限额）
+export async function setPartyCreditLimit(db, owner, kind, partyId, creditLimit) {
+  const tbl = kind === 'supplier' ? 'suppliers' : 'customers';
+  const r = await run(db, `UPDATE ${tbl} SET credit_limit=? WHERE id=? AND owner=?`,
+    [Math.max(0, Number(creditLimit || 0)), partyId, owner]);
+  return { ok: r.changes > 0 };
+}
+
+// 往来单位信用概览：额度 + 未结余额 + 使用率（往来列表/报表共用）
+export async function creditOverview(db, owner, kind) {
+  const tbl = kind === 'supplier' ? 'suppliers' : 'customers';
+  const rows = await all(db, `SELECT id, name, credit_limit FROM ${tbl} WHERE owner=?`, [owner]);
+  const out = [];
+  for (const r of rows) {
+    const bal = await partyBalance(db, owner, kind, r.id);
+    const due = Number(bal?.due || 0);
+    const limit = Number(r.credit_limit || 0);
+    out.push({
+      party_id: r.id, name: r.name || '', credit_limit: limit, due: +due.toFixed(2),
+      usage: limit > 0 ? Math.min(100, +(due / limit * 100).toFixed(1)) : 0,
+      exceeded: limit > 0 && due > limit + 0.001,
+    });
+  }
+  return out;
+}
+
+// 月度经营目标 CRUD（ym='YYYY-MM'）
+export async function listMonthlyGoals(db, owner, { year = 0, limit = 24 } = {}) {
+  let sql = `SELECT * FROM monthly_goals WHERE owner=?`;
+  const params = [owner];
+  if (year) { sql += ` AND ym LIKE ?`; params.push(`${year}-%`); }
+  sql += ` ORDER BY ym DESC LIMIT ?`;
+  params.push(limit);
+  return all(db, sql, params);
+}
+export async function saveMonthlyGoal(db, owner, ym, { sale_goal, gross_goal, collection_goal } = {}) {
+  const ex = await first(db, `SELECT id FROM monthly_goals WHERE owner=? AND ym=?`, [owner, ym]);
+  const now = Date.now();
+  if (ex) {
+    await run(db, `UPDATE monthly_goals SET sale_goal=?, gross_goal=?, collection_goal=?, updated_at=? WHERE id=?`,
+      [Number(sale_goal || 0), Number(gross_goal || 0), Number(collection_goal || 0), now, ex.id]);
+    return { ok: true, id: ex.id };
+  }
+  const r = await run(db,
+    `INSERT INTO monthly_goals(owner,ym,sale_goal,gross_goal,collection_goal,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+    [owner, ym, Number(sale_goal || 0), Number(gross_goal || 0), Number(collection_goal || 0), now, now]);
+  return { ok: true, id: r.lastInsertRowid };
+}
+export async function deleteMonthlyGoal(db, owner, id) {
+  const r = await run(db, `DELETE FROM monthly_goals WHERE id=? AND owner=?`, [id, owner]);
+  return { ok: r.changes > 0 };
+}
+
+// 目标进度：销售=已确认销售单总额，毛利=已确认销售单 profit 合计，回款=当月收款核销（payments receive 非作废）
+export async function goalProgress(db, owner, ym) {
+  const g = await first(db, `SELECT * FROM monthly_goals WHERE owner=? AND ym=?`, [owner, ym]);
+  const [y, m] = String(ym).split('-').map(s => Number(s));
+  const msFrom = Date.parse(`${y}-${String(m).padStart(2, '0')}-01T00:00:00+08:00`);
+  const nm = m === 12 ? 1 : m + 1, ny = m === 12 ? y + 1 : y;
+  const msTo = Date.parse(`${ny}-${String(nm).padStart(2, '0')}-01T00:00:00+08:00`);
+  const saleRow = await first(db,
+    `SELECT COALESCE(SUM(total),0) AS v FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`,
+    [owner, msFrom, msTo]);
+  const grossRow = await first(db,
+    `SELECT COALESCE(SUM(profit),0) AS v FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`,
+    [owner, msFrom, msTo]);
+  const colRow = await first(db,
+    `SELECT COALESCE(SUM(amount),0) AS v FROM payments WHERE owner=? AND dir='receive' AND voided=0 AND created_at>=? AND created_at<?`,
+    [owner, msFrom, msTo]);
+  const sale = Number(saleRow?.v || 0), gross = Number(grossRow?.v || 0), collection = Number(colRow?.v || 0);
+  return {
+    ym, has_goal: !!g,
+    sale_goal: Number(g?.sale_goal || 0), gross_goal: Number(g?.gross_goal || 0), collection_goal: Number(g?.collection_goal || 0),
+    sale: +sale.toFixed(2), gross: +gross.toFixed(2), collection: +collection.toFixed(2),
+    sale_pct: Number(g?.sale_goal || 0) > 0 ? Math.min(999, +(sale / Number(g.sale_goal) * 100).toFixed(1)) : 0,
+    gross_pct: Number(g?.gross_goal || 0) > 0 ? Math.min(999, +(gross / Number(g.gross_goal) * 100).toFixed(1)) : 0,
+    collection_pct: Number(g?.collection_goal || 0) > 0 ? Math.min(999, +(collection / Number(g.collection_goal) * 100).toFixed(1)) : 0,
+  };
+}
+
+// 到期提醒汇总：发票核销台账口径（status<>void 且未核销余额>0 且有合法到期日）
+export async function dueSummary(db, owner, { days = 7, todayInput = '', tz = SITE_TZ_OFFSET_MIN } = {}) {
+  const nowTs = Date.now();
+  const todayStr = resolveToday(todayInput, nowTs, tz);
+  const todayMs = Date.parse(`${todayStr}T00:00:00+08:00`) + 8 * 3600 * 1000; // 站点本地日零点
+  const DAY = 86400000;
+  const rows = await all(db,
+    `SELECT id, code, order_code, direction, party_kind, party_id, customer_name, amount, settled_amt, due_date
+     FROM invoices WHERE owner=? AND status<>'void'`, [owner]);
+  const dueSoon = [], overdue = [];
+  for (const r of rows) {
+    const remain = Number(r.amount || 0) - Number(r.settled_amt || 0);
+    if (!(remain > 0.001)) continue;
+    const d = String(r.due_date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    const dueMs = Date.parse(`${d}T00:00:00+08:00`) + 8 * 3600 * 1000;
+    const diff = Math.floor((dueMs - todayMs) / DAY);
+    const item = { id: r.id, code: r.code, order_code: r.order_code || '', direction: r.direction,
+      party_kind: r.party_kind, party_id: r.party_id, party: r.customer_name || '',
+      amount: +Number(r.amount || 0).toFixed(2), remain: +remain.toFixed(2), due_date: d, diff_days: diff };
+    if (diff < 0) { item.overdue_days = -diff; overdue.push(item); }
+    else if (diff <= days) { item.due_days = diff; dueSoon.push(item); }
+  }
+  overdue.sort((a, b) => b.overdue_days - a.overdue_days);
+  dueSoon.sort((a, b) => a.due_days - b.due_days);
+  const cr = await first(db, `SELECT COUNT(*) c FROM collection_records WHERE owner=?`, [owner]);
+  return {
+    days,
+    overdue: overdue.slice(0, 50), due_soon: dueSoon.slice(0, 50),
+    overdue_count: overdue.length,
+    overdue_amount: +overdue.reduce((s, r) => s + r.remain, 0).toFixed(2),
+    due_soon_count: dueSoon.length,
+    due_soon_amount: +dueSoon.reduce((s, r) => s + r.remain, 0).toFixed(2),
+    collection_count: Number(cr?.c || 0),
+  };
+}
+
+// 催收/催付记录
+export async function addCollectionRecord(db, owner, data) {
+  const now = Date.now();
+  const r = await run(db,
+    `INSERT INTO collection_records(owner,party_kind,party_id,party_name,direction,amount,invoice_id,invoice_code,method,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, data.party_kind || 'customer', data.party_id || 0, data.party_name || '', data.direction || 'out',
+      Number(data.amount || 0), data.invoice_id || null, data.invoice_code || '', data.method || '电话', data.note || '', now]);
+  return { ok: true, id: r.lastInsertRowid };
+}
+export async function listCollectionRecords(db, owner, { direction = '', party_id = 0, limit = 200 } = {}) {
+  let sql = `SELECT * FROM collection_records WHERE owner=?`;
+  const args = [owner];
+  if (direction) { sql += ` AND direction=?`; args.push(direction); }
+  if (party_id) { sql += ` AND party_id=?`; args.push(Number(party_id)); }
+  sql += ` ORDER BY created_at DESC LIMIT ?`; args.push(limit);
+  return all(db, sql);
+}
+
 // 账龄报表：按往来单位聚合未结金额 + 账龄分桶
 export async function agingReport(db, owner, dir) {
   const isReceive = dir !== 'pay';
@@ -4314,6 +4484,9 @@ export const DASH_BLOCKS = [
   { id: 'ap',       label: '应付账龄（供应商）' },
   { id: 'lowstock', label: '低库存预警' },
   { id: 'top',      label: '销售 TOP 商品' },
+  { id: 'health',   label: '库存健康分析' },   // v3.74 呆滞库存与周转率
+  { id: 'goal',     label: '经营目标进度' },   // v3.74 月度目标（销售/毛利/回款）
+  { id: 'due',      label: '应收应付到期提醒' }, // v3.74 到期/逾期 + 催收
 ];
 /** 经营概况里的 8 张指标卡（第二层可移动：区块内再拖） */
 export const DASH_KPI_CARDS = [

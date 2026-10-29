@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS products (
   shelf_life_days INTEGER NOT NULL DEFAULT 0,  -- 默认保质期天数（据生产日期自动推到期日）
   expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
   machine_model_id INTEGER,                    -- 非空=该商品是某机型(machine_models)的整机商品；整机商品不进 inventory，可售量=该机型 instock 机器台数
+  enabled INTEGER NOT NULL DEFAULT 1,          -- v3.74 启停管理：1=启用 0=停用（停用不可开单/不可选）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner) REFERENCES users(id),
   FOREIGN KEY(category_id) REFERENCES categories(id)
@@ -109,6 +110,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
   note TEXT,
   address TEXT                    -- 经营地址（v3.11+ 迁移011：原有表单一直提交但后端未落库）
   ,credit_days INTEGER DEFAULT 30  -- 应付账期天数（迁移034，默认30）
+  ,credit_limit REAL NOT NULL DEFAULT 0   -- v3.74 信用额度（0=不限），采购应付超限拦截
 );
 CREATE INDEX IF NOT EXISTS idx_sup_owner ON suppliers(owner);
 
@@ -128,7 +130,8 @@ CREATE TABLE IF NOT EXISTS customers (
   rfm_r REAL DEFAULT 0,             -- 最近消费间隔天数
   rfm_f INTEGER DEFAULT 0,          -- 消费频次（订单数）
   rfm_m REAL DEFAULT 0,             -- 消费金额合计
-  rfm_updated_at INTEGER
+  rfm_updated_at INTEGER,
+  credit_limit REAL NOT NULL DEFAULT 0   -- v3.74 信用额度（0=不限），销售应收超限拦截
 );
 CREATE INDEX IF NOT EXISTS idx_cus_owner ON customers(owner);
 CREATE INDEX IF NOT EXISTS idx_cus_tier ON customers(tier_id);
@@ -1477,3 +1480,36 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_owner ON audit_logs(owner, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(owner, action);
+
+-- ==================== v3.74 运营层能力（迁移035） ====================
+
+-- 6) 经营目标管理：月度目标（销售/毛利/回款）
+CREATE TABLE IF NOT EXISTS monthly_goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ym TEXT NOT NULL,                     -- 'YYYY-MM' 目标月份
+  sale_goal REAL NOT NULL DEFAULT 0,    -- 月度销售目标
+  gross_goal REAL NOT NULL DEFAULT 0,   -- 月度毛利目标
+  collection_goal REAL NOT NULL DEFAULT 0, -- 月度回款目标
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER,
+  UNIQUE(owner, ym)
+);
+CREATE INDEX IF NOT EXISTS idx_mg_owner ON monthly_goals(owner, ym);
+
+-- 7) 应收应付到期提醒：催收/催付记录（发票核销台账 due_date + 未核销余额 口径）
+CREATE TABLE IF NOT EXISTS collection_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  party_kind TEXT NOT NULL,             -- customer | supplier
+  party_id INTEGER NOT NULL,
+  party_name TEXT DEFAULT '',
+  direction TEXT NOT NULL DEFAULT 'out',-- out应收催收 | in应付催付
+  amount REAL NOT NULL DEFAULT 0,       -- 涉及金额
+  invoice_id INTEGER,                   -- 关联发票（可空=按单位催收）
+  invoice_code TEXT DEFAULT '',
+  method TEXT DEFAULT '电话',           -- 电话/微信/上门/短信/其他
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cr_owner ON collection_records(owner, party_kind, created_at);

@@ -626,6 +626,28 @@ tbody tr:last-child td{border-bottom:none}
   .chart-x{display:none}
   .grid-3{grid-template-columns:1fr}
 }
+@media(max-width:768px){
+  .content{padding:12px}
+  .panel{padding:12px}
+  .panel-head{flex-wrap:wrap;gap:6px}
+  .toolbar{flex-wrap:wrap;gap:8px}
+  .toolbar-left,.toolbar-right{flex-wrap:wrap;gap:6px}
+  .btn{padding:9px 13px;font-size:13.5px}
+  .btn-sm{padding:7px 11px;font-size:12.5px}
+  .modal-body{padding:14px 14px}
+  .modal-head{padding:14px 14px}
+  .modal-foot{padding:12px 14px}
+  /* 开单弹窗全屏化：移动端窄屏下避免缩在 560px 卡片里 */
+  .modal.order-modal{max-width:100vw;max-height:100vh;height:100dvh;border-radius:0;border-left:none;border-right:none}
+  .modal.order-modal .modal-head,.modal.order-modal .modal-foot{border-radius:0}
+  .form-grid{grid-template-columns:1fr}
+  .grid-2{grid-template-columns:1fr}
+  .grid-3{grid-template-columns:1fr}
+  .stat-grid{grid-template-columns:repeat(2,1fr)}
+  .stat-value{font-size:19px}
+  .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .side-foot{display:none}
+}
 @media(max-width:480px){
   .stat-grid{grid-template-columns:1fr 1fr}
   .stat-value{font-size:20px}
@@ -1701,6 +1723,8 @@ const PAGES={
   commission:{domain:'hr', title:'业绩提成', sub:'按业务员销售额 · 提成规则 · 报表', icon:'💸', render:'renderCommission', order:5, feature:'employees'},
   // —— 报表管理（3 项）——
   reports:  {domain:'rpt', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
+  goals:    {domain:'rpt', title:'经营目标', sub:'月度销售 · 毛利 · 回款目标与完成进度', icon:'🎯', render:'renderGoals', order:1.2, feature:'reports'},
+  dues:     {domain:'rpt', title:'应收应付到期', sub:'到期 · 逾期高亮 · 一键催收留痕',   icon:'⏰', render:'renderDues',   order:1.4, feature:'reports', badge:()=>state.dueBadge||null},
   wreport:  {domain:'rpt', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
   export:   {domain:'rpt', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
   // —— 系统管理（3 项）——
@@ -2075,7 +2099,7 @@ function showTodos(){
 const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
 const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','high_stock','service_open'];
 /* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
-const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1};
+const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1,health:1,goal:1,due:1};
 function dashMeta(){
   const m=state.dashMeta;
   return {
@@ -2235,6 +2259,12 @@ async function renderDash(){
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
   // v3.73 账期：工作台提示逾期应收/应付金额
   const aging=await get('/api/finance/aging').catch(()=>null);
+  // v3.74 经营目标进度 + 应收应付到期（工作台区块数据）
+  const [goalsP, duesP] = await Promise.all([
+    get('/api/goals/progress').catch(()=>null),
+    get('/api/dues?days=7').catch(()=>null),
+  ]);
+  state.dueBadge=Number((duesP&&duesP.overdue_count)||0)||null; renderNav();
   state.lowCount=ov.low_stock||0;
   const highStockN=((td.items||[]).find(x=>x.key==='high_stock')||{}).count||0;
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
@@ -2325,6 +2355,33 @@ async function renderDash(){
       <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">更多 →</button></div>
       <div class="panel-body" style="padding-top:4px">
         ${(topRows.length?topRows.map((r,i)=>kvRow(`<b style="color:var(--red,#e23);margin-right:6px">${i+1}</b>${esc(r.name)}`, money(r.revenue), 'red')).join(''):'<div class="empty">本月暂无销售</div>')}
+      </div></div>`,
+    // v3.74 库存健康分析（呆滞/周转/占用资金 Top）
+    health: `<div class="panel"><div class="panel-head"><div class="panel-title">🩺 库存健康分析</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('reports')">健康 →</button></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${kvRow('呆滞库存货值', money((inv.slow&&inv.slow.value)||0), ((inv.slow&&Number(inv.slow.ratio_value)||0)>20)?'amber':'')}
+        ${kvRow('呆滞占比', ((inv.slow&&Number(inv.slow.ratio_value)||0)+'%'), '')}
+        ${kvRow('库存周转天数', (inv.turnover&&inv.turnover.days!=null)?num(inv.turnover.days)+'天':'暂无出库', '')}
+        ${((inv.top_slow||[]).slice(0,3).map(r=>kvRow(`${esc(r.name)} <span style="color:var(--txt3);font-weight:400">${num(r.days||0)}天未出库</span>`, money(r.value), 'down')).join('')||'')}
+      </div></div>`,
+    // v3.74 月度经营目标进度
+    goal: `<div class="panel"><div class="panel-head"><div class="panel-title">🎯 本月经营目标</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('goals')">目标 →</button></div>
+      <div class="panel-body" style="padding-top:4px">
+        ${goalBarHTML('销售', goalsP&&goalsP.sale_goal, goalsP&&goalsP.sale, goalsP&&goalsP.sale_pct, 'red')}
+        ${goalBarHTML('毛利', goalsP&&goalsP.gross_goal, goalsP&&goalsP.gross, goalsP&&goalsP.gross_pct, 'amber')}
+        ${goalBarHTML('回款', goalsP&&goalsP.collection_goal, goalsP&&goalsP.collection, goalsP&&goalsP.collection_pct, 'green')}
+        ${!goalsP||!goalsP.has_goal?'<div style="font-size:11.5px;color:var(--txt3);margin-top:4px">未设置本月目标，点击右上角进入设置</div>':''}
+      </div></div>`,
+    // v3.74 应收应付到期提醒
+    due: `<div class="panel"><div class="panel-head"><div class="panel-title">⏰ 应收应付到期</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('dues')">明细 →</button></div>
+      <div class="panel-body" style="padding-top:4px">
+        <div style="display:flex;gap:8px;margin-bottom:6px">
+          <span class="tag ${(duesP&&duesP.overdue_count)||0?'tag-warn':''}">逾期 ${(duesP&&duesP.overdue_count)||0} 笔</span>
+          <span class="tag">7 天内到期 ${(duesP&&duesP.due_soon_count)||0} 笔</span></div>
+        ${((duesP&&duesP.overdue||[]).slice(0,3).map(r=>`<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0;border-bottom:1px dashed var(--line)"><span>${esc(r.party)}<span style="color:var(--red-hi,#e5002b)"> 逾期${num(r.overdue_days)}天</span></span><b class="down">${money(r.remain)}</b></div>`).join('')||'<div class="empty">暂无逾期</div>')}
       </div></div>`,
   };
   const L=dashLay(), editing=!!state.dashEdit, M=dashMeta();
@@ -2541,7 +2598,9 @@ async function renderProducts(){
   try{ if(typeof loadModels==='function' && !state._mModels) await loadModels(); }catch(e){}
   const mdlName=(id)=>{ if(!id)return ''; const mm=(state._mModels||[]); const f=mm.find(x=>Number(x.id)===Number(id)); return f?f.name:''; };
   $('#content').innerHTML=`
-  <div class="toolbar"><div class="toolbar-left"></div><div class="toolbar-right">
+  <div class="toolbar"><div class="toolbar-left">
+    <select id="prodsFilter" class="sel" onchange="renderProducts()" style="min-width:120px"><option value="">全部状态</option><option value="active">仅启用</option><option value="inactive">仅停用</option></select>
+  </div><div class="toolbar-right">
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
     <button class="btn btn-ghost" onclick="openBulkImport()">📥 批量导入</button>
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
@@ -2751,6 +2810,7 @@ async function saveProduct(e){
     warranty_months:Number(($('#p_warranty_months')&&$('#p_warranty_months').value)||0),
     shelf_life_days:Number(($('#p_shelf_life')&&$('#p_shelf_life').value)||0),
     expire_warn_days:Number(($('#p_expire_warn')&&$('#p_expire_warn').value)||30),
+    enabled:($('#p_enabled')&&$('#p_enabled').checked)?1:0,
     image_key:state.pendingImgKey||'',note:$('#p_note').value.trim()};
   // 整机商品：勾选 + 选机型 → machine_model_id；未勾选 → null（解绑）
   const _isMach=$('#p_is_machine')&&$('#p_is_machine').checked;
@@ -3929,7 +3989,8 @@ async function openProdFinder(i){
 function renderProdFinderResults(q){
   const box = $('#pf_results');
   if(!box) return;
-  const prods = state.cache.products || [];
+  // v3.74 商品启停：停用商品不可开单/不可选（开单商品查找结果直接排除）
+  const prods = (state.cache.products || []).filter(p=>Number(p.enabled)!==0);
   const headMmid = (typeof curOrderExtras!=='undefined' && curOrderExtras && curOrderExtras.machine_model_id) ? Number(curOrderExtras.machine_model_id) : 0;
   // 若已选了头部机型，候选只允许该机型或非整机普通商品
   const pool = headMmid ? prods.filter(x=>Number(x.machine_model_id||0)===headMmid || !x.machine_model_id) : prods;
@@ -4116,6 +4177,7 @@ let curEditOrderId=null; // v3.33 草稿再编辑：当前正在编辑的草稿�
 async function openOrderModal(type,orderId){orderPromo=null;orderPromoHits=[];
   curOrderType=type||'sale';
   curEditOrderId=orderId?Number(orderId):null; // v3.33：传入 orderId 即进入「编辑草稿」模式
+  $('#modalBox').classList.add('order-modal'); // v3.74 移动端开单弹窗全屏化
   const editing=!!curEditOrderId;
   orderItems=[{product_id:'',qty:'',price:''}];
   orderPriceMap=null;
@@ -4560,6 +4622,28 @@ async function confirmOrder(type,id,force,fromModal){
     // v3.33 允许负库存出库：销售出库遇库存不足时，二次确认后带 force 重试（采购入库不受影响）
     if(type==='sale'&&!force&&['insufficient','insufficient_expired','insufficient_expiring'].includes(key)){
       if(confirm('库存不足，是否仍强制出库？\n\n· 普通库存商品：按单出库，库存扣为负数\n· 批次商品：按可用量出批，不足部分记为批次缺口\n· 整机商品：仍需在库整机，不可超卖\n\n💡 若该场景是常态，可在「实时库存」页开启「允许负库存」，此后不再逐单询问'))return confirmOrder(type,id,true,true);
+      return;
+    }
+    // v3.74 信用额度超限：展示明细并允许强制通过（强制通过会记录审计日志）
+    if(key==='credit_exceeded'&&!force){
+      const m=e||{};
+      const pname=m.party_name||(type==='purchase'?'供应商':'客户');
+      $('#modalBox').innerHTML=`
+        <div class="modal-head"><div class="modal-title">信用额度超限</div><div class="modal-x" onclick="closeModal()">×</div></div>
+        <div class="modal-body" style="min-width:420px">
+          <div style="background:var(--red-bg,#fbe9eb);border:1px solid rgba(229,0,43,.25);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.8">
+            <div><b>${esc(pname)}</b> 当前信用额度：<b>¥${money(m.limit)}</b></div>
+            <div>已占用（未结）：<b>¥${money(m.due)}</b> ＋ 本单金额：<b>¥${money(m.order_total)}</b></div>
+            <div style="color:var(--red,#e5002b);font-weight:700;margin-top:4px">超限合计：¥${money(m.after)}（超出 ¥${money(Math.max(0,m.after-m.limit))}）</div>
+          </div>
+          <div style="font-size:12px;color:var(--txt3);margin-top:10px">强制通过将在操作日志中记录「信用超限强制通过」审计标记，便于后续对账核查。</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+          <button class="btn btn-primary" onclick="confirmOrder('${type}',${id},true,true)">强制通过</button>
+        </div>`;
+      openModal();
+      if(btn){btn.disabled=false;btn.textContent=type==='purchase'?'确认入库':'确认出库'}
       return;
     }
     toastErr(e);
@@ -5714,6 +5798,13 @@ async function delOneActivity(id){if(!confirm('删除该条跟进？'))return;tr
 /* ---------- 往来单位 ---------- */
 async function renderParties(){
   await loadParties();
+  // v3.74 信用额度：往来列表展示额度/未结/使用率（超限标红）
+  let credMap={};
+  try{
+    const [cs,ss]=await Promise.all([get('/api/credits/overview?kind=customer'),get('/api/credits/overview?kind=supplier')]);
+    const byId=arr=>(arr||[]).reduce((m,o)=>{m[String(o.party_id)]=o;return m},{});
+    credMap={customer:byId(cs),supplier:byId(ss)};
+  }catch(e){}
   // v3.45：供应商/客户自定义字段（仅「列表显示」的字段追加列）
   await cfLoadDefs('supplier');await cfLoadDefs('customer');
   const tabs=[{k:'supplier',t:'供应商',arr:supList},{k:'customer',t:'客户',arr:cusList}];
@@ -5727,14 +5818,16 @@ async function renderParties(){
   ${tabs.map(tb=>{const cds=cfListDefs(tb.k);return `
     <div class="panel"><div class="panel-head"><div class="panel-title">${tb.t} (${tb.arr.length})</div></div>
     ${tb.arr.length?`<div class="table-wrap"><table>
-      <thead><tr><th>名称</th>${tb.k==='customer'?'<th>价格等级</th>':''}<th>联系人</th><th>电话</th><th>地址</th><th>备注</th>${cds.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
-      <tbody>${tb.arr.map(x=>`<tr><td><b>${esc(x.name)}</b></td>
+      <thead><tr><th>名称</th>${tb.k==='customer'?'<th>价格等级</th>':''}<th>联系人</th><th>电话</th><th>地址</th><th>信用额度</th><th>备注</th>${cds.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
+      <tbody>${tb.arr.map(x=>{const cm=credMap[tb.k][String(x.id)];return `<tr><td><b>${esc(x.name)}</b></td>
         ${tb.k==='customer'?`<td>${x.tier_name?`<span class="tag" style="background:var(--red-bg,#fbe9eb);color:var(--red,#e5002b);padding:1px 8px;border-radius:10px;font-size:12px">${esc(x.tier_name)}</span>`:'<span style="color:var(--txt2)">默认价</span>'}</td>`:''}
         <td>${esc(x.contact||'—')}</td>
-        <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td><td>${esc(x.note||'')}</td>${cds.map(d=>`<td>${cfCell(d,(x._extra||{})[d.key])}</td>`).join('')}
+        <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td>
+        <td>${cm&&Number(cm.credit_limit)>0?`<span style="color:var(--txt2);font-size:12px">¥${money(cm.credit_limit)}</span><div style="font-size:11px">${cm.exceeded?`<span style="color:var(--red,#e5002b);font-weight:700">超限 · 未结 ¥${money(cm.due)}</span>`:`<span style="color:${cm.usage>=80?'var(--orange,#ff9500)':'var(--txt3)'}">使用 ${cm.usage}% · 未结 ¥${money(cm.due)}</span>`}</div>`:'<span style="color:var(--txt3);font-size:12px">未设额度</span>'}</td>
+        <td>${esc(x.note||'')}</td>${cds.map(d=>`<td>${cfCell(d,(x._extra||{})[d.key])}</td>`).join('')}
         <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStatement('${tb.k}',${x.id},'${esc(x.name||'')}')">对账</button>
         <button class="btn btn-ghost btn-sm" onclick="editParty('${tb.k}',${x.id})">编辑</button>
-        <button class="btn btn-danger btn-sm" onclick="delParty('${tb.k}',${x.id})">删</button></td></tr>`).join('')}
+        <button class="btn btn-danger btn-sm" onclick="delParty('${tb.k}',${x.id})">删</button></td></tr>`}).join('')}
       </tbody></table></div>`:'<div class="empty"><div class="e-ico">🏭</div><div class="e-t">暂无'+(tb.t)+'</div></div>'}
     </div>`}).join('')}`;
 }
@@ -5853,6 +5946,9 @@ async function saveParty(e,type){
     // v3.73 账期天数（默认 30 天）
     const cdays=$('#pa_credit_days')?Number($('#pa_credit_days').value):0;
     if(pid&&cdays>0){try{await post(`/api/${ep}/${pid}/credit-days`,{days:cdays});}catch(e){}}
+    // v3.74 信用额度（0=清除/不限）
+    const climit=$('#pa_credit_limit')?Number($('#pa_credit_limit').value):0;
+    if(pid){try{await post(`/api/${ep}/${pid}/credit-limit`,{credit_limit:climit});}catch(e){}}
     const cfDefs=(state._cfDefs&&state._cfDefs[et])||[];
     if(pid&&cfDefs.length)await cfSave(et,pid,cfCollect(et));
     toast('已保存');closeModal();await renderParties();dirty()}catch(err){toastErr(err)}
@@ -6348,9 +6444,151 @@ function biRender(){
   else if(BI_TAB==='inv') drawBiPie(c,'库存分布',(d.invDist||[]).slice(0,8));
 }
 function biTab(tab){ BI_TAB=tab; biRender(); }
+
+/* ---------- v3.74 经营目标管理 ---------- */
+let goalMonth=(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})();
+let goalRows=[];
+function goalPctCell(pct){
+  const v=Number(pct||0);
+  const color=v>=100?'var(--green,#22c55e)':(v>=80?'var(--orange,#ff9500)':'var(--txt3)');
+  return `<span style="color:${color};font-weight:${v>=80?700:400}">${v}%${v>=100?' ✓':''}</span>`;
+}
+async function renderGoals(){
+  const year=Number(goalMonth.slice(0,4));
+  let list=[];
+  try{const r=await get('/api/goals?year='+year);list=Array.isArray(r)?r:((r&&r.rows)||[]);}catch(e){list=[]}
+  goalRows=list;
+  const pros={};
+  await Promise.all(list.map(async g=>{try{pros[g.ym]=await get('/api/goals/progress?ym='+g.ym);}catch(e){}}));
+  const sorted=[...list].sort((a,b)=>b.ym.localeCompare(a.ym));
+  $('#content').innerHTML=`
+    <div class="toolbar"><div class="toolbar-left">
+      <input type="month" id="goalMonth" value="${goalMonth}" onchange="goalMonth=this.value;renderGoals()" style="min-width:150px">
+      <span class="hint" style="margin-left:8px">按月度设置销售 / 毛利 / 回款目标</span></div>
+      <div class="toolbar-right"><button class="btn btn-primary" onclick="openGoalModal()">＋ 设置目标</button></div></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">${year} 年经营目标 · 实际 vs 目标</div></div>
+    ${sorted.length?`<div class="table-wrap"><table><thead><tr>
+      <th>月份</th><th>销售目标</th><th>销售实际</th><th>完成率</th>
+      <th>毛利目标</th><th>毛利实际</th><th>完成率</th>
+      <th>回款目标</th><th>回款实际</th><th>完成率</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${sorted.map(g=>{const p=pros[g.ym]||{};
+      return `<tr>
+      <td><b>${g.ym}</b></td>
+      <td class="money">${money(g.sale_goal)}</td><td class="money">${money(p.sale||0)}</td><td>${goalPctCell(p.sale_pct)}</td>
+      <td class="money">${money(g.gross_goal)}</td><td class="money">${money(p.gross||0)}</td><td>${goalPctCell(p.gross_pct)}</td>
+      <td class="money">${money(g.collection_goal)}</td><td class="money">${money(p.collection||0)}</td><td>${goalPctCell(p.collection_pct)}</td>
+      <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openGoalModal('${g.ym}')">编辑</button>
+      <button class="btn btn-danger btn-sm" onclick="delGoal(${g.id})">删</button></td></tr>`;}).join('')}</tbody></table></div>`
+    :`<div class="empty"><div class="e-ico">🎯</div><div class="e-t">${year} 年暂无目标，点击右上角设置</div></div>`}</div>`;
+}
+function openGoalModal(ym){
+  ym=ym||goalMonth;
+  const g=(goalRows||[]).find(x=>x.ym===ym)||{};
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">${g.ym?'编辑':'设置'}目标 · ${ym}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <form onsubmit="return saveGoalModal(event,'${ym}')"><div class="modal-body" style="min-width:380px">
+      <div style="display:grid;gap:10px">
+        <label class="fld"><span>销售目标（元）</span><input id="goal_sale" type="number" min="0" step="0.01" value="${g.sale_goal||0}" required></label>
+        <label class="fld"><span>毛利目标（元）</span><input id="goal_gross" type="number" min="0" step="0.01" value="${g.gross_goal||0}"></label>
+        <label class="fld"><span>回款目标（元）</span><input id="goal_collection" type="number" min="0" step="0.01" value="${g.collection_goal||0}"></label>
+      </div>
+    </div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  openModal();
+}
+async function saveGoalModal(e,ym){
+  e.preventDefault();
+  const body={ym,
+    sale_goal:Number($('#goal_sale').value||0),
+    gross_goal:Number($('#goal_gross').value||0),
+    collection_goal:Number($('#goal_collection').value||0)};
+  try{await post('/api/goals',body);toast('目标已保存');closeModal();await renderGoals();dirty();}
+  catch(err){toastErr(err)}
+}
+async function delGoal(id){
+  if(!confirm('确定删除该月目标？'))return;
+  try{await del('/api/goals/'+id);toast('已删除');await renderGoals();dirty();}catch(e){toastErr(e)}
+}
+
+/* ---------- v3.74 应收应付到期提醒 + 催收 ---------- */
+let dueDir='all';
+const COLLECT_METHODS=['电话','短信','微信','上门','邮件','其他'];
+async function renderDues(){
+  const [d,recs]=await Promise.all([
+    get('/api/dues?days=7').catch(()=>null),
+    get('/api/collections').catch(()=>null),
+  ]);
+  const d2=d||{};
+  const rows=[...((d2.overdue||[]).map(r=>({...r,grp:'overdue'}))),...((d2.due_soon||[]).map(r=>({...r,grp:'soon'})))];
+  const fil=dueDir==='all'?rows:rows.filter(r=>r.direction===(dueDir==='receive'?'receive':'pay'));
+  const colRows=Array.isArray(recs)?recs:((recs&&recs.rows)||[]);
+  const sumAmt=(arr)=>arr.reduce((s,r)=>s+Number(r.remain||0),0);
+  $('#content').innerHTML=`
+    <div class="toolbar"><div class="toolbar-left">
+      <select id="dueDirSel" onchange="dueDir=this.value;renderDues()">
+        <option value="all">全部</option><option value="receive">应收（客户）</option><option value="pay">应付（供应商）</option></select>
+      <span class="hint" style="margin-left:8px">逾期 ${d2.overdue_count||0} 笔 · 7 天内到期 ${d2.due_soon_count||0} 笔</span></div>
+      <div class="toolbar-right"><button class="btn btn-ghost" onclick="renderCollectLogs()">📋 催收记录（${colRows.length}）</button></div></div>
+    <div class="stat-grid" style="margin-bottom:14px">
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">🔴</span><div class="stat-label">逾期应收</div><div class="stat-value red">${money((d2.overdue||[]).filter(r=>r.direction==='receive').reduce((s,r)=>s+r.remain,0))}</div><div class="stat-foot">${(d2.overdue||[]).filter(r=>r.direction==='receive').length} 笔</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">🔴</span><div class="stat-label">逾期应付</div><div class="stat-value red">${money((d2.overdue||[]).filter(r=>r.direction==='pay').reduce((s,r)=>s+r.remain,0))}</div><div class="stat-foot">${(d2.overdue||[]).filter(r=>r.direction==='pay').length} 笔</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">⏰</span><div class="stat-label">7天内到期</div><div class="stat-value">${money(sumAmt(d2.due_soon||[]))}</div><div class="stat-foot">${d2.due_soon_count||0} 笔</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">📋</span><div class="stat-label">催收/催付记录</div><div class="stat-value">${colRows.length}</div><div class="stat-foot">已留痕 ${d2.collection_count||0} 条</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">${dueDir==='all'?'到期 / 逾期明细':(dueDir==='receive'?'应收到期 / 逾期':'应付到期 / 逾期')}</div></div>
+    ${fil.length?`<div class="table-wrap"><table><thead><tr><th>方向</th><th>单据号</th><th>往来单位</th><th>金额</th><th>未结</th><th>到期日</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${fil.map(r=>{
+      const isOv=r.grp==='overdue';
+      const badge=isOv?`<span class="tag tag-warn">逾期 ${r.overdue_days} 天</span>`:`<span class="tag">${r.due_days} 天后到期</span>`;
+      const bg=isOv?'background:rgba(229,0,43,.06)':'background:rgba(255,149,0,.06)';
+      return `<tr style="${bg}">
+        <td>${r.direction==='receive'?'应收':'应付'}</td>
+        <td>${esc(r.code)}<div style="font-size:11px;color:var(--txt3)">${esc(r.order_code||'')}</div></td>
+        <td>${esc(r.party)}</td>
+        <td class="money">${money(r.amount)}</td>
+        <td class="money" style="color:${isOv?'var(--red-hi,#e5002b)':''};font-weight:700">${money(r.remain)}</td>
+        <td>${r.due_date}</td>
+        <td>${badge}</td>
+        <td style="text-align:right"><button class="btn btn-primary btn-sm" onclick="openCollectModal(${r.id},${JSON.stringify({code:r.code,party:r.party,direction:r.direction,remain:r.remain,party_kind:r.party_kind,party_id:r.party_id})})">催收/催付</button></td>
+      </tr>`;}).join('')}</tbody></table></div>`
+    :'<div class="empty"><div class="e-ico">✅</div><div class="e-t">当前筛选无到期或逾期明细</div></div>'}</div>`;
+}
+function openCollectModal(invoiceId,info){
+  const isRecv=info.direction==='receive';
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">${isRecv?'催收':'催付'} · ${esc(info.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <form onsubmit="return saveCollectRecord(event,${invoiceId},${JSON.stringify(info)})"><div class="modal-body" style="min-width:380px">
+      <div style="font-size:13px;line-height:1.8;margin-bottom:10px">往来单位：<b>${esc(info.party)}</b> ｜ 未结金额：<b class="money" style="color:var(--red-hi)">${money(info.remain)}</b></div>
+      <div style="display:grid;gap:10px">
+        <label class="fld"><span>${isRecv?'催收':'催付'}方式</span><select id="col_method">${COLLECT_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></label>
+        <label class="fld"><span>备注</span><input id="col_note" placeholder="如：已电话联系，客户承诺本周付款"></label>
+      </div>
+    </div><div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+      <button type="submit" class="btn btn-primary">记录并刷新</button></div></form>`;
+  openModal();
+}
+async function saveCollectRecord(e,invoiceId,info){
+  e.preventDefault();
+  const body={party_kind:info.party_kind||'customer',party_id:info.party_id||0,party_name:info.party,
+    direction:info.direction,amount:Number(info.remain||0),invoice_id:invoiceId,invoice_code:info.code,
+    method:$('#col_method').value,note:$('#col_note').value||''};
+  try{await post('/api/collections',body);toast('催收记录已保存');closeModal();await renderDues();dirty();}
+  catch(err){toastErr(err)}
+}
+async function renderCollectLogs(){
+  try{const r=await get('/api/collections');const rows=Array.isArray(r)?r:((r&&r.rows)||[]);
+    $('#modalBox').innerHTML=`
+      <div class="modal-head"><div class="modal-title">催收 / 催付记录（${rows.length}）</div><div class="modal-x" onclick="closeModal()">×</div></div>
+      <div class="modal-body" style="min-width:560px;max-height:60vh;overflow:auto">${rows.length?`<div class="table-wrap"><table><thead><tr><th>时间</th><th>方向</th><th>往来单位</th><th>单据</th><th>未结金额</th><th>方式</th><th>备注</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr><td>${fmtTime(r.created_at)}</td><td>${r.direction==='receive'?'应收':'应付'}</td><td>${esc(r.party_name)}</td><td>${esc(r.invoice_code||'—')}</td><td class="money">${money(r.amount)}</td><td>${esc(r.method)}</td><td>${esc(r.note||'')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">暂无催收记录</div>'}</div>
+      <div class="modal-foot"><button class="btn btn-primary" onclick="closeModal()">关闭</button></div>`;
+    openModal();
+  }catch(err){toastErr(err)}
+}
+
 async function renderReports(){
   const days=Number(state.reportDays||14);
-  const [ov,byDay,top,low,profit,cash,comp,recv,pay,health,exp,topC,invDist]=await Promise.all([
+  const [ov,byDay,top,low,profit,cash,comp,recv,pay,health,exp,topC,invDist,goalsP]=await Promise.all([
     get('/api/reports/overview'),get('/api/reports/sales?days='+days),
     get('/api/reports/top?limit=10'),get('/api/reports/low?limit=20'),
     get('/api/reports/profit?days='+days).catch(()=>null),
@@ -6361,7 +6599,8 @@ async function renderReports(){
     get('/api/reports/inventory-health').catch(()=>null),
     get('/api/batches/expiring?days=30').catch(()=>null),
     get('/api/reports/top-customers?days='+days).catch(()=>null),
-    get('/api/reports/inventory-distribution').catch(()=>null)]);
+    get('/api/reports/inventory-distribution').catch(()=>null),
+    get('/api/goals/progress').catch(()=>null)]);
   state.lastHealth=health||null;state.lastExpiring=exp||null;
   const bars=byDay||[];const maxV=Math.max(...bars.map(b=>Number(b.total)),1);
   const totalRevenue=bars.reduce((s,b)=>s+Number(b.total),0);
@@ -6420,8 +6659,33 @@ async function renderReports(){
     ${low.length?`<div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">当前库存</th><th style="text-align:right">预警值</th><th>建议</th></tr></thead>
     <tbody>${low.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="num" style="text-align:right"><b>${num(r.qty||r.stock||0)}</b></td>
       <td class="num" style="text-align:right">${num(r.safety_stock||0)}</td><td><span class="tag tag-warn">建议补货</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">库存状态健康 ✅</div></div>'}
-  </div>${healthHtml(health)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
+  </div>${healthHtml(health)}${goalsHtml(goalsP)}${expiringHtml(exp)}${cashHtml(cash)}${compareHtml(comp)}${agingHtml(recv,pay)}`;
   setTimeout(biRender, 30); // canvas 需在 DOM 挂载后绘制
+}
+/* —— 经营目标：本月实际 vs 目标（v3.74） —— */
+function goalBarHTML(label,goal,cur,pct,cls){
+  if(goal==null)return '';
+  const v=Number(cur||0),g=Number(goal||0),p=Math.min(100,Number(pct)||0);
+  const col=cls==='red'?'var(--red)':(cls==='amber'?'var(--amber)':'var(--green)');
+  return `<div style="display:flex;flex-direction:column;gap:4px;min-width:150px">
+    <div style="display:flex;justify-content:space-between;font-size:12px;gap:10px"><span>${label}</span><b style="color:${col}">${p}%</b></div>
+    <div style="height:8px;background:var(--bg2,#f1f3f5);border-radius:5px;overflow:hidden"><div style="height:100%;width:${p}%;background:${col};border-radius:5px"></div></div>
+    <div style="font-size:11px;color:var(--txt3)">${money(v)} / ${money(g)}</div></div>`;
+}
+function goalsHtml(g){
+  if(!g||!g.has_goal)return '';
+  const bars=[
+    {label:'销售',goal:g.sale_goal,cur:g.sale,pct:g.sale_pct,color:'#e5002b'},
+    {label:'毛利',goal:g.gross_goal,cur:g.gross,pct:g.gross_pct,color:'#ff9500'},
+    {label:'回款',goal:g.collection_goal,cur:g.collection,pct:g.collection_pct,color:'#22c55e'},
+  ];
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">🎯 本月经营目标 · ${g.ym} 实际 vs 目标</div>
+    <button class="btn btn-ghost btn-sm" onclick="showPage('goals')">目标管理 →</button></div>
+    <div class="panel-body"><div class="stat-grid">
+      ${bars.map(b=>`<div class="stat-card"><div class="stat-label">${b.label}目标</div><div class="stat-value">${money(b.goal)}</div>
+        <div class="stat-foot">实际 ${money(b.cur)} · <b style="color:${b.pct>=100?b.color:(b.pct>=80?'var(--orange,#ff9500)':'var(--txt3)')}">${b.pct}%</b></div>
+        <div style="height:8px;background:var(--bg2,#f1f3f5);border-radius:5px;margin-top:6px;overflow:hidden"><div style="height:100%;width:${Math.min(100,b.pct)}%;background:${b.color};border-radius:5px"></div></div></div>`).join('')}
+    </div></div></div>`;
 }
 /* —— 库存健康度（v3.0）：库龄分桶 / 呆滞资金 / 周转天数 —— */
 function healthHtml(h){
@@ -6436,7 +6700,7 @@ function healthHtml(h){
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-label">库存货值</div><div class="stat-value">${money(h.total_value)}</div><div class="stat-foot">${num(h.sku_count)} 个 SKU 在库</div></div>
         <div class="stat-card"><div class="stat-label">呆滞占压</div><div class="stat-value amber">${money(h.slow.value)}</div><div class="stat-foot">占比 ${h.slow.ratio_value}% · ${h.slow.count} 个 SKU</div></div>
-        <div class="stat-card"><div class="stat-label">周转天数</div><div class="stat-value">${h.turnover&&h.turnover.days!=null?h.turnover.days+' 天':'—'}</div><div class="stat-foot">近 ${h.window_days} 天日均出库成本 ${money(h.turnover?h.turnover.avg_daily_cogs:0)}</div></div>
+        <div class="stat-card"><div class="stat-label">周转天数</div><div class="stat-value">${h.turnover&&h.turnover.days!=null?h.turnover.days+' 天':'—'}</div><div class="stat-foot">近 ${h.window_days} 天日均出库成本 ${money(h.turnover?h.turnover.avg_daily_cogs:0)}${h.turnover&&h.turnover.days>0?(' · 年周转约 '+Math.round(365/h.turnover.days)+' 次'):''}</div></div>
         <div class="stat-card"><div class="stat-label">在库总量</div><div class="stat-value">${num(h.total_qty)}</div><div class="stat-foot">按成本价计货值</div></div>
       </div>
       <div class="chart-bars" style="height:150px;margin-top:10px">${bars}</div>
@@ -7209,7 +7473,7 @@ async function assignMemberRole(uid,rk){
 
 /* ================= 弹窗控制 ================= */
 function openModal(){$('#modalMask').classList.add('open')}
-function closeModal(){$('#modalMask').classList.remove('open');state.editing=null;state.partyId=null}
+function closeModal(){$('#modalMask').classList.remove('open');$('#modalBox').classList.remove('order-modal');state.editing=null;state.partyId=null}
 function openDrawer(){$('#drawerMask').classList.add('open');$('#drawer').classList.add('open')}
 function closeDrawer(){$('#drawerMask').classList.remove('open');$('#drawer').classList.remove('open')}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDrawer()}});
