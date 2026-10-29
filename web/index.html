@@ -1737,7 +1737,9 @@ const MENU_GROUPS={
 const PAGE_GROUP={
   purchase:'grp-purchase',
   sale:'grp-sale', pos:'grp-sale', pickings:'grp-sale',
-  parties:'grp-customer', crm:'grp-customer',
+  parties:'grp-customer', crm:'grp-customer', care:'grp-customer',
+  // v3.76 审批/模板/草稿归销售开单组；消息/回收站归系统运维组
+  approvals:'grp-sale', templates:'grp-sale', drafts:'grp-sale', messages:'grp-sysrun', recycle:'grp-sysrun',
   promotions:'grp-mkt', members:'grp-mkt',
   products:'grp-product', models:'grp-product', combos:'grp-product', mcard:'grp-product',
   inventory:'grp-stock', transfer:'grp-stock', stocktake:'grp-stock', batches:'grp-stock',
@@ -1766,6 +1768,10 @@ const PAGES={
   dash: {top:true, domain:'home', title:'工作台',   sub:'经营概况一览',                     icon:ICONS.dash,   render:'renderDash',    order:1, badge:()=>state.todoBadge||null},
   // —— 进销存管理（15 项）——
   sale:     {domain:'isc', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale', pin:'快速开单'},
+  // v3.76 审批流 / 开单模板 / 草稿箱（进销存域）
+  approvals:{domain:'isc', title:'单据审批', sub:'采购/销售/出入库/盘点单据审批 · 驳回原因 · 审批记录', icon:'✅', render:'renderApprovals', order:1.1, feature:'sale', mod:'sale', badge:()=>state.apprBadge||null},
+  templates:{domain:'isc', title:'开单模板', sub:'常用单据模板 · 一键套用填充',           icon:'📋', render:'renderTemplates', order:1.15, feature:'sale', mod:'sale'},
+  drafts:   {domain:'isc', title:'草稿箱', sub:'未确认单据 · 继续编辑 · 删除（不进库存/财务）', icon:'🗂️', render:'renderDrafts', order:1.2, feature:'sale', mod:'sale'},
   pos:      {domain:'isc', title:'零售收银', sub:'POS 收银 · 扫码 · 会员 · 小票',      icon:'🛎️', render:'renderPos',     order:1.5, feature:'sale', mod:'sale'},
   combos:   {domain:'isc', title:'商品套餐', sub:'套餐组合 · 销售整选 · 定价',          icon:'🧩', render:'renderCombos',   order:2.3, feature:'sale', mod:'sale'},
   promotions:{domain:'isc', title:'促销活动', sub:'满减 · 折扣 · 赠品 · 客户范围 · 自动匹配', icon:'🏷️', render:'renderPromotions', order:2.2, feature:'sale', mod:'sale'},
@@ -1786,6 +1792,8 @@ const PAGES={
   models:   {domain:'isc', title:'机型 / 配件适配', sub:'整机型号 · 配件适用机型',  icon:ICONS.models, render:'renderModels', order:11, feature:'models', mod:'models'},
   crm:      {domain:'isc', title:'客户关系', sub:'客户360° · 跟进 · 线索池 · 商机漏斗', icon:ICONS.crm, render:'renderCrm', order:12, feature:'crm', search:true},
   parties:  {domain:'isc', title:'往来单位', sub:'供应商 · 客户',                  icon:ICONS.suppliers, render:'renderParties', order:13, feature:'parties', search:true},
+  // v3.76 客户关怀计划（进销存域 · 客户组）
+  care:     {domain:'isc', title:'客户关怀', sub:'沉睡/生日/待跟进 · 一键登记关怀记录', icon:'💌', render:'renderCare', order:13.2, feature:'crm', mod:'crm'},
   mcard:    {domain:'isc', title:'物料卡', sub:'A6 物料卡 · 基础信息 + 条形码 + 二维码 · 库存分布 · 签字栏', icon:'📋', render:'renderMcard', order:14, feature:'products', mod:'products'},
   label:    {domain:'isc', title:'物料标签', sub:'热敏标签 · 常用大尺寸 · Logo 抬头 · 批量打印', icon:'🏷️', render:'renderLabel', order:15, feature:'products', mod:'products'},
   racklabel:{domain:'isc', title:'货位标签', sub:'库位贴纸 · 大号货位码 · 二维码定位', icon:'🧊', render:'renderRackLabel', order:16, feature:'products', mod:'inventory'},
@@ -1815,6 +1823,9 @@ const PAGES={
   // —— 系统管理（3 项）——
   modules:  {domain:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:1, mod:'rbac'},
   backup:   {domain:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:2, feature:'backup', mod:'backup'},
+  // v3.76 消息中心 / 数据回收站（系统域，恒显示）
+  messages: {domain:'sys', title:'消息中心', sub:'预警通知 · 审批待办 · 对账单分享 · 备份结果 · 单据提醒', icon:'🔔', render:'renderMessages', order:2.4, feature:'', badge:()=>state.msgBadge||null},
+  recycle:  {domain:'sys', title:'数据回收站', sub:'商品/客户/供应商/单据 30 天内恢复 · 彻底删除', icon:'♻️', render:'renderRecycle', order:2.5, feature:''},
   output:   {domain:'sys', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:3, feature:'products', mod:''},
   auditlogs:{domain:'sys', title:'操作日志', sub:'关键动作审计 · 操作人/对象/时间 · 可按类型筛选', icon:'🕵️', render:'renderAuditLogs', order:4.5, mod:''},
   fields:   {domain:'sys', title:'自定义字段', sub:'商品 / 客户 / 供应商行业私有字段 · 列表列与必填校验', icon:'🧰', render:'renderCustomFields', order:4, mod:''},
@@ -2782,7 +2793,7 @@ async function renderProducts(){
 }
 
 async function delProduct(id){
-  if(!confirm('确认删除该商品？关联的库存记录会被清理。'))return;
+  if(!confirm('确认删除该商品？删除后将进入回收站，30 天内可恢复，业务列表不再显示。'))return;
   try{await del('/api/products/'+id);toast('已删除');state.cache.products=[];await renderProducts();dirty()}
   catch(e){toastErr(e)}
 }
@@ -4612,11 +4623,11 @@ async function saveOrder(type){
   try{
     if(curEditOrderId){
       // v3.33 编辑草稿 → 走更新接口（仅 draft 可改，保留原单 id 与单号 code）
-      await post('/api/'+ep+'/'+curEditOrderId,body);
+      const __r0=await post('/api/'+ep+'/'+curEditOrderId,body);window.__lastSavedOrderId=__r0&&__r0.id;
       toast('草稿已更新');
       curEditOrderId=null;closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
     }else{
-      await post('/api/'+ep,body);
+      const __r1=await post('/api/'+ep,body);window.__lastSavedOrderId=__r1&&__r1.id;
       toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));
       closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
     }
@@ -6263,7 +6274,7 @@ async function saveParty(e,type){
 }
 async function editParty(type,id){const arr=type==='supplier'?supList:cusList;const p=arr.find(x=>x.id===Number(id));if(p)openPartyModal(type,p)}
 async function delParty(type,id){
-  if(!confirm('删除该单位？关联单据不受影响。'))return;
+  if(!confirm('删除该单位？删除后将进入回收站，30 天内可恢复，业务列表不再显示。'))return;
   const ep=type==='supplier'?'suppliers':'customers';
   try{await del(`/api/${ep}/${id}`);toast('已删除');await renderParties();dirty()}catch(e){toastErr(e)}
 }
@@ -15098,3 +15109,468 @@ async function renderCommission(){
 }
 
 </script>
+<script>
+/* ================= v3.76 高价值 6 项：单据审批流 / 消息中心 / 常用单据模板 / 草稿箱 / 客户关怀计划 / 数据回收站 ================= */
+const V376_REF_TITLE={sale:'销售单',purchase:'采购单',transfer:'调拨单',stocktake:'盘点单'};
+const V376_REF_ICON={sale:'🛒',purchase:'⬇️',transfer:'🔁',stocktake:'🔍'};
+function v376ApprovalTag(s){
+  return s==='pending'?'<span class="tag tag-warn">待审批</span>':s==='approved'?'<span class="tag tag-done">已通过</span>':s==='rejected'?'<span class="tag tag-cancel">已驳回</span>':'<span class="tag">未提交</span>';
+}
+function v376CanReview(){const r=state.role;return r==='owner'||r==='admin'||r==='editor';}
+async function refreshV376Badges(){
+  try{const a=await get('/api/approvals/count').catch(()=>({n:0}));state.apprBadge=(a&&a.n)||0;}catch(e){state.apprBadge=0;}
+  try{const m=await get('/api/messages/unread').catch(()=>({n:0}));state.msgBadge=(m&&m.n)||0;}catch(e){state.msgBadge=0;}
+  renderNav();
+}
+/* ================= 1. 单据审批流 ================= */
+let apprQ='pending';
+async function renderApprovals(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/approvals?status='+encodeURIComponent(apprQ)+'&pageSize=100').catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=r.rows||[];
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <select onchange="apprQ=this.value;renderApprovals()">
+      <option value="pending" ${apprQ==='pending'?'selected':''}>待审批</option>
+      <option value="approved" ${apprQ==='approved'?'selected':''}>已通过</option>
+      <option value="rejected" ${apprQ==='rejected'?'selected':''}>已驳回</option>
+      <option value="" ${apprQ===''?'selected':''}>全部</option></select>
+    <span style="font-size:12px;color:var(--txt3)">共 ${r.total||rows.length} 条</span></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="refreshV376Badges()">刷新</button></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>单据</th><th>单号</th><th>客户/仓库</th><th style="text-align:right">金额</th><th>提交人</th><th>提交时间</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.length?rows.map(f=>`<tr>
+    <td>${V376_REF_ICON[f.ref_type]||'📄'} ${V376_REF_TITLE[f.ref_type]||f.ref_type}</td>
+    <td><b>${esc((f.doc&&f.doc.code)||('#'+f.ref_id))}</b></td>
+    <td style="font-size:12px">${esc((f.doc&&f.doc.party_name)||'—')}</td>
+    <td class="money" style="text-align:right">${money((f.doc&&f.doc.total)||0)}</td>
+    <td style="font-size:12px">${esc(f.submitter_name||'—')}</td>
+    <td style="font-size:12px;color:var(--txt3)">${f.submitted_at?fmtTime(f.submitted_at):'—'}</td>
+    <td>${v376ApprovalTag(f.status)}${f.status==='rejected'&&f.review_note?`<div style="font-size:11px;color:#e55039" title="${esc(f.review_note)}">驳回：${esc(f.review_note)}</div>`:''}</td>
+    <td style="text-align:right;white-space:nowrap">
+      <button class="btn btn-ghost btn-sm" onclick="openApprovalDetail(${f.id})">详情</button>
+      ${f.status==='pending'&&v376CanReview()?`<button class="btn btn-primary btn-sm" onclick="reviewApprovalFlow(${f.id},true)">通过</button>
+      <button class="btn btn-danger btn-sm" onclick="reviewApprovalFlow(${f.id},false)">驳回</button>`:''}</td></tr>`).join(''):'<tr><td colspan="8"><div class="empty"><div class="e-ico">✅</div><div class="e-t">暂无审批记录</div></div></td></tr>'}</tbody>
+  </table></div></div>`;
+}
+async function openApprovalDetail(id){
+  const r=await get('/api/approvals?status=&pageSize=200').catch(()=>({rows:[]}));
+  const f=(r.rows||[]).find(x=>Number(x.id)===Number(id));
+  if(!f)return toast('未找到该审批记录','err');
+  const logs=await get('/api/approvals/logs?ref_type='+encodeURIComponent(f.ref_type)+'&ref_id='+f.ref_id).catch(()=>({rows:[]}));
+  const lr=logs.rows||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">审批详情 · ${V376_REF_TITLE[f.ref_type]||f.ref_type} ${esc((f.doc&&f.doc.code)||('#'+f.ref_id))}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:12px">
+      <span>状态：${v376ApprovalTag(f.status)}</span>
+      <span>提交人：<b>${esc(f.submitter_name||'—')}</b></span>
+      <span>提交时间：<b style="font-size:12px">${f.submitted_at?fmtTime(f.submitted_at):'—'}</b></span>
+      <span>金额：<b style="color:var(--red-hi)">${money((f.doc&&f.doc.total)||0)}</b></span>
+    </div>
+    ${f.review_note?`<div style="font-size:13px;background:rgba(229,80,57,.08);border:1px solid rgba(229,80,57,.25);border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#e55039">审批意见：${esc(f.review_note)}</div>`:''}
+    <div class="panel" style="margin-bottom:0"><div class="panel-head"><b>审批记录</b></div>
+    <div class="table-wrap"><table><thead><tr><th>动作</th><th>操作人</th><th>意见</th><th>时间</th></tr></thead>
+    <tbody>${lr.length?lr.map(l=>`<tr><td>${l.action==='submit'?'<span class="tag tag-info">提交</span>':l.action==='approve'?'<span class="tag tag-done">通过</span>':'<span class="tag tag-cancel">驳回</span>'}</td><td>${esc(l.operator_name||'—')}</td><td style="font-size:12px">${esc(l.note||'—')}</td><td style="font-size:12px;color:var(--txt3)">${l.created_at?fmtTime(l.created_at):'—'}</td></tr>`).join(''):'<tr><td colspan="4"><div style="text-align:center;color:var(--txt3);padding:14px">暂无记录</div></td></tr>'}</tbody></table></div></div>
+    <div style="margin-top:12px;text-align:right">
+      <button class="btn btn-ghost" onclick="closeModal();openOrderDetail('${f.ref_type}',${f.ref_id})">查看单据</button>
+      ${f.status==='pending'&&v376CanReview()?`<button class="btn btn-primary" onclick="closeModal();reviewApprovalFlow(${f.id},true)">通过</button><button class="btn btn-danger" onclick="closeModal();reviewApprovalFlow(${f.id},false)">驳回</button>`:''}
+    </div></div>`;
+  openModal();
+}
+async function reviewApprovalFlow(id,approve){
+  let note='';
+  if(!approve){ note=prompt('请输入驳回原因（将随单据展示）：'); if(note===null)return; note=note.trim(); if(!note)return toast('驳回必须填写原因','err'); }
+  toast(approve?'审批中…':'驳回中…');
+  try{
+    const r=await post('/api/approvals/review',{id,approve,note,operator_name:(state.user&&(state.user.name||state.user.username))||''});
+    if(r&&r.error)return toastErr(r.error||r);
+    toast(approve?'已通过':'已驳回');
+    if(state.page==='approvals')renderApprovals();
+    refreshV376Badges();dirty();
+  }catch(e){toastErr(e)}
+}
+async function submitApprovalFlow(ref_type,ref_id){
+  toast('提交审批…');
+  try{
+    const r=await post('/api/approvals/submit',{ref_type,ref_id,note:'',operator_name:(state.user&&(state.user.name||state.user.username))||''});
+    if(r&&r.error)return toastErr(r.error||r);
+    toast('已提交审批');refreshV376Badges();dirty();
+  }catch(e){toastErr(e)}
+}
+/* ================= 2. 消息中心 ================= */
+let msgQ='all';
+async function renderMessages(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/messages?unread_only='+(msgQ==='unread'?'1':'')+'&pageSize=100').catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=r.rows||[];
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <select onchange="msgQ=this.value;renderMessages()"><option value="all" ${msgQ==='all'?'selected':''}>全部消息</option><option value="unread" ${msgQ==='unread'?'selected':''}>未读</option></select>
+    <span style="font-size:12px;color:var(--txt3)">共 ${r.total||rows.length} 条</span></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="msgReadAll()">✔️ 全部已读</button></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>类型</th><th>标题</th><th>内容</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.length?rows.map(m=>`<tr style="${m.is_read?'opacity:.55':''}" onclick="msgRead(${m.id})" class="t-row-click">
+    <td><span class="tag" style="background:rgba(53,114,176,.1);color:#3572b0">${esc(m.type||'')}</span></td>
+    <td><b>${esc(m.title)}</b>${!m.is_read?'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#e5002b;margin-left:6px"></span>':''}</td>
+    <td style="font-size:12px">${esc(m.body||'')}</td>
+    <td style="font-size:12px;color:var(--txt3)">${m.created_at?fmtTime(m.created_at):'—'}</td>
+    <td style="text-align:right">${!m.is_read?`<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();msgRead(${m.id})">标记已读</button>`:''}</td></tr>`).join(''):'<tr><td colspan="5"><div class="empty"><div class="e-ico">🔕</div><div class="e-t">暂无消息</div></div></td></tr>'}</tbody></table></div></div>`;
+}
+async function msgRead(id){try{await post('/api/messages/read',{id});if(state.page==='messages')renderMessages();refreshV376Badges();}catch(e){toastErr(e)}}
+async function msgReadAll(){toast('标记中…');try{await post('/api/messages/read-all');toast('已全部标记已读');if(state.page==='messages')renderMessages();refreshV376Badges();}catch(e){toastErr(e)}}
+/* ================= 3. 常用单据模板 ================= */
+let tplType='sale', __tplRows=[];
+async function renderTemplates(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/doc-templates?ref_type='+encodeURIComponent(tplType)).catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=r.rows||[];__tplRows=rows;
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <select onchange="tplType=this.value;renderTemplates()"><option value="sale" ${tplType==='sale'?'selected':''}>销售开单</option><option value="purchase" ${tplType==='purchase'?'selected':''}>采购进货</option></select>
+    <span style="font-size:12px;color:var(--txt3)">共 ${rows.length} 个模板</span></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openTplModal()">＋ 新建模板</button></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>模板名</th><th>类型</th><th>客户/供应商</th><th>明细数</th><th style="text-align:right">优惠</th><th>更新时间</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.length?rows.map(t=>{
+    const pn=t.customer_name||((t.ref_type==='purchase'&&t.customer_id)?(((state.cache.suppliers||[]).find(x=>Number(x.id)===Number(t.customer_id))||{}).name||''):'');
+    return `<tr>
+    <td><b>${esc(t.name)}</b>${t.note?`<div style="font-size:11px;color:var(--txt3)">${esc(t.note)}</div>`:''}</td>
+    <td>${t.ref_type==='sale'?'销售':'采购'}</td>
+    <td style="font-size:12px">${esc(pn||'—')}</td>
+    <td class="num">${t.item_count||0} 行</td>
+    <td class="money" style="text-align:right">${t.discount_type==='amount'?('减 ¥'+num(t.discount_value)):t.discount_type==='percent'?(num(t.discount_value)+'%'):'—'}</td>
+    <td style="font-size:12px;color:var(--txt3)">${t.updated_at?fmtTime(t.updated_at):'—'}</td>
+    <td style="text-align:right;white-space:nowrap">
+      <button class="btn btn-ghost btn-sm" onclick="useTplDirect(${t.id})">套用开单</button>
+      <button class="btn btn-ghost btn-sm" onclick="openTplModal(${t.id})">编辑</button>
+      <button class="btn btn-danger btn-sm" onclick="delTpl(${t.id},'${esc(t.name)}')">删除</button></td></tr>`}).join(''):'<tr><td colspan="7"><div class="empty"><div class="e-ico">📋</div><div class="e-t">暂无模板</div><div class="e-s">在开单弹窗中「存为模板」，或点击右上角新建</div></div></td></tr>'}</tbody></table></div></div>`;
+}
+async function useTplDirect(id){
+  const t=(__tplRows||[]).find(x=>Number(x.id)===Number(id));
+  if(!t)return toast('模板不存在','err');
+  await showPage(t.ref_type==='sale'?'sale':'purchase');
+  await openOrderModal(t.ref_type||'sale');
+  applyTemplateToOrder(t);
+}
+async function delTpl(id,name){
+  if(!confirm('确认删除模板「'+name+'」？删除后不可恢复。'))return;
+  toast('删除中…');
+  try{const r=await post('/api/doc-templates/delete',{id});if(r&&r.error)return toastErr(r.error||r);toast('模板已删除');renderTemplates();dirty();}catch(e){toastErr(e)}
+}
+// 开单弹窗内：套用模板
+async function openTplPicker(){
+  const type=window.curOrderType||'sale';
+  const r=await get('/api/doc-templates?ref_type='+encodeURIComponent(type)).catch(()=>({rows:[]}));
+  const rows=r.rows||[];
+  if(!rows.length)return toast('暂无可用模板，可先「存为模板」','err');
+  const opts=rows.map(t=>`<option value="${t.id}">${esc(t.name)}（${t.item_count||0} 行${t.customer_name?' · '+esc(t.customer_name):''}）</option>`).join('');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">套用开单模板</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body"><div class="form-grid"><div class="full"><label>选择模板</label><select id="tpl_sel">${opts}</select></div></div></div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="applyTplSel()">套用</button></div>`;
+  __tplRows=rows;openModal();
+}
+async function applyTplSel(){
+  const t=(__tplRows||[]).find(x=>Number(x.id)===Number($('#tpl_sel').value));
+  if(!t)return toast('模板不存在','err');
+  closeModal();applyTemplateToOrder(t);
+}
+async function applyTemplateToOrder(t){
+  try{
+    let items=[];try{items=JSON.parse(t.items||'[]');}catch(e){items=[];}
+    const partySel=$('#o_party');if(partySel&&t.customer_id)partySel.value=t.customer_id;
+    if($('#o_disc_type'))$('#o_disc_type').value=t.discount_type||'';
+    if($('#o_disc_val'))$('#o_disc_val').value=t.discount_value||0;
+    window.orderItems=(items&&items.length)?items.map(i=>({product_id:Number(i.product_id),qty:Number(i.qty||0),price:Number(i.price||0),unit:i.unit||'',machine_id:i.machine_id||null})):[{product_id:'',qty:'',price:''}];
+    if(window.renderOrderItems)renderOrderItems();
+    if(window.updateOrderTotal)updateOrderTotal();
+    toast('已套用模板「'+esc(t.name)+'」');
+  }catch(e){toastErr(e)}
+}
+// 开单弹窗内：存为模板
+async function openTplSaveModal(){
+  const type=window.curOrderType;if(!type)return toast('请先打开开单弹窗','err');
+  const party=Number(($('#o_party')&&$('#o_party').value)||0);
+  const items=(window.orderItems||[]).filter(it=>it.product_id&&Number(it.qty)>0).map(it=>({product_id:Number(it.product_id),qty:Number(it.qty),price:Number(it.price||0),unit:it.unit||'',machine_id:it.machine_id||null}));
+  if(!items.length)return toast('当前明细为空，无法存为模板','err');
+  const discType=($('#o_disc_type')&&$('#o_disc_type').value)||'';
+  const discVal=Number(($('#o_disc_val')&&$('#o_disc_val').value)||0);
+  const partyName=party?(((type==='sale'?(state.cache.customers||[]):(state.cache.suppliers||[])).find(x=>Number(x.id)===party)||{}).name||''):'';
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">存为开单模板</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="submitTplSave(event)"><div class="modal-body"><div class="form-grid">
+    <div class="full"><label>模板名称 *</label><input id="tpl_name" required placeholder="如：老客户常购套餐"></div>
+    <div><label>类型</label><input value="${type==='sale'?'销售开单':'采购进货'}" disabled></div>
+    <div><label>客户/供应商</label><input value="${esc(partyName||'（未选择）')}" disabled></div>
+    <div class="full"><label>备注</label><input id="tpl_note" placeholder="选填"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存模板</button></div></form>`;
+  state.__tplSave={type,party,items,discType,discVal,partyName};openModal();
+}
+async function submitTplSave(ev){
+  ev.preventDefault();
+  const t=state.__tplSave;if(!t)return;
+  const name=$('#tpl_name').value.trim();if(!name)return toast('请填写模板名称','err');
+  toast('保存中…');
+  try{
+    const r=await post('/api/doc-templates',{name,ref_type:t.type,customer_id:t.party,party_name:t.partyName,discount_type:t.discType,discount_value:t.discVal,note:$('#tpl_note').value.trim(),items:t.items});
+    if(r&&r.error)return toastErr(r.error||r);
+    toast('模板已保存');closeModal();if(state.page==='templates')renderTemplates();dirty();
+  }catch(e){toastErr(e)}
+}
+// 模板管理页：新建/编辑模板弹窗
+let __tplEditId=0,__tplEditRows=[];
+async function openTplModal(id){
+  __tplEditId=id||0;
+  const src=(__tplRows||[]).find(x=>Number(x.id)===Number(__tplEditId));
+  let items=[];if(src){try{items=JSON.parse(src.items||'[]');}catch(e){items=[];}}
+  __tplEditRows=items.length?items:[{product_id:'',qty:'',price:''}];
+  const isSale=(src?src.ref_type:tplType)==='sale';
+  const partyOpts=(isSale?(state.cache.customers||[]):(state.cache.suppliers||[])).map(p=>`<option value="${p.id}" ${src&&Number(src.customer_id)===Number(p.id)?'selected':''}>${esc(p.name)}</option>`).join('');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${__tplEditId?'编辑模板':'新建模板'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="submitTplForm(event)"><div class="modal-body" style="min-width:640px"><div class="form-grid">
+    <div class="full"><label>模板名称 *</label><input id="tf_name" value="${esc((src&&src.name)||'')}" required placeholder="如：老客户常购套餐"></div>
+    <div><label>类型</label><select id="tf_type" onchange="tfTypeChanged(this.value)"><option value="sale" ${!src||src.ref_type==='sale'?'selected':''}>销售开单</option><option value="purchase" ${src&&src.ref_type==='purchase'?'selected':''}>采购进货</option></select></div>
+    <div><label>${isSale?'客户':'供应商'}</label><select id="tf_party"><option value="">未选择</option>${partyOpts}</select></div>
+    <div><label>折扣类型</label><select id="tf_disc_type"><option value="">无折扣</option><option value="amount">折扣额（元）</option><option value="percent">折扣率（%）</option></select></div>
+    <div><label>折扣值</label><input id="tf_disc_val" type="number" step="any" min="0" value="${(src&&src.discount_value)||0}"></div>
+    <div class="full"><label>备注</label><input id="tf_note" value="${esc((src&&src.note)||'')}" placeholder="选填"></div>
+    <div class="full"><label>商品明细</label><div id="tfItems"></div></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  if(src&&src.discount_type)$('#tf_disc_type').value=src.discount_type;
+  renderTplItems();openModal();
+}
+function tfTypeChanged(v){openTplModal(__tplEditId);}
+function renderTplItems(){
+  const box=$('#tfItems');if(!box)return;
+  box.innerHTML=__tplEditRows.map((it,i)=>`<div class="item-line" style="margin-bottom:6px;display:flex;gap:6px;align-items:center">
+    <select style="flex:1" onchange="tplRowSet(${i},'product_id',this.value)">
+      <option value="">选择商品…</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" ${Number(it.product_id)===Number(p.id)?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
+    <input style="width:80px" type="number" min="0" step="any" placeholder="数量" value="${it.qty||''}" onchange="tplRowSet(${i},'qty',this.value)">
+    <input style="width:90px" type="number" min="0" step="any" placeholder="单价" value="${it.price||''}" onchange="tplRowSet(${i},'price',this.value)">
+    <button type="button" class="btn btn-danger btn-sm" onclick="tplRowDel(${i})">×</button></div>`).join('')+
+    '<button type="button" class="btn btn-ghost btn-sm" onclick="tplRowAdd()">＋ 添加商品</button>';
+}
+function tplRowSet(i,k,v){if(__tplEditRows[i])__tplEditRows[i][k]=k==='product_id'?Number(v||0):Number(v||0);}
+function tplRowAdd(){__tplEditRows.push({product_id:'',qty:'',price:''});renderTplItems();}
+function tplRowDel(i){__tplEditRows.splice(i,1);if(!__tplEditRows.length)__tplEditRows.push({product_id:'',qty:'',price:''});renderTplItems();}
+async function submitTplForm(ev){
+  ev.preventDefault();
+  const name=$('#tf_name').value.trim();if(!name)return toast('请填写模板名称','err');
+  const items=__tplEditRows.filter(it=>it.product_id).map(it=>({product_id:Number(it.product_id),qty:Number(it.qty||0),price:Number(it.price||0),unit:''}));
+  if(!items.length)return toast('请至少添加一行商品明细','err');
+  toast('保存中…');
+  try{
+    const r=await post('/api/doc-templates',{id:__tplEditId,name,ref_type:$('#tf_type').value,customer_id:Number($('#tf_party').value||0),discount_type:$('#tf_disc_type').value,discount_value:Number($('#tf_disc_val').value||0),note:$('#tf_note').value.trim(),items});
+    if(r&&r.error)return toastErr(r.error||r);
+    toast('模板已保存');closeModal();renderTemplates();dirty();
+  }catch(e){toastErr(e)}
+}
+/* ================= 4. 草稿箱 ================= */
+async function renderDrafts(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/drafts').catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=(r&&r.rows)||[];
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left"><div class="page-chip" style="font-size:13px;color:var(--txt2)">草稿箱 · ${rows.length} 条</div></div>
+    <div class="toolbar-right"><button class="btn btn-ghost" onclick="renderDrafts()">刷新</button></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>类型</th><th>单号</th><th>客户/供应商</th><th style="text-align:right">金额</th><th>备注</th><th>保存时间</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.length?rows.map(d=>`<tr>
+    <td>${d.ref_type==='sale'?'🛒 销售草稿':d.ref_type==='purchase'?'⬇️ 采购草稿':'🔁 调拨草稿'}</td>
+    <td><b>${esc(d.code||('#'+d.ref_id))}</b></td>
+    <td style="font-size:12px">${esc(d.party_name||'—')}</td>
+    <td class="money" style="text-align:right">${money(d.total||0)}</td>
+    <td style="font-size:12px;color:var(--txt3)">${esc(d.note||'—')}</td>
+    <td style="font-size:12px;color:var(--txt3)">${d.created_at?fmtTime(d.created_at):'—'}</td>
+    <td style="text-align:right;white-space:nowrap">
+      <button class="btn btn-ghost btn-sm" onclick="continueDraft('${d.ref_type}',${d.ref_id})">继续编辑</button>
+      <button class="btn btn-danger btn-sm" onclick="delDraftRow('${d.ref_type}',${d.ref_id},'${esc(d.code||'')}')">删除</button></td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="e-ico">📭</div><div class="e-t">暂无草稿</div><div class="e-s">开单未确认时自动保存草稿，可随时回来继续</div></div></td></tr>'}</tbody></table></div></div>`;
+}
+async function continueDraft(ref_type,ref_id){
+  if(ref_type==='sale'||ref_type==='purchase'){await showPage(ref_type);await openOrderModal(ref_type,ref_id);}
+  else{await showPage('transfer');await openTransferDetail(ref_id);}
+}
+async function delDraftRow(ref_type,ref_id,code){
+  if(!confirm('确认删除草稿「'+(code||('#'+ref_id))+'」？删除后不可恢复。'))return;
+  toast('删除中…');
+  try{const r=await post('/api/drafts/delete',{ref_type,ref_id});if(r&&r.error)return toastErr(r.error||r);toast('草稿已删除');renderDrafts();dirty();}catch(e){toastErr(e)}
+}
+/* ================= 5. 客户关怀计划 ================= */
+let careKind='all';
+async function renderCare(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/care/todos?sleep_days=60&upcoming_days=7').catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=(r&&r.rows)||[];
+  const kinds={sleep:'沉睡客户',birthday:'生日客户',follow:'待跟进'};
+  const list=careKind==='all'?rows:rows.filter(x=>x.kind===careKind);
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <select onchange="careKind=this.value;renderCare()"><option value="all" ${careKind==='all'?'selected':''}>全部待关怀</option><option value="sleep" ${careKind==='sleep'?'selected':''}>沉睡客户</option><option value="birthday" ${careKind==='birthday'?'selected':''}>生日客户</option><option value="follow" ${careKind==='follow'?'selected':''}>待跟进</option></select>
+    <span style="font-size:12px;color:var(--txt3)">共 ${rows.length} 位待关怀客户</span></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>客户</th><th>电话</th><th>关怀原因</th><th>关怀历史</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${list.length?list.map(c=>`<tr>
+    <td><b>${esc(c.name)}</b></td><td style="font-size:12px">${esc(c.phone||'—')}</td>
+    <td><span class="tag" style="background:${c.kind==='sleep'?'rgba(140,140,140,.12);color:#8c8c8c':c.kind==='birthday'?'rgba(229,0,43,.1);color:#e5002b':'rgba(53,114,176,.1);color:#3572b0'}">${kinds[c.kind]||c.kind}</span> ${esc(c.reason||'')}</td>
+    <td><button class="btn btn-ghost btn-sm" onclick="openCareHistory(${c.customer_id},'${esc(c.name)}')">查看历史</button></td>
+    <td style="text-align:right"><button class="btn btn-primary btn-sm" onclick="openCareRecord(${c.customer_id},'${esc(c.name)}')">登记关怀</button></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty"><div class="e-ico">💝</div><div class="e-t">暂无待关怀客户</div></div></td></tr>'}</tbody></table></div></div>`;
+}
+async function openCareHistory(cid,name){
+  const r=await get('/api/care/records?customer_id='+cid).catch(()=>({rows:[]}));
+  const rows=(r&&r.rows)||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">关怀历史 · ${esc(name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+  ${rows.length?rows.map(h=>`<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--txt3)"><span>${esc(h.contact_way||'—')}</span><span>${h.created_at?fmtTime(h.created_at):'—'}</span></div>
+    <div style="font-size:13px;margin-top:4px">${esc(h.content||'')}</div>
+    ${h.next_follow_at?`<div style="font-size:12px;color:#3572b0;margin-top:4px">下次跟进：${fmtDay(h.next_follow_at)}</div>`:''}</div>`).join(''):'<div class="empty"><div class="e-ico">💤</div><div class="e-t">暂无关怀记录</div></div>'}
+  </div>
+  <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+}
+async function openCareRecord(cid,name){
+  const tomorrow=new Date(Date.now()+86400000);const iso=tomorrow.toISOString().slice(0,10);
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">登记关怀 · ${esc(name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="submitCareRecord(event)"><div class="modal-body"><div class="form-grid">
+    <div><label>关怀方式</label><select id="cr_way"><option value="电话">电话</option><option value="微信">微信</option><option value="短信">短信</option><option value="上门">上门拜访</option><option value="其他">其他</option></select></div>
+    <div><label>下次跟进日期</label><input id="cr_next" type="date" value="${iso}"></div>
+    <div class="full"><label>关怀内容 *</label><textarea id="cr_content" required rows="3" placeholder="如：生日祝福、新品推荐、回访使用情况…"></textarea></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  state.__careCid=cid;openModal();
+}
+async function submitCareRecord(ev){
+  ev.preventDefault();
+  const cid=state.__careCid;if(!cid)return;
+  const content=$('#cr_content').value.trim();if(!content)return toast('请填写关怀内容','err');
+  const next=$('#cr_next').value?new Date($('#cr_next').value+'T00:00:00').getTime():null;
+  toast('保存中…');
+  try{
+    const r=await post('/api/care/records',{customer_id:cid,contact_way:$('#cr_way').value,content,next_follow_at:next});
+    if(r&&r.error)return toastErr(r.error||r);
+    toast('关怀记录已登记');closeModal();if(state.page==='care')renderCare();dirty();
+  }catch(e){toastErr(e)}
+}
+/* ================= 6. 数据回收站 ================= */
+let recType='';
+async function renderRecycle(){
+  $('#content').innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  const r=await get('/api/recycle?type='+encodeURIComponent(recType)).catch(e=>{toastErr(e);return {rows:[]};});
+  const rows=(r&&r.rows)||[];
+  const types=[{v:'',t:'全部'},{v:'product',t:'商品'},{v:'customer',t:'客户'},{v:'supplier',t:'供应商'},{v:'sale',t:'销售单'},{v:'purchase',t:'采购单'},{v:'transfer',t:'调拨单'}];
+  $('#content').innerHTML=`
+  <div class="toolbar"><div class="toolbar-left">
+    <select onchange="recType=this.value;renderRecycle()">${types.map(t=>`<option value="${t.v}" ${recType===t.v?'selected':''}>${t.t}</option>`).join('')}</select>
+    <span style="font-size:12px;color:var(--txt3)">共 ${rows.length} 项 · 删除后 30 天内可恢复，超过将自动清理</span></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>类型</th><th>名称/单号</th><th style="text-align:right">金额</th><th>删除时间</th><th style="text-align:right">操作</th></tr></thead>
+  <tbody>${rows.length?rows.map(x=>`<tr>
+    <td><span class="tag" style="background:rgba(229,80,57,.1);color:#e55039">${esc(x.title||x.type)}</span></td>
+    <td><b>${esc(x.name||('#'+x.id))}</b></td>
+    <td class="money" style="text-align:right">${(x.type==='sale'||x.type==='purchase'||x.type==='transfer')?money(x.sub||0):'—'}</td>
+    <td style="font-size:12px;color:var(--txt3)">${x.deleted_at?fmtTime(x.deleted_at):'—'}</td>
+    <td style="text-align:right;white-space:nowrap">
+      <button class="btn btn-primary btn-sm" onclick="restoreItem('${x.type}',${x.id})">恢复</button>
+      <button class="btn btn-danger btn-sm" onclick="purgeItem('${x.type}',${x.id},'${esc(x.name)}')">彻底删除</button></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty"><div class="e-ico">🗑️</div><div class="e-t">回收站空空如也</div></div></td></tr>'}</tbody></table></div></div>`;
+}
+async function restoreItem(type,id){
+  const label=type==='product'?'商品':type==='customer'?'客户':type==='supplier'?'供应商':'单据';
+  if(!confirm('确认恢复该'+label+'？恢复后将重新出现在业务列表。'))return;
+  toast('恢复中…');
+  try{const r=await post('/api/recycle/restore',{type,id});if(r&&r.error)return toastErr(r.error||r);toast('已恢复');renderRecycle();refreshV376Badges();dirty();}catch(e){toastErr(e)}
+}
+async function purgeItem(type,id,name){
+  const label=type==='product'?'商品':type==='customer'?'客户':type==='supplier'?'供应商':'单据';
+  if(!confirm('⚠️ 彻底删除「'+name+'」？此操作不可恢复！该'+label+'将从回收站永久移除。'))return;
+  if(!confirm('再次确认：确定要永久删除该'+label+'？删除后无法恢复。'))return;
+  toast('删除中…');
+  try{const r=await post('/api/recycle/purge',{type,id});if(r&&r.error)return toastErr(r.error||r);toast('已彻底删除');renderRecycle();dirty();}catch(e){toastErr(e)}
+}
+/* ================= 集成：开单弹窗增强（套用模板 / 存为模板 / 提交审批 / 草稿自动保存） ================= */
+let _v376SaveStamp=0,_v376Closing=false;
+async function autoSaveDraft(){
+  try{
+    if(!window.curOrderType)return;
+    if(window.curEditOrderId)return;
+    if(Date.now()-_v376SaveStamp<1500)return;
+    const box=document.getElementById('modalBox');
+    if(!box||box.style.display==='none'||box.classList.contains('hide'))return;
+    if(!document.getElementById('o_party'))return;
+    if(!(window.orderItems||[]).some(it=>it.product_id&&Number(it.qty)>0))return;
+    _v376SaveStamp=Date.now();
+    await window.saveOrder(window.curOrderType);
+  }catch(e){}
+}
+const _v376CloseModal=window.closeModal;
+window.closeModal=function(){
+  if(!_v376Closing){_v376Closing=true;try{autoSaveDraft();}catch(e){}_v376Closing=false;}
+  return _v376CloseModal.apply(this,arguments);
+};
+const _v376OpenOrderModal=window.openOrderModal;
+window.openOrderModal=async function(type,orderId){
+  await _v376OpenOrderModal.apply(this,arguments);
+  const foot=document.querySelector('#modalBox .modal-foot');
+  if(!foot)return;
+  const mk=(cls,text,fn)=>{const b=document.createElement('button');b.className=cls;b.textContent=text;b.onclick=fn;b.style.marginLeft='0';return b;};
+  const tplBtn=mk('btn btn-ghost','📋 套用模板',function(){openTplPicker();});
+  const saveTplBtn=mk('btn btn-ghost','💾 存为模板',function(){openTplSaveModal();});
+  const submitBtn=mk('btn btn-primary','提交审批',function(){saveOrderAndSubmit(type,orderId);});
+  foot.appendChild(tplBtn);foot.appendChild(saveTplBtn);foot.appendChild(submitBtn);
+};
+async function saveOrderAndSubmit(type,orderId){
+  toast('保存并提交…');
+  window.__lastSavedOrderId=null;
+  await window.saveOrder(type);
+  const id=window.__lastSavedOrderId||orderId;
+  if(!id)return;
+  await submitApprovalFlow(type,id);
+}
+/* ================= 集成：单据详情抽屉展示审批状态与记录 ================= */
+const _v376OrderDetail=window.openOrderDetail;
+window.openOrderDetail=async function(type,id){
+  await _v376OrderDetail.apply(this,arguments);
+  await v376InjectApprovalBox(type,id);
+};
+const _v376TransferDetail=window.openTransferDetail;
+window.openTransferDetail=async function(id){
+  await _v376TransferDetail.apply(this,arguments);
+  await v376InjectApprovalBox('transfer',id);
+};
+const _v376StockTakeDetail=window.openStockTakeDetail;
+window.openStockTakeDetail=async function(id){
+  await _v376StockTakeDetail.apply(this,arguments);
+  await v376InjectApprovalBox('stocktake',id);
+};
+async function v376InjectApprovalBox(ref_type,ref_id){
+  try{
+    const f=await get('/api/approvals/flow?ref_type='+encodeURIComponent(ref_type)+'&ref_id='+ref_id).catch(()=>null);
+    const logs=await get('/api/approvals/logs?ref_type='+encodeURIComponent(ref_type)+'&ref_id='+ref_id).catch(()=>({rows:[]}));
+    const lr=(logs&&logs.rows)||[];
+    const box=document.getElementById('modalBox');
+    if(!box)return;
+    const cont=box.querySelector('.modal-body');
+    if(!cont)return;
+    const div=document.createElement('div');
+    div.style.cssText='margin-top:12px;border-top:1px solid var(--line);padding-top:12px';
+    if(!f&&!lr.length){
+      div.innerHTML='<div style="font-size:12px;color:var(--txt3)"><b>审批</b>：未提交审批 <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="submitApprovalFlow(\''+ref_type+'\','+ref_id+')">提交审批</button></div>';
+    }else{
+      div.innerHTML='<div style="font-size:13px;margin-bottom:6px"><b>审批状态</b>：'+(f?v376ApprovalTag(f.status):'—')+(f&&f.review_note?'<div style="font-size:12px;color:#e55039;margin-top:4px">审批意见：'+esc(f.review_note)+'</div>':'')+'</div>';
+      div.innerHTML+='<div style="font-size:12px;color:var(--txt3);margin-bottom:4px">审批记录：</div>';
+      div.innerHTML+=lr.map(l=>'<div style="font-size:12px;margin:2px 0;color:var(--txt2)">'+(l.action==='submit'?'📤 提交':l.action==='approve'?'✅ 通过':'⛔ 驳回')+' · '+esc(l.operator_name||'—')+(l.note?'（'+esc(l.note)+'）':'')+' · '+(l.created_at?fmtTime(l.created_at):'')+'</div>').join('');
+      if(f&&f.status==='pending'&&v376CanReview()){div.innerHTML+='<div style="margin-top:8px"><button class="btn btn-primary btn-sm" onclick="reviewApprovalFlow('+f.id+',true)">通过</button> <button class="btn btn-danger btn-sm" onclick="reviewApprovalFlow('+f.id+',false)">驳回</button></div>';}
+    }
+    cont.appendChild(div);
+  }catch(e){}
+}
+/* ================= 首启：拉取审批/消息红点 ================= */
+setTimeout(()=>{try{refreshV376Badges();}catch(e){}},1200);
+</script>
+

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS products (
   expire_warn_days INTEGER NOT NULL DEFAULT 30,-- 临期预警提前天数
   machine_model_id INTEGER,                    -- 非空=该商品是某机型(machine_models)的整机商品；整机商品不进 inventory，可售量=该机型 instock 机器台数
   enabled INTEGER NOT NULL DEFAULT 1,          -- v3.74 启停管理：1=启用 0=停用（停用不可开单/不可选）
+  deleted_at INTEGER,                          -- 037 数据回收站：软删除时间戳（NULL=正常，非空=回收站）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(owner) REFERENCES users(id),
   FOREIGN KEY(category_id) REFERENCES categories(id)
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
   address TEXT                    -- 经营地址（v3.11+ 迁移011：原有表单一直提交但后端未落库）
   ,credit_days INTEGER DEFAULT 30  -- 应付账期天数（迁移034，默认30）
   ,credit_limit REAL NOT NULL DEFAULT 0   -- v3.74 信用额度（0=不限），采购应付超限拦截
+  ,deleted_at INTEGER                     -- 037 数据回收站：软删除时间戳
 );
 CREATE INDEX IF NOT EXISTS idx_sup_owner ON suppliers(owner);
 
@@ -133,6 +135,8 @@ CREATE TABLE IF NOT EXISTS customers (
   rfm_m REAL DEFAULT 0,             -- 消费金额合计
   rfm_updated_at INTEGER,
   credit_limit REAL NOT NULL DEFAULT 0   -- v3.74 信用额度（0=不限），销售应收超限拦截
+  ,birthday INTEGER                       -- 037 客户关怀：生日（unix 秒，用于生日客户提醒）
+  ,deleted_at INTEGER                     -- 037 数据回收站：软删除时间戳
 );
 CREATE INDEX IF NOT EXISTS idx_cus_owner ON customers(owner);
 CREATE INDEX IF NOT EXISTS idx_cus_tier ON customers(tier_id);
@@ -158,6 +162,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   maker_name TEXT DEFAULT '',
   maker_user_id INTEGER,             -- -> users.id (审计)
   print_count INTEGER NOT NULL DEFAULT 0,  -- 单据打印次数（每次打印+1，回显「第 N 次打印」）
+  deleted_at INTEGER,                       -- 037 数据回收站：软删除时间戳（NULL=正常，非空=回收站）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -219,6 +224,7 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   promo_id INTEGER,                         -- v3.73 促销活动（迁移034）
   promo_name TEXT DEFAULT '',               -- v3.73 促销名称（冗余记录）
   promo_discount REAL DEFAULT 0,            -- v3.73 促销优惠金额
+  deleted_at INTEGER,                       -- 037 数据回收站：软删除时间戳（NULL=正常，非空=回收站）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -251,6 +257,7 @@ CREATE TABLE IF NOT EXISTS transfers (
   to_wh INTEGER NOT NULL,
   status TEXT DEFAULT 'draft',
   note TEXT,
+  deleted_at INTEGER,                       -- 037 数据回收站：软删除时间戳（NULL=正常，非空=回收站）
   created_at INTEGER NOT NULL,
   FOREIGN KEY(from_wh) REFERENCES warehouses(id),
   FOREIGN KEY(to_wh) REFERENCES warehouses(id)
@@ -1548,3 +1555,81 @@ CREATE TABLE IF NOT EXISTS doc_attachments (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_da_ref ON doc_attachments(owner, ref_type, ref_id);
+
+-- ========== v3.76 高价值功能2（迁移037） ==========
+
+-- 1) 单据审批流：当前状态（approval_flows）+ 审批动作历史（approval_logs，随单展示）
+CREATE TABLE IF NOT EXISTS approval_flows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ref_type TEXT NOT NULL,                -- sale | purchase | transfer | stocktake
+  ref_id INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',-- draft待提交 | pending待审 | approved已审 | rejected驳回
+  submitter_id INTEGER,
+  submitter_name TEXT DEFAULT '',
+  submitted_at INTEGER,
+  reviewer_id INTEGER,
+  reviewer_name TEXT DEFAULT '',
+  reviewed_at INTEGER,
+  review_note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE(owner, ref_type, ref_id)
+);
+CREATE INDEX IF NOT EXISTS idx_af_owner_status ON approval_flows(owner, status, created_at);
+
+CREATE TABLE IF NOT EXISTS approval_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  action TEXT NOT NULL,                  -- submit | approve | reject
+  operator_id INTEGER,
+  operator_name TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_al_ref ON approval_logs(owner, ref_type, ref_id, id);
+
+-- 2) 消息中心：系统消息聚合（预警通知/审批待办/对账单分享/备份结果/单据提醒）
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  type TEXT NOT NULL DEFAULT 'system',   -- alert预警 | approval审批 | statement对账分享 | backup备份 | doc_remind单据提醒 | system
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT DEFAULT '',
+  extra TEXT DEFAULT '',                 -- JSON 扩展（如 ref_type/ref_id/url）
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_msg_owner_read ON messages(owner, is_read, id);
+
+-- 3) 常用单据模板：开单模板（模板名+客户+商品明细+优惠）
+CREATE TABLE IF NOT EXISTS doc_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  ref_type TEXT NOT NULL DEFAULT 'sale', -- sale | purchase | transfer
+  customer_id INTEGER,
+  discount_type TEXT DEFAULT '',
+  discount_value REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  items TEXT DEFAULT '',                 -- JSON 数组 [{product_id, qty, price, ...}]
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dt_owner_type ON doc_templates(owner, ref_type, id);
+
+-- 4) 客户关怀计划：关怀记录 + 下次跟进
+CREATE TABLE IF NOT EXISTS care_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  customer_id INTEGER NOT NULL,
+  contact_way TEXT DEFAULT '',           -- 电话/微信/短信/到店/其他
+  content TEXT DEFAULT '',
+  next_follow_at INTEGER,
+  operator_id INTEGER,
+  operator_name TEXT DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_care_customer ON care_records(owner, customer_id, id);
+CREATE INDEX IF NOT EXISTS idx_care_next ON care_records(owner, next_follow_at);

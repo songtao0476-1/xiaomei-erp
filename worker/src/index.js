@@ -106,6 +106,14 @@ import {
   statementForPartyRange, alertCenter, bulkAdjustPrice, listPriceHistory,
   addDocAttachment, listDocAttachments, deleteDocAttachment,
   dailyBrief, businessBrief, bulkSetStockLimits,
+  // v3.76 高价值功能2（迁移037）：审批流 / 消息中心 / 常用单据模板 / 草稿箱 / 客户关怀 / 数据回收站
+  submitApproval, listApprovalFlows, reviewApproval, listApprovalLogs, getApprovalFlow, countPendingApprovals,
+  createMessage, listMessages, markMessageRead, markAllMessagesRead, unreadMessageCount,
+  saveDocTemplate, listDocTemplates, deleteDocTemplate,
+  listDrafts, deleteDraft,
+  saveCareRecord, listCareRecords, careTodoList,
+  recycleList, restoreDeleted, purgeDeleted,
+  softDeleteProduct, softDeleteParty, softDeleteOrder,
 } from './store.js';
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
@@ -1026,7 +1034,7 @@ export default {
           return json(row);
         }
         if (method === 'PUT') { if (!(await may('parties','edit'))) return fail('no_permission', 403); await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
-        if (method === 'DELETE') { if (!(await may('parties','delete'))) return fail('no_permission', 403); await deleteParty(db, t, wsid, id); notify(env, wsid, t); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('parties','delete'))) return fail('no_permission', 403); const dr = await softDeleteParty(db, t, wsid, id); if (dr && dr.error) return fail('删除失败', 400); notify(env, wsid, t); return json({ ok: true, soft: true }); }
       }
     }
 
@@ -1318,7 +1326,7 @@ export default {
         const id = +m[1];
         if (method === 'GET') { const prod = await getProduct(db, wsid, id); if (!prod) return fail('not found', 404); prod.stock = await productStockByWarehouse(db, id); return json(prod); }
         if (method === 'PUT') { if (!(await may('products','edit'))) return fail('no_permission', 403); await updateProduct(db, wsid, id, await body(request)); notify(env, wsid, 'products'); return json({ ok: true }); }
-        if (method === 'DELETE') { if (!(await may('products','delete'))) return fail('no_permission', 403); const dr = await deleteProduct(db, wsid, id); if (dr && dr.error) return fail('in_use' === dr.error ? '该商品已被销售/采购/调拨单据引用，不能删除' : '删除失败', 400); notify(env, wsid, 'products'); return json({ ok: true }); }
+        if (method === 'DELETE') { if (!(await may('products','delete'))) return fail('no_permission', 403); const dr = await softDeleteProduct(db, wsid, id); if (dr && dr.error) return fail('删除失败', 400); notify(env, wsid, 'products'); return json({ ok: true, soft: true }); }
       }
     }
 
@@ -2661,6 +2669,95 @@ export default {
     if (p === '/api/reports/cockpit' && method === 'GET') return json(await reportCockpit(db, wsid));
     // 待办中心（v3.27）：网页端工作台 + 安卓端「待办」页共用同一口径
     if (p === '/api/reports/todos' && method === 'GET') return json(await reportTodos(db, wsid));
+
+    // ================= 单据审批流（v3.76 / 037）=================
+    if (p === '/api/approvals' && method === 'GET') {
+      return json(await listApprovalFlows(db, wsid, {
+        status: String(url.searchParams.get('status') || ''),
+        page: Number(url.searchParams.get('page') || 1),
+        pageSize: Number(url.searchParams.get('pageSize') || 30),
+      }));
+    }
+    if (p === '/api/approvals/submit' && method === 'POST') {
+      if (!(await may('sale', 'create'))) return fail('no_permission', 403);
+      const b = await body(request);
+      return json(await submitApproval(db, wsid, { ...b, operator_id: wsid, operator_name: (url.searchParams.get('op') || '') }));
+    }
+    if (p === '/api/approvals/review' && method === 'POST') {
+      // v3.76 审批权限：管理员/店长（owner / admin / editor）可审，普通成员不可审
+      if (wsGate.role !== 'owner' && wsGate.role !== 'admin' && wsGate.role !== 'editor') return fail('no_permission', 403);
+      const b = await body(request);
+      return json(await reviewApproval(db, wsid, Number(b.id || 0), { approve: !!b.approve, note: b.note || '', operator_id: wsid, operator_name: b.operator_name || '' }));
+    }
+    if (p === '/api/approvals/logs' && method === 'GET') {
+      return json({ rows: await listApprovalLogs(db, wsid, { ref_type: String(url.searchParams.get('ref_type') || ''), ref_id: Number(url.searchParams.get('ref_id') || 0) }) });
+    }
+    if (p === '/api/approvals/flow' && method === 'GET') {
+      const f = await getApprovalFlow(db, wsid, String(url.searchParams.get('ref_type') || ''), Number(url.searchParams.get('ref_id') || 0));
+      return json(f || null);
+    }
+    if (p === '/api/approvals/count' && method === 'GET') return json({ n: await countPendingApprovals(db, wsid) });
+
+    // ================= 消息中心（v3.76 / 037）=================
+    if (p === '/api/messages' && method === 'GET') {
+      return json(await listMessages(db, wsid, {
+        page: Number(url.searchParams.get('page') || 1),
+        pageSize: Number(url.searchParams.get('pageSize') || 30),
+        unread_only: url.searchParams.get('unread_only') === '1',
+      }));
+    }
+    if (p === '/api/messages/read-all' && method === 'POST') return json(await markAllMessagesRead(db, wsid));
+    if (p === '/api/messages/read' && method === 'POST') {
+      const b = await body(request);
+      return json(await markMessageRead(db, wsid, Number(b.id || 0)));
+    }
+    if (p === '/api/messages/unread' && method === 'GET') return json({ n: await unreadMessageCount(db, wsid) });
+
+    // ================= 常用单据模板（v3.76 / 037）=================
+    if (p === '/api/doc-templates' && method === 'GET') return json({ rows: await listDocTemplates(db, wsid, { ref_type: String(url.searchParams.get('ref_type') || '') }) });
+    if (p === '/api/doc-templates' && method === 'POST') {
+      const b = await body(request);
+      return json(await saveDocTemplate(db, wsid, b));
+    }
+    if (p === '/api/doc-templates/delete' && method === 'POST') {
+      const b = await body(request);
+      return json(await deleteDocTemplate(db, wsid, Number(b.id || 0)));
+    }
+
+    // ================= 草稿箱（v3.76 / 037）=================
+    if (p === '/api/drafts' && method === 'GET') return json({ rows: await listDrafts(db, wsid) });
+    if (p === '/api/drafts/delete' && method === 'POST') {
+      const b = await body(request);
+      return json(await deleteDraft(db, wsid, { ref_type: b.ref_type || '', ref_id: Number(b.ref_id || 0) }));
+    }
+
+    // ================= 客户关怀计划（v3.76 / 037）=================
+    if (p === '/api/care/todos' && method === 'GET') {
+      return json(await careTodoList(db, wsid, { sleep_days: Number(url.searchParams.get('sleep_days') || 60), upcoming_days: Number(url.searchParams.get('upcoming_days') || 7) }));
+    }
+    if (p === '/api/care/records' && method === 'GET') {
+      const cid = Number(url.searchParams.get('customer_id') || 0);
+      if (!cid) return fail('customer_id required');
+      return json({ rows: await listCareRecords(db, wsid, cid) });
+    }
+    if (p === '/api/care/records' && method === 'POST') {
+      const b = await body(request);
+      return json(await saveCareRecord(db, wsid, { ...b, operator_id: wsid }));
+    }
+
+    // ================= 数据回收站（v3.76 / 037）=================
+    if (p === '/api/recycle' && method === 'GET') {
+      return json({ rows: await recycleList(db, wsid, { type: String(url.searchParams.get('type') || '') }) });
+    }
+    if (p === '/api/recycle/restore' && method === 'POST') {
+      const b = await body(request);
+      return json(await restoreDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) }));
+    }
+    if (p === '/api/recycle/purge' && method === 'POST') {
+      const b = await body(request);
+      return json(await purgeDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) }));
+    }
+
     // 网点聚合报表（v3.5）：全部网点汇总卡片
     if (p === '/api/reports/warehouses' && method === 'GET') {
       return json(await warehouseReportList(db, wsid));

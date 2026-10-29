@@ -202,7 +202,7 @@ export async function deleteWarehouse(db, owner, id) {
 // ---------- 商品 ----------
 export async function listProducts(db, owner, opts = {}) {
   const { categoryId, warehouseId, q, lowStock, enabled, page = 1, pageSize = 50 } = opts;
-  const where = ['p.owner = ?'];
+  const where = ['p.owner = ?', 'p.deleted_at IS NULL'];  // 037 回收站：业务列表默认过滤已删除
   const params = [owner];
   if (categoryId) { where.push('p.category_id = ?'); params.push(categoryId); }
   if (warehouseId) { where.push('p.id IN (SELECT product_id FROM inventory WHERE warehouse_id=? AND owner=?)'); params.push(warehouseId, owner); }
@@ -410,8 +410,8 @@ export async function deleteProduct(db, owner, id) {
 // 客户支持绑定价格等级(tier_id，仅 customers 表有该列)；供应商保持原样。
 export const listParties = (db, table, owner) =>
   table === 'customers'
-    ? all(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.owner=? ORDER BY c.id`, [owner])
-    : all(db, `SELECT * FROM ${table} WHERE owner=? ORDER BY id`, [owner]);
+    ? all(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.owner=? AND c.deleted_at IS NULL ORDER BY c.id`, [owner])   // 037 回收站：过滤已删除
+    : all(db, `SELECT * FROM ${table} WHERE owner=? AND deleted_at IS NULL ORDER BY id`, [owner]);
 export async function createParty(db, table, owner, data) {
   const isCus = table === 'customers';
   const r = await run(db,
@@ -969,7 +969,7 @@ export async function traceBatches(db, owner, refType, refId) {
 
 // ---------- 采购单 ----------
 export async function listPurchases(db, owner, { status, page = 1, pageSize = 30 } = {}) {
-  const where = ['po.owner = ?'];
+  const where = ['po.owner = ?', 'po.deleted_at IS NULL'];  // 037 回收站：过滤已删除
   const params = [owner];
   if (status) { where.push('po.status = ?'); params.push(status); }
   const rows = await all(db,
@@ -1269,7 +1269,7 @@ export async function recomputeAllCosts(db, owner) {
 
 // ---------- 销售单（开单）----------
 export async function listSales(db, owner, { status, page = 1, pageSize = 30 } = {}) {
-  const where = ['so.owner = ?'];
+  const where = ['so.owner = ?', 'so.deleted_at IS NULL'];  // 037 回收站：过滤已删除
   const params = [owner];
   if (status) { where.push('so.status = ?'); params.push(status); }
   const rows = await all(db,
@@ -1652,7 +1652,7 @@ export async function confirmSale(db, owner, orderId, opts = {}) {
 // ---------- 调拨单 ----------
 export async function listTransfers(db, owner, { page = 1, pageSize = 30, status = '', q = '' } = {}) {
   // v3.44：状态筛选 + 单号/备注关键字；返回 total 与数量合计，供前端列表/分页展示
-  const where = ['t.owner=?'];
+  const where = ['t.owner=?', 't.deleted_at IS NULL'];  // 037 回收站：过滤已删除
   const params = [owner];
   if (status) { where.push('t.status=?'); params.push(status); }
   if (q) { where.push('(t.code LIKE ? OR t.note LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
@@ -2306,18 +2306,18 @@ export async function reportTodos(db, owner) {
   const p8 = 8 * 3600 * 1000;                                   // 北京时间偏移
   const day = new Date(now + p8).toISOString().slice(0, 10);     // 今天
   const day30 = new Date(now + p8 + 30 * 86400000).toISOString().slice(0, 10);
-  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, highS, cFollow, svcOpen, sWaitShip, pWaitIn] = await Promise.all([
-    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders WHERE owner=? AND status='draft'`, [owner]),
+  const [sDraft, sDueCus, sDueRetail, pDraft, pUnpaid, tDraft, stkCounting, stkReview, expB, lowS, highS, cFollow, svcOpen, sWaitShip, pWaitIn, appPending, msgUnread] = await Promise.all([
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders WHERE owner=? AND status='draft' AND deleted_at IS NULL`, [owner]),
     // 应收：必须挂到具体客户才算「客户欠款」，口径与 reportCockpit.receivable / 账龄分析保持一致。
     // 匿名零售单（customer_id IS NULL）不是会计意义上的应收，单列一项，避免与驾驶舱数字对不上。
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM sales_orders
-               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NOT NULL`, [owner]),
+               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NOT NULL AND deleted_at IS NULL`, [owner]),
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM sales_orders
-               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NULL`, [owner]),
-    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM purchase_orders WHERE owner=? AND status='draft'`, [owner]),
+               WHERE owner=? AND status='confirmed' AND total>settle AND customer_id IS NULL AND deleted_at IS NULL`, [owner]),
+    first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM purchase_orders WHERE owner=? AND status='draft' AND deleted_at IS NULL`, [owner]),
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total-settle),0) AS amt FROM purchase_orders
-               WHERE owner=? AND status='confirmed' AND total>settle`, [owner]),
-    first(db, `SELECT COUNT(*) AS n FROM transfers WHERE owner=? AND status='draft'`, [owner]),
+               WHERE owner=? AND status='confirmed' AND total>settle AND deleted_at IS NULL`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM transfers WHERE owner=? AND status='draft' AND deleted_at IS NULL`, [owner]),
     first(db, `SELECT COUNT(*) AS n FROM stock_takes WHERE owner=? AND status='counting'`, [owner]),
     first(db, `SELECT COUNT(*) AS n FROM stock_takes WHERE owner=? AND status='reviewing'`, [owner]),
     first(db, `SELECT
@@ -2327,19 +2327,22 @@ export async function reportTodos(db, owner) {
                WHERE owner=? AND qty>0 AND status=1 AND IFNULL(expire_at,'')<>''`,
       [day, day, day30, owner]),
     // 低库存口径与 reportLowStock 保持完全一致（含 safety_stock=0 且零库存者）
-    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=?
+    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=? AND p.deleted_at IS NULL
                AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock`, [owner]),
     // 高库存口径：设置过库存上限(max_stock>0)且当前库存 >= 上限
-    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=? AND p.max_stock > 0
+    first(db, `SELECT COUNT(*) AS n FROM products p WHERE p.owner=? AND p.deleted_at IS NULL AND p.max_stock > 0
                AND (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) >= p.max_stock`, [owner]),
-    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, now]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND deleted_at IS NULL AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, now]),
     first(db, `SELECT COUNT(*) AS n FROM service_orders WHERE owner=? AND status IN ('open','progress','settle')`, [owner]),
     // v3.72 待出库销售单：已确认但未标记出库（shipped_at IS NULL）
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM sales_orders
-               WHERE owner=? AND status='confirmed' AND shipped_at IS NULL`, [owner]),
+               WHERE owner=? AND status='confirmed' AND shipped_at IS NULL AND deleted_at IS NULL`, [owner]),
     // v3.72 待入库采购单：已确认但未标记入库（received_at IS NULL）
     first(db, `SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amt FROM purchase_orders
-               WHERE owner=? AND status='confirmed' AND received_at IS NULL`, [owner]),
+               WHERE owner=? AND status='confirmed' AND received_at IS NULL AND deleted_at IS NULL`, [owner]),
+    // 037 审批待办 + 消息未读（工作台红点合并）
+    first(db, `SELECT COUNT(*) AS n FROM approval_flows WHERE owner=? AND status='pending'`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM messages WHERE owner=? AND is_read=0`, [owner]),
   ]);
 
   const items = [];
@@ -2367,6 +2370,9 @@ export async function reportTodos(db, owner) {
   add('svc_open', '在修工单', svcOpen?.n, 'info', 'service', '待维修 / 维修中 / 待结算');
   add('low_stock', '低库存商品', lowS?.n, 'info', 'inventory', '低于安全库存，建议补货');
   add('high_stock', '高库存商品', highS?.n, 'info', 'inventory', '超过库存上限，建议促销或调拨');
+  // 037 审批待办 + 消息未读（工作台红点合并待办+未读）
+  add('approval_pending', '单据待审批', appPending?.n, 'warn', 'approvals', '提交审批的单据等待审核');
+  add('msg_unread', '未读消息', msgUnread?.n, 'info', 'messages', '系统消息未读，点击查看');
 
   const total = items.reduce((s, x) => s + x.count, 0);
   const amount = items.reduce((s, x) => s + Number(x.amount || 0), 0);
@@ -9372,4 +9378,338 @@ export async function bulkSetStockLimits(db, owner, { category_id = 0, supplier_
     updated++;
   }
   return { ok: true, updated, mode };
+}
+
+// ============================================================================
+// v3.76 高价值功能2（037）：审批流 / 消息中心 / 常用单据模板 / 草稿箱 / 客户关怀 / 数据回收站
+// ============================================================================
+
+// ---------- 单据审批流 ----------
+const APPROVAL_REF_TABLES = {
+  sale: 'sales_orders', purchase: 'purchase_orders', transfer: 'transfers', stocktake: 'stock_takes'
+};
+const APPROVAL_REF_TITLE = { sale: '销售单', purchase: '采购单', transfer: '调拨单', stocktake: '盘点单' };
+
+// 提交审批：单据须存在且未在审批中；生成 pending flow + 提交日志 + 待办消息
+export async function submitApproval(db, owner, { ref_type = '', ref_id = 0, note = '', operator_id = null, operator_name = '' } = {}) {
+  const table = APPROVAL_REF_TABLES[ref_type];
+  if (!table) return { error: 'bad_ref_type' };
+  const doc = await first(db, `SELECT id, code, total, status FROM ${table} WHERE id=? AND owner=?`, [ref_id, owner]);
+  if (!doc) return { error: 'not_found' };
+  const now = Date.now();
+  const exist = await first(db, `SELECT id, status FROM approval_flows WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+  if (exist && exist.status === 'pending') return { error: 'already_pending' };
+  if (exist) {
+    await run(db, `UPDATE approval_flows SET status='pending', submitter_id=?, submitter_name=?, submitted_at=?, review_note=?, created_at=? WHERE id=?`,
+      [operator_id, operator_name, now, note || '', now, exist.id]);
+  } else {
+    await run(db, `INSERT INTO approval_flows (owner, ref_type, ref_id, status, submitter_id, submitter_name, submitted_at, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+      [owner, ref_type, ref_id, 'pending', operator_id, operator_name, now, now]);
+  }
+  await run(db, `INSERT INTO approval_logs (owner, ref_type, ref_id, action, operator_id, operator_name, note, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+    [owner, ref_type, ref_id, 'submit', operator_id, operator_name, note || '', now]);
+  const code = doc.code || `${APPROVAL_REF_TITLE[ref_type]}#${ref_id}`;
+  await createMessage(db, owner, { type: 'approval', title: `审批待办：${code}`, body: `${operator_name || '有人'}提交了${APPROVAL_REF_TITLE[ref_type]}「${code}」待审批`, extra: JSON.stringify({ ref_type, ref_id, code }) });
+  await bumpRevision(db, owner);
+  return { ok: true, flow_id: exist ? exist.id : undefined };
+}
+
+// 审批列表：pending 全部 / 可按状态过滤；附带单据 code/金额/客户
+export async function listApprovalFlows(db, owner, { status = '', page = 1, pageSize = 30 } = {}) {
+  const cond = ['owner = ?'];
+  const params = [owner];
+  if (status) { cond.push('status = ?'); params.push(status); }
+  const total = (await first(db, `SELECT COUNT(*) AS n FROM approval_flows WHERE ${cond.join(' AND ')}`, params)).n;
+  const rows = await all(db, `SELECT * FROM approval_flows WHERE ${cond.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  const out = [];
+  for (const f of rows) {
+    const table = APPROVAL_REF_TABLES[f.ref_type];
+    let doc = null;
+    if (table) {
+      doc = await first(db, `SELECT id, code, total, status, customer_id, supplier_id, from_wh, to_wh FROM ${table} WHERE id=?`, [f.ref_id]);
+      if (doc && (f.ref_type === 'sale')) doc.party_name = (await first(db, `SELECT name FROM customers WHERE id=?`, [doc.customer_id]) || {}).name || '';
+      if (doc && (f.ref_type === 'purchase')) doc.party_name = (await first(db, `SELECT name FROM suppliers WHERE id=?`, [doc.supplier_id]) || {}).name || '';
+      if (doc && f.ref_type === 'transfer') {
+        const ws = await all(db, `SELECT id, name FROM warehouses WHERE id IN (?,?)`, [doc.from_wh, doc.to_wh]);
+        const m = Object.fromEntries(ws.map(w => [w.id, w.name]));
+        doc.party_name = `${m[doc.from_wh] || '?'} → ${m[doc.to_wh] || '?'}`;
+      }
+    }
+    out.push({ ...f, doc: doc ? { code: doc.code, total: doc.total, status: doc.status, party_name: doc.party_name || '' } : null });
+  }
+  return { rows: out, total, page, pageSize };
+}
+
+// 审批/驳回：仅 pending 可审；写 flow 终态 + 动作日志 + 结果消息
+export async function reviewApproval(db, owner, flowId, { approve = true, note = '', operator_id = null, operator_name = '' } = {}) {
+  const f = await first(db, `SELECT * FROM approval_flows WHERE id=? AND owner=?`, [flowId, owner]);
+  if (!f) return { error: 'not_found' };
+  if (f.status !== 'pending') return { error: 'not_pending' };
+  const now = Date.now();
+  const st = approve ? 'approved' : 'rejected';
+  await run(db, `UPDATE approval_flows SET status=?, reviewer_id=?, reviewer_name=?, reviewed_at=?, review_note=? WHERE id=?`,
+    [st, operator_id, operator_name, now, note || '', flowId]);
+  await run(db, `INSERT INTO approval_logs (owner, ref_type, ref_id, action, operator_id, operator_name, note, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+    [owner, f.ref_type, f.ref_id, approve ? 'approve' : 'reject', operator_id, operator_name, note || '', now]);
+  const table = APPROVAL_REF_TABLES[f.ref_type];
+  const code = table ? ((await first(db, `SELECT code FROM ${table} WHERE id=?`, [f.ref_id])) || {}).code || `${APPROVAL_REF_TITLE[f.ref_type]}#${f.ref_id}` : `#${f.ref_id}`;
+  await createMessage(db, owner, { type: 'approval', title: `${APPROVAL_REF_TITLE[f.ref_type]}「${code}」${approve ? '已通过' : '已驳回'}`, body: `${operator_name || '审批人'}${approve ? '通过了' : '驳回了'}${APPROVAL_REF_TITLE[f.ref_type]}「${code}」${note ? '：' + note : ''}`, extra: JSON.stringify({ ref_type: f.ref_type, ref_id: f.ref_id, code }) });
+  await bumpRevision(db, owner);
+  return { ok: true, status: st };
+}
+
+// 审批记录（随单展示）
+export async function listApprovalLogs(db, owner, { ref_type = '', ref_id = 0 } = {}) {
+  if (!ref_type || !ref_id) return [];
+  return all(db, `SELECT * FROM approval_logs WHERE owner=? AND ref_type=? AND ref_id=? ORDER BY id ASC`, [owner, ref_type, ref_id]);
+}
+
+// 单条单据的审批流（详情页/开单页展示状态）
+export async function getApprovalFlow(db, owner, ref_type, ref_id) {
+  return first(db, `SELECT * FROM approval_flows WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+}
+
+export async function countPendingApprovals(db, owner) {
+  return (await first(db, `SELECT COUNT(*) AS n FROM approval_flows WHERE owner=? AND status='pending'`, [owner])).n;
+}
+
+// ---------- 消息中心 ----------
+export async function createMessage(db, owner, { type = 'system', title = '', body = '', extra = '' } = {}) {
+  await run(db, `INSERT INTO messages (owner, type, title, body, extra, is_read, created_at) VALUES (?,?,?,?,?,0,?)`,
+    [owner, type, title || '', body || '', extra || '', Date.now()]);
+}
+
+export async function listMessages(db, owner, { page = 1, pageSize = 30, unread_only = false } = {}) {
+  const cond = ['owner = ?'];
+  const params = [owner];
+  if (unread_only) { cond.push('is_read = 0'); }
+  const total = (await first(db, `SELECT COUNT(*) AS n FROM messages WHERE ${cond.join(' AND ')}`, params)).n;
+  const rows = await all(db, `SELECT * FROM messages WHERE ${cond.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { rows, total, page, pageSize };
+}
+
+export async function markMessageRead(db, owner, id) {
+  await run(db, `UPDATE messages SET is_read=1 WHERE id=? AND owner=?`, [id, owner]);
+  return { ok: true };
+}
+
+export async function markAllMessagesRead(db, owner) {
+  await run(db, `UPDATE messages SET is_read=1 WHERE owner=? AND is_read=0`, [owner]);
+  return { ok: true };
+}
+
+export async function unreadMessageCount(db, owner) {
+  return (await first(db, `SELECT COUNT(*) AS n FROM messages WHERE owner=? AND is_read=0`, [owner])).n;
+}
+
+// ---------- 常用单据模板 ----------
+export async function saveDocTemplate(db, owner, { id = 0, name = '', ref_type = 'sale', customer_id = null, discount_type = '', discount_value = 0, note = '', items = '' } = {}) {
+  if (!name) return { error: 'name_required' };
+  if (!['sale', 'purchase', 'transfer'].includes(ref_type)) ref_type = 'sale';
+  const now = Date.now();
+  const it = typeof items === 'string' ? items : JSON.stringify(items || []);
+  if (id) {
+    const r = await run(db, `UPDATE doc_templates SET name=?, ref_type=?, customer_id=?, discount_type=?, discount_value=?, note=?, items=?, updated_at=? WHERE id=? AND owner=?`,
+      [name, ref_type, customer_id, discount_type, discount_value, note || '', it, now, id, owner]);
+    if (!r || r.changes === 0) return { error: 'not_found' };
+  } else {
+    await run(db, `INSERT INTO doc_templates (owner, name, ref_type, customer_id, discount_type, discount_value, note, items, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      [owner, name, ref_type, customer_id, discount_type, discount_value, note || '', it, now, now]);
+  }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+export async function listDocTemplates(db, owner, { ref_type = '' } = {}) {
+  const cond = ['owner = ?'];
+  const params = [owner];
+  if (ref_type) { cond.push('ref_type = ?'); params.push(ref_type); }
+  const rows = await all(db, `SELECT * FROM doc_templates WHERE ${cond.join(' AND ')} ORDER BY id DESC`, params);
+  const out = [];
+  for (const t of rows) {
+    let customer_name = '';
+    if (t.customer_id) { customer_name = ((await first(db, `SELECT name FROM customers WHERE id=?`, [t.customer_id])) || {}).name || ''; }
+    out.push({ ...t, customer_name, item_count: (() => { try { return JSON.parse(t.items || '[]').length; } catch (_) { return 0; } })() });
+  }
+  return out;
+}
+
+export async function deleteDocTemplate(db, owner, id) {
+  await run(db, `DELETE FROM doc_templates WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 草稿箱（聚合各单据类型 draft；草稿不参与库存/财务，仅 draft 可删） ----------
+const DRAFT_VIEWS = [
+  { ref_type: 'sale', table: 'sales_orders', title: '销售单', code_prefix: 'SA' },
+  { ref_type: 'purchase', table: 'purchase_orders', title: '采购单', code_prefix: 'PR' },
+  { ref_type: 'transfer', table: 'transfers', title: '调拨单', code_prefix: 'TR' },
+];
+export async function listDrafts(db, owner) {
+  const out = [];
+  for (const v of DRAFT_VIEWS) {
+    const rows = await all(db, `SELECT * FROM ${v.table} WHERE owner=? AND status='draft' ORDER BY id DESC LIMIT 100`, [owner]);
+    for (const r of rows) {
+      let party_name = '';
+      if (v.ref_type === 'sale' && r.customer_id) party_name = ((await first(db, `SELECT name FROM customers WHERE id=?`, [r.customer_id])) || {}).name || '';
+      if (v.ref_type === 'purchase' && r.supplier_id) party_name = ((await first(db, `SELECT name FROM suppliers WHERE id=?`, [r.supplier_id])) || {}).name || '';
+      out.push({ ref_type: v.ref_type, ref_id: r.id, code: r.code, title: v.title, total: r.total, party_name, note: r.note || '', created_at: r.created_at, status: r.status });
+    }
+  }
+  out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  return out;
+}
+
+export async function deleteDraft(db, owner, { ref_type = '', ref_id = 0 } = {}) {
+  const v = DRAFT_VIEWS.find(x => x.ref_type === ref_type);
+  if (!v) return { error: 'bad_ref_type' };
+  const d = await first(db, `SELECT id, status FROM ${v.table} WHERE id=? AND owner=?`, [ref_id, owner]);
+  if (!d) return { error: 'not_found' };
+  if (d.status !== 'draft') return { error: 'not_draft' };
+  await run(db, `DELETE FROM ${v.table} WHERE id=? AND owner=?`, [ref_id, owner]);
+  await run(db, `DELETE FROM ${v.ref_type === 'sale' ? 'sales_items' : v.ref_type === 'purchase' ? 'purchase_items' : 'transfer_items'} WHERE ${v.ref_type === 'sale' ? 'sale_id' : v.ref_type === 'purchase' ? 'purchase_id' : 'transfer_id'}=?`, [ref_id]);
+  await run(db, `DELETE FROM approval_flows WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+  await run(db, `DELETE FROM approval_logs WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 客户关怀计划 ----------
+export async function saveCareRecord(db, owner, { customer_id = 0, contact_way = '', content = '', next_follow_at = null, operator_id = null, operator_name = '' } = {}) {
+  if (!customer_id) return { error: 'customer_required' };
+  const c = await first(db, `SELECT id FROM customers WHERE id=? AND owner=?`, [customer_id, owner]);
+  if (!c) return { error: 'not_found' };
+  await run(db, `INSERT INTO care_records (owner, customer_id, contact_way, content, next_follow_at, operator_id, operator_name, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+    [owner, customer_id, contact_way || '', content || '', next_follow_at || null, operator_id, operator_name || '', Date.now()]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+export async function listCareRecords(db, owner, customerId) {
+  return all(db, `SELECT * FROM care_records WHERE owner=? AND customer_id=? ORDER BY id DESC LIMIT 100`, [owner, customerId]);
+}
+
+// 待关怀：沉睡客户（超 sleep_days 未购，且从未在关怀中）、生日客户（birthday 月内）、待跟进（next_follow_at 到期）
+export async function careTodoList(db, owner, { sleep_days = 60, upcoming_days = 7 } = {}) {
+  const now = Date.now();
+  const p8 = 8 * 3600 * 1000;
+  const today = new Date(now + p8).toISOString().slice(0, 10);
+  const monthAhead = new Date(now + p8 + upcoming_days * 86400000).toISOString().slice(0, 10);
+  const sleep = Number(sleep_days) || 60;
+  const items = [];
+  const sleepRows = await all(db, `SELECT c.id, c.name, c.phone, c.rfm_r, c.rfm_label FROM customers c
+    WHERE c.owner=? AND c.deleted_at IS NULL AND (c.rfm_r > ? OR (c.rfm_r <= 0 AND (SELECT COUNT(*) FROM sales_orders so WHERE so.owner=c.owner AND so.customer_id=c.id AND so.status='confirmed' AND so.deleted_at IS NULL)=0)) ORDER BY c.rfm_r DESC LIMIT 200`, [owner, sleep]);
+  for (const r of sleepRows) {
+    const lastCare = await first(db, `SELECT MAX(created_at) AS t FROM care_records WHERE owner=? AND customer_id=?`, [owner, r.id]);
+    const lastCareDay = lastCare && lastCare.t ? Math.floor((now - lastCare.t) / 86400000) : -1;
+    if (lastCareDay >= 0 && lastCareDay <= sleep) continue;
+    items.push({ kind: 'sleep', customer_id: r.id, name: r.name, phone: r.phone || '', reason: `沉睡客户（${Math.round(r.rfm_r || 0)}天未消费${r.rfm_label ? ' · ' + r.rfm_label : ''}）` });
+  }
+  const bdayRows = await all(db, `SELECT c.id, c.name, c.phone, c.birthday FROM customers c
+    WHERE c.owner=? AND c.deleted_at IS NULL AND c.birthday IS NOT NULL AND c.birthday > 0`, [owner]);
+  for (const r of bdayRows) {
+    const dt = new Date(r.birthday);
+    if (dt.getMonth() === new Date(now + p8).getMonth()) {
+      items.push({ kind: 'birthday', customer_id: r.id, name: r.name, phone: r.phone || '', reason: `本月生日（${dt.getMonth() + 1}月${dt.getDate()}日）` });
+    }
+  }
+  const followRows = await all(db, `SELECT c.id, c.name, c.phone, c.next_follow_at FROM customers c
+    WHERE c.owner=? AND c.deleted_at IS NULL AND c.next_follow_at IS NOT NULL AND c.next_follow_at <= ?`, [owner, now + upcoming_days * 86400000]);
+  for (const r of followRows) {
+    const overdue = r.next_follow_at < now;
+    items.push({ kind: 'follow', customer_id: r.id, name: r.name, phone: r.phone || '', reason: overdue ? `跟进已逾期（${Math.floor((now - r.next_follow_at) / 86400000)}天）` : `${upcoming_days}天内需跟进` });
+  }
+  const seen = new Set();
+  const uniq = items.filter(i => { const k = i.kind + ':' + i.customer_id; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { rows: uniq, generated_at: now };
+}
+
+// ---------- 数据回收站（软删除 / 恢复 / 彻底删除） ----------
+const RECYCLE_TYPES = [
+  { type: 'product', table: 'products', title: '商品', name_col: 'name' },
+  { type: 'customer', table: 'customers', title: '客户', name_col: 'name' },
+  { type: 'supplier', table: 'suppliers', title: '供应商', name_col: 'name' },
+  { type: 'sale', table: 'sales_orders', title: '销售单', name_col: 'code', sub: 'total' },
+  { type: 'purchase', table: 'purchase_orders', title: '采购单', name_col: 'code', sub: 'total' },
+  { type: 'transfer', table: 'transfers', title: '调拨单', name_col: 'code', sub: 'total' },
+];
+export async function recycleList(db, owner, { type = '' } = {}) {
+  const out = [];
+  for (const t of RECYCLE_TYPES) {
+    if (type && t.type !== type) continue;
+    const rows = await all(db, `SELECT * FROM ${t.table} WHERE owner=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500`, [owner]);
+    for (const r of rows) {
+      out.push({ type: t.type, title: t.title, id: r.id, name: r[t.name_col] || '', sub: t.sub ? r[t.sub] : '', deleted_at: r.deleted_at });
+    }
+  }
+  out.sort((a, b) => (b.deleted_at || 0) - (a.deleted_at || 0));
+  return out;
+}
+
+export async function restoreDeleted(db, owner, { type = '', id = 0 } = {}) {
+  const t = RECYCLE_TYPES.find(x => x.type === type);
+  if (!t) return { error: 'bad_type' };
+  const r = await run(db, `UPDATE ${t.table} SET deleted_at=NULL WHERE id=? AND owner=?`, [id, owner]);
+  if (!r || r.changes === 0) return { error: 'not_found' };
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 彻底删除：商品需先做历史引用校验（被销售/采购/调拨/退货引用则拒绝，保留台账）
+export async function purgeDeleted(db, owner, { type = '', id = 0 } = {}) {
+  const t = RECYCLE_TYPES.find(x => x.type === type);
+  if (!t) return { error: 'bad_type' };
+  const row = await first(db, `SELECT id FROM ${t.table} WHERE id=? AND owner=? AND deleted_at IS NOT NULL`, [id, owner]);
+  if (!row) return { error: 'not_found' };
+  if (type === 'product') {
+    const refTables = ['sales_items', 'purchase_items', 'transfer_items', 'sales_return_items', 'purchase_return_items'];
+    for (const tb of refTables) {
+      const hit = await first(db, `SELECT 1 AS u FROM ${tb} WHERE product_id=? LIMIT 1`, [id]);
+      if (hit) return { error: 'in_use', msg: '该商品已被销售/采购/调拨/退货单据引用，无法彻底删除（历史台账须保留）' };
+    }
+    await run(db, `DELETE FROM stock_logs WHERE owner=? AND product_id=?`, [owner, id]);
+    await run(db, `DELETE FROM inventory WHERE owner=? AND product_id=?`, [owner, id]);
+    await run(db, `DELETE FROM product_prices WHERE owner=? AND product_id=?`, [owner, id]);
+    await run(db, `DELETE FROM batch_moves WHERE owner=? AND product_id=?`, [owner, id]);
+    await run(db, `DELETE FROM product_batches WHERE owner=? AND product_id=?`, [owner, id]);
+    await run(db, `DELETE FROM product_model_fit WHERE owner=? AND product_id=?`, [owner, id]);
+  }
+  await run(db, `DELETE FROM ${t.table} WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 软删除入口（替换原硬删） ----------
+export async function softDeleteProduct(db, owner, id) {
+  const p = await first(db, `SELECT id FROM products WHERE id=? AND owner=?`, [id, owner]);
+  if (!p) return { error: 'not_found' };
+  await run(db, `UPDATE products SET deleted_at=? WHERE id=? AND owner=?`, [Date.now(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+export async function softDeleteParty(db, table, owner, id) {
+  if (table !== 'customers' && table !== 'suppliers') return { error: 'bad_table' };
+  const p = await first(db, `SELECT id FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
+  if (!p) return { error: 'not_found' };
+  await run(db, `UPDATE ${table} SET deleted_at=? WHERE id=? AND owner=?`, [Date.now(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// 单据软删除：仅 draft 可删进回收站（confirmed 走既有作废回滚）
+export async function softDeleteOrder(db, owner, { ref_type = '', ref_id = 0 } = {}) {
+  const v = DRAFT_VIEWS.find(x => x.ref_type === ref_type);
+  if (!v) return { error: 'bad_ref_type' };
+  const d = await first(db, `SELECT id, status FROM ${v.table} WHERE id=? AND owner=?`, [ref_id, owner]);
+  if (!d) return { error: 'not_found' };
+  if (d.status !== 'draft') return { error: 'not_draft', msg: '仅草稿单据可删除（已确认单据请用作废）' };
+  await run(db, `UPDATE ${v.table} SET deleted_at=? WHERE id=? AND owner=?`, [Date.now(), ref_id, owner]);
+  await run(db, `DELETE FROM approval_flows WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+  await run(db, `DELETE FROM approval_logs WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
+  await bumpRevision(db, owner);
+  return { ok: true };
 }
