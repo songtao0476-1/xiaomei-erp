@@ -30,7 +30,7 @@ import {
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
   bumpSalePrintCount, bumpPurchasePrintCount, listPrintLogs,
-  returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn,
+  returnableOfSale, createSaleReturn, getSaleReturn, getSaleReturnDetail, getSaleReturnItems, listSaleReturns, confirmSaleReturn, cancelSaleReturn, returnPrintData,
   returnableOfPurchase, createPurchaseReturn, getPurchaseReturn, getPurchaseReturnDetail, getPurchaseReturnItems, listPurchaseReturns, confirmPurchaseReturn, cancelPurchaseReturn,
   createOrReuseShare, getShareByToken, signShare, listShareForOrder, revokeShare, revokeAllActiveShares,
   getShareRoles, setShareRoles,
@@ -78,6 +78,13 @@ import {
   // v3.52 工作台布局（账套级 KV）与客户出库记忆（只读聚合）
   getDashLayout, setDashLayout, dashLayoutMeta,
   getCustomerReorder,
+  // v3.71 会员营销 / 零售收银 / 借入借出 / 业绩提成
+  listMembers, getMember, createMember, updateMember, deleteMember,
+  rechargeMember, adjustMemberPoints, listMemberPointsLog, listMemberRecharges, listMemberConsumes,
+  listCoupons, issueCoupon, voidCoupon,
+  createPosSale,
+  listBorrowOrders, getBorrowOrder, getBorrowItems, createBorrowOrder, returnBorrowOrder, deleteBorrowOrder,
+  commissionStats, commissionDetail,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
 } from './store.js';
@@ -1877,6 +1884,15 @@ export default {
         if (method === 'GET') { const o = await getPurchaseReturnDetail(db, id, wsid); if (!o) return fail('not found', 404); o.items = await getPurchaseReturnItems(db, id); return json(o); }
       }
     }
+    // 退货单打印数据：销售退货 /api/returns/:id/print（kind=sale）、采购退货 /api/purchase-returns/:id/print（kind=purchase）
+    {
+      const m = p.match(/^\/api\/returns\/(\d+)\/print$/);
+      if (m && method === 'GET') { const d = await returnPrintData(db, wsid, +m[1], 'sale'); if (!d) return fail('not found', 404); return json(d); }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-returns\/(\d+)\/print$/);
+      if (m && method === 'GET') { const d = await returnPrintData(db, wsid, +m[1], 'purchase'); if (!d) return fail('not found', 404); return json(d); }
+    }
     // 销售出库单打印数据（含客户/仓库快照 + 明细条码）。confirmed/草稿均可预览打印。
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/print$/);
@@ -3004,6 +3020,131 @@ export default {
       return json(r);
     }
 
+    // ============ v3.71 会员营销 / 零售收银 / 借入借出 / 业绩提成 ============
+    if (p === '/api/members' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listMembers(db, wsid, { keyword: q.get('keyword') || '', limit: +(q.get('limit') || 200) }));
+    }
+    if (p === '/api/members' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await createMember(db, wsid, await body(request));
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'members'); return json(r);
+    }
+    if (p === '/api/members/points-log' && method === 'GET') {
+      const q = url.searchParams; const mid = +(q.get('member_id') || 0);
+      return json({ rows: mid ? await listMemberPointsLog(db, wsid, mid, +(q.get('limit') || 100)) : [] });
+    }
+    if (p === '/api/members/recharges' && method === 'GET') {
+      const q = url.searchParams; const mid = +(q.get('member_id') || 0);
+      return json({ rows: mid ? await listMemberRecharges(db, wsid, mid, +(q.get('limit') || 100)) : [] });
+    }
+    if (p === '/api/members/consumes' && method === 'GET') {
+      const q = url.searchParams; const mid = +(q.get('member_id') || 0);
+      return json({ rows: mid ? await listMemberConsumes(db, wsid, mid, +(q.get('limit') || 50)) : [] });
+    }
+    {
+      const m = p.match(/^\/api\/members\/(\d+)$/);
+      if (m) {
+        const mid = +m[1];
+        if (method === 'GET') { const o = await getMember(db, wsid, mid); if (!o) return fail('not found', 404); return json(o); }
+        if (method === 'PUT') {
+          if (!(await may('sale','edit'))) return fail('no_permission', 403);
+          const r = await updateMember(db, wsid, mid, await body(request));
+          if (r.error) return fail(r.error, 400); notify(env, wsid, 'members'); return json(r);
+        }
+        if (method === 'DELETE') {
+          if (!(await may('sale','delete'))) return fail('no_permission', 403);
+          const r = await deleteMember(db, wsid, mid);
+          if (r.error) return fail(r.error, 400); notify(env, wsid, 'members'); return json(r);
+        }
+      }
+    }
+    if (p === '/api/members/recharge' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      const r = await rechargeMember(db, wsid, +b.member_id, b);
+      if (r.error) return fail(r.error, 400); notify(env, wsid, 'members'); return json(r);
+    }
+    if (p === '/api/members/adjust-points' && method === 'POST') {
+      if (!(await may('sale','edit'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await adjustMemberPoints(db, wsid, +b.member_id, b);
+      if (r.error) return fail(r.error, 400); notify(env, wsid, 'members'); return json(r);
+    }
+    if (p === '/api/coupons' && method === 'GET') {
+      const q = url.searchParams;
+      return json({ rows: await listCoupons(db, wsid, { status: q.get('status') || '', member_id: +(q.get('member_id') || 0), limit: +(q.get('limit') || 200) }) });
+    }
+    if (p === '/api/coupons' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await issueCoupon(db, wsid, await body(request));
+      if (r.error) return fail(r.error, 400); notify(env, wsid, 'coupons'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/coupons\/(\d+)\/void$/);
+      if (m && method === 'POST') {
+        if (!(await may('sale','edit'))) return fail('no_permission', 403);
+        const r = await voidCoupon(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400); notify(env, wsid, 'coupons'); return json(r);
+      }
+    }
+    if (p === '/api/pos/sale' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const r = await createPosSale(db, wsid, await body(request));
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'sales'); notify(env, wsid, 'members');
+      return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/pos\/sale\/(\d+)\/print$/);
+      if (m && method === 'GET') {
+        const d = await salePrintData(db, wsid, +m[1]);
+        if (!d) return fail('not found', 404); return json(d);
+      }
+    }
+    if (p === '/api/borrows' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listBorrowOrders(db, wsid, { status: q.get('status') || '', kind: q.get('kind') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30) }));
+    }
+    if (p === '/api/borrows' && method === 'POST') {
+      if (!(await may('inventory','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      const r = await createBorrowOrder(db, wsid, b, b.items || []);
+      if (r.error) return fail(r.error, 400); notify(env, wsid, 'inventory'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/borrows\/(\d+)\/return$/);
+      if (m && method === 'POST') {
+        if (!(await may('inventory','audit'))) return fail('no_permission', 403);
+        const r = await returnBorrowOrder(db, wsid, +m[1]);
+        if (r.error) return fail(r.error, 400); notify(env, wsid, 'inventory'); return json(r);
+      }
+    }
+    {
+      const m = p.match(/^\/api\/borrows\/(\d+)$/);
+      if (m) {
+        if (method === 'GET') { const o = await getBorrowOrder(db, wsid, +m[1]); if (!o) return fail('not found', 404); o.items = await getBorrowItems(db, +m[1]); return json(o); }
+        if (method === 'DELETE') {
+          if (!(await may('inventory','delete'))) return fail('no_permission', 403);
+          const r = await deleteBorrowOrder(db, wsid, +m[1]);
+          if (r.error) return fail(r.error, 400); notify(env, wsid, 'inventory'); return json(r);
+        }
+      }
+    }
+    if (p === '/api/commission/stats' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await commissionStats(db, wsid, { from: q.get('from') || '', to: q.get('to') || '', emp_id: +(q.get('emp_id') || 0) }));
+    }
+    if (p === '/api/commission/detail' && method === 'GET') {
+      const q = url.searchParams;
+      return json({ rows: await commissionDetail(db, wsid, { emp_id: +(q.get('emp_id') || 0), from: q.get('from') || '', to: q.get('to') || '', limit: +(q.get('limit') || 100) }) });
+    }
     return fail('not_found', 404);
   },
 

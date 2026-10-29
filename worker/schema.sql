@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS products (
   sale_price REAL DEFAULT 0,         -- 售价
   image_key TEXT,                    -- R2 key
   barcode TEXT,                      -- v3.46 扫码别名串（多值空格分隔；商品编码本身亦可扫）
+  attrs TEXT DEFAULT '[]',           -- v3.71 多属性 JSON（键值对对象，如 {"颜色":"红色"}）
+  barcodes TEXT DEFAULT '[]',        -- v3.71 副条码 JSON 数组（扫码枪可直接命中）
   safety_stock REAL DEFAULT 0,       -- 安全库存（低库存预警线）
   material_code TEXT,                -- v3.46 商品编码（权威列；sku 为其镜像）
   model TEXT,                        -- v3.46 兼容镜像（= spec，供存量打印/机型回退复用）
@@ -190,6 +192,16 @@ CREATE TABLE IF NOT EXISTS sales_orders (
   maker_name TEXT DEFAULT '',        -- 制单人姓名快照
   maker_user_id INTEGER,             -- -> users.id (制单人账号,审计)
   print_count INTEGER NOT NULL DEFAULT 0,  -- 单据打印次数（每次打印+1，回显「第 N 次打印」）
+  member_id INTEGER,                        -- v3.71 会员（POS/零售消费关联）
+  points_earned REAL DEFAULT 0,             -- v3.71 本次获积分
+  points_used REAL DEFAULT 0,               -- v3.71 本次用积分
+  points_discount REAL DEFAULT 0,           -- v3.71 积分抵扣金额
+  balance_paid REAL DEFAULT 0,              -- v3.71 储值支付金额
+  coupon_id INTEGER,                        -- v3.71 使用的优惠券
+  coupon_discount REAL DEFAULT 0,           -- v3.71 券抵扣金额
+  salesperson_emp_id INTEGER,               -- v3.71 经手业务员（业绩提成归属）
+  commission_rate REAL DEFAULT 0,           -- v3.71 提成比例(%)
+  commission_amount REAL DEFAULT 0,         -- v3.71 提成金额
   created_at INTEGER NOT NULL,
   FOREIGN KEY(customer_id) REFERENCES customers(id),
   FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
@@ -1221,3 +1233,88 @@ CREATE TABLE IF NOT EXISTS fund_transfers (
 );
 CREATE INDEX IF NOT EXISTS idx_ft_owner ON fund_transfers(owner);
 CREATE INDEX IF NOT EXISTS idx_ft_owner_created ON fund_transfers(owner, created_at);
+
+-- ========== v3.71 会员营销（会员档案 + 积分 + 储值 + 优惠券） ==========
+CREATE TABLE IF NOT EXISTS members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT DEFAULT '',
+  level TEXT DEFAULT '普通会员',
+  points REAL DEFAULT 0,          -- 积分余额
+  balance REAL DEFAULT 0,         -- 储值余额
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_member_owner ON members(owner);
+
+CREATE TABLE IF NOT EXISTS member_points_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  member_id INTEGER NOT NULL,
+  change REAL NOT NULL,           -- 正=增加 负=扣减
+  reason TEXT DEFAULT '',
+  ref_type TEXT DEFAULT '',       -- consume | recharge | manual | used
+  ref_id INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mpl_member ON member_points_log(member_id);
+
+CREATE TABLE IF NOT EXISTS member_recharges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  member_id INTEGER NOT NULL,
+  amount REAL NOT NULL,           -- 充值金额
+  method TEXT DEFAULT '现金',
+  note TEXT DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mr_member ON member_recharges(member_id);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  member_id INTEGER NOT NULL,
+  title TEXT DEFAULT '',          -- 券名，如「满100减10」
+  kind TEXT DEFAULT 'full_reduce',
+  threshold REAL DEFAULT 0,       -- 满 X 可用
+  value REAL DEFAULT 0,           -- 减 Y 元
+  status TEXT DEFAULT 'active',   -- active | used | void
+  ref_sale_id INTEGER,
+  used_at INTEGER,
+  issued_at INTEGER NOT NULL,
+  note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_coupon_member ON coupons(member_id);
+CREATE INDEX IF NOT EXISTS idx_coupon_status ON coupons(status);
+
+-- ========== v3.71 借入借出（单据 + 归还回写库存） ==========
+CREATE TABLE IF NOT EXISTS borrow_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  kind TEXT NOT NULL,             -- in=借入 | out=借出
+  warehouse_id INTEGER NOT NULL,  -- 生效仓库（库存变动落此仓）
+  party_name TEXT DEFAULT '',     -- 往来单位
+  party_phone TEXT DEFAULT '',
+  status TEXT DEFAULT 'open',     -- open | closed
+  total_qty REAL DEFAULT 0,
+  returned_qty REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  created_at INTEGER NOT NULL,
+  returned_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_borrow_owner ON borrow_orders(owner);
+
+CREATE TABLE IF NOT EXISTS borrow_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  order_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  product_name TEXT DEFAULT '',
+  unit TEXT DEFAULT '',
+  qty REAL DEFAULT 0,
+  returned_qty REAL DEFAULT 0,    -- 已归还数量
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_borrow_items_order ON borrow_items(order_id);

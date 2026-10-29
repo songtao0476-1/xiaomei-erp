@@ -305,14 +305,15 @@ export async function createProduct(db, owner, data) {
     if (dup) return { error: 'model_dup' };
   }
   const r = await run(db,
-    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO products(owner,sku,name,category_id,spec,unit,cost_price,sale_price,image_key,barcode,safety_stock,retail_price,wholesale_price,min_sale_price,max_stock,big_unit,big_ratio,material_code,model,note,track_batch,shelf_life_days,expire_warn_days,machine_model_id,serial_tracked,warranty_months,attrs,barcodes,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, ncode.sku, data.name, data.category_id || null, nspec.spec, data.unit || '个',
      data.cost_price || 0, data.sale_price || 0, data.image_key || null, ncode.barcode, data.safety_stock || 0,
      data.retail_price || 0, data.wholesale_price || 0, data.min_sale_price || 0, data.max_stock || 0,
      data.big_unit || '', data.big_ratio || 1, ncode.material_code, nspec.model, data.note || '',
      data.track_batch ? 1 : 0, Number(data.shelf_life_days || 0), Number(data.expire_warn_days || 30), mmid,
-     data.serial_tracked ? 1 : 0, Number(data.warranty_months || 0), Date.now()]);
+     data.serial_tracked ? 1 : 0, Number(data.warranty_months || 0),
+     JSON.stringify(data.attrs || []), JSON.stringify(data.barcodes || []), Date.now()]);
   await bumpRevision(db, owner);
   return lid(r);
 }
@@ -371,8 +372,8 @@ export async function updateProduct(db, owner, id, data) {
   // v3.49 序列号开关与质保月数：强制数值化，避免前端传 "1"/"" 造成 INTEGER 列类型漂移
   if ('serial_tracked' in data) data.serial_tracked = data.serial_tracked ? 1 : 0;
   if ('warranty_months' in data) data.warranty_months = Number(data.warranty_months || 0);
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','retail_price','wholesale_price','min_sale_price','max_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months']) {
-    if (k in data) { fields.push(`${k}=?`); params.push(data[k]); }
+  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','retail_price','wholesale_price','min_sale_price','max_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months','attrs','barcodes']) {
+    if (k in data) { fields.push(`${k}=?`); params.push(k === 'attrs' || k === 'barcodes' ? JSON.stringify(data[k] || []) : data[k]); }
   }
   if (!fields.length) return;
   params.push(id, owner);
@@ -1373,18 +1374,39 @@ export async function createSale(db, owner, data, items) {
   const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
   const maker_name       = String(data.maker_name ?? '').trim();
   const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
+  // v3.71：会员消费（积分/储值/券）+ 员工业绩提成 + 折扣（修复 v3.47 折扣字段草稿阶段丢失）
+  const member_id         = data.member_id          ? Number(data.member_id)          : null;
+  const salesperson_emp_id= data.salesperson_emp_id ? Number(data.salesperson_emp_id) : null;
+  const commission_rate   = Number(data.commission_rate   || 0);
+  const commission_amount = Number(data.commission_amount || 0);
+  const points_earned     = Number(data.points_earned     || 0);
+  const points_used       = Number(data.points_used       || 0);
+  const points_discount   = Number(data.points_discount   || 0);
+  const balance_paid      = Number(data.balance_paid      || 0);
+  const coupon_id         = data.coupon_id ? Number(data.coupon_id) : null;
+  const coupon_discount   = Number(data.coupon_discount   || 0);
+  const discount_type     = data.discount_type !== undefined ? String(data.discount_type || '') : '';
+  const discount_value    = Number(data.discount_value || 0);
   const r = await run(db,
     `INSERT INTO sales_orders(
        owner, code, customer_id, warehouse_id, status, total, profit, pay_method, note,
        machine_model_id, machine_no,
        receiver_emp_id, receiver_name,
        maker_emp_id, maker_name, maker_user_id,
+       discount_type, discount_value,
+       member_id, points_earned, points_used, points_discount, balance_paid,
+       coupon_id, coupon_discount,
+       salesperson_emp_id, commission_rate, commission_amount,
        created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '',
      machine_model_id, machine_no,
      receiver_emp_id, receiver_name,
      maker_emp_id, maker_name, maker_user_id,
+     discount_type, discount_value,
+     member_id, points_earned, points_used, points_discount, balance_paid,
+     coupon_id, coupon_discount,
+     salesperson_emp_id, commission_rate, commission_amount,
      Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
@@ -1440,6 +1462,16 @@ async function writeSaleItems(db, owner, orderId, items) {
        // v3.49 行上锁定的序列号：入库即规范化（去空白+大写），与 product_serials.sn 同口径
        normSerialList(it.serial_nos).join(',')]);
   }
+}
+// v3.71 修复：v3.47 引入 discount_type/discount_value 后 calcDiscount 一直未定义，
+// 导致带折扣的单据 recomputeSale 运行时抛 ReferenceError（静态 node --check 查不出）。
+// 折扣类型：amount=折扣额(元) | percent/rate=折扣率(%)
+function calcDiscount(type, value, total) {
+  const v = Number(value || 0);
+  if (!v || !type) return 0;
+  const t = String(type).toLowerCase();
+  if (t === 'percent' || t === 'rate') return +(total * v / 100).toFixed(2);
+  return +Math.min(v, Math.max(0, total)).toFixed(2);
 }
 async function recomputeSale(db, orderId) {
   const items = await all(db, `SELECT qty, price, cost FROM sales_items WHERE order_id=?`, [orderId]);
@@ -7854,4 +7886,440 @@ export async function bulkImportParties(db, owner, table, rows) {
     } catch (e) { errors.push({ row: i + 2, msg: e.message }); }
   }
   return { ok: true, imported, failed: errors.length, errors };
+}
+
+// ============================================================================
+// v3.71 会员营销：档案 / 积分 / 储值 / 优惠券 / 消费记录
+// ----------------------------------------------------------------------------
+export async function listMembers(db, owner, { keyword = '', limit = 200 } = {}) {
+  let sql = `SELECT * FROM members WHERE owner=?`;
+  const args = [owner];
+  if (keyword) { sql += ` AND (name LIKE ? OR phone LIKE ?)`; args.push(`%${keyword}%`, `%${keyword}%`); }
+  sql += ` ORDER BY id DESC LIMIT ?`;
+  args.push(Math.min(limit || 200, 500));
+  const rows = await all(db, sql, args);
+  for (const m of rows) {
+    const c = await first(db,
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(total),0) AS total_spent, COALESCE(SUM(points_earned),0) AS total_points
+       FROM sales_orders WHERE owner=? AND member_id=? AND status='confirmed'`, [owner, m.id]);
+    m.order_count = c?.cnt || 0;
+    m.total_spent = +(c?.total_spent || 0);
+    m.total_points = +(c?.total_points || 0);
+  }
+  return rows;
+}
+export async function getMember(db, owner, id) {
+  return first(db, `SELECT * FROM members WHERE id=? AND owner=?`, [id, owner]);
+}
+export async function createMember(db, owner, { name, phone = '', level = '普通会员', points = 0, balance = 0, note = '' }) {
+  const nm = String(name || '').trim();
+  if (!nm) return { error: 'name_required' };
+  const id = lid(await run(db,
+    `INSERT INTO members(owner,name,phone,level,points,balance,note,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+    [owner, nm, String(phone || '').trim(), String(level || '普通会员'),
+     Number(points || 0), Number(balance || 0), String(note || '').trim(), Date.now()]));
+  if (Number(points || 0) > 0) {
+    await run(db, `INSERT INTO member_points_log(owner,member_id,change,reason,ref_type,created_at) VALUES(?,?,?,?,?,?)`,
+      [owner, id, Number(points), '期初积分', 'manual', Date.now()]);
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, id, code: 'MB' + id };
+}
+export async function updateMember(db, owner, id, data) {
+  const o = await getMember(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  await run(db, `UPDATE members SET name=?, phone=?, level=?, note=? WHERE id=? AND owner=?`,
+    [String(data.name ?? o.name).trim(), String(data.phone ?? o.phone).trim(),
+     String(data.level ?? o.level), String(data.note ?? o.note).trim(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 删除会员：有消费/充值记录、有未核销券或储值余额未清零时禁止（前端二次确认后才可到达）
+export async function deleteMember(db, owner, id) {
+  const o = await getMember(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  const c  = await first(db, `SELECT COUNT(*) AS n FROM sales_orders WHERE owner=? AND member_id=?`, [owner, id]);
+  const b  = await first(db, `SELECT COUNT(*) AS n FROM member_recharges WHERE member_id=?`, [id]);
+  const co = await first(db, `SELECT COUNT(*) AS n FROM coupons WHERE member_id=? AND status='active'`, [id]);
+  if ((c?.n || 0) > 0 || (b?.n || 0) > 0 || (co?.n || 0) > 0 || Number(o.balance || 0) > 0)
+    return { error: 'member_in_use' };
+  await db.batch([
+    db.prepare(`DELETE FROM members WHERE id=? AND owner=?`).bind(id, owner),
+    db.prepare(`DELETE FROM member_points_log WHERE member_id=?`).bind(id),
+    db.prepare(`DELETE FROM member_recharges WHERE member_id=?`).bind(id),
+    db.prepare(`DELETE FROM coupons WHERE member_id=?`).bind(id),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function rechargeMember(db, owner, id, { amount, method = '现金', note = '' }) {
+  const amt = Number(amount || 0);
+  if (!(amt > 0)) return { error: 'amount_required' };
+  const o = await getMember(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  const now = Date.now();
+  await db.batch([
+    db.prepare(`INSERT INTO member_recharges(owner,member_id,amount,method,note,created_at) VALUES(?,?,?,?,?,?)`)
+      .bind(owner, id, amt, String(method || '现金'), String(note || ''), now),
+    db.prepare(`UPDATE members SET balance = balance + ? WHERE id=? AND owner=?`).bind(amt, id, owner),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true, amount: amt, balance: +(Number(o.balance) + amt) };
+}
+export async function adjustMemberPoints(db, owner, id, { change, reason = '' }) {
+  const ch = Number(change || 0);
+  if (!ch) return { error: 'change_required' };
+  const o = await getMember(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (ch < 0 && Number(o.points) + ch < 0) return { error: 'points_insufficient', points: o.points };
+  await db.batch([
+    db.prepare(`INSERT INTO member_points_log(owner,member_id,change,reason,ref_type,created_at) VALUES(?,?,?,?,?,?)`)
+      .bind(owner, id, ch, String(reason || '手工调整'), 'manual', Date.now()),
+    db.prepare(`UPDATE members SET points = points + ? WHERE id=? AND owner=?`).bind(ch, id, owner),
+  ]);
+  await bumpRevision(db, owner);
+  return { ok: true, points: +(Number(o.points) + ch) };
+}
+export async function listMemberPointsLog(db, owner, member_id, limit = 100) {
+  return all(db, `SELECT * FROM member_points_log WHERE member_id=? AND owner=? ORDER BY id DESC LIMIT ?`,
+    [member_id, owner, Math.min(limit || 100, 500)]);
+}
+export async function listMemberRecharges(db, owner, member_id, limit = 100) {
+  return all(db, `SELECT * FROM member_recharges WHERE member_id=? AND owner=? ORDER BY id DESC LIMIT ?`,
+    [member_id, owner, Math.min(limit || 100, 500)]);
+}
+export async function listMemberConsumes(db, owner, member_id, limit = 50) {
+  return all(db,
+    `SELECT so.id, so.code, so.total, so.discount_value, so.points_discount, so.balance_paid,
+            so.coupon_discount, so.points_earned, so.pay_method, so.status, so.created_at,
+            so.salesperson_emp_id, e.name AS salesperson_name
+     FROM sales_orders so
+     LEFT JOIN employees e ON e.id=so.salesperson_emp_id
+     WHERE so.owner=? AND so.member_id=? AND so.status='confirmed'
+     ORDER BY so.id DESC LIMIT ?`, [owner, member_id, Math.min(limit || 50, 200)]);
+}
+// ---- 优惠券（满减券：threshold 满 X 减 value）----
+export async function listCoupons(db, owner, { status = '', member_id = 0, limit = 200 } = {}) {
+  let sql = `SELECT c.*, m.name AS member_name FROM coupons c LEFT JOIN members m ON m.id=c.member_id WHERE c.owner=?`;
+  const args = [owner];
+  if (status) { sql += ` AND c.status=?`; args.push(status); }
+  if (member_id) { sql += ` AND c.member_id=?`; args.push(member_id); }
+  sql += ` ORDER BY c.id DESC LIMIT ?`;
+  args.push(Math.min(limit || 200, 500));
+  return all(db, sql, args);
+}
+export async function issueCoupon(db, owner, { member_id, title = '', threshold = 0, value = 0, note = '' }) {
+  const m = await getMember(db, owner, member_id);
+  if (!m) return { error: 'member_not_found' };
+  if (!(Number(value || 0) > 0)) return { error: 'value_required' };
+  const ttl = String(title || '').trim() || `满${Number(threshold || 0)}减${Number(value)}`;
+  const id = lid(await run(db,
+    `INSERT INTO coupons(owner,member_id,title,kind,threshold,value,status,issued_at,note) VALUES(?,?,?,?,?,?,?,?,?)`,
+    [owner, member_id, ttl, 'full_reduce', Number(threshold || 0), Number(value), 'active', Date.now(), String(note || '').trim()]));
+  await bumpRevision(db, owner);
+  return { ok: true, id };
+}
+export async function voidCoupon(db, owner, id) {
+  const c = await first(db, `SELECT * FROM coupons WHERE id=? AND owner=?`, [id, owner]);
+  if (!c) return { error: 'not_found' };
+  if (c.status !== 'active') return { error: 'not_active' };
+  await run(db, `UPDATE coupons SET status='void' WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ============================================================================
+// v3.71 零售收银 POS：购物车 → 会员/券/积分/储值 → 收款 → 销售单+扣库存
+// ----------------------------------------------------------------------------
+const POS_POINTS_PER_YUAN = 1;    // 消费 1 元 = 1 积分
+const POS_POINTS_RATE     = 100;  // 100 积分 = 1 元抵扣
+function posMethodName(m) {
+  return { cash: '现金', wechat: '微信', alipay: '支付宝', bank: '银行卡' }[m] || m || '现金';
+}
+export async function createPosSale(db, owner, {
+  warehouse_id, items, member_id = null, pay_method = 'cash',
+  coupon_id = null, points_use = 0, balance_use = 0,
+  salesperson_emp_id = null, commission_rate = 0, note = '',
+} = {}) {
+  if (!warehouse_id) return { error: 'warehouse_required' };
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  let member = null;
+  if (member_id) {
+    member = await getMember(db, owner, member_id);
+    if (!member) return { error: 'member_not_found' };
+    if (Number(balance_use || 0) > Number(member.balance || 0)) return { error: 'balance_insufficient', balance: member.balance };
+    if (Number(points_use || 0) > Number(member.points || 0)) return { error: 'points_insufficient', points: member.points };
+  } else {
+    points_use = 0; balance_use = 0; coupon_id = null;
+  }
+  let coupon = null;
+  if (coupon_id) {
+    coupon = await first(db, `SELECT * FROM coupons WHERE id=? AND owner=? AND member_id=?`, [coupon_id, owner, member_id]);
+    if (!coupon) return { error: 'coupon_not_found' };
+    if (coupon.status !== 'active') return { error: 'coupon_not_active' };
+  }
+  // 金额计算：明细合计 → 券满减 → 积分抵扣(100分=1元) → 储值支付 → 实收
+  let subtotal = 0;
+  for (const it of items) subtotal += Number(it.price || 0) * Number(it.qty || 0);
+  subtotal = +subtotal.toFixed(2);
+  const coupon_discount = (coupon && subtotal >= Number(coupon.threshold || 0)) ? +Math.min(Number(coupon.value || 0), subtotal).toFixed(2) : 0;
+  const points_discount = +Math.min(Number(points_use || 0) / POS_POINTS_RATE, Math.max(0, subtotal - coupon_discount)).toFixed(2);
+  const discount_value  = +(coupon_discount + points_discount).toFixed(2);
+  const balance_paid    = +Math.min(Number(balance_use || 0), Math.max(0, subtotal - discount_value)).toFixed(2);
+  const payable         = +(subtotal - discount_value - balance_paid).toFixed(2);
+  const points_earned   = Math.floor(payable * POS_POINTS_PER_YUAN);
+  const commission_amount = Number(commission_rate || 0) > 0 ? +(payable * Number(commission_rate) / 100).toFixed(2) : 0;
+  let maker_name = '';
+  if (salesperson_emp_id) {
+    const emp = await first(db, `SELECT name FROM employees WHERE id=? AND owner=?`, [salesperson_emp_id, owner]);
+    maker_name = emp?.name || '';
+  }
+  const saleId = await createSale(db, owner, {
+    warehouse_id, note: note || '零售收银',
+    member_id, points_earned, points_used: Number(points_use || 0), points_discount,
+    balance_paid, coupon_id, coupon_discount,
+    salesperson_emp_id, commission_rate: Number(commission_rate || 0), commission_amount,
+    maker_emp_id: salesperson_emp_id, maker_name,
+    discount_type: 'amount', discount_value,
+  }, items);
+  if (saleId && typeof saleId === 'object' && saleId.error) return saleId;
+  // 确认扣库存（负库存策略跟随账套设置，不强制放行）
+  const cf = await confirmSale(db, owner, saleId, { force: false });
+  if (cf && cf.error) {
+    await cancelSale(db, owner, saleId);
+    return cf;
+  }
+  const sale = await getSale(db, saleId, owner);
+  // 收款：储值支付 + 实收分别过 payments，保证 settle=total、欠款为 0
+  if (balance_paid > 0) {
+    const pm = await createPayment(db, owner, { dir: 'receive', order_kind: 'sale', order_id: saleId, amount: balance_paid, method: '储值支付', note: '零售收银' });
+    if (pm.error) { await cancelSale(db, owner, saleId); return pm; }
+  }
+  if (payable > 0) {
+    const pm = await createPayment(db, owner, { dir: 'receive', order_kind: 'sale', order_id: saleId, amount: payable, method: posMethodName(pay_method), note: '零售收银' });
+    if (pm.error) { await cancelSale(db, owner, saleId); return pm; }
+  }
+  // 会员账务：积分入账 + 积分抵扣扣减 + 储值扣减 + 券核销
+  if (member) {
+    const stmts = [];
+    if (points_earned > 0)
+      stmts.push(db.prepare(`INSERT INTO member_points_log(owner,member_id,change,reason,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, member_id, points_earned, '消费积分', 'consume', saleId, Date.now()));
+    if (Number(points_use || 0) > 0)
+      stmts.push(db.prepare(`INSERT INTO member_points_log(owner,member_id,change,reason,ref_type,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(owner, member_id, -Number(points_use), '积分抵扣', 'used', saleId, Date.now()));
+    stmts.push(db.prepare(`UPDATE members SET points = points + ? - ? WHERE id=? AND owner=?`)
+      .bind(points_earned, Number(points_use || 0), member_id, owner));
+    if (balance_paid > 0)
+      stmts.push(db.prepare(`UPDATE members SET balance = balance - ? WHERE id=? AND owner=?`)
+        .bind(balance_paid, member_id, owner));
+    if (coupon)
+      stmts.push(db.prepare(`UPDATE coupons SET status='used', used_at=?, ref_sale_id=? WHERE id=? AND owner=?`)
+        .bind(Date.now(), saleId, coupon.id, owner));
+    await db.batch(stmts);
+  }
+  await bumpRevision(db, owner);
+  return { ok: true, id: saleId, code: sale?.code, subtotal, discount_value, coupon_discount, points_discount, balance_paid, payable, points_earned, pay_method };
+}
+
+// ============================================================================
+// v3.71 借入借出：登记即生效库存（借入+库存 / 借出-库存），归还/作废反向回写
+// ----------------------------------------------------------------------------
+export async function listBorrowOrders(db, owner, { status = '', kind = '', page = 1, pageSize = 30 } = {}) {
+  let sql = `SELECT bo.*, w.name AS warehouse_name FROM borrow_orders bo
+             LEFT JOIN warehouses w ON w.id=bo.warehouse_id WHERE bo.owner=?`;
+  const args = [owner];
+  if (status) { sql += ` AND bo.status=?`; args.push(status); }
+  if (kind) { sql += ` AND bo.kind=?`; args.push(kind); }
+  sql += ` ORDER BY bo.id DESC LIMIT ? OFFSET ?`;
+  args.push(pageSize, (page - 1) * pageSize);
+  const rows = await all(db, sql, args);
+  for (const o of rows) o.items = await getBorrowItems(db, o.id);
+  return { rows, page, pageSize };
+}
+export async function getBorrowOrder(db, owner, id) {
+  return first(db, `SELECT * FROM borrow_orders WHERE id=? AND owner=?`, [id, owner]);
+}
+export async function getBorrowItems(db, orderId) {
+  return all(db, `SELECT * FROM borrow_items WHERE order_id=? ORDER BY id`, [orderId]);
+}
+export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id, party_name = '', party_phone = '', note = '', created_by = '' }, items) {
+  if (kind !== 'in' && kind !== 'out') return { error: 'bad_kind' };
+  if (!warehouse_id) return { error: 'warehouse_required' };
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [warehouse_id, owner]);
+  if (!wh) return { error: 'bad_warehouse' };
+  const badRef = await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  const now = Date.now();
+  let total_qty = 0;
+  const orderId = lid(await run(db,
+    `INSERT INTO borrow_orders(owner,kind,warehouse_id,party_name,party_phone,status,total_qty,returned_qty,note,created_by,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, kind, warehouse_id, String(party_name || '').trim(), String(party_phone || '').trim(),
+     'open', 0, 0, String(note || '').trim(), String(created_by || '').trim(), now]));
+  const stmts = [];
+  for (const it of items) {
+    const p = await first(db, `SELECT name, unit FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    if (!p) continue;
+    const qty = Number(it.qty || 0);
+    if (!(qty > 0)) continue;
+    total_qty += qty;
+    stmts.push(db.prepare(
+      `INSERT INTO borrow_items(owner,order_id,product_id,product_name,unit,qty,returned_qty,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+      .bind(owner, orderId, it.product_id, p.name, p.unit || '', qty, 0, now));
+  }
+  if (!total_qty) { await run(db, `DELETE FROM borrow_orders WHERE id=?`, [orderId]); return { error: 'items_required' }; }
+  stmts.push(db.prepare(`UPDATE borrow_orders SET total_qty=? WHERE id=?`).bind(total_qty, orderId));
+  for (const it of items) {
+    const qty = Number(it.qty || 0);
+    if (!(qty > 0)) continue;
+    const sign = kind === 'in' ? qty : -qty; // 借入 → 库存+ ; 借出 → 库存-
+    stmts.push(db.prepare(
+      `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, warehouse_id, sign, sign));
+    stmts.push(db.prepare(
+      `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, warehouse_id, kind === 'in' ? 'borrow_in' : 'borrow_out', sign, orderId, now));
+  }
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, id: orderId, kind, total_qty };
+}
+// 归还：借出归还 → 库存+ ; 借入归还 → 库存-（一次性整单归还）
+export async function returnBorrowOrder(db, owner, id) {
+  const o = await getBorrowOrder(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'closed') return { error: 'already_closed' };
+  const items = await getBorrowItems(db, id);
+  if (!items.length) return { error: 'no_items' };
+  const now = Date.now();
+  const stmts = [];
+  for (const it of items) {
+    const remain = Number(it.qty) - Number(it.returned_qty);
+    if (remain <= 0) continue;
+    const sign = o.kind === 'in' ? -remain : remain;
+    stmts.push(db.prepare(
+      `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.warehouse_id, sign, sign));
+    stmts.push(db.prepare(
+      `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, o.kind === 'in' ? 'borrow_in_return' : 'borrow_out_return', sign, id, now));
+    stmts.push(db.prepare(`UPDATE borrow_items SET returned_qty = qty WHERE id=?`).bind(it.id));
+  }
+  stmts.push(db.prepare(`UPDATE borrow_orders SET status='closed', returned_qty=total_qty, returned_at=? WHERE id=? AND owner=?`).bind(now, id, owner));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 删除/作废借入借出单：仅 open 且未部分归还；反向冲销库存
+export async function deleteBorrowOrder(db, owner, id) {
+  const o = await getBorrowOrder(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'closed') return { error: 'already_closed' };
+  const items = await getBorrowItems(db, id);
+  const now = Date.now();
+  const stmts = [];
+  for (const it of items) {
+    if (Number(it.returned_qty) > 0) return { error: 'partially_returned' };
+    const sign = o.kind === 'in' ? -Number(it.qty) : Number(it.qty); // 撤销登记：借入- / 借出+
+    stmts.push(db.prepare(
+      `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
+       ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
+      .bind(owner, it.product_id, o.warehouse_id, sign, sign));
+    stmts.push(db.prepare(
+      `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(owner, it.product_id, o.warehouse_id, 'borrow_cancel', sign, id, now));
+  }
+  stmts.push(db.prepare(`DELETE FROM borrow_items WHERE order_id=?`).bind(id));
+  stmts.push(db.prepare(`DELETE FROM borrow_orders WHERE id=? AND owner=?`).bind(id, owner));
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ============================================================================
+// v3.71 员工业绩提成：按经手业务员聚合销售额 + 提成规则报表
+// ----------------------------------------------------------------------------
+export async function commissionStats(db, owner, { from = '', to = '', emp_id = 0 } = {}) {
+  let sql = `SELECT so.salesperson_emp_id, COALESCE(e.name,'未知业务员') AS emp_name,
+                    COUNT(*) AS order_count,
+                    COALESCE(SUM(so.total - so.coupon_discount - so.points_discount),0) AS sales_amount,
+                    COALESCE(SUM(so.commission_amount),0) AS commission_amount
+             FROM sales_orders so
+             LEFT JOIN employees e ON e.id=so.salesperson_emp_id
+             WHERE so.owner=? AND so.status='confirmed' AND so.salesperson_emp_id IS NOT NULL`;
+  const args = [owner];
+  if (from) { sql += ` AND so.created_at >= ?`; args.push(+new Date(from + 'T00:00:00')); }
+  if (to)   { sql += ` AND so.created_at <= ?`; args.push(+new Date(to + 'T23:59:59')); }
+  if (emp_id) { sql += ` AND so.salesperson_emp_id=?`; args.push(emp_id); }
+  sql += ` GROUP BY so.salesperson_emp_id, e.name ORDER BY sales_amount DESC`;
+  const rows = await all(db, sql, args);
+  const total_sales = rows.reduce((s, r) => s + Number(r.sales_amount || 0), 0);
+  return { rows, total_sales: +total_sales.toFixed(2) };
+}
+export async function commissionDetail(db, owner, { emp_id = 0, from = '', to = '', limit = 100 } = {}) {
+  let sql = `SELECT so.id, so.code, so.total, so.coupon_discount, so.points_discount, so.commission_rate, so.commission_amount,
+                    so.created_at, so.pay_method, so.member_id, m.name AS member_name
+             FROM sales_orders so
+             LEFT JOIN members m ON m.id=so.member_id
+             WHERE so.owner=? AND so.status='confirmed' AND so.salesperson_emp_id IS NOT NULL`;
+  const args = [owner];
+  if (emp_id) { sql += ` AND so.salesperson_emp_id=?`; args.push(emp_id); }
+  if (from) { sql += ` AND so.created_at >= ?`; args.push(+new Date(from + 'T00:00:00')); }
+  if (to)   { sql += ` AND so.created_at <= ?`; args.push(+new Date(to + 'T23:59:59')); }
+  sql += ` ORDER BY so.id DESC LIMIT ?`;
+  args.push(Math.min(limit || 100, 500));
+  return all(db, sql, args);
+}
+
+// 退货单打印数据（销售退货 / 采购退货共用）：对齐 salePrintData 结构，供 openPrintOrder 预览打印
+// kind: 'sale' | 'purchase'
+export async function returnPrintData(db, owner, id, kind) {
+  const isSale = kind === 'sale';
+  const o = isSale
+    ? await first(db,
+        `SELECT sr.*, c.name AS customer_name, c.contact AS customer_contact, c.phone AS customer_phone,
+                w.name AS warehouse_name, w.location AS warehouse_location, s.code AS source_code
+         FROM sales_returns sr
+         LEFT JOIN customers c ON c.id=sr.customer_id
+         LEFT JOIN warehouses w ON w.id=sr.warehouse_id
+         LEFT JOIN sales_orders s ON s.id=sr.source_sale_id
+         WHERE sr.id=? AND sr.owner=?`, [id, owner])
+    : await first(db,
+        `SELECT pr.*, s.name AS supplier_name, s.contact AS supplier_contact, s.phone AS supplier_phone,
+                w.name AS warehouse_name, w.location AS warehouse_location, po.code AS source_code
+         FROM purchase_returns pr
+         LEFT JOIN suppliers s ON s.id=pr.supplier_id
+         LEFT JOIN warehouses w ON w.id=pr.warehouse_id
+         LEFT JOIN purchase_orders po ON po.id=pr.source_purchase_id
+         WHERE pr.id=? AND pr.owner=?`, [id, owner]);
+  if (!o) return null;
+  const items = isSale
+    ? await all(db,
+        `SELECT sri.product_id, p.name AS product_name, p.unit AS base_unit, p.sku, p.barcode, p.spec, p.material_code,
+                sri.qty, sri.price, (sri.qty*sri.price) AS subtotal
+         FROM sales_return_items sri LEFT JOIN products p ON p.id=sri.product_id
+         WHERE sri.return_id=? ORDER BY sri.id`, [id])
+    : await all(db,
+        `SELECT pri.product_id, p.name AS product_name, p.unit AS base_unit, p.sku, p.barcode, p.spec, p.material_code,
+                pri.qty, pri.price, (pri.qty*pri.price) AS subtotal
+         FROM purchase_return_items pri LEFT JOIN products p ON p.id=pri.product_id
+         WHERE pri.return_id=? ORDER BY pri.id`, [id]);
+  let qtyTotal = 0; items.forEach(it => { qtyTotal += Number(it.qty) || 0; });
+  return {
+    id: o.id, code: o.code, status: o.status, total: Number(o.total), refund: Number(o.refund || 0),
+    note: o.note, reason: o.reason, created_at: o.created_at,
+    warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name, warehouse_location: o.warehouse_location,
+    customer_id: o.customer_id, customer_name: o.customer_name, customer_contact: o.customer_contact, customer_phone: o.customer_phone,
+    supplier_id: o.supplier_id, supplier_name: o.supplier_name, supplier_contact: o.supplier_contact, supplier_phone: o.supplier_phone,
+    source_code: o.source_code || '', is_sale: isSale,
+    maker_name: o.maker_name || '', receiver_name: o.receiver_name || '',
+    due: Number(o.total || 0) - Number(o.refund || 0),
+    qty_total: qtyTotal, items,
+  };
 }
