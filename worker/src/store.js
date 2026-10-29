@@ -1387,6 +1387,10 @@ export async function createSale(db, owner, data, items) {
   const coupon_discount   = Number(data.coupon_discount   || 0);
   const discount_type     = data.discount_type !== undefined ? String(data.discount_type || '') : '';
   const discount_value    = Number(data.discount_value || 0);
+  // v3.73 促销活动：记录命中的活动与优惠金额（优惠并入 total，由 recomputeSale 扣减）
+  const promo_id          = data.promo_id ? Number(data.promo_id) : null;
+  const promo_name        = String(data.promo_name ?? '');
+  const promo_discount    = Number(data.promo_discount || 0);
   const r = await run(db,
     `INSERT INTO sales_orders(
        owner, code, customer_id, warehouse_id, status, total, profit, pay_method, note,
@@ -1397,8 +1401,9 @@ export async function createSale(db, owner, data, items) {
        member_id, points_earned, points_used, points_discount, balance_paid,
        coupon_id, coupon_discount,
        salesperson_emp_id, commission_rate, commission_amount,
+       promo_id, promo_name, promo_discount,
        created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '',
      machine_model_id, machine_no,
      receiver_emp_id, receiver_name,
@@ -1407,6 +1412,7 @@ export async function createSale(db, owner, data, items) {
      member_id, points_earned, points_used, points_discount, balance_paid,
      coupon_id, coupon_discount,
      salesperson_emp_id, commission_rate, commission_amount,
+     promo_id, promo_name, promo_discount,
      Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
@@ -1435,15 +1441,19 @@ export async function updateSale(db, owner, orderId, data, items) {
   const maker_emp_id     = data.maker_emp_id     ? Number(data.maker_emp_id)     : null;
   const maker_name       = String(data.maker_name ?? '').trim();
   const maker_user_id    = data.maker_user_id    ? Number(data.maker_user_id)    : null;
+  const promo_id       = data.promo_id !== undefined ? (data.promo_id ? Number(data.promo_id) : null) : o.promo_id;
+  const promo_name     = data.promo_name !== undefined ? String(data.promo_name ?? '') : (o.promo_name || '');
+  const promo_discount = data.promo_discount !== undefined ? Number(data.promo_discount || 0) : Number(o.promo_discount || 0);
   await run(db,
     `UPDATE sales_orders SET customer_id=?, warehouse_id=?, note=?, pay_method=?,
        machine_model_id=?, machine_no=?, receiver_emp_id=?, receiver_name=?,
-       maker_emp_id=?, maker_name=?, maker_user_id=? WHERE id=? AND owner=?`,
+       maker_emp_id=?, maker_name=?, maker_user_id=?, promo_id=?, promo_name=?, promo_discount=? WHERE id=? AND owner=?`,
     [data.customer_id || null, data.warehouse_id,
      data.note !== undefined ? (data.note || '') : (o.note || ''),
      data.pay_method !== undefined ? (data.pay_method || '') : (o.pay_method || ''),
      machine_model_id, machine_no, receiver_emp_id, receiver_name,
-     maker_emp_id, maker_name, maker_user_id, orderId, owner]);
+     maker_emp_id, maker_name, maker_user_id,
+     promo_id, promo_name, promo_discount, orderId, owner]);
   await run(db, `DELETE FROM sales_items WHERE order_id=?`, [orderId]);
   await normalizeItemsUnit(db, owner, items);
   await writeSaleItems(db, owner, orderId, items);
@@ -1477,8 +1487,8 @@ async function recomputeSale(db, orderId) {
   const items = await all(db, `SELECT qty, price, cost FROM sales_items WHERE order_id=?`, [orderId]);
   let total = 0, profit = 0;
   for (const it of items) { total += Number(it.qty) * Number(it.price); profit += Number(it.qty) * (Number(it.price) - Number(it.cost)); }
-  const o = await first(db, `SELECT discount_type, discount_value FROM sales_orders WHERE id=?`, [orderId]);
-  const disc = calcDiscount(o?.discount_type, o?.discount_value, total);
+  const o = await first(db, `SELECT discount_type, discount_value, promo_discount FROM sales_orders WHERE id=?`, [orderId]);
+  const disc = calcDiscount(o?.discount_type, o?.discount_value, total) + Number(o?.promo_discount || 0);
   total = +(total - disc).toFixed(2);
   profit = +(profit - disc).toFixed(2);
   await run(db, `UPDATE sales_orders SET total=?, profit=? WHERE id=?`, [total, profit, orderId]);
@@ -8551,4 +8561,336 @@ export async function getWaitIOOrders(db, owner, limit = 10) {
              ORDER BY o.id DESC LIMIT ?`, [owner, limit]),
   ]);
   return { wait_ship: ship, wait_in: inn };
+}
+
+// ============================================================================
+// v3.73 精细运营能力6项（迁移034）：客户专属价 / RFM / 促销 / 配货 / 审计 / 账期
+// ============================================================================
+
+// ---------- 操作日志（审计） ----------
+export async function logAudit(db, owner, { operator_id = null, operator_name = '', action = '', target_type = '', target_id = null, target_code = '', detail = '' } = {}) {
+  try {
+    await run(db,
+      `INSERT INTO audit_logs(owner,operator_id,operator_name,action,target_type,target_id,target_code,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+      [owner, operator_id || null, operator_name || '', action || '', target_type || '', target_id || null, target_code || '', detail || '', Date.now()]);
+  } catch (e) { /* 审计失败不阻断业务 */ }
+  return { ok: true };
+}
+export async function listAuditLogs(db, owner, { action = '', target_type = '', from = 0, to = 0, page = 1, pageSize = 50 } = {}) {
+  const where = ['owner = ?']; const params = [owner];
+  if (action) { where.push('action = ?'); params.push(action); }
+  if (target_type) { where.push('target_type = ?'); params.push(target_type); }
+  if (from) { where.push('created_at >= ?'); params.push(Number(from)); }
+  if (to) { where.push('created_at <= ?'); params.push(Number(to)); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) AS c FROM audit_logs WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT * FROM audit_logs WHERE ${w} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { total: Number(total?.c || 0), rows };
+}
+export async function clearAuditLogs(db, owner) {
+  await run(db, `DELETE FROM audit_logs WHERE owner=?`, [owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 1) 客户专属价目表 ----------
+export async function listCustomerPrices(db, owner, { customer_id = 0, product_id = 0, q = '', page = 1, pageSize = 50 } = {}) {
+  const where = ['cp.owner = ?']; const params = [owner];
+  if (customer_id) { where.push('cp.customer_id = ?'); params.push(Number(customer_id)); }
+  if (product_id) { where.push('cp.product_id = ?'); params.push(Number(product_id)); }
+  if (q) { where.push('(p.name LIKE ? OR p.code LIKE ? OR c.name LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) AS c FROM customer_prices cp JOIN products p ON p.id=cp.product_id JOIN customers c ON c.id=cp.customer_id WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT cp.*, p.name AS product_name, p.code AS product_code, p.retail_price, p.wholesale_price, p.min_sale_price, c.name AS customer_name
+     FROM customer_prices cp
+     JOIN products p ON p.id=cp.product_id
+     JOIN customers c ON c.id=cp.customer_id
+     WHERE ${w} ORDER BY cp.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { total: Number(total?.c || 0), rows };
+}
+export async function saveCustomerPrices(db, owner, customerId, rows) {
+  if (!customerId || !Array.isArray(rows) || !rows.length) return { error: '参数不完整' };
+  const now = Date.now();
+  const stmts = [];
+  for (const r of rows) {
+    const pid = Number(r.product_id);
+    const price = Number(r.price);
+    if (!pid || !isFinite(price) || price < 0) continue;
+    stmts.push(db.prepare(
+      `INSERT INTO customer_prices(owner,customer_id,product_id,price,updated_at,created_at) VALUES(?,?,?,?,?,?)
+       ON CONFLICT(owner,customer_id,product_id) DO UPDATE SET price=excluded.price, updated_at=excluded.updated_at`)
+      .bind(owner, Number(customerId), pid, price, now, now));
+  }
+  if (!stmts.length) return { error: '没有有效价格行' };
+  await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, count: stmts.length };
+}
+export async function deleteCustomerPrice(db, owner, id) {
+  await run(db, `DELETE FROM customer_prices WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 开单选客户后整包拉取该客户专属价（product_id -> price）
+export async function getCustomerPriceMap(db, owner, customerId) {
+  const rows = await all(db,
+    `SELECT cp.id, cp.product_id, cp.price, cp.updated_at,
+            COALESCE(p.name,'') AS product_name, COALESCE(p.sku,'') AS product_code
+     FROM customer_prices cp LEFT JOIN products p ON p.id=cp.product_id
+     WHERE cp.owner=? AND cp.customer_id=? ORDER BY cp.updated_at DESC`, [owner, Number(customerId)]);
+  const map = {};
+  for (const r of rows) map[Number(r.product_id)] = Number(r.price);
+  return { rows, map };
+}
+
+// ---------- 2) RFM 客户分层 ----------
+export async function refreshRfm(db, owner) {
+  const now = Date.now();
+  // 口径：已确认销售单（status='confirmed'）按客户聚合
+  const rows = await all(db,
+    `SELECT customer_id,
+            MAX(created_at) AS last_at,
+            COUNT(*) AS f,
+            SUM(total) AS m
+     FROM sales_orders
+     WHERE owner=? AND status='confirmed' AND customer_id IS NOT NULL
+     GROUP BY customer_id`, [owner]);
+  const stmts = [];
+  for (const r of rows) {
+    const cid = Number(r.customer_id);
+    const rDays = Math.max(0, Math.round((now - Number(r.last_at)) / 86400000));
+    const f = Number(r.f || 0);
+    const m = Number(r.m || 0);
+    let label = '普通';
+    if (rDays <= 30 && f >= 3 && m >= 5000) label = '高价值';
+    else if (rDays <= 90 && (f >= 2 || m >= 2000)) label = '潜力';
+    else if (rDays > 180) label = '流失风险';
+    stmts.push(db.prepare(
+      `UPDATE customers SET rfm_label=?, rfm_r=?, rfm_f=?, rfm_m=?, rfm_updated_at=? WHERE id=? AND owner=?`)
+      .bind(label, rDays, f, m, now, cid, owner));
+  }
+  if (stmts.length) await db.batch(stmts);
+  await bumpRevision(db, owner);
+  return { ok: true, counted: stmts.length };
+}
+export async function listRfmStats(db, owner) {
+  const rows = await all(db,
+    `SELECT COALESCE(NULLIF(rfm_label,''),'未分析') AS label, COUNT(*) AS c FROM customers WHERE owner=? GROUP BY label`, [owner]);
+  return rows;
+}
+
+// ---------- 3) 促销活动管理 ----------
+export async function listPromotions(db, owner, { status = '', q = '', page = 1, pageSize = 50 } = {}) {
+  const where = ['owner = ?']; const params = [owner];
+  if (status) { where.push('status = ?'); params.push(status); }
+  if (q) { where.push('name LIKE ?'); params.push(`%${q}%`); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) AS c FROM promotions WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT * FROM promotions WHERE ${w} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { total: Number(total?.c || 0), rows };
+}
+export async function savePromotion(db, owner, data) {
+  const id = Number(data.id || 0);
+  const now = Date.now();
+  const p = {
+    name: String(data.name || '').trim(),
+    promo_type: ['reduction', 'discount', 'gift'].includes(data.promo_type) ? data.promo_type : 'reduction',
+    start_at: data.start_at || null,
+    end_at: data.end_at || null,
+    threshold: Number(data.threshold || 0),
+    discount_val: Number(data.discount_val || 0),
+    gift_product_id: Number(data.gift_product_id || 0) || null,
+    gift_qty: Number(data.gift_qty || 1),
+    customer_scope: ['all', 'tier', 'customer'].includes(data.customer_scope) ? data.customer_scope : 'all',
+    scope_value: String(data.scope_value || ''),
+    status: ['active', 'paused', 'ended'].includes(data.status) ? data.status : 'active',
+    note: String(data.note || ''),
+  };
+  if (!p.name) return { error: '请填写活动名称' };
+  if (id) {
+    if (!data.name && data.status) {
+      // 仅状态切换（启用/暂停）：避免覆盖其余字段
+      await run(db, `UPDATE promotions SET status=?, updated_at=? WHERE id=? AND owner=?`, [p.status, now, id, owner]);
+    } else {
+      await run(db,
+        `UPDATE promotions SET name=?, promo_type=?, start_at=?, end_at=?, threshold=?, discount_val=?, gift_product_id=?, gift_qty=?, customer_scope=?, scope_value=?, status=?, note=?, updated_at=? WHERE id=? AND owner=?`,
+        [p.name, p.promo_type, p.start_at, p.end_at, p.threshold, p.discount_val, p.gift_product_id, p.gift_qty, p.customer_scope, p.scope_value, p.status, p.note, now, id, owner]);
+    }
+    await logAudit(db, owner, { action: 'update', target_type: 'promotion', target_id: id, target_code: p.name, detail: `更新促销「${p.name}」` });
+  } else {
+    const r = await run(db,
+      `INSERT INTO promotions(owner,name,promo_type,start_at,end_at,threshold,discount_val,gift_product_id,gift_qty,customer_scope,scope_value,status,note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, p.name, p.promo_type, p.start_at, p.end_at, p.threshold, p.discount_val, p.gift_product_id, p.gift_qty, p.customer_scope, p.scope_value, p.status, p.note, now, now]);
+    await logAudit(db, owner, { action: 'create', target_type: 'promotion', target_id: lid(r), target_code: p.name, detail: `新建促销「${p.name}」` });
+  }
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+export async function deletePromotion(db, owner, id) {
+  const o = await first(db, `SELECT name FROM promotions WHERE id=? AND owner=?`, [id, owner]);
+  if (!o) return { error: 'not_found' };
+  await run(db, `DELETE FROM promotions WHERE id=? AND owner=?`, [id, owner]);
+  await logAudit(db, owner, { action: 'delete', target_type: 'promotion', target_id: id, target_code: o.name, detail: `删除促销「${o.name}」` });
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+// 销售开单匹配可用促销：时间窗内 + 状态生效 + 客户范围命中 + 门槛达标
+export async function matchPromotions(db, owner, customerId, total) {
+  const now = Date.now();
+  const rows = await all(db,
+    `SELECT * FROM promotions WHERE owner=? AND status='active' AND (start_at IS NULL OR start_at<=?) AND (end_at IS NULL OR end_at>=?) ORDER BY id DESC`,
+    [owner, now, now]);
+  const out = [];
+  for (const p of rows) {
+    if (p.customer_scope === 'tier') {
+      const tierIds = String(p.scope_value || '').split(',').map(Number).filter(Boolean);
+      const c = await first(db, `SELECT tier_id FROM customers WHERE id=? AND owner=?`, [customerId, owner]);
+      if (!tierIds.includes(Number(c?.tier_id || 0))) continue;
+    } else if (p.customer_scope === 'customer') {
+      const cids = String(p.scope_value || '').split(',').map(Number).filter(Boolean);
+      if (!cids.includes(Number(customerId))) continue;
+    }
+    const t = Number(p.threshold || 0);
+    if (t > 0 && total < t) continue;
+    let benefit = 0;
+    if (p.promo_type === 'reduction') benefit = Math.min(Number(p.discount_val || 0), total);
+    else if (p.promo_type === 'discount') benefit = Math.round(total * (1 - Number(p.discount_val || 1)) * 100) / 100;
+    out.push({ ...p, benefit, threshold: t });
+  }
+  return out;
+}
+
+// ---------- 4) 智能配货 ----------
+// 待配货候选：已确认未出库销售单（status='confirmed' AND shipped_at IS NULL）及商品汇总
+export async function pickingCandidates(db, owner) {
+  const orders = await all(db,
+    `SELECT id, code, customer_id, total, created_at, (SELECT name FROM customers WHERE id=sales_orders.customer_id) AS customer_name
+     FROM sales_orders WHERE owner=? AND status='confirmed' AND shipped_at IS NULL ORDER BY id ASC`, [owner]);
+  const agg = new Map();
+  for (const o of orders) {
+    const items = await all(db,
+      `SELECT it.product_id, it.qty, p.name AS product_name, p.code AS product_code
+       FROM sales_items it JOIN products p ON p.id=it.product_id
+       WHERE it.order_id=?`, [o.id]);
+    for (const it of items) {
+      const k = Number(it.product_id);
+      if (!agg.has(k)) agg.set(k, { product_id: k, product_name: it.product_name, product_code: it.product_code, qty: 0 });
+      agg.get(k).qty += Number(it.qty);
+    }
+  }
+  return { orders, items: [...agg.values()] };
+}
+export async function listPickings(db, owner, { status = '', page = 1, pageSize = 50 } = {}) {
+  const where = ['owner = ?']; const params = [owner];
+  if (status) { where.push('status = ?'); params.push(status); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) AS c FROM picking_orders WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT * FROM picking_orders WHERE ${w} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  for (const r of rows) {
+    r.items = await all(db, `SELECT * FROM picking_order_items WHERE picking_id=?`, [r.id]);
+    r.sales = await all(db, `SELECT * FROM picking_order_sales WHERE picking_id=?`, [r.id]);
+  }
+  return { total: Number(total?.c || 0), rows };
+}
+export async function createPicking(db, owner, { warehouse_id = null, sale_ids = [], note = '' } = {}) {
+  const ids = (sale_ids || []).map(Number).filter(Boolean);
+  if (!ids.length) return { error: '请选择至少一张待出库销售单' };
+  const orders = await all(db,
+    `SELECT id, code, warehouse_id FROM sales_orders WHERE owner=? AND status='confirmed' AND shipped_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`,
+    [owner, ...ids]);
+  if (!orders.length) return { error: '所选单据不可配货（需为已确认且未出库）' };
+  const wid = warehouse_id ? Number(warehouse_id) : Number(orders[0].warehouse_id || 0);
+  const code = await nextCode(db, owner, 'picking_orders', 'PK');
+  const now = Date.now();
+  const rid = lid(await run(db,
+    `INSERT INTO picking_orders(owner,code,warehouse_id,status,item_kinds,item_qty,sale_count,created_by,created_at,note) VALUES(?,?,?,?,0,0,?,?,?,?,?)`,
+    [owner, code, wid || null, 'draft', orders.length, null, now, note || '']));
+  const agg = new Map();
+  for (const o of orders) {
+    await run(db, `INSERT INTO picking_order_sales(owner,picking_id,sale_id,sale_code) VALUES(?,?,?,?)`, [owner, rid, o.id, o.code]);
+    const items = await all(db, `SELECT product_id, qty FROM sales_items WHERE order_id=?`, [o.id]);
+    for (const it of items) {
+      const k = Number(it.product_id);
+      agg.set(k, (agg.get(k) || 0) + Number(it.qty));
+    }
+  }
+  const stmts = [];
+  let kinds = 0, qtySum = 0;
+  for (const [pid, qty] of agg.entries()) {
+    stmts.push(db.prepare(`INSERT INTO picking_order_items(owner,picking_id,product_id,qty,picked_qty) VALUES(?,?,?,?,?)`).bind(owner, rid, pid, qty, 0));
+    kinds++; qtySum += qty;
+  }
+  stmts.push(db.prepare(`UPDATE picking_orders SET item_kinds=?, item_qty=? WHERE id=?`).bind(kinds, qtySum, rid));
+  await db.batch(stmts);
+  await logAudit(db, owner, { action: 'pick', target_type: 'picking', target_id: rid, target_code: code, detail: `生成配货单 ${code}（${orders.length} 张销售单）` });
+  await bumpRevision(db, owner);
+  return { ok: true, id: rid, code };
+}
+// 配货确认：批量出库（逐单标记 shipped_at），写审计
+export async function confirmPicking(db, owner, pickingId, operator = {}) {
+  const p = await first(db, `SELECT * FROM picking_orders WHERE id=? AND owner=?`, [pickingId, owner]);
+  if (!p) return { error: 'not_found' };
+  if (p.status === 'shipped') return { error: 'already' };
+  if (p.status === 'cancelled') return { error: 'cancelled' };
+  const sales = await all(db, `SELECT sale_id, sale_code FROM picking_order_sales WHERE picking_id=?`, [pickingId]);
+  const stmts = [];
+  const now = Date.now();
+  for (const s of sales) {
+    stmts.push(db.prepare(`UPDATE sales_orders SET shipped_at=? WHERE id=? AND owner=? AND status='confirmed' AND shipped_at IS NULL`).bind(now, s.sale_id, owner));
+  }
+  stmts.push(db.prepare(`UPDATE picking_orders SET status='shipped', confirmed_at=? WHERE id=?`).bind(now, pickingId));
+  await db.batch(stmts);
+  await logAudit(db, owner, { operator_id: operator.id || null, operator_name: operator.name || '', action: 'batch_out', target_type: 'picking', target_id: pickingId, target_code: p.code, detail: `配货单 ${p.code} 批量出库（${sales.length} 张销售单）` });
+  await bumpRevision(db, owner);
+  return { ok: true, shipped: sales.length };
+}
+export async function cancelPicking(db, owner, pickingId, operator = {}) {
+  const p = await first(db, `SELECT * FROM picking_orders WHERE id=? AND owner=?`, [pickingId, owner]);
+  if (!p) return { error: 'not_found' };
+  if (p.status === 'shipped') return { error: 'already_shipped' };
+  if (p.status === 'cancelled') return { error: 'already_cancelled' };
+  await run(db, `UPDATE picking_orders SET status='cancelled', cancelled_at=? WHERE id=? AND owner=?`, [Date.now(), pickingId, owner]);
+  await logAudit(db, owner, { operator_id: operator.id || null, operator_name: operator.name || '', action: 'cancel', target_type: 'picking', target_id: pickingId, target_code: p.code, detail: `取消配货单 ${p.code}` });
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// ---------- 6) 应收应付账期 ----------
+export async function saveCreditDays(db, table, owner, id, days) {
+  const t = table === 'suppliers' ? 'suppliers' : 'customers';
+  const d = Math.max(0, Math.min(3650, Number(days || 30)));
+  await run(db, `UPDATE ${t} SET credit_days=? WHERE id=? AND owner=?`, [d, Number(id), owner]);
+  await bumpRevision(db, owner);
+  return { ok: true, days: d };
+}
+// 按账期分组：未到期 / 7天内到期 / 逾期；应收(方向=out,客户)与应付(方向=in,供应商)分别统计
+export async function agingBuckets(db, owner) {
+  const today = resolveToday('', Date.now());
+  const in7 = new Date(Date.now() + 7 * 86400000);
+  const in7Str = dayStr(in7.getTime());
+  const buckets = { ar: { not_due: 0, due_7d: 0, overdue: 0, overdue_amt: 0 }, ap: { not_due: 0, due_7d: 0, overdue: 0, overdue_amt: 0 } };
+  const rows = await all(db,
+    `SELECT i.direction, i.due_date, i.amount, i.settled_amt
+     FROM invoices i
+     WHERE i.owner=? AND i.status='issued'
+       AND i.settled_amt < i.amount - 0.001`,
+    [owner]);
+  for (const r of rows) {
+    const remain = Number(r.amount) - Number(r.settled_amt);
+    const key = r.direction === 'in' ? 'ap' : 'ar';
+    const b = buckets[key];
+    if (!r.due_date) { b.not_due += remain; continue; }
+    if (r.due_date < today) { b.overdue += remain; b.overdue_amt += remain; }
+    else if (r.due_date <= in7Str) { b.due_7d += remain; }
+    else { b.not_due += remain; }
+  }
+  return buckets;
 }

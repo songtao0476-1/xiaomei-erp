@@ -1663,6 +1663,8 @@ const PAGES={
   sale:     {domain:'isc', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale', pin:'快速开单'},
   pos:      {domain:'isc', title:'零售收银', sub:'POS 收银 · 扫码 · 会员 · 小票',      icon:'🛎️', render:'renderPos',     order:1.5, feature:'sale', mod:'sale'},
   combos:   {domain:'isc', title:'商品套餐', sub:'套餐组合 · 销售整选 · 定价',          icon:'🧩', render:'renderCombos',   order:2.3, feature:'sale', mod:'sale'},
+  promotions:{domain:'isc', title:'促销活动', sub:'满减 · 折扣 · 赠品 · 客户范围 · 自动匹配', icon:'🏷️', render:'renderPromotions', order:2.2, feature:'sale', mod:'sale'},
+  pickings: {domain:'isc', title:'智能配货', sub:'多单合并配货 · 汇总拣货 · 批量出库', icon:'📦', render:'renderPickings', order:3.5, feature:'sale', mod:'sale'},
   products: {domain:'isc', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:2, feature:'products', mod:'products', search:true},
   members:  {domain:'isc', title:'会员营销', sub:'会员档案 · 积分储值 · 优惠券 · 消费记录', icon:'🎁', render:'renderMembers', order:2.5, feature:'sale', mod:'sale'},
   purchase: {domain:'isc', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:3, feature:'purchase', mod:'purchase'},
@@ -1705,6 +1707,7 @@ const PAGES={
   modules:  {domain:'sys', title:'功能模块', sub:'按行业特性启用 · 可随时手动调整', icon:'🧩', render:'renderModules', order:1, mod:'rbac'},
   backup:   {domain:'sys', title:'数据备份', sub:'一键备份到云端 R2',              icon:ICONS.backup, render:'renderBackup', order:2, feature:'backup', mod:'backup'},
   output:   {domain:'sys', title:'输出设置', sub:'企业标识 · 常用尺寸 · 蓝牙热敏打印机', icon:'⚙️', render:'renderOutput', order:3, feature:'products', mod:''},
+  auditlogs:{domain:'sys', title:'操作日志', sub:'关键动作审计 · 操作人/对象/时间 · 可按类型筛选', icon:'🕵️', render:'renderAuditLogs', order:4.5, mod:''},
   fields:   {domain:'sys', title:'自定义字段', sub:'商品 / 客户 / 供应商行业私有字段 · 列表列与必填校验', icon:'🧰', render:'renderCustomFields', order:4, mod:''},
 };
 /* —— 由 PAGES 自动聚合（单一数据源 → 菜单结构 / 元信息 / 分发 / 权限 / 守卫）——
@@ -2230,6 +2233,8 @@ async function renderDash(){
   // v3.34 性能：cockpit 与 todos 原为两次串行往返，改为并行；启动链路已预取则直接消费，首屏零等待
   const {d,td}=await (takeDashPrefetch()||dashPrefetch());
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
+  // v3.73 账期：工作台提示逾期应收/应付金额
+  const aging=await get('/api/finance/aging').catch(()=>null);
   state.lowCount=ov.low_stock||0;
   const highStockN=((td.items||[]).find(x=>x.key==='high_stock')||{}).count||0;
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
@@ -2237,8 +2242,8 @@ async function renderDash(){
   const kpis=[
     {id:'today_sales',l:'今日销售额',v:money(ov.today_sales||0),f:'本月 '+money(ov.month_sales||0),c:'red',i:'💹'},
     {id:'net_profit',l:'本月经营净利',v:money(net),f:`毛利 ${money(profit.gross||0)} · 费 ${money(profit.month_expense||0)}`,c:net>=0?'red':'down',i:'📈'},
-    {id:'ar_due',l:'应收(客户)',v:money(ar.total_due||0),f:(ar.rows||[]).length+' 户挂账',c:Number(ar.total_due||0)>0?'amber':'',i:'💰'},
-    {id:'ap_due',l:'应付(供应商)',v:money(ap.total_due||0),f:(ap.rows||[]).length+' 户待付',c:'',i:'🧾'},
+    {id:'ar_due',l:'应收(客户)',v:money(ar.total_due||0),f:(ar.rows||[]).length+' 户挂账 · 逾期 '+money((aging&&aging.ar&&aging.ar.overdue)||0),c:Number((aging&&aging.ar&&aging.ar.overdue)||0)>0?'amber':'',i:'💰'},
+    {id:'ap_due',l:'应付(供应商)',v:money(ap.total_due||0),f:(ap.rows||[]).length+' 户待付 · 逾期 '+money((aging&&aging.ap&&aging.ap.overdue)||0),c:Number((aging&&aging.ap&&aging.ap.overdue)||0)>0?'amber':'',i:'🧾'},
     {id:'inv_value',l:'库存货值',v:money(inv.total_value||0),f:`SKU ${inv.sku_count||0}`,c:'',i:'🗃️'},
     {id:'slow_value',l:'呆滞货值',v:money((inv.slow&&inv.slow.value)||0),f:`占比 ${((inv.slow&&inv.slow.ratio_value)||0)}% · 周转 ${(inv.turnover&&inv.turnover.days!=null)?inv.turnover.days+'天':'—'}`,c:Number((inv.slow&&inv.slow.ratio_value)||0)>20?'amber':'',i:'⏳'},
     {id:'low_stock',l:'低库存预警',v:num(ov.low_stock||0),f:'急需补货商品',c:Number(ov.low_stock||0)>0?'amber':'',i:'⚠️'},
@@ -3556,6 +3561,10 @@ async function onPartyChange(sel){
     loadCustReorder(v);
     try{const c=await get('/api/customers/'+v);if(c&&c.prices&&c.prices.map&&Object.keys(c.prices.map).length)orderPriceMap=c.prices.map;}
     catch(e){orderPriceMap=null;}
+    // v3.73 客户专属价目表：独立三级维护，优先覆盖客户档案档价
+    try{const cp=await get('/api/customer-prices/by-customer?customer_id='+v);if(cp&&cp.rows&&cp.rows.length){const m={};(cp.rows||[]).forEach(x=>m[x.product_id]=Number(x.price));orderPriceMap=orderPriceMap?{...orderPriceMap,...m}:m;}}
+    catch(e){}
+    schedulePromoMatch();
   }
   // 对已存在明细重算价：价 == 默认售价(即自动带出)的行替换为档价
   if(orderPriceMap&&orderItems.length){
@@ -3798,8 +3807,63 @@ async function renderOrderItems(){
     const bq=lineBaseQty(pp,it);if(!bq||!pp)return s;
     return s+ bq*(Number(it.price||0)-Number(pp.cost_price||0));},0):null;
   $('#orderItems').innerHTML=h+`<div class="add-line-btn" onclick="oiAdd()">＋ 添加商品行</div>
-  <div class="order-total-row"><span class="lbl">合计</span><span class="amt" id="orderTotal">${money(total)}</span>${estProf!=null?`<span class="lbl" style="margin-left:14px">预计毛利</span><span class="amt" id="estProfit" style="color:${estProf>=0?'var(--red-hi)':'#2fbf71'};font-size:14px">${money(estProf)}</span>`:''}</div>`;
-  if(curOrderType==='sale') await fillMachSelects();
+  <div class="order-total-row"><span class="lbl">合计</span><span class="amt" id="orderTotal">${money(total)}</span>${estProf!=null?`<span class="lbl" style="margin-left:14px">预计毛利</span><span class="amt" id="estProfit" style="color:${estProf>=0?'var(--red-hi)':'#2fbf71'};font-size:14px">${money(estProf)}</span>`:''}</div>
+  ${curOrderType==='sale'?'<div id="promoBox"></div>':''}`;
+  if(curOrderType==='sale'){ await fillMachSelects(); schedulePromoMatch(); }
+}
+/* ================= v3.73 促销活动：开单自动匹配 =================
+   满减/折扣/赠品三种类型；按客户+金额匹配未过期活动；选中后优惠金额并入折扣，
+   保存时写入 sales_orders.promo_id/promo_name/promo_discount。 */
+let orderPromo=null;let orderPromoHits=[];let _promoTimer=null;
+function currentOrderTotal(){return orderItems.reduce((s,it)=>{const pp=it.product_id?state.cache.products.find(x=>Number(x.id)===Number(it.product_id)):null;return s+lineBaseQty(pp,it)*Number(it.price||0)},0);}
+function schedulePromoMatch(){
+  if(curOrderType!=='sale')return;
+  clearTimeout(_promoTimer);
+  _promoTimer=setTimeout(loadPromoHits,350);
+}
+async function loadPromoHits(){
+  if(curOrderType!=='sale')return;
+  const cid=Number(($('#o_party')&&$('#o_party').value)||0);
+  const total=currentOrderTotal();
+  const box=document.getElementById('promoBox');if(box)box.innerHTML='<div style="font-size:12px;color:var(--txt3);padding:6px 2px">⏳ 匹配促销中…</div>';
+  let hits=[];
+  if(cid&&total>0){
+    try{const r=await get('/api/promotions/match?customer_id='+cid+'&total='+total);hits=(r&&r.rows)||[];}
+    catch(e){hits=[];}
+  }
+  orderPromoHits=hits;
+  if(orderPromo&&!hits.find(x=>Number(x.id)===Number(orderPromo.id)))orderPromo=null;
+  renderPromoBox();
+}
+function renderPromoBox(){
+  const box=document.getElementById('promoBox');if(!box)return;
+  const hits=orderPromoHits||[];
+  if(!hits.length&&!orderPromo){box.innerHTML='';return;}
+  const total=currentOrderTotal();
+  const discOf=x=>x&&(x.disc_val!=null)?Number(x.disc_val):0;
+  box.innerHTML=`<div style="margin-top:10px;padding:10px 12px;border:1px dashed ${orderPromo?'var(--red)':'var(--line2)'};border-radius:10px;background:${orderPromo?'var(--red-soft)':'var(--bg2)'}">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px">
+      <b style="color:var(--txt2)">🎁 促销优惠</b>
+      ${orderPromo?`<span style="font-weight:700;color:var(--red-hi)">已选：${esc(orderPromo.name)} · 优惠 ¥${num(orderPromo.disc_val)}</span>
+        <button class="btn btn-ghost btn-sm" onclick="orderPromo=null;renderPromoBox();renderPromoApply()">取消</button>`:
+        (hits.map(x=>`<button class="btn btn-sm" style="border:1px solid var(--line2);background:var(--bg);color:var(--txt)" onclick="pickPromo(${x.id})" title="${promoDesc(x)}">${esc(x.name)}${Number(x.benefit||0)>0?' · −¥'+num(x.benefit):''}</button>`).join(''))}
+      ${orderPromo?`<span style="color:var(--txt3);font-size:12px">${promoDesc(orderPromo)} · 结算将自动优惠 ¥${num(orderPromo.disc_val)}</span>`:''}
+    </div></div>`;
+}
+function promoDesc(x){
+  if(!x)return '';
+  const t=x.promo_type||'';
+  if(t==='reduction')return `满 ¥${num(x.threshold)} 减 ¥${num(x.discount_val)}`;
+  if(t==='discount')return `${Number(x.discount_val||0)*10} 折（−${(100-Number(x.discount_val||0)*100).toFixed(0)}%）`;
+  if(t==='gift')return `赠品（满 ¥${num(x.threshold||0)} 送）`;
+  return '';
+}
+function pickPromo(id){
+  const x=(orderPromoHits||[]).find(q=>Number(q.id)===Number(id));if(!x)return;
+  orderPromo={...x,disc_val:Number(x.benefit||0)};renderPromoBox();
+}
+function renderPromoApply(){
+  const box=document.getElementById('promoBox');if(box)renderPromoBox();
 }
 /* 整机销售选机号（v3.3）：给有 machine_model_id 商品的行异步填充该机型在出库仓的在库机号 */
 async function fillMachSelects(){
@@ -4049,7 +4113,7 @@ let curOrderType='sale'; // 当前新建弹窗类型（决定是否启用扫码�
 let curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:'' };
 let curEditOrderId=null; // v3.33 草稿再编辑：当前正在编辑的草稿单 id（null=新建）
 
-async function openOrderModal(type,orderId){
+async function openOrderModal(type,orderId){orderPromo=null;orderPromoHits=[];
   curOrderType=type||'sale';
   curEditOrderId=orderId?Number(orderId):null; // v3.33：传入 orderId 即进入「编辑草稿」模式
   const editing=!!curEditOrderId;
@@ -4226,6 +4290,10 @@ async function saveOrder(type){
     maker_user_id:muid,
     // v3.47 单头折扣
     discount_type:discType||null, discount_value:discVal>0?discVal:null,
+    // v3.73 促销活动：命中活动信息 + 优惠金额
+    promo_id:(!isPurchaseType(type)&&orderPromo)?orderPromo.id:null,
+    promo_name:(!isPurchaseType(type)&&orderPromo)?orderPromo.name:'',
+    promo_discount:(!isPurchaseType(type)&&orderPromo)?Number(orderPromo.disc_val||0):0,
   };
   if(isPurchaseType(type))body.supplier_id=party;else body.customer_id=party;
   const ep=isPurchaseType(type)?'purchases':'sales';
@@ -4240,10 +4308,205 @@ async function saveOrder(type){
       toast('已创建，可在详情确认'+(isPurchaseType(type)?'入库':'出库'));
       closeModal();await (isPurchaseType(type)?renderPurchase():renderSale());dirty();
     }
+    orderPromo=null;orderPromoHits=[];
   }
   catch(e){toastErr(e)}
 }
 function isPurchaseType(t){return t==='purchase'}
+
+/* ================= v3.73 促销活动管理 ================= */
+let promoQ='',promoStatus='';
+async function renderPromotions(){
+  const p=await get('/api/promotions?pageSize=100').catch(()=>({rows:[]}));
+  const rows=p.rows||[];
+  const now=Date.now();
+  const badge=n=>({active:['进行中','#2fbf71'],paused:['已暂停','#f0a64f'],ended:['已结束','#8c8c8c']}[n]||['','']);
+  $('#content').innerHTML=`
+  <div class="toolbar" style="margin-bottom:12px"><div class="toolbar-left"><div class="page-chip" style="font-size:13px;color:var(--txt2)">促销活动 · ${rows.filter(x=>x.status==='active'&&(!x.end_at||x.end_at>=now)&&(!x.start_at||x.start_at<=now)).length} 个生效</div></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="openPromoModal()">＋ 新建促销</button></div></div>
+  <div class="panel"><div class="table-wrap"><table>
+    <thead><tr><th>活动</th><th>类型</th><th>规则</th><th>客户范围</th><th>生效时间</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.length?rows.map(x=>{const [st,sc]=badge(x.status);const expired=x.end_at&&x.end_at<now&&x.status==='active';const active=x.status==='active'&&(!x.end_at||x.end_at>=now)&&(!x.start_at||x.start_at<=now);return `<tr>
+      <td><b>${esc(x.name)}</b>${x.note?`<div style="font-size:11px;color:var(--txt3)">${esc(x.note)}</div>`:''}</td>
+      <td><span class="tag" style="background:#e5002b1a;color:#e5002b;padding:1px 8px;border-radius:10px;font-size:12px">${x.promo_type==='reduction'?'满减':x.promo_type==='discount'?'折扣':'赠品'}</span></td>
+      <td style="font-size:12px">${x.promo_type==='reduction'?`满 ¥${num(x.threshold)} 减 ¥${num(x.discount_val)}`:x.promo_type==='discount'?`${num(x.discount_val)} 折（${Number(x.discount_val)*100}% 实收）`:`满 ¥${num(x.threshold)} 赠${x.gift_qty||1} 件`}</td>
+      <td style="font-size:12px">${x.customer_scope==='all'?'全部客户':x.customer_scope==='tier'?'指定等级：'+(x.scope_value||''):'指定客户：'+(x.scope_value||'')}</td>
+      <td style="font-size:12px">${x.start_at?new Date(x.start_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'不限'} ~ ${x.end_at?new Date(x.end_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'不限'}</td>
+      <td>${expired?'<span class="tag" style="background:#8c8c8c1a;color:#8c8c8c;padding:1px 8px;border-radius:10px;font-size:12px">已过期</span>':`<span class="tag" style="background:${sc}1a;color:${sc};padding:1px 8px;border-radius:10px;font-size:12px">${active?'生效中':st}</span>`}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-ghost btn-sm" onclick="openPromoModal(${x.id})">编辑</button>
+        ${x.status==='active'&&!expired?`<button class="btn btn-ghost btn-sm" onclick="togglePromo(${x.id},'paused')">暂停</button>`:x.status==='paused'?`<button class="btn btn-ghost btn-sm" onclick="togglePromo(${x.id},'active')">启用</button>`:''}
+        <button class="btn btn-danger btn-sm" onclick="delPromo(${x.id},'${esc(x.name)}')">删除</button></td></tr>`}).join(''):'<tr><td colspan="7"><div class="empty"><div class="e-ico">🏷️</div><div class="e-t">暂无促销活动</div></div></td></tr>'}
+    </tbody></table></div></div>`;
+}
+async function togglePromo(id,status){toast('保存中…');try{const r=await post('/api/promotions/'+id,{status});if(r&&r.error)return toast(r.error,'err');toast('已更新');renderPromotions();dirty();}catch(e){toastErr(e)}}
+async function delPromo(id,name){
+  if(!confirm('确认删除促销活动「'+name+'」？删除后历史单据仍保留原优惠记录。'))return;
+  toast('删除中…');
+  try{const r=await del('/api/promotions/'+id);if(r&&r.error)return toast(r.error,'err');toast('已删除');renderPromotions();dirty();}catch(e){toastErr(e)}
+}
+async function openPromoModal(id){
+  const p=(id&&window.__promoRows)?(window.__promoRows||[]).find(x=>Number(x.id)===Number(id)):null;
+  if(id&&!p){get('/api/promotions?pageSize=100').then(r=>{window.__promoRows=r.rows||[];openPromoModal(id)});return;}
+  if(!(state.cache.priceTiers||[]).length){try{const r=await get('/api/price-tiers');state.cache.priceTiers=(r&&r.rows)||[];}catch(e){}}
+  const tiersOpt=(state.cache.priceTiers||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');
+  const scopeVal=p&&p.customer_scope==='customer'?(p.scope_value||''):(p&&p.customer_scope==='tier'?(p.scope_value||''):'');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${p?'编辑促销':'新建促销'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="submitPromo(event)"><div class="modal-body"><div class="form-grid">
+    <div class="full"><label>活动名称 *</label><input id="pm_name" value="${esc((p&&p.name)||'')}" required placeholder="如：双11满1000减80"></div>
+    <div><label>促销类型</label><select id="pm_type" onchange="pmTypeHint()">
+      <option value="reduction" ${p&&p.promo_type==='reduction'?'selected':''}>满减</option>
+      <option value="discount" ${p&&p.promo_type==='discount'?'selected':''}>折扣</option>
+      <option value="gift" ${p&&p.promo_type==='gift'?'selected':''}>赠品</option></select></div>
+    <div><label>状态</label><select id="pm_status">
+      <option value="active" ${!p||p.status==='active'?'selected':''}>生效</option>
+      <option value="paused" ${p&&p.status==='paused'?'selected':''}>暂停</option>
+      <option value="ended" ${p&&p.status==='ended'?'selected':''}>结束</option></select></div>
+    <div><label>门槛金额（满 ¥）</label><input id="pm_threshold" type="number" min="0" step="0.01" value="${(p&&p.threshold)||0}" placeholder="满多少触发，0=不限"></div>
+    <div><label id="pm_disc_lbl">优惠</label><input id="pm_disc" type="number" min="0" step="0.01" value="${(p&&p.discount_val)||(p&&p.promo_type==='discount'?0.85:'')}" placeholder="满减填金额 / 折扣填 0.85"></div>
+    <div class="full"><label>生效时间（留空=不限）</label><div style="display:flex;gap:8px"><input id="pm_start" type="datetime-local" value="${p&&p.start_at?toLocalInput(p.start_at):''}"><input id="pm_end" type="datetime-local" value="${p&&p.end_at?toLocalInput(p.end_at):''}"></div></div>
+    <div><label>适用客户</label><select id="pm_scope" onchange="pmScopeHint()">
+      <option value="all" ${!p||p.customer_scope==='all'?'selected':''}>全部客户</option>
+      <option value="tier" ${p&&p.customer_scope==='tier'?'selected':''}>指定价格等级</option>
+      <option value="customer" ${p&&p.customer_scope==='customer'?'selected':''}>指定客户</option></select></div>
+    <div class="full"><label id="pm_scope_lbl">范围值</label><input id="pm_scope_val" value="${esc(scopeVal)}" placeholder="等级ID 或 客户ID，多个用英文逗号分隔"></div>
+    <div class="full"><label>备注</label><input id="pm_note" value="${esc((p&&p.note)||'')}"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  state.promoEditId=p?p.id:null;openModal();pmTypeHint();pmScopeHint();
+}
+function pmTypeHint(){
+  const t=$('#pm_type')&&$('#pm_type').value;if(!t)return;
+  const lbl=$('#pm_disc_lbl');if(lbl)lbl.textContent=t==='discount'?'折扣率（0.85=85折）':t==='reduction'?'满减金额（¥）':'（赠品无需金额）';
+}
+function pmScopeHint(){
+  const v=$('#pm_scope')&&$('#pm_scope').value;const lbl=$('#pm_scope_lbl');if(!lbl)return;
+  lbl.textContent=v==='all'?'范围值（无需填写）':v==='tier'?'范围值：价格等级ID（多个用英文逗号分隔）':'范围值：客户ID（多个用英文逗号分隔）';
+}
+function toLocalInput(ts){const d=new Date(ts);const p2=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`}
+async function submitPromo(e){
+  e.preventDefault();
+  const t=$('#pm_type').value;
+  const body={name:$('#pm_name').value.trim(),promo_type:t,status:$('#pm_status').value,
+    threshold:Number($('#pm_threshold').value||0),discount_val:Number($('#pm_disc').value||0),
+    start_at:$('#pm_start').value?new Date($('#pm_start').value).getTime():null,
+    end_at:$('#pm_end').value?new Date($('#pm_end').value).getTime():null,
+    customer_scope:$('#pm_scope').value,scope_value:$('#pm_scope_val').value.trim(),note:$('#pm_note').value.trim()};
+  if(!body.name)return toast('请填写活动名称','err');
+  if(t==='reduction'&&body.discount_val<=0)return toast('满减需填写优惠金额','err');
+  if(t==='discount'&&(body.discount_val<=0||body.discount_val>=1))return toast('折扣率需在 0~1 之间（如 0.85）','err');
+  toast('保存中…');
+  try{const r=await (state.promoEditId?post('/api/promotions/'+state.promoEditId,body):post('/api/promotions',body));if(r&&r.error)return toast(r.error,'err');
+    toast('已保存');closeModal();renderPromotions();dirty();}catch(e){toastErr(e)}
+}
+
+/* ================= v3.73 智能配货 ================= */
+let pickingSel=[];let pickingCands=null;
+async function renderPickings(){
+  $('#content').innerHTML=`<div class="toolbar" style="margin-bottom:12px"><div class="toolbar-left"><div class="page-chip" style="font-size:13px;color:var(--txt2)">智能配货 · 多单合并 · 汇总拣货 · 批量出库</div></div>
+    <div class="toolbar-right"><button class="btn btn-primary" onclick="loadPickingCandidates()">⟳ 刷新待配货单</button></div></div>
+  <div id="pickingPanel"></div>`;
+  pickingSel=[];pickingCands=null;await loadPickingCandidates();
+  await loadPickingList();
+}
+async function loadPickingCandidates(){
+  const box=document.getElementById('pickingPanel');if(!box)return;
+  const r=await get('/api/picking/candidates').catch(()=>({orders:[],items:[]}));
+  pickingCands=r||{orders:[],items:[]};
+  const orders=r.orders||[],items=r.items||[];
+  const sumQ=q=>items.reduce((s,x)=>s+Number(x.qty||0),0);
+  box.innerHTML=`
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><div class="panel-title">① 待配货销售单（已确认未出库） · ${orders.length} 张</div>
+    <div class="panel-sub" style="font-size:12px;color:var(--txt3)">勾选后按商品汇总生成配货单，配货确认后批量出库</div></div>
+  ${orders.length?`<div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" onchange="pickAllOrders(this.checked)"></th><th>单号</th><th>客户</th><th style="text-align:right">金额</th><th>开单时间</th></tr></thead>
+    <tbody>${orders.map(o=>`<tr><td><input type="checkbox" class="pk-ck" data-id="${o.id}" ${pickingSel.includes(o.id)?'checked':''} onchange="togglePickOrder(${o.id},this.checked)"></td>
+      <td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name||'—')}</td><td class="money" style="text-align:right">${money(o.total)}</td>
+      <td style="font-size:12px">${new Date(o.created_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-ico">✅</div><div class="e-t">暂无待配货销售单</div></div>'}
+  </div>
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><div class="panel-title">② 商品汇总预览 · ${items.length} 种</div></div>
+  ${items.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">合计数量</th></tr></thead>
+    <tbody>${items.slice(0,50).map(x=>`<tr><td>${esc(x.product_name||'#'+x.product_id)}${x.product_code?`<span style="font-size:11px;color:var(--txt3)"> · ${esc(x.product_code)}</span>`:''}</td><td style="text-align:right"><b>${num(x.qty)}</b></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">勾选单据后此处汇总</div></div>'}
+  </div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <button class="btn btn-primary" onclick="doCreatePicking()" ${pickingSel.length?'':'disabled'}>生成配货单（已选 ${pickingSel.length} 张）</button>
+    <span style="font-size:12px;color:var(--txt3)">生成后可在下方列表确认批量出库</span></div>`;
+}
+function togglePickOrder(id,ck){if(ck){if(!pickingSel.includes(id))pickingSel.push(id);}else pickingSel=pickingSel.filter(x=>x!==id);const box=document.getElementById('pickingPanel');if(box)loadPickingCandidates();}
+function pickAllOrders(ck){const ids=[...(document.querySelectorAll('.pk-ck')||[])].map(x=>Number(x.dataset.id));pickingSel=ck?ids:[];loadPickingCandidates();}
+async function doCreatePicking(){
+  if(!pickingSel.length)return toast('请先勾选待配货销售单','err');
+  const note='';
+  toast('生成配货单…');
+  try{const r=await post('/api/pickings',{sale_ids:pickingSel,note});
+    if(r&&r.error)return toast(r.error,'err');
+    toast('已生成配货单 '+r.code);pickingSel=[];await loadPickingCandidates();await loadPickingList();dirty();
+  }catch(e){toastErr(e)}
+}
+async function loadPickingList(){
+  const box=document.getElementById('pickingPanel');if(!box)return;
+  const r=await get('/api/pickings?pageSize=100').catch(()=>({rows:[]}));
+  const rows=r.rows||[];
+  const wrap=document.createElement('div');wrap.id='pickingListBox';
+  wrap.innerHTML=`<div class="panel"><div class="panel-head"><div class="panel-title">③ 配货单列表 · ${rows.length} 张</div></div>
+  ${rows.length?`<div class="table-wrap"><table><thead><tr><th>配货单号</th><th>状态</th><th>商品种类</th><th>合计数量</th><th>关联销售单</th><th>创建时间</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows.map(x=>{const st={draft:['草稿','#8c8c8c'],shipped:['已出库','#2fbf71'],cancelled:['已取消','#8c8c8c']}[x.status]||[x.status,'#8c8c8c'];const sales=(x.sales||[]).map(s=>s.sale_code).join('、');
+    return `<tr><td><b>${esc(x.code)}</b>${x.note?`<div style="font-size:11px;color:var(--txt3)">${esc(x.note)}</div>`:''}</td>
+      <td><span class="tag" style="background:${st[1]}1a;color:${st[1]};padding:1px 8px;border-radius:10px;font-size:12px">${st[0]}</span></td>
+      <td>${num(x.item_kinds)} 种</td><td>${num(x.item_qty)} 件</td>
+      <td style="font-size:12px">${sales||'—'}</td>
+      <td style="font-size:12px">${new Date(x.created_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td>
+      <td style="text-align:right;white-space:nowrap">
+        ${x.status==='draft'?`<button class="btn btn-primary btn-sm" onclick="confirmPickingNow(${x.id},'${esc(x.code)}',${x.sale_count||0})">确认出库</button><button class="btn btn-danger btn-sm" onclick="cancelPickingNow(${x.id},'${esc(x.code)}')">取消</button>`:''}
+      </td></tr>`}).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">暂无配货单</div></div>'}
+  </div>`;
+  const old=document.getElementById('pickingListBox');if(old)old.remove();box.appendChild(wrap);
+}
+function confirmPickingNow(id,code,count){
+  if(!confirm('确认配货单 '+code+' 批量出库？将同时标记 '+count+' 张销售单为已出库，此操作不可撤销。'))return;
+  toast('批量出库中…');
+  post('/api/pickings/'+id+'/confirm').then(r=>{if(r&&r.error)return toast(r.error,'err');toast('已批量出库 '+r.shipped+' 张销售单');loadPickingList();dirty();}).catch(toastErr);
+}
+function cancelPickingNow(id,code){
+  if(!confirm('确认取消配货单 '+code+'？'))return;
+  toast('取消中…');
+  post('/api/pickings/'+id+'/cancel').then(r=>{if(r&&r.error)return toast(r.error,'err');toast('已取消');loadPickingList();dirty();}).catch(toastErr);
+}
+
+/* ================= v3.73 操作日志审计 ================= */
+let auditQ='',auditFrom='',auditTo='';
+const AUDIT_ACTION_MAP={create:'新建',update:'修改',delete:'删除',confirm:'确认',cancel:'作废/取消',import:'导入',batch_out:'批量出库',pick:'配货',login:'登录',other:'其他'};
+async function renderAuditLogs(){
+  let qs='';if(auditQ)qs+='&action='+encodeURIComponent(auditQ);if(auditFrom)qs+='&from='+auditFrom;if(auditTo)qs+='&to='+auditTo;
+  const r=await get('/api/audit-logs?pageSize=200'+qs).catch(()=>({rows:[],total:0}));
+  const rows=r.rows||[];
+  $('#content').innerHTML=`
+  <div class="toolbar" style="margin-bottom:12px"><div class="toolbar-left"><div class="page-chip" style="font-size:13px;color:var(--txt2)">操作日志 · 共 ${r.total||rows.length} 条</div></div>
+    <div class="toolbar-right"><button class="btn btn-danger" onclick="clearAuditLogsNow()">清空日志</button></div></div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">审计记录（单据确认/删除/作废/导入/批量出库等关键动作）</div></div>
+  <div class="panel-body" style="padding:12px 16px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <select style="padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="auditQ=this.value;renderAuditLogs()">
+        <option value="">全部动作</option>${Object.entries(AUDIT_ACTION_MAP).map(([k,v])=>`<option value="${k}" ${auditQ===k?'selected':''}>${v}</option>`).join('')}</select>
+      <input type="date" value="${auditFrom?new Date(auditFrom).toISOString().slice(0,10):''}" onchange="auditFrom=this.value?new Date(this.value+'T00:00:00').getTime():'';renderAuditLogs()" style="padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)">
+      <span style="align-self:center;color:var(--txt3);font-size:12px">至</span>
+      <input type="date" value="${auditTo?new Date(auditTo).toISOString().slice(0,10):''}" onchange="auditTo=this.value?new Date(this.value+'T23:59:59').getTime():'';renderAuditLogs()" style="padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)">
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
+      <tbody>${rows.length?rows.map(x=>`<tr>
+        <td style="font-size:12px;white-space:nowrap">${new Date(x.created_at).toLocaleString('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td>
+        <td>${esc(x.operator_name||x.created_by_name||'系统')}</td>
+        <td><span class="tag" style="background:#1677ff1a;color:#1677ff;padding:1px 8px;border-radius:10px;font-size:12px">${AUDIT_ACTION_MAP[x.action]||x.action}</span></td>
+        <td style="font-size:12px">${esc(x.target_type||'')}${x.target_code?' · '+esc(x.target_code):''}</td>
+        <td style="font-size:12px;color:var(--txt2)">${esc(x.detail||'')}</td></tr>`).join(''):'<tr><td colspan="5"><div class="empty"><div class="e-ico">🕵️</div><div class="e-t">暂无日志记录</div></div></td></tr>'}
+      </tbody></table></div></div></div>`;
+}
+function clearAuditLogsNow(){
+  if(!confirm('确认清空全部操作日志？此操作不可恢复。'))return;
+  toast('清空中…');
+  post('/api/audit-logs/clear',{}).then(r=>{if(r&&r.error)return toast(r.error,'err');toast('已清空');renderAuditLogs();dirty();}).catch(toastErr);
+}
 
 /* ---------- 确认（入库/出库） ---------- */
 // 自定义二次确认弹窗：展示单据关键信息（客户/供应商、仓库、明细数量、金额）后由用户明确确认，
@@ -5025,6 +5288,8 @@ function crmSubNav(){
     ['leads','📥','线索池',crmData.leads.length],
     ['opps','🧲','商机',crmData.opps.length],
     ['follow','⏰','跟进',crmData.customers.filter(c=>c.next_follow_at&&Number(c.next_follow_at)<Date.now()).length],
+    ['rfm','🎯','RFM分层',0],
+    ['prices','🏷️','客户价目',0],
     ['report','📈','报表',0],
   ];
   return `<div class="crm-subnav" style="display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:14px;flex-wrap:wrap">
@@ -5040,6 +5305,8 @@ function renderCrmUi(){
     leads:()=>`<button class="btn btn-primary" onclick="openLeadModal()">＋ 新增线索</button>`,
     opps:()=>`<button class="btn btn-primary" onclick="openOppModal()">＋ 新增商机</button>`,
     follow:()=>`<button class="btn btn-primary" onclick="crmSwitchTab('customers')">去跟进客户</button>`,
+    rfm:()=>`<button class="btn btn-primary" onclick="refreshRfmNow()">⟳ 重新分析分层</button><button class="btn btn-ghost" style="margin-left:8px" onclick="crmSwitchTab('prices')">去维护客户价目</button>`,
+    prices:()=>`<button class="btn btn-primary" onclick="openPriceEntry()">＋ 新增专属价</button>`,
     report:()=>`<button class="btn btn-ghost" onclick="crmSwitchTab('opps')">打开漏斗</button>`,
   }[crmTab]||(()=>'');
   $('#content').innerHTML=`
@@ -5055,9 +5322,11 @@ function renderCrmUi(){
   else if(crmTab==='leads')crmRenderLeads();
   else if(crmTab==='opps')crmRenderOpps();
   else if(crmTab==='follow')crmRenderFollow();
+  else if(crmTab==='rfm')crmRenderRfm();
+  else if(crmTab==='prices')crmRenderPrices();
   else crmRenderReport();
 }
-function crmTabTitle(){return {customers:'客户档案（360° · 等级 · 应收 · 跟进）',leads:'线索池（潜客 → 转正式客户）',opps:'商机漏斗（阶段 · 金额 · 赢率）',follow:'跟进日程（下次联系提醒 · 逾期预警）',report:'客户报表（等级分布 · 应收 · 成交）'}[crmTab]||'客户关系'}
+function crmTabTitle(){return {customers:'客户档案（360° · 等级 · 应收 · 跟进 · RFM）',leads:'线索池（潜客 → 转正式客户）',opps:'商机漏斗（阶段 · 金额 · 赢率）',follow:'跟进日程（下次联系提醒 · 逾期预警）',rfm:'RFM 客户分层（最近消费/频率/金额 · 高价值/潜力/普通/流失风险）',prices:'客户专属价目表（客户-商品-专属价 · 优先于三档价）',report:'客户报表（等级分布 · 应收 · 成交）'}[crmTab]||'客户关系'}
 /* 跟进日程：按下次跟进时间排序，逾期置顶 */
 function crmRenderFollow(){
   const list=crmData.customers.filter(c=>c.next_follow_at).sort((a,b)=>Number(a.next_follow_at)-Number(b.next_follow_at));
@@ -5099,16 +5368,22 @@ function crmRenderReport(){
 }
 
 function crmSwitchTab(t){crmTab=t;renderCrmUi()}
-function crmFilterCustomers(){return crmData.customers.filter(c=>{if(!crmKw)return true;const s=crmKw.toLowerCase();return (c.name||'').toLowerCase().includes(s)||(c.contact||'').toLowerCase().includes(s)||(c.phone||'').includes(s)})}
+let crmRfmFilter='';
+function crmFilterCustomers(){return crmData.customers.filter(c=>{if(crmRfmFilter&&String(c.rfm_label||'')!==crmRfmFilter)return false;if(!crmKw)return true;const s=crmKw.toLowerCase();return (c.name||'').toLowerCase().includes(s)||(c.contact||'').toLowerCase().includes(s)||(c.phone||'').includes(s)})}
 function crmRenderCustomers(){
   const list=crmFilterCustomers();
   $('#crmPanel').innerHTML=`
-  <input class="crm-search" style="width:100%;max-width:340px;margin-bottom:10px;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)' placeholder="搜索客户名 / 联系人 / 电话…" value="${esc(crmKw)}" oninput="crmKw=this.value;crmRenderCustomers()">
+  <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+  <input class="crm-search" style="flex:1;min-width:220px;max-width:340px;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)' placeholder="搜索客户名 / 联系人 / 电话…" value="${esc(crmKw)}" oninput="crmKw=this.value;crmRenderCustomers()">
+  <select style="padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt)" onchange="crmRfmFilter=this.value;crmRenderCustomers()">
+    <option value="">RFM 全部分层</option>${['高价值','潜力','普通','流失风险'].map(x=>`<option value="${x}" ${crmRfmFilter===x?'selected':''}>${x}</option>`).join('')}
+  </select></div>
   <div class="panel" style="margin:0"><div class="table-wrap"><table>
-    <thead><tr><th>客户</th><th>等级</th><th>负责人</th><th>预估应收</th><th>累计销售</th><th>销售笔数</th><th>最近交易</th><th>跟进/下次</th><th style="text-align:right">操作</th></tr></thead>
+    <thead><tr><th>客户</th><th>等级</th><th>RFM</th><th>负责人</th><th>预估应收</th><th>累计销售</th><th>销售笔数</th><th>最近交易</th><th>跟进/下次</th><th style="text-align:right">操作</th></tr></thead>
     <tbody>${list.length?list.map(c=>`<tr>
       <td><b style="cursor:pointer" onclick="openCrmCustomer(${c.id})">${esc(c.name)}</b>${c.source?`<div style="font-size:11px;color:var(--txt3)">${esc(c.source)}${c.region?' · '+esc(c.region):''}</div>`:''}</td>
       <td>${crmLevelTag(c.level||'B')}</td>
+      <td>${c.rfm_label?`<span class="tag" style="background:${rfmColor(c.rfm_label)}1a;color:${rfmColor(c.rfm_label)};padding:1px 8px;border-radius:10px;font-size:12px">${c.rfm_label}</span>`:'<span style="color:var(--txt3)">—</span>'}</td>
       <td>${c.sales_owner?esc(c.sales_owner):'<span style="color:var(--txt3)">—</span>'}</td>
       <td style="${Number(c.due_est)>0?'color:#e5002b;font-weight:600':''}">${money(c.due_est)}</td>
       <td>${money(c.total_sales)}</td>
@@ -5122,6 +5397,102 @@ function crmRenderCustomers(){
         <button class="btn btn-danger btn-sm" onclick="delParty('customer',${c.id})">删</button>
       </td></tr>`).join(''):'<tr><td colspan="9"><div class="empty"><div class="e-ico">🤝</div><div class="e-t">暂无客户</div></div></td></tr>'}
     </tbody></table></div></div>`;
+}
+function crmRenderRfm(){
+  const list=crmData.customers||[];
+  const grouped={高价值:[],潜力:[],普通:[],流失风险:[]};
+  list.forEach(c=>{if(c.rfm_label&&grouped[c.rfm_label])grouped[c.rfm_label].push(c)});
+  const counted=list.filter(c=>c.rfm_label).length;
+  $('#crmPanel').innerHTML=`
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px">
+    ${['高价值','潜力','普通','流失风险'].map(l=>`<div class="mini-card" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px">
+      <div style="display:flex;align-items:center;gap:8px"><span style="font-size:19px;color:${rfmColor(l)}">●</span><div style="font-size:22px;font-weight:700">${num(grouped[l].length)}</div></div>
+      <div style="font-size:12.5px;color:var(--txt2);margin-top:3px">${l}客户</div><div style="font-size:11.5px;color:var(--txt3)">${(counted&&(grouped[l].length*100/counted).toFixed(0))||0}% 已分层</div></div>`).join('')}
+  </div>
+  <div class="panel"><div class="panel-head"><div class="panel-title">RFM 分层明细（最近消费 R · 频率 F · 金额 M）</div>
+  <div class="panel-sub" style="font-size:12px;color:var(--txt3)">${counted?counted+' / '+list.length+' 客户已分层 · 按最近一次确认销售单自动计算':'尚未分析，点击右上角「重新分析分层」生成'}</div></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>客户</th><th>分层</th><th>R 最近消费</th><th>F 消费次数</th><th>M 累计金额</th><th>分析时间</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${['高价值','潜力','普通','流失风险'].map(l=>grouped[l].map(c=>`<tr>
+      <td><b style="cursor:pointer" onclick="openCrmCustomer(${c.id})">${esc(c.name)}</b></td>
+      <td><span class="tag" style="background:${rfmColor(l)}1a;color:${rfmColor(l)};padding:1px 8px;border-radius:10px;font-size:12px">${l}</span></td>
+      <td style="font-size:12px">${c.rfm_r!=null?num(c.rfm_r)+' 天前':'—'}</td>
+      <td style="font-size:12px">${c.rfm_f!=null?num(c.rfm_f)+' 次':'—'}</td>
+      <td style="font-size:12px">${money(c.rfm_m)}</td>
+      <td style="font-size:12px;color:var(--txt3)">${c.rfm_updated_at?new Date(c.rfm_updated_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—'}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="openCrmCustomer(${c.id})">360°</button></td></tr>`).join('')).join('')||'<tr><td colspan="7"><div class="empty"><div class="e-ico">🎯</div><div class="e-t">暂无分层数据</div></div></td></tr>'}
+    </tbody></table></div></div>`;
+}
+function rfmColor(l){return {高价值:'#e5002b',潜力:'#fa8c16',普通:'#8c8c8c',流失风险:'#1677ff'}[l]||'#8c8c8c'}
+async function refreshRfmNow(){
+  toast('正在分析 RFM 分层…');
+  try{const r=await post('/api/customers/rfm/refresh',{});if(r&&r.error)return toast(r.error,'err');
+    const l=await get('/api/crm/customers').catch(()=>({rows:[]}));crmData.customers=l.rows||[];
+    toast('RFM 分层已更新'+(r&&r.updated!=null?'（'+r.updated+' 位客户）':''));crmRenderRfm();dirty();
+  }catch(e){toastErr(e)}
+}
+function crmRenderPrices(){
+  $('#crmPanel').innerHTML=`<div class="panel"><div class="panel-head"><div class="panel-title">客户专属价目表</div>
+  <div class="panel-sub" style="font-size:12px;color:var(--txt3)">销售开单选客户后自动带出专属价（优先于零售/批发/默认三档） · 无专属价回落默认档</div></div>
+  <div class="panel-body">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <select id="cp_customer" style="padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--txt);min-width:220px" onchange="loadCustomerPrices()"><option value="">选择客户…</option>${(cusList||[]).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn btn-ghost" onclick="openPriceEntry()">＋ 新增专属价</button>
+      <span style="font-size:12px;color:var(--txt3)" id="cp_hint"></span>
+    </div>
+    <div id="cp_panel"><div class="empty"><div class="e-ico">🏷️</div><div class="e-t">请先选择客户，再维护该客户的专属价</div></div></div>
+  </div></div>`;
+}
+async function loadCustomerPrices(){
+  const cid=$('#cp_customer').value;const box=$('#cp_panel');if(!cid){box.innerHTML='<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">请先选择客户</div></div>';return;}
+  box.innerHTML='<div class="empty"><div class="e-ico">⏳</div><div class="e-t">加载中…</div></div>';
+  try{
+    const r=await get('/api/customer-prices/by-customer?customer_id='+Number(cid));
+    const rows=r&&r.rows?r.rows:[];
+    $('#cp_hint').textContent=rows.length+' 条专属价（保存后立即生效）';
+    if(!rows.length){box.innerHTML='<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">该客户暂无专属价，点击「新增专属价」添加</div></div>';return;}
+    box.innerHTML=`<div class="table-wrap"><table>
+      <thead><tr><th>商品</th><th>专属价</th><th>对比默认售价</th><th style="text-align:right">操作</th></tr></thead><tbody>
+      ${rows.map(x=>{const pp=state.cache.products.find(q=>Number(q.id)===Number(x.product_id));const def=pp?Number(pp.sale_price||0):0;const diff=def?Number(x.price)-def:0;return `<tr>
+        <td><b>${esc(x.product_name||(pp?pp.name:'#'+x.product_id))}</b>${pp&&pp.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(pp.sku)}</div>`:''}</td>
+        <td><input type="number" step="0.01" min="0" class="cp-price" data-id="${x.id}" data-product="${x.product_id}" value="${x.price}" style="width:110px;padding:5px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt)"></td>
+        <td style="font-size:12px">默认 ${money(def)} ${diff?`<span style="color:${diff>0?'#2fbf71':'#e5002b'}">${diff>0?'+':'−'}${money(Math.abs(diff))}</span>`:''}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn btn-primary btn-sm" onclick="saveCpRow(this)">保存</button><button class="btn btn-danger btn-sm" onclick="delCpRow(${x.id},'${esc(x.product_name||'')}')">删</button></td></tr>`}).join('')}
+      </tbody></table></div>`;
+  }catch(e){toastErr(e)}
+}
+async function saveCpRow(btn){
+  const tr=btn.closest('tr');const input=tr.querySelector('.cp-price');const price=Number(input.value||0);
+  if(price<=0)return toast('专属价需大于 0','err');
+  const cid=Number($('#cp_customer').value);if(!cid)return toast('请先选择客户','err');
+  const rows=[{product_id:Number(input.dataset.product),price}];
+  toast('保存中…');
+  try{const r=await post('/api/customer-prices',{customer_id:cid,rows});if(r&&r.error)return toast(r.error,'err');toast('已保存');loadCustomerPrices();dirty();}catch(e){toastErr(e)}
+}
+async function delCpRow(id,name){
+  if(!confirm('删除「'+name+'」的专属价？'))return;
+  toast('删除中…');
+  try{await del('/api/customer-prices/'+id);toast('已删除');loadCustomerPrices();dirty();}catch(e){toastErr(e)}
+}
+function openPriceEntry(){
+  if(!(state.cache.products||[]).length){get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[];openPriceEntry();}).catch(e=>toastErr(e));return;}
+  const cid=$('#cp_customer')?$('#cp_customer').value:'';
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">新增专属价</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <form onsubmit="submitPriceEntry(event)"><div class="modal-body"><div class="form-grid">
+    <div class="full"><label>客户 *</label><select id="pe_customer" required>${(cusList||[]).map(c=>`<option value="${c.id}" ${String(c.id)===String(cid)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>商品 *</label><select id="pe_product" required>${(state.cache.products||[]).map(x=>`<option value="${x.id}" data-price="${x.sale_price||0}">${esc(x.name)}${x.sku?'（'+esc(x.sku)+'）':''} · 默认¥${num(x.sale_price||0)}</option>`).join('')}</select></div>
+    <div><label>专属价 *</label><input id="pe_price" type="number" step="0.01" min="0.01" required placeholder="如 128"></div>
+  </div></div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button type="submit" class="btn btn-primary">保存</button></div></form>`;
+  openModal();
+}
+async function submitPriceEntry(e){
+  e.preventDefault();
+  const body={customer_id:Number($('#pe_customer').value),rows:[{product_id:Number($('#pe_product').value),price:Number($('#pe_price').value)}]};
+  if(!body.price||body.price<=0)return toast('请填写正确的专属价','err');
+  toast('保存中…');
+  try{await post('/api/customer-prices',body);toast('已保存');closeModal();const sel=$('#cp_customer');if(sel){sel.value=String(body.customer_id);await loadCustomerPrices();}dirty();}catch(e){toastErr(e)}
 }
 function crmRenderLeads(){
   const stMap={new:['新线索','#1677ff'],contacting:['接触中','#fa8c16'],converted:['已转客户','#52c41a'],discarded:['已丢弃','#8c8c8c']};
@@ -5451,6 +5822,8 @@ async function openPartyModal(type,p){
       tierOpts=`<div><label>价格等级</label><select id="pa_tier"><option value="">默认售价</option>${ts.map(t=>`<option value="${t.id}" ${Number(p.tier_id)===Number(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>`;}
     catch(e){tierOpts='';}
   }
+  // v3.73 账期天数：应收应付按账期分组（未到期/7天内/逾期）的依据，默认 30 天
+  const creditDays=Number(p.credit_days!=null?p.credit_days:30)||30;
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">${type==='supplier'?'编辑供应商':'编辑客户'} ${p.id?'':'（新建）'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <form onsubmit="saveParty(event,'${type}')"><div class="modal-body"><div class="form-grid">
@@ -5458,6 +5831,7 @@ async function openPartyModal(type,p){
     <div><label>联系人</label><input id="pa_contact" value="${esc(p.contact||'')}"></div>
     <div><label>电话</label><input id="pa_phone" value="${esc(p.phone||'')}"></div>
     ${type==='customer'?tierOpts:''}
+    <div><label>账期天数</label><input id="pa_credit_days" type="number" min="0" max="365" value="${creditDays}" title="应收/应付到期日 = 单据日期 + 账期天数，默认 30 天"></div>
     <div class="full"><label>地址</label><input id="pa_addr" value="${esc(p.address||'')}"></div>
     <div class="full"><label>备注</label><input id="pa_note" value="${esc(p.note||'')}"></div>
     ${cfHtml?`<div class="full" style="font-size:12.5px;color:var(--txt3);font-weight:700;margin-top:4px">🧰 自定义字段</div>${cfHtml}`:''}
@@ -5476,6 +5850,9 @@ async function saveParty(e,type){
     // v3.45：先拿到实体 id（新建走 POST 返回 {id}，编辑用 state.partyId），再落自定义字段值
     let pid=state.partyId;
     if(pid)await put(`/api/${ep}/${pid}`,body);else{const r=await post(`/api/${ep}`,body);pid=(r&&r.id)||null;}
+    // v3.73 账期天数（默认 30 天）
+    const cdays=$('#pa_credit_days')?Number($('#pa_credit_days').value):0;
+    if(pid&&cdays>0){try{await post(`/api/${ep}/${pid}/credit-days`,{days:cdays});}catch(e){}}
     const cfDefs=(state._cfDefs&&state._cfDefs[et])||[];
     if(pid&&cfDefs.length)await cfSave(et,pid,cfCollect(et));
     toast('已保存');closeModal();await renderParties();dirty()}catch(err){toastErr(err)}
@@ -12056,11 +12433,31 @@ async function voidFundTransfer(id){
 }
 /* ============ 应收应付账龄 ============ */
 async function finLoadAging($c){
-  const [recv,pay]=await Promise.all([get('/api/aging/receive'),get('/api/aging/pay')]);
-  finCache.aging={recv,pay};
+  const [recv,pay,aging]=await Promise.all([
+    get('/api/aging/receive'),
+    get('/api/aging/pay'),
+    get('/api/finance/aging').catch(()=>({ar:{},ap:{}}))]);
+  finCache.aging={recv,pay};finCache.agingDue=aging||{ar:{},ap:{}};
   $c.innerHTML=`${finSubNav()}
+  ${finAgingDuePanel('receive',(aging&&aging.ar)||{})}
+  ${finAgingDuePanel('pay',(aging&&aging.ap)||{})}
   ${finAgingPanel('receive',recv)}
   ${finAgingPanel('pay',pay)}`;
+}
+/* v3.73 应收应付账期：按「往来单位账期天数」分组（未到期 / 7天内到期 / 逾期） */
+function finAgingDuePanel(dir,b){
+  const isRecv=dir==='receive';
+  const title=isRecv?'应收账期(客户欠我)':'应付账期(我欠供应商)';
+  const ico=isRecv?'📌':'🧾';
+  const not=Number(b.not_due||0), soon=Number(b.due_7d||0), over=Number(b.overdue||0);
+  const segs=[['未到期',not,'#2fbf71','',not+soon+over?'':''],['7天内到期',soon,'#f0a64f','',not+soon+over?'':''],['逾期',over,'#e53935',over>0?'amber':'','']];
+  return `<div class="panel"><div class="panel-head"><div class="panel-title">${ico} ${title}</div>
+    <div class="panel-sub" style="font-size:12px;color:var(--txt3)">按往来单位账期天数（默认 30 天）分组 · 编辑往来单位可调整账期</div></div>
+    <div class="panel-body"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px">
+      ${segs.map(([l,v,cls,ac,empty])=>`<div style="border:1px solid var(--line);border-radius:10px;padding:11px 13px;background:${ac==='amber'?'#fff8e6':'var(--bg2)'}">
+        <div style="font-size:12px;color:var(--txt2)">${l}</div>
+        <div style="font-size:21px;font-weight:700;color:${cls}">${money(v)}</div></div>`).join('')}
+    </div></div></div>`;
 }
 function finAgingPanel(dir,data){
   const isRecv=dir==='receive';
