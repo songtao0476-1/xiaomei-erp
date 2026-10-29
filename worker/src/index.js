@@ -102,6 +102,10 @@ import {
   saveCreditDays,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
+  // v3.75 高价值能力6项（迁移036）：对账区间 / 预警中心 / 批量调价+价格历史 / 单据附件 / 经营快报 / 库存上下限
+  statementForPartyRange, alertCenter, bulkAdjustPrice, listPriceHistory,
+  addDocAttachment, listDocAttachments, deleteDocAttachment,
+  dailyBrief, businessBrief, bulkSetStockLimits,
 } from './store.js';
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
@@ -1046,6 +1050,17 @@ export default {
       if (m) {
         const kind = m[1], pid = +m[2];
         if (method === 'GET') { const st = await statementForParty(db, wsid, kind, pid); if (st.error) return fail('单位不存在', 404); return json(st); }
+      }
+    }
+    // ---- 往来对账单（v3.75 区间版）：时间区间 + 期初/本期/期末三段式 ----
+    {
+      const m = p.match(/^\/api\/parties\/(customer|supplier)\/(\d+)\/statement-range$/);
+      if (m) {
+        if (method === 'GET') {
+          const sp = new URL(request.url).searchParams;
+          const st = await statementForPartyRange(db, wsid, m[1], +m[2], { from: Number(sp.get('from') || 0), to: Number(sp.get('to') || 0) });
+          if (st.error) return fail('单位不存在', 404); return json(st);
+        }
       }
     }
     {
@@ -3421,6 +3436,71 @@ export default {
       const b = await body(request);
       const r = await addCollectionRecord(db, wsid, b);
       notify(env, wsid, 'reports'); return json(r);
+    }
+
+    // ---- v3.75 智能预警中心：统一聚合 8 类预警（低库存/超储/呆滞/应收应付到期逾期/信用超限/会员沉睡/促销过期） ----
+    if (p === '/api/alert-center' && method === 'GET') {
+      return json(await alertCenter(db, wsid));
+    }
+
+    // ---- v3.75 商品批量调价 + 价格历史 ----
+    if (p === '/api/products/bulk-price' && method === 'POST') {
+      if (!(await may('products','update'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await bulkAdjustPrice(db, wsid, b);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'products'); return json(r);
+    }
+    if (p === '/api/products/bulk-stock-limits' && method === 'POST') {
+      if (!(await may('products','update'))) return fail('no_permission', 403);
+      const b = await body(request);
+      const r = await bulkSetStockLimits(db, wsid, b);
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'products'); return json(r);
+    }
+    {
+      const m = p.match(/^\/api\/products\/(\d+)\/price-history$/);
+      if (m && method === 'GET') {
+        const sp = new URL(request.url).searchParams;
+        return json({ rows: await listPriceHistory(db, wsid, +m[1], { limit: Number(sp.get('limit') || 50) }) });
+      }
+    }
+
+    // ---- v3.75 单据附件管理：复用 /api/upload 上传后登记，删除需二次确认（前端） ----
+    if (p === '/api/attachments' && method === 'POST') {
+      const b = await body(request);
+      if (!b.file_key || !b.ref_type || !b.ref_id) return fail('参数缺失', 400);
+      const size = Number(b.file_size) || 0;
+      if (size > 5 * 1024 * 1024) return fail('附件超过 5MB 限制', 400);
+      const mime = String(b.mime || '');
+      if (mime && !/^image\/(png|jpe?g|webp|gif)$/.test(mime) && mime !== 'application/pdf') return fail('仅支持图片/PDF 附件', 400);
+      const need = { sale: ['sale','update'], purchase: ['purchase','update'], transfer: ['inventory','update'], voucher: ['purchase','update'], invoice: ['finance','update'] };
+      const [mod, act] = need[b.ref_type] || ['sale','update'];
+      if (!(await may(mod, act))) return fail('no_permission', 403);
+      const r = await addDocAttachment(db, wsid, { ...b, uploaded_by: uid });
+      if (r.error) return fail(r.error, 400);
+      notify(env, wsid, 'attachments'); return json(r);
+    }
+    if (p === '/api/attachments' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      return json({ rows: await listDocAttachments(db, wsid, { ref_type: sp.get('ref_type') || '', ref_id: Number(sp.get('ref_id') || 0) }) });
+    }
+    {
+      const m = p.match(/^\/api\/attachments\/(\d+)$/);
+      if (m && method === 'DELETE') {
+        if (!(await may('sale','update'))) return fail('no_permission', 403);
+        const r = await deleteDocAttachment(db, wsid, +m[1]);
+        if (r.error) return fail('not found', 404);
+        try { if (r.file_key) await env.FILES.delete(r.file_key); } catch (_) {}
+        notify(env, wsid, 'attachments'); return json({ ok: true });
+      }
+    }
+
+    // ---- v3.75 经营快报：今日快报（对比前7日均值） / 任意区间简报 ----
+    if (p === '/api/brief/daily' && method === 'GET') return json(await dailyBrief(db, wsid));
+    if (p === '/api/brief/range' && method === 'GET') {
+      const sp = new URL(request.url).searchParams;
+      return json(await businessBrief(db, wsid, { from: Number(sp.get('from') || 0), to: Number(sp.get('to') || 0) }));
     }
 
     return fail('not_found', 404);

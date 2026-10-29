@@ -1808,6 +1808,8 @@ const PAGES={
   reports:  {domain:'rpt', title:'报表分析', sub:'销售趋势 · 排行',                  icon:ICONS.reports,  render:'renderReports',  order:1, feature:'reports'},
   goals:    {domain:'rpt', title:'经营目标', sub:'月度销售 · 毛利 · 回款目标与完成进度', icon:'🎯', render:'renderGoals', order:1.2, feature:'reports'},
   dues:     {domain:'rpt', title:'应收应付到期', sub:'到期 · 逾期高亮 · 一键催收留痕',   icon:'⏰', render:'renderDues',   order:1.4, feature:'reports', badge:()=>state.dueBadge||null},
+  alerts:   {domain:'rpt', title:'智能预警中心', sub:'低库存 · 超储 · 呆滞 · 应收应付 · 信用 · 会员 · 促销', icon:'🚨', render:'renderAlerts', order:1.5, feature:'reports', badge:()=>state.alertBadge||null},
+  brief:    {domain:'rpt', title:'经营快报', sub:'今日快报 · 区间简报 · 销售/毛利/品类构成', icon:'📈', render:'renderBrief', order:1.6, feature:'reports'},
   wreport:  {domain:'rpt', title:'网点报表', sub:'按中心库 / 服务站聚合经营大盘',     icon:'🏭',         render:'renderWhReport', order:2, feature:'wreport'},
   export:   {domain:'rpt', title:'数据导出', sub:'全模块 CSV 导出 · Excel 兼容',     icon:ICONS.export,  render:'renderExport',   order:3, feature:'export'},
   // —— 系统管理（3 项）——
@@ -2234,10 +2236,10 @@ function showTodos(){
    ③ 顺序/显隐落账套级 KV（/api/settings/dash-layout），换设备登录排版一致；
    ④ 桌面用 HTML5 拖拽，触摸端另有 ◀ ▶ 按钮兜底 —— 仓管用平板是常态，
       只做拖拽等于在平板上完全没法用。 */
-const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top'];
+const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top','brief'];
 const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','high_stock','service_open'];
 /* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
-const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1,health:1,goal:1,due:1};
+const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1,health:1,goal:1,due:1,brief:2};
 function dashMeta(){
   const m=state.dashMeta;
   return {
@@ -2398,12 +2400,15 @@ async function renderDash(){
   // v3.73 账期：工作台提示逾期应收/应付金额
   const aging=await get('/api/finance/aging').catch(()=>null);
   // v3.74 经营目标进度 + 应收应付到期（工作台区块数据）
-  const [goalsP, duesP] = await Promise.all([
+  const [goalsP, duesP, briefP, alertP] = await Promise.all([
     get('/api/goals/progress').catch(()=>null),
     get('/api/dues?days=7').catch(()=>null),
+    get('/api/brief/daily').catch(()=>null),
+    get('/api/alert-center').catch(()=>null),
   ]);
   state.dueBadge=Number((duesP&&duesP.overdue_count)||0)||null; renderNav();
   state.lowCount=ov.low_stock||0;
+  state.alertBadge=Number((alertP&&alertP.total)||0)||null; renderNav();
   const highStockN=((td.items||[]).find(x=>x.key==='high_stock')||{}).count||0;
   state.todoData=td; state.todoBadge=Number(td.total||0); renderNav();
   const net=Number(profit.net_profit!=null?profit.net_profit:0);
@@ -2521,6 +2526,14 @@ async function renderDash(){
           <span class="tag">7 天内到期 ${(duesP&&duesP.due_soon_count)||0} 笔</span></div>
         ${((duesP&&duesP.overdue||[]).slice(0,3).map(r=>`<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0;border-bottom:1px dashed var(--line)"><span>${esc(r.party)}<span style="color:var(--red-hi,#e5002b)"> 逾期${num(r.overdue_days)}天</span></span><b class="down">${money(r.remain)}</b></div>`).join('')||'<div class="empty">暂无逾期</div>')}
       </div></div>`,
+    brief: `<div class="panel"><div class="panel-head"><div class="panel-title">📈 今日经营快报</div>
+      <button class="btn btn-ghost btn-sm" onclick="showPage('brief')">区间简报 →</button></div>
+      <div class="panel-body" style="padding-top:4px"><div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${((briefP&&briefP.items)||[]).map(m=>`<div style="flex:1;min-width:128px;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--panel2, #fff)">
+          <div style="font-size:11.5px;color:var(--txt3)">${esc(m.label)}</div>
+          <div style="font-size:16px;font-weight:600;color:${m.up?'var(--red-hi,#e5002b)':'var(--down,#16a34a)'}">${m.label.indexOf('数')>=0?num(m.cur):money(m.cur)} <span style="font-size:11px;color:var(--txt3)">${m.up?'↑':'↓'} ${m.delta>=0?'+':''}${m.delta}%</span></div>
+          <div style="font-size:11px;color:var(--txt3)">前7日均值 ${m.label.indexOf('数')>=0?num(m.avg):money(m.avg)}</div></div>`).join('')||'<div class="empty">暂无今日数据</div>'}
+      </div></div></div>`,
   };
   const L=dashLay(), editing=!!state.dashEdit, M=dashMeta();
   const shown=L.order.filter(id=>editing||L.hidden.indexOf(id)<0);
@@ -2742,6 +2755,8 @@ async function renderProducts(){
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
     <button class="btn btn-ghost" onclick="openBulkImport()">📥 批量导入</button>
     <button class="btn btn-ghost" onclick="openPriceManager()">🏷️ 价格管理</button>
+    <button class="btn btn-ghost" onclick="openBulkPriceModal()">⚡ 批量调价</button>
+    <button class="btn btn-ghost" onclick="openBulkStockModal()">📐 库存上下限</button>
     <button class="btn btn-ghost" onclick="openCategoryModal()">分类管理</button><button class="btn btn-ghost" onclick="openLabelPrint()">🖨 标签打印</button></div></div>
   ${list.length?`<div class="panel"><div class="table-wrap"><table>
     <thead><tr><th style="width:52px">图</th><th>商品名称</th><th>商品编码</th><th>规格 / 机型型号</th><th>分类</th><th>售价档位</th><th>成本</th><th style="text-align:right">库存</th><th>状态</th>${cdefs.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
@@ -2761,6 +2776,7 @@ async function renderProducts(){
       <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="editProduct(${p.id})">编辑</button>
       <button class="btn btn-ghost btn-sm" onclick="openInterchangeModal(${p.id})">⇄ 互换</button>
       <button class="btn btn-ghost btn-sm" onclick="openMaterialCard(${p.id})">📇 物料卡</button>
+      <button class="btn btn-ghost btn-sm" onclick="openPriceHistory(${p.id},'${esc(String(p.name).replace(/'/g,"\\'"))}')">📜 价格</button>
       <button class="btn btn-danger btn-sm" onclick="delProduct(${p.id})">删</button></td></tr>`}).join('')}
     </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">📦</div><div class="e-t">还没有商品</div><div class="e-s">点击右上角「新增商品」开始建立货品档案</div></div>'}`;
 }
@@ -2967,6 +2983,102 @@ async function saveProduct(e){
 /* 让 editProduct 能设置 state.editing（覆盖前面的简单版） */
 async function editProduct(id){
   try{const p=await get('/api/products/'+id);state.editing=id;openProductModal(p)}catch(e){toastErr(e)}
+}
+
+/* ---------- 商品批量调价（v3.75） ---------- */
+function openBulkPriceModal(){
+  const cats=state.cache.categories||[];
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">⚡ 批量调价</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:430px">
+    <div style="display:grid;gap:12px">
+      <label class="fld"><span>调价范围</span><select id="bpCat"><option value="0">全部商品</option>${cats.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="fld"><span>调整字段</span><select id="bpField"><option value="sale_price">售价</option><option value="cost_price">进价</option></select></label>
+      <label class="fld"><span>调整方式</span><select id="bpMode" onchange="$('#bpValueTip').style.display=this.value==='percent'?'block':'none'"><option value="fixed">固定值（新价格 = 输入值）</option><option value="percent">按百分比（新价格 = 原价 × (1+输入%)）</option></select></label>
+      <label class="fld"><span>调整值</span><input id="bpValue" type="number" step="0.01" placeholder="固定值填金额；百分比填 ±5（+涨价 -降价）"><div id="bpValueTip" style="display:none;font-size:12px;color:var(--txt3)">示例：填 10 表示全部 +10%；填 -5 表示全部 -5%。</div></label>
+      <label class="fld"><span>备注</span><input id="bpNote" placeholder="如：季度促销调价"></label>
+      <div style="font-size:12px;color:var(--txt3)">⚠️ 调价将写入价格历史，可在商品「📜 价格」中查看变动轨迹。</div>
+    </div>
+  </div><div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" onclick="submitBulkPrice()">⚡ 执行调价</button></div>`;
+  openModal();
+}
+async function submitBulkPrice(){
+  const category_id=Number($('#bpCat').value)||0, field=$('#bpField').value, mode=$('#bpMode').value,
+    value=Number($('#bpValue').value), note=$('#bpNote').value.trim();
+  if(!value&&mode==='fixed'){toast('请填写调整值','err');return}
+  const btn=$('#modalBox .btn-primary'); if(btn){btn.disabled=true;btn.textContent='执行中…'}
+  try{
+    const r=await post('/api/products/bulk-price',{category_id,field,mode,value,note});
+    if(r&&r.error)return toast(r.error,'err');
+    toast('✅ 已调价 '+r.updated+' 个商品'+(r.skipped?('，跳过 '+r.skipped+' 个无变化'):''));
+    closeModal();state.cache.products=[];await renderProducts();dirty();
+  }catch(e){toastErr(e)}finally{if(btn){btn.disabled=false;btn.textContent='⚡ 执行调价'}}
+}
+
+/* ---------- 库存上下限批量设置（v3.75） ---------- */
+async function openBulkStockModal(){
+  const cats=state.cache.categories||[];
+  let sups=[];try{const d=await get('/api/suppliers');sups=d.rows||[];}catch(e){}
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📐 库存上下限批量设置</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:440px">
+    <div style="display:grid;gap:12px">
+      <label class="fld"><span>设置范围</span><select id="bsScope"><option value="0">全部商品</option>${cats.map(c=>`<option value="cat:${c.id}">按分类：${esc(c.name)}</option>`).join('')}${sups.map(s=>`<option value="sup:${s.id}">按供应商：${esc(s.name)}</option>`).join('')}</select></label>
+      <label class="fld"><span>设置方式</span><select id="bsMode" onchange="$('#bsFix').style.display=this.value==='fixed'?'block':'none';$('#bsRatio').style.display=this.value==='ratio'?'block':'none'"><option value="fixed">固定值（直接设定安全/最高库存）</option><option value="ratio">按当前库存比例（安全库存=当前×S%，最高=当前×M%）</option></select></label>
+      <div id="bsFix" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="fld"><span>安全库存</span><input id="bsS" type="number" min="0" step="0.01" placeholder="0"></label>
+        <label class="fld"><span>最高库存</span><input id="bsM" type="number" min="0" step="0.01" placeholder="0"></label></div>
+      <div id="bsRatio" style="display:none;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="fld"><span>安全库存比例 %</span><input id="bsRs" type="number" step="1" placeholder="如 30"></label>
+        <label class="fld"><span>最高库存比例 %</span><input id="bsRm" type="number" step="1" placeholder="如 200"></label></div>
+      <div style="font-size:12px;color:var(--txt3)">低库存 / 超储预警将即时联动「智能预警中心」。⚠️ 固定值模式下留空表示不清改对应项（如仅设安全库存，最高库存留空）。</div>
+    </div>
+  </div><div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" onclick="submitBulkStock()">📐 批量设置</button></div>`;
+  openModal();
+}
+async function submitBulkStock(){
+  const scope=$('#bsScope').value, mode=$('#bsMode').value;
+  const catId=scope.indexOf('cat:')===0?Number(scope.slice(4)):0;
+  const supId=scope.indexOf('sup:')===0?Number(scope.slice(4)):0;
+  const sv=$('#bsS').value.trim(), mv=$('#bsM').value.trim();
+  const safety_stock=sv===''?null:Number(sv), max_stock=mv===''?null:Number(mv);
+  const ratio_s=Number($('#bsRs').value)||0, ratio_m=Number($('#bsRm').value)||0;
+  if(mode==='fixed'&&safety_stock==null&&max_stock==null){toast('请填写至少一个值（安全库存或最高库存）','err');return}
+  if(mode==='ratio'&&(!ratio_s&&!ratio_m)){toast('请填写至少一个比例','err');return}
+  const btn=$('#modalBox .btn-primary'); if(btn){btn.disabled=true;btn.textContent='执行中…'}
+  try{
+    const r=await post('/api/products/bulk-stock-limits',{category_id:catId,supplier_id:supId,ids:[],mode,safety_stock,max_stock,ratio_s,ratio_m});
+    if(r&&r.error)return toast(r.error,'err');
+    toast('✅ 已更新 '+r.updated+' 个商品库存上下限');
+    closeModal();state.cache.products=[];await renderProducts();dirty();
+  }catch(e){toastErr(e)}finally{if(btn){btn.disabled=false;btn.textContent='📐 批量设置'}}
+}
+
+/* ---------- 商品价格历史（v3.75） ---------- */
+async function openPriceHistory(id,name){
+  try{
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">📜 价格历史 · ${esc(name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div style="text-align:center;color:#999;padding:24px">加载中…</div></div>`;
+    openModal();
+    const rows=await get('/api/products/'+id+'/price-history');
+    const list=Array.isArray(rows)?rows:(rows&&rows.rows)||[];
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">📜 价格历史 · ${esc(name||'')}<span style="font-size:12px;color:var(--txt3)">共 ${list.length} 条</span></div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div class="table-wrap" style="max-height:56vh;overflow:auto"><table>
+      <thead><tr><th>时间</th><th>字段</th><th>旧值</th><th>新值</th><th>方式</th><th>范围</th><th>备注</th></tr></thead>
+      <tbody>${list.map(h=>`<tr>
+        <td style="font-size:12px;white-space:nowrap">${new Date(h.created_at).toLocaleString('zh-CN')}</td>
+        <td>${h.field==='cost_price'?'进价':'售价'}</td>
+        <td class="money">${money(h.old_price)}</td><td class="money" style="color:Number(h.new_price)>Number(h.old_price)?'var(--red-hi)':'var(--down)'">${money(h.new_price)}</td>
+        <td><span class="tag">${h.change_type==='percent'?'百分比':'固定值'}</span></td>
+        <td style="font-size:12px;color:var(--txt2);max-width:160px;white-space:normal">${esc(h.scope||'')}</td>
+        <td style="font-size:12px;color:var(--txt2);max-width:180px;white-space:normal">${esc(h.note||'—')}</td></tr>`).join('')||'<tr><td colspan="7" style="text-align:center;color:#999;padding:14px">暂无调价记录</td></tr>'}
+      </tbody></table></div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  }catch(e){toastErr(e)}
 }
 
 /* ---------- 商品批量导入（CSV/Excel 粘贴 / 表格模板） ---------- */
@@ -5076,6 +5188,7 @@ async function openOrderDetail(type,id){
         <span style="color:var(--txt3)">整单毛利</span><span class="money" style="color:${tot>=0?'var(--red-hi)':'#2fbf71'};font-weight:700">${money(tot)}</span>
         <span style="color:var(--txt3)">毛利率</span><span class="money" style="font-weight:700">${rev>0?((tot/rev)*100).toFixed(1)+'%':'—'}</span></div>`;})():''}
       </div></div>
+      <div id="docAttachBox"></div>
       <div id="batchTraceBox"></div>
       <div id="printLogBox"></div>
     </div>
@@ -5092,6 +5205,7 @@ async function openOrderDetail(type,id){
     ${d.status!=='confirmed'&&d.status!=='cancelled'?`<button class="btn btn-primary" onclick="closeDrawer();openConfirmOrderModal('${type}',${id})">${type==='purchase'?'确认入库':'确认出库'}</button>`:''}
     <button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
     openDrawer();
+    loadDocAttachments(type,id);
     loadBatchTrace(type,id);
     loadPrintLogs(type,id);
   }catch(e){toastErr(e)}
@@ -5135,6 +5249,60 @@ async function copyOpenOrder(type,id){
   renderOrderItems();
   toast('已复制 '+ (d.code||('#'+id)) +' — 客户/明细已带入，改数量/单价后保存即可');
 }
+/* ---------- 单据附件管理（v3.75）：销售/采购/出入库/凭证/发票共用 ---------- */
+async function loadDocAttachments(ref_type,ref_id){
+  const el=$('#docAttachBox'); if(!el)return;
+  state._lastAttach={ref_type,ref_id};
+  try{
+    const d=await get('/api/attachments?ref_type='+encodeURIComponent(ref_type)+'&ref_id='+ref_id);
+    const rows=(d&&d.rows)||[];
+    el.innerHTML=`
+    <div class="panel" style="margin-bottom:0;margin-top:12px"><div class="panel-head"><div class="panel-title">📎 单据附件（${rows.length}）</div>
+      <button class="btn btn-ghost btn-sm" id="attUploadBtn" onclick="uploadDocAttachments('${ref_type}',${ref_id})">⬆ 上传附件</button></div>
+      <div class="panel-body" style="padding-top:4px">
+        <input type="file" id="attFileInput" multiple accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" style="display:none">
+        ${rows.length?`<div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${rows.map(a=>`<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--bd,#e5e5e5);border-radius:8px;background:var(--panel2,#fff)">
+            <span style="font-size:16px">${a.mime&&a.mime.indexOf('pdf')>=0?'📕':'🖼'}</span>
+            <span style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px">${esc(a.file_name||'附件')}</span>
+            <span style="font-size:11px;color:var(--txt3)">${a.file_size?fmtSize(a.file_size):''}</span>
+            <button class="btn btn-ghost btn-sm" onclick="window.open('${prodImagePath(a.file_key)}')">⬇</button>
+            <button class="btn btn-danger btn-sm" onclick="delDocAttachment(${a.id},'${esc(String(a.file_name||'').replace(/'/g,"\\'"))}')">✕</button></div>`).join('')}
+        </div>`:'<div class="empty" style="padding:10px"><div class="e-s">暂无附件，点击右上角上传（单文件 ≤5MB，图片/PDF）</div></div>'}
+      </div></div>`;
+  }catch(e){el.innerHTML='<div style="color:var(--txt3);padding:6px;font-size:12px">附件加载失败</div>'}
+}
+async function uploadDocAttachments(ref_type,ref_id){
+  const input=$('#attFileInput'); if(!input||!input.files||!input.files.length)return toast('请先选择文件','err');
+  const files=[...input.files];
+  const btn=$('#attUploadBtn'); if(btn){btn.disabled=true;btn.textContent='上传中…'}
+  let ok=0;
+  for(const f of files){
+    if(f.size>5*1024*1024){toast('「'+f.name+'」超过 5MB，已跳过','err');continue;}
+    if(!/^image\/(png|jpe?g|webp|gif)$/.test(f.type)&&f.type!=='application/pdf'){toast('「'+f.name+'」仅支持图片/PDF，已跳过','err');continue;}
+    try{
+      const fd=new FormData();fd.append('file',f);
+      const up=await fetch('/api/upload',{method:'POST',body:fd}).then(r=>r.json());
+      if(!up||!up.key){toast('「'+f.name+'」上传失败','err');continue;}
+      const r=await post('/api/attachments',{ref_type,ref_id,file_key:up.key,file_name:f.name,file_size:f.size,mime:f.type});
+      if(r&&r.ok)ok++;
+    }catch(e){toast('「'+f.name+'」上传失败','err')}
+  }
+  toast('✅ 已上传 '+ok+' 个附件'+(ok<files.length?('，'+ (files.length-ok)+' 个失败'):''));
+  input.value='';
+  if(btn){btn.disabled=false;btn.textContent='⬆ 上传附件'}
+  loadDocAttachments(ref_type,ref_id);
+}
+async function delDocAttachment(id,fileName){
+  if(!confirm('确认删除附件「'+(fileName||'')+'」？删除后不可恢复。'))return;
+  try{
+    await del('/api/attachments/'+id);
+    toast('已删除附件');
+    const m=state._lastAttach||{};
+    loadDocAttachments(m.ref_type||'sale',m.ref_id||0);
+  }catch(e){toastErr(e)}
+}
+function fmtSize(n){n=Number(n)||0;return n>=1048576?(n/1048576).toFixed(1)+'MB':(n/1024).toFixed(0)+'KB';}
 /* 批次追溯（v3.0）：该单据入库/出库动用了哪些批号，可反向定位「这批货卖给了谁」 */
 async function loadBatchTrace(type,id){
   const box=$('#batchTraceBox');if(!box)return;
@@ -5237,12 +5405,14 @@ async function openTransferDetail(id){
       </div>
       ${o.note?`<div style="font-size:12.5px;color:var(--txt2);margin-bottom:10px">备注：${esc(o.note)}</div>`:''}
       ${detail}
+      <div id="docAttachBox"></div>
     </div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
       ${o.status==='draft'?`<button class="btn btn-primary" onclick="closeModal();confirmTransfer(${o.id})">确认调拨</button>`:''}
       ${o.status==='confirmed'?`<button class="btn btn-danger" style="background:rgba(229,57,53,.15);color:#ff8088" onclick="closeModal();cancelTransfer(${o.id})">作废该单</button>`:''}
     </div>`;
     openModal();
+    loadDocAttachments('transfer',o.id);
   }catch(e){toastErr(e)}
 }
 function openTransferModal(){
@@ -6098,43 +6268,94 @@ async function delParty(type,id){
   try{await del(`/api/${ep}/${id}`);toast('已删除');await renderParties();dirty()}catch(e){toastErr(e)}
 }
 
-/* ---------- 往来对账单 / 对账门户（v1.9） ---------- */
+/* ---------- 往来对账单 / 对账门户（v1.9，v3.75 支持时间区间+期初/本期/期末） ---------- */
 async function openStatement(kind,id,name){
   try{
-    const st=await get('/api/parties/'+kind+'/'+id+'/statement');
-    if(!st||st.error){toast('暂无对账数据','err');return}
-    state._ppParty={kind:kind,id:st.party.id,name:st.party.name||name||''};
     $('#modalBox').innerHTML=`
-    <div class="modal-head"><div class="modal-title">📋 往来对账单 · ${esc(st.party.name||name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
-    <div class="modal-body">
-      <div style="font-size:12px;color:var(--txt2);margin-bottom:12px">${kind==='customer'?'客户(应收)':'供应商(应付)'} ${kind==='customer'?'应收余额':'应付余额'}
-        <b style="font-size:18px;color:${st.due>0?'var(--red-hi)':'var(--red)'};margin-left:6px">¥ ${money(st.due)}</b>
-        <span style="color:var(--txt3)">　往来总额 ¥ ${money(st.total)} · 已${kind==='customer'?'收':'付'} ¥ ${money(st.settled)}${st.return_total>0?(' · 退货冲减 ¥ '+money(st.return_total)):''}</span></div>
-      <div class="table-wrap" style="max-height:40vh;overflow:auto"><table>
-        <thead><tr><th>单号</th><th style="text-align:right">金额</th><th style="text-align:right">已${kind==='customer'?'收':'付'}</th><th style="text-align:right">余额</th><th></th></tr></thead>
-        <tbody>${(st.orders||[]).map(o=>`<tr><td><b>${esc(o.code)}</b></td>
-          <td class="money" style="text-align:right">${money(o.total)}</td><td class="money" style="text-align:right">${money(o.settle)}</td>
-          <td class="money" style="text-align:right;color:${o.due>0?'var(--red-hi)':'var(--txt2)'}">${money(o.due)}</td>
-          <td>${o.due>FX.moneyEps?`<button class="btn btn-ghost btn-sm" onclick="partyPay('${kind}',${o.id},'${esc(o.code)}',${o.due},${st.party.id})">${kind==='customer'?'登记收款':'登记付款'}</button>`:'<span style="color:var(--txt3);font-size:12px">✓结清</span>'}</td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center;color:#999;padding:14px">暂无单据</td></tr>'}
-        </tbody></table></div>
-      ${(st.payments||[]).length?`<div style="margin-top:12px"><div style="font-size:13px;color:var(--txt2);margin-bottom:6px">收${kind==='customer'?'款':'付款'}记录 ${(st.payments||[]).length} 笔 · 可逐笔补记账凭证</div>
-      <div class="table-wrap" style="max-height:26vh;overflow:auto"><table>
-        <thead><tr><th>时间</th><th>方向</th><th style="text-align:right">金额</th><th>方式</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
-        <tbody>${(st.payments||[]).map(p=>`<tr>
-          <td style="font-size:12px">${new Date(p.created_at).toLocaleString('zh-CN')}</td>
-          <td style="font-size:12px">${p.dir==='receive'?'收款':'付款'}</td>
-          <td class="money" style="text-align:right"><b>${money(p.amount)}</b></td>
-          <td style="font-size:12px">${esc(p.method||'—')}</td>
-          <td style="font-size:12px;color:var(--txt2);max-width:200px;white-space:normal">${esc(p.note||'')}</td>
-          <td style="text-align:right"><button class="btn btn-ghost btn-sm" title="自动补记账凭证" onclick="genVoucherFromOrder('${p.dir}',${p.id},'该笔往来款')">🧾 生成凭证</button></td></tr>`).join('')}</tbody></table></div></div>`:''}
-    </div>
-    <div class="modal-foot">
-      <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
-      <button class="btn btn-ghost" onclick="copyStatementLink('${kind}',${id})">🔗 生成对账短链</button>
-      <button class="btn btn-ghost" onclick="showStatementQR('${kind}',${id})">🔳 对账二维码</button>
-      <button class="btn btn-primary" onclick="openStatementPrint('${kind}',${id})">🖨 预览/打印对账单</button></div>`;
+    <div class="modal-head"><div class="modal-title">📋 往来对账单 · ${esc(name||'')}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div style="text-align:center;color:#999;padding:28px">加载中…</div></div>`;
     openModal();
+    await loadStatementRange(kind,id);
   }catch(e){toastErr(e)}
+}
+// 区间对账：from/to 为空=全量；后端返回期初/本期发生/期末余额三段式
+async function loadStatementRange(kind,id){
+  const fromEl=$('#st_from'),toEl=$('#st_to');
+  const from=fromEl?fromEl.value:'', to=toEl?toEl.value:'';
+  const f=from?(new Date(from+'T00:00:00').getTime()):0, t=to?(new Date(to+'T23:59:59').getTime()):0;
+  const st=await get('/api/parties/'+kind+'/'+id+'/statement-range?from='+f+'&to='+t);
+  if(!st||st.error){toast('暂无对账数据','err');return}
+  state._ppParty={kind:kind,id:st.party.id,name:st.party.name||name||''};
+  state._ppFrom=from;state._ppTo=to;
+  // 明细流水：发票(+)/收付款(-)/退货(-)按时间排序，逐笔滚出余额
+  const rows=[];
+  (st.orders||[]).forEach(o=>rows.push({t:o.date,type:'发票',code:o.code,dir:'in',amt:o.total,due:o.due,id:o.id,note:'发票'+(o.note?('·'+o.note):'')}));
+  (st.payments||[]).forEach(x=>rows.push({t:x.date,type:'收付款',code:'',dir:'out',amt:x.amount,due:0,id:x.id,note:(x.dir==='receive'?'收款':'付款')+' '+(x.method||''),pay:x}));
+  (st.returns||[]).forEach(r=>rows.push({t:r.date,type:'退货',code:r.code,dir:'out',amt:r.total,due:0,id:r.id,note:'退货 '+(r.reason||'')}));
+  rows.sort((a,b)=>(a.t||0)-(b.t||0));
+  let bal=st.opening||0;
+  const lines=rows.map(r=>{if(r.dir==='in')bal+=r.amt;else bal-=r.amt;return Object.assign({},r,{bal:+bal.toFixed(2)});});
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">📋 往来对账单 · ${esc(st.party.name||name||'')}<span style="font-size:12px;color:var(--txt3)">${st.direction||''}往来</span></div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body">
+    <div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">
+      <div><label>开始日期</label><input id="st_from" type="date" value="${esc(from)}"></div>
+      <div><label>结束日期</label><input id="st_to" type="date" value="${esc(to)}"></div>
+      <button class="btn btn-ghost btn-sm" onclick="loadStatementRange('${kind}',${id})">🔍 查询</button>
+      <button class="btn btn-ghost btn-sm" onclick="exportStatementCSV('${kind}',${id})">⬇ 导出CSV</button>
+      <span style="margin-left:auto;font-size:12px;color:var(--txt3)">${st.order_count||0} 张单据</span>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      ${statCard('期初余额',st.opening||0,st.opening>0?'red':'')}
+      ${statCard('本期发票',st.period_total||0,'red')}
+      ${statCard('本期收付款',st.period_settled||0,'down')}
+      ${(st.period_return||0)?statCard('本期退货',st.period_return||0,'down'):''}
+      ${statCard('期末余额',st.closing||0,st.closing>0?'red-hi':'')}
+    </div>
+    <div class="table-wrap" style="max-height:44vh;overflow:auto"><table>
+      <thead><tr><th>日期</th><th>类型</th><th>单号</th><th>摘要</th><th style="text-align:right">增加</th><th style="text-align:right">减少</th><th style="text-align:right">余额</th><th></th></tr></thead>
+      <tbody>${lines.map(r=>`<tr>
+        <td style="font-size:12px;white-space:nowrap">${new Date(r.t).toLocaleDateString('zh-CN')}</td>
+        <td><span class="tag ${r.type==='发票'?'':(r.type==='退货'?'tag-warn':'')}">${r.type}</span></td>
+        <td style="font-size:12px"><b>${esc(r.code||'—')}</b></td>
+        <td style="font-size:12px;color:var(--txt2);max-width:180px;white-space:normal">${esc(r.note||'')}</td>
+        <td class="money" style="text-align:right">${r.dir==='in'?money(r.amt):'—'}</td>
+        <td class="money" style="text-align:right">${r.dir==='out'?money(r.amt):'—'}</td>
+        <td class="money" style="text-align:right;color:${r.bal>0?'var(--red-hi)':'var(--txt2)'}">${money(r.bal)}</td>
+        <td style="text-align:right">${r.type==='发票'&&r.due>FX.moneyEps?`<button class="btn btn-ghost btn-sm" onclick="partyPay('${kind}',${r.id},'${esc(r.code)}',${r.due},${st.party.id})">${kind==='customer'?'登记收款':'登记付款'}</button>`:''}${r.pay?`<button class="btn btn-ghost btn-sm" title="补记账凭证" onclick="genVoucherFromOrder('${r.pay.dir}',${r.pay.id},'该笔往来款')">🧾 凭证</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center;color:#999;padding:14px">该区间暂无发生额</td></tr>'}
+      </tbody></table></div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+    <button class="btn btn-ghost" onclick="copyStatementLink('${kind}',${id})">🔗 生成对账短链</button>
+    <button class="btn btn-ghost" onclick="showStatementQR('${kind}',${id})">🔳 对账二维码</button>
+    <button class="btn btn-primary" onclick="openStatementPrint('${kind}',${id})">🖨 预览/打印对账单</button></div>`;
+}
+function statCard(l,v,cls){return `<div style="flex:1;min-width:110px;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--panel2,#fff)"><div style="font-size:11.5px;color:var(--txt3)">${l}</div><div style="font-size:15px;font-weight:600;color:${cls?('var(--'+(cls==='red-hi'?'red-hi':'red')+')'):'var(--txt1)'}">${money(v)}</div></div>`;}
+// 导出区间对账 CSV（utf-8 BOM 兼容 Excel）
+function exportStatementCSV(kind,id){
+  const from=(state._ppFrom||''), to=(state._ppTo||'');
+  const f=from?(new Date(from+'T00:00:00').getTime()):0, t=to?(new Date(to+'T23:59:59').getTime()):0;
+  get('/api/parties/'+kind+'/'+id+'/statement-range?from='+f+'&to='+t).then(st=>{
+    if(!st||st.error)return toast('暂无数据','err');
+    const escCsv=v=>String(v==null?'':v).replace(/"/g,'""');
+    const lines=[];
+    lines.push(['往来对账单',escCsv(st.party.name),'区间',from||'全部',to||'全部'].join(','));
+    lines.push(['期初余额','','','',(st.opening||0).toFixed(2)].join(','));
+    lines.push(['日期','类型','单号','摘要','金额','余额'].join(','));
+    const rows=[];
+    (st.orders||[]).forEach(o=>rows.push({t:o.date,type:'发票',code:o.code,note:'发票',amt:o.total}));
+    (st.payments||[]).forEach(x=>rows.push({t:x.date,type:'收付款',code:'',note:(x.dir==='receive'?'收款':'付款')+' '+(x.method||''),amt:-x.amount}));
+    (st.returns||[]).forEach(r=>rows.push({t:r.date,type:'退货',code:r.code,note:'退货'+(r.reason||''),amt:-r.total}));
+    rows.sort((a,b)=>(a.t||0)-(b.t||0));
+    let bal=st.opening||0;
+    rows.forEach(r=>{bal+=r.amt;lines.push([new Date(r.t).toLocaleDateString('zh-CN'),escCsv(r.type),escCsv(r.code),escCsv(r.note),r.amt.toFixed(2),bal.toFixed(2)].join(','));});
+    lines.push(['期末余额','','','',(st.closing||0).toFixed(2)].join(','));
+    const blob=new Blob(['\ufeff'+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download=(st.party.name||'对账单')+'-对账单-'+((from||'全部')+'~'+(to||'全部'))+'.csv';a.click();
+    toast('✅ 已导出 CSV，请查看下载文件');
+  }).catch(toastErr);
 }
 // 对账单逐单登记收款/付款（v3.11 修复 BUG-4：此前仅售后工单有收款入口，普通销售/采购单据无法核销）
 // 复用后端 createPayment（order_kind: sale|purchase|service 全支持），登记后应收/应付自动核销。
@@ -6691,6 +6912,183 @@ async function renderDues(){
       </tr>`;}).join('')}</tbody></table></div>`
     :'<div class="empty"><div class="e-ico">✅</div><div class="e-t">当前筛选无到期或逾期明细</div></div>'}</div>`;
 }
+/* ---------- 智能预警中心（v3.75） ---------- */
+let alertDir='all';
+async function renderAlerts(){
+  const d=await get('/api/alert-center').catch(()=>null);
+  if(!d)return;
+  state.alertBadge=Number((d.counts&&d.counts.total)||0)||null; renderNav();
+  const c=d.counts||{};
+  const meta=[
+    {key:'low_stock',ico:'🟡',label:'低库存'},
+    {key:'high_stock',ico:'🔴',label:'超储'},
+    {key:'slow',ico:'🐌',label:'呆滞商品'},
+    {key:'ar_overdue',ico:'🔴',label:'应收逾期'},
+    {key:'ap_overdue',ico:'🔴',label:'应付逾期'},
+    {key:'ar_due_soon',ico:'⏰',label:'应收将到期'},
+    {key:'ap_due_soon',ico:'⏰',label:'应付将到期'},
+    {key:'credit',ico:'💳',label:'信用超限'},
+    {key:'member_sleep',ico:'💤',label:'会员沉睡'},
+    {key:'promo_end',ico:'🎁',label:'促销过期'},
+  ];
+  const rows=[
+    ...((d.low_stock||[]).map(r=>({...r,t:'low_stock'}))),
+    ...((d.high_stock||[]).map(r=>({...r,t:'high_stock'}))),
+    ...((d.slow&&d.slow.top||[]).map(r=>({...r,t:'slow'}))),
+    ...((d.ar_due||[]).map(r=>({...r,t:'ar_overdue'}))),
+    ...((d.ap_due||[]).map(r=>({...r,t:'ap_overdue'}))),
+    ...((d.ar_due_soon||[]).map(r=>({...r,t:'ar_due_soon'}))),
+    ...((d.ap_due_soon||[]).map(r=>({...r,t:'ap_due_soon'}))),
+    ...((d.credit||[]).map(r=>({...r,t:'credit'}))),
+    ...((d.member_sleep||[]).map(r=>({...r,t:'member_sleep'}))),
+    ...((d.promo_end||[]).map(r=>({...r,t:'promo_end'}))),
+  ];
+  const fil=alertDir==='all'?rows:rows.filter(r=>r.t===alertDir);
+  const alertTitle=t=>((meta.find(m=>m.key===t)||{}).label)||t;
+  const alertIco=t=>((meta.find(m=>m.key===t)||{}).ico)||'⚠️';
+  $('#content').innerHTML=`
+    <div class="toolbar"><div class="toolbar-left">
+      <select id="alertDirSel" onchange="alertDir=this.value;renderAlerts()">
+        <option value="all">全部预警（${c.total||0}）</option>
+        <option value="low_stock">低库存 ${c.low_stock||0}</option>
+        <option value="high_stock">超储 ${c.high_stock||0}</option>
+        <option value="slow">呆滞 ${c.slow||0}</option>
+        <option value="ar_overdue">应收逾期 ${c.ar_overdue||0}</option>
+        <option value="ap_overdue">应付逾期 ${c.ap_overdue||0}</option>
+        <option value="ar_due_soon">应收将到期 ${c.ar_due_soon||0}</option>
+        <option value="ap_due_soon">应付将到期 ${c.ap_due_soon||0}</option>
+        <option value="credit">信用超限 ${c.credit||0}</option>
+        <option value="member_sleep">会员沉睡 ${c.member_sleep||0}</option>
+        <option value="promo_end">促销过期 ${c.promo_end||0}</option>
+      </select>
+      <span class="hint" style="margin-left:8px">共 ${c.total||0} 项预警，按类型筛选</span></div>
+      <div class="toolbar-right"><button class="btn btn-ghost" onclick="showPage('dues')">到期应收应付 →</button></div></div>
+    <div class="stat-grid" style="margin-bottom:14px">
+      ${meta.map(m=>`<div class="stat-card" style="cursor:pointer" onclick="alertDir='${m.key}';$('#alertDirSel').value='${m.key}';renderAlerts()">
+        <span class="stat-ico" style="font-size:24px">${m.ico}</span><div class="stat-label">${m.label}</div>
+        <div class="stat-value ${(c[m.key]||0)>0?'red':''}">${c[m.key]||0}</div>
+        <div class="stat-foot">${m.key==='slow'?'按库存天数':(m.key.indexOf('due')>=0?'7天内':'')}</div></div>`).join('')}
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">${alertDir==='all'?'全部预警明细':(alertTitle(alertDir)+'明细')}</div></div>
+    ${fil.length?`<div class="table-wrap"><table><thead><tr><th>类型</th><th>对象</th><th>说明</th><th style="text-align:right">数量/金额</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${fil.map(r=>alertRow(r)).join('')}</tbody></table></div>`
+    :'<div class="empty"><div class="e-ico">✅</div><div class="e-t">当前筛选无预警</div></div>'}</div>`;
+}
+function alertRow(r){
+  const t=r.t;
+  const metaT={low_stock:'低库存',high_stock:'超储',slow:'呆滞',ar_overdue:'应收逾期',ap_overdue:'应付逾期',ar_due_soon:'应收将到期',ap_due_soon:'应付将到期',credit:'信用超限',member_sleep:'会员沉睡',promo_end:'促销过期'};
+  const tagT=t=>t==='ar_overdue'||t==='ap_overdue'||t==='high_stock'||t==='credit'?'tag-warn':(t==='promo_end'?'tag-warn':'tag');
+  const tag=t=>`<span class="tag ${tagT(t)}">${metaT[t]||t}</span>`;
+  const btn=t=>t==='low_stock'||t==='high_stock'||t==='slow'?`<button class="btn btn-ghost btn-sm" onclick="showPage('products')">去商品</button>`
+    :(t==='ar_overdue'||t==='ap_overdue'||t==='ar_due_soon'||t==='ap_due_soon')?`<button class="btn btn-ghost btn-sm" onclick="showPage('dues')">去到期</button>`
+    :(t==='credit')?`<button class="btn btn-ghost btn-sm" onclick="showPage('customers')">去往来</button>`
+    :(t==='member_sleep')?`<button class="btn btn-ghost btn-sm" onclick="showPage('members')">去会员</button>`
+    :(t==='promo_end')?`<button class="btn btn-ghost btn-sm" onclick="showPage('promotions')">去促销</button>`:'';
+  if(t==='low_stock'||t==='high_stock')return `<tr>${tag(t)}<td>${esc(r.name)}<div style="font-size:11px;color:var(--txt3)">${esc(r.sku||'')}</div></td>
+    <td style="font-size:12px;color:var(--txt2)">${t==='low_stock'?'当前库存 '+num(r.qty)+' '+esc(r.unit||'')+' ≤ 安全库存 '+num(r.line):'当前库存 '+num(r.qty)+' ≥ 最高库存 '+num(r.line)}</td>
+    <td class="money" style="text-align:right">${money(t==='low_stock'?r.shortage:r.over)}</td><td>${t==='low_stock'?`缺 ${num(r.shortage)}`:``}</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  if(t==='slow')return `<tr>${tag(t)}<td>${esc(r.name)}<div style="font-size:11px;color:var(--txt3)">${esc(r.sku||'')}</div></td>
+    <td style="font-size:12px;color:var(--txt2)">${r.age_days} 天无出库 · 库存 ${num(r.qty)} ${esc(r.unit||'')}</td>
+    <td class="money" style="text-align:right">${money(r.value)}</td><td>占用资金</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  if(t.indexOf('due')>=0)return `<tr>${tag(t)}<td>${esc(r.party||'')}<div style="font-size:11px;color:var(--txt3)">${esc(r.code||'')}</div></td>
+    <td style="font-size:12px;color:var(--txt2)">${t.indexOf('overdue')>=0?('逾期 '+r.overdue_days+' 天'):(r.due_days+' 天后到期')} · ${t.indexOf('ar_')>=0?'应收':'应付'}</td>
+    <td class="money" style="text-align:right">${money(r.remain)}</td><td>${r.due_date}</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  if(t==='credit')return `<tr>${tag(t)}<td>${esc(r.name)}<div style="font-size:11px;color:var(--txt3)">${r.kind==='customer'?'客户':'供应商'}</div></td>
+    <td style="font-size:12px;color:var(--txt2)">欠款 ${money(r.due)} / 额度 ${money(r.credit_limit)}</td>
+    <td class="money" style="text-align:right">${money(r.due)}</td><td>已用 ${r.usage}%</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  if(t==='member_sleep')return `<tr>${tag(t)}<td>${esc(r.name)}<div style="font-size:11px;color:var(--txt3)">${esc(r.phone||'')} · ${esc(r.level||'')}</div></td>
+    <td style="font-size:12px;color:var(--txt2)">${r.sleep_days>0?(r.sleep_days+' 天未消费'):'从未消费'}</td>
+    <td style="text-align:right">${r.sleep_days>0?r.sleep_days:0} 天</td><td>沉睡会员</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  if(t==='promo_end')return `<tr>${tag(t)}<td>${esc(r.name)}</td>
+    <td style="font-size:12px;color:var(--txt2)">${esc(r.promo_type||'')} 已过期 ${r.expired_days} 天（${new Date(r.end_at).toLocaleDateString('zh-CN')} 结束）</td>
+    <td style="text-align:right">${r.expired_days} 天</td><td>建议清理/续期</td><td style="text-align:right">${btn(t)}</td></tr>`;
+  return `<tr>${tag(t)}<td>${esc(r.name||'')}</td><td></td><td></td><td></td><td></td></tr>`;
+}
+
+/* ---------- 经营快报：区间简报页（v3.75） ---------- */
+let briefFrom='', briefTo='';
+function briefInitRange(){
+  if(!briefFrom||!briefTo){
+    const d=new Date(); briefTo=d.toISOString().slice(0,10);
+    const m=new Date(d.getFullYear(),d.getMonth(),1); briefFrom=m.toISOString().slice(0,10);
+  }
+}
+async function renderBrief(){
+  briefInitRange();
+  const f=(new Date(briefFrom+'T00:00:00')).getTime(), t=(new Date(briefTo+'T23:59:59')).getTime();
+  const b=await get('/api/brief/range?from='+f+'&to='+t).catch(()=>null);
+  if(!b)return;
+  const s=b.summary||{};
+  const maxRev=Math.max.apply(null,(b.trend||[]).map(x=>x.revenue).concat([1]));
+  const maxShare=Math.max.apply(null,(b.category_top||[]).map(x=>x.share).concat([1]));
+  $('#content').innerHTML=`
+    <div class="toolbar"><div class="toolbar-left">
+      <label style="font-size:12px;color:var(--txt3)">开始</label><input id="briefFromEl" type="date" value="${esc(briefFrom)}" style="width:150px">
+      <label style="font-size:12px;color:var(--txt3);margin-left:8px">结束</label><input id="briefToEl" type="date" value="${esc(briefTo)}" style="width:150px">
+      <button class="btn btn-ghost" onclick="briefFrom=$('#briefFromEl').value;briefTo=$('#briefToEl').value;renderBrief()">🔍 生成简报</button>
+      <button class="btn btn-ghost btn-sm" onclick="briefQuick('week')">本周</button>
+      <button class="btn btn-ghost btn-sm" onclick="briefQuick('month')">本月</button>
+      <button class="btn btn-ghost btn-sm" onclick="briefQuick('today')">今天</button></div>
+      <div class="toolbar-right"><button class="btn btn-ghost" onclick="exportBriefCSV()">⬇ 导出CSV</button></div></div>
+    <div class="stat-grid" style="margin-bottom:14px">
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">💰</span><div class="stat-label">销售额</div><div class="stat-value red">${money(s.revenue||0)}</div><div class="stat-foot">${s.orders||0} 张销售单</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">📈</span><div class="stat-label">毛利</div><div class="stat-value">${money(s.gross||0)}</div><div class="stat-foot">毛利率 ${s.margin||0}%</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">🧾</span><div class="stat-label">收款合计</div><div class="stat-value">${money(b.collect&&b.collect.amount||0)}</div><div class="stat-foot">${b.collect&&b.collect.count||0} 笔</div></div>
+      <div class="stat-card"><span class="stat-ico" style="font-size:24px">📦</span><div class="stat-label">采购入库</div><div class="stat-value">${money(b.purchase&&b.purchase.amount||0)}</div><div class="stat-foot">${b.purchase&&b.purchase.count||0} 张采购单</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-bottom:14px">
+      <div class="panel"><div class="panel-head"><div class="panel-title">📉 销售趋势（按日）</div></div>
+      ${(b.trend||[]).length?`<div class="table-wrap"><table><thead><tr><th>日期</th><th style="text-align:right">销售额</th><th style="text-align:right">毛利</th><th style="text-align:right">单数</th><th style="width:34%">占比</th></tr></thead>
+      <tbody>${(b.trend||[]).map(x=>`<tr><td style="font-size:12px">${x.day}</td>
+        <td class="money" style="text-align:right">${money(x.revenue)}</td><td class="money" style="text-align:right">${money(x.gross)}</td>
+        <td style="text-align:right">${x.orders}</td>
+        <td><div style="background:var(--bd,#e5e5e5);height:8px;border-radius:4px;overflow:hidden"><div style="width:${Math.max(2,Math.round(x.revenue/maxRev*100))}%;height:100%;background:linear-gradient(90deg,#ff5b37,#e5002b)"></div></div></td></tr>`).join('')}</tbody></table></div>`
+      :'<div class="empty"><div class="e-ico">📭</div><div class="e-t">区间内暂无销售</div></div>'}</div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">🏆 品类销售 Top</div></div>
+      ${(b.category_top||[]).length?`<div class="table-wrap"><table><thead><tr><th>品类</th><th style="text-align:right">销售额</th><th style="text-align:right">毛利</th><th style="text-align:right">占比</th></tr></thead>
+      <tbody>${(b.category_top||[]).map(x=>`<tr><td>${esc(x.name)}</td>
+        <td class="money" style="text-align:right">${money(x.revenue)}</td><td class="money" style="text-align:right">${money(x.gross)}</td>
+        <td><div style="display:flex;align-items:center;gap:6px"><div style="background:var(--bd,#e5e5e5);height:8px;border-radius:4px;flex:1;overflow:hidden"><div style="width:${Math.max(2,Math.round(x.share/maxShare*100))}%;height:100%;background:linear-gradient(90deg,#ffb23e,#ff9500)"></div></div><span style="font-size:12px;color:var(--txt2)">${x.share}%</span></div></td></tr>`).join('')}</tbody></table></div>`
+      :'<div class="empty"><div class="e-ico">📭</div><div class="e-t">区间内暂无销售</div></div>'}</div>
+    </div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">📋 经营简报摘要</div></div>
+      <div class="panel-body" style="font-size:13px;line-height:2;color:var(--txt2)">
+        ${briefText(b)}
+      </div></div>`;
+}
+function briefQuick(mode){
+  const d=new Date();
+  if(mode==='today'){briefFrom=briefTo=d.toISOString().slice(0,10);}
+  else if(mode==='week'){const dow=(d.getDay()+6)%7;const mon=new Date(d);mon.setDate(d.getDate()-dow);briefFrom=mon.toISOString().slice(0,10);briefTo=d.toISOString().slice(0,10);}
+  else{briefFrom=new Date(d.getFullYear(),d.getMonth(),1).toISOString().slice(0,10);briefTo=d.toISOString().slice(0,10);}
+  renderBrief();
+}
+function briefText(b){
+  const s=b.summary||{}, c=(b.category_top||[])[0], trend=b.trend||[];
+  let txt=`区间 ${new Date(b.from).toLocaleDateString('zh-CN')} ~ ${new Date(b.to).toLocaleDateString('zh-CN')}，销售额 ${money(s.revenue)}、毛利 ${money(s.gross)}（毛利率 ${s.margin}%），销售订单 ${s.orders} 单，收款 ${b.collect&&b.collect.count||0} 笔合计 ${money(b.collect&&b.collect.amount||0)}，采购入库 ${b.purchase&&b.purchase.count||0} 单合计 ${money(b.purchase&&b.purchase.amount||0)}。`;
+  if(c)txt+=` 销售最佳品类为「${c.name}」，贡献 ${c.share}% 销售额。`;
+  if(trend.length>=2){const last=trend[trend.length-1].revenue, prev=trend[trend.length-2].revenue;
+    if(prev>0)txt+=` 最近一日销售额${last>=prev?'环比上升':'环比下降'} ${Math.abs(Math.round((last-prev)/prev*1000)/10)}%。`;}
+  return txt;
+}
+function exportBriefCSV(){
+  const f=(new Date(briefFrom+'T00:00:00')).getTime(), t=(new Date(briefTo+'T23:59:59')).getTime();
+  get('/api/brief/range?from='+f+'&to='+t).then(b=>{
+    if(!b)return toast('暂无数据','err');
+    const escCsv=v=>String(v==null?'':v).replace(/"/g,'""');
+    const lines=[];
+    lines.push(['经营简报',briefFrom+'~'+briefTo].join(','));
+    lines.push(['汇总','销售额',(b.summary.revenue||0).toFixed(2),'毛利',(b.summary.gross||0).toFixed(2),'单数',b.summary.orders||0].join(','));
+    lines.push(['日期','销售额','毛利','单数'].join(','));
+    (b.trend||[]).forEach(x=>lines.push([x.day,x.revenue.toFixed(2),x.gross.toFixed(2),x.orders].join(',')));
+    lines.push(['品类','销售额','毛利','占比%'].join(','));
+    (b.category_top||[]).forEach(x=>lines.push([escCsv(x.name),x.revenue.toFixed(2),x.gross.toFixed(2),x.share].join(',')));
+    const blob=new Blob(['\ufeff'+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='经营简报-'+briefFrom+'~'+briefTo+'.csv';a.click();
+    toast('✅ 已导出 CSV');
+  }).catch(toastErr);
+}
+
 function openCollectModal(invoiceId,info){
   const isRecv=info.direction==='receive';
   $('#modalBox').innerHTML=`
@@ -11879,6 +12277,7 @@ async function openVoucherDetail(id){
         <td class="money down" style="text-align:right">${Number(e.credit)?money(e.credit):''}</td></tr>`).join('')}
       <tr style="font-weight:700"><td colspan="2">合计</td>
         <td style="text-align:right">${money(td)}</td><td style="text-align:right">${money(tc)}</td></tr></tbody></table></div>
+      <div id="docAttachBox"></div>
     </div>
     <div class="modal-foot">
       ${(v.ref_id&&(v.ref_kind==='sale'||v.ref_kind==='purchase'))?`<button class="btn btn-ghost" onclick="closeModal();openOrderDetail('${v.ref_kind}',${v.ref_id})">查看来源单据</button>`:''}
@@ -11888,6 +12287,7 @@ async function openVoucherDetail(id){
       ${v.status!=='void'?`<button class="btn btn-ghost" onclick="closeModal();doVoidVoucher(${v.id})">作废</button>`:''}
     </div>`;
     openModal();
+    loadDocAttachments('voucher',v.id);
   }catch(e){toastErr(e)}
 }
 /* ——— 单据/费用 → 一键生成凭证（复用后端 autoVoucherFromOrder：sale/purchase/receive/pay/expense） ———

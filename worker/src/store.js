@@ -4487,6 +4487,7 @@ export const DASH_BLOCKS = [
   { id: 'health',   label: '库存健康分析' },   // v3.74 呆滞库存与周转率
   { id: 'goal',     label: '经营目标进度' },   // v3.74 月度目标（销售/毛利/回款）
   { id: 'due',      label: '应收应付到期提醒' }, // v3.74 到期/逾期 + 催收
+  { id: 'brief',    label: '今日经营快报' },    // v3.75 今日销售/毛利/收款/开单/入库 vs 前7日均值
 ];
 /** 经营概况里的 8 张指标卡（第二层可移动：区块内再拖） */
 export const DASH_KPI_CARDS = [
@@ -9066,4 +9067,309 @@ export async function agingBuckets(db, owner) {
     else { b.not_due += remain; }
   }
   return buckets;
+}
+
+// ============================================================
+// ========== v3.75 高价值能力6项（迁移036） ==========
+// ============================================================
+
+// ---------- 1) 往来对账单（区间版）：期初 / 本期发生 / 期末 ----------
+// 口径与 statementForParty 一致（confirmed 单 total-settle；客户退货冲应收，供应商退货单列不冲应付），
+// 额外支持 from/to 时间区间，输出期初余额 / 本期发生（订单+收付款+退货）/ 期末余额。
+export async function statementForPartyRange(db, owner, kind, partyId, { from = 0, to = 0 } = {}) {
+  const isCus = kind === 'customer';
+  const tOrd = isCus ? 'sales_orders' : 'purchase_orders';
+  const idCol = isCus ? 'customer_id' : 'supplier_id';
+  const p = await first(db,
+    `SELECT id,name,contact,phone,address,tier_name FROM ${isCus ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`,
+    [partyId, owner]);
+  if (!p) return { error: 'not_found' };
+  from = Number(from) || 0; to = Number(to) || 0;
+  const allOrders = await all(db,
+    `SELECT id,code,total,settle,created_at,note FROM ${tOrd} WHERE owner=? AND ${idCol}=? AND status='confirmed' ORDER BY id`,
+    [owner, partyId]);
+  const allPays = await all(db,
+    `SELECT id,dir,amount,method,note,created_at FROM payments WHERE owner=? AND party_id=? AND voided=0 AND dir=? ORDER BY id`,
+    [owner, partyId, isCus ? 'receive' : 'pay']);
+  let allRets = [];
+  if (isCus) allRets = await all(db,
+    `SELECT id,code,total,created_at,reason FROM sales_returns WHERE owner=? AND customer_id=? AND status='confirmed' ORDER BY id`,
+    [owner, partyId]);
+  const inRange = ts => (!from || ts >= from) && (!to || ts <= to);
+  // 期初：区间起点之前已确认单余额（客户再减退货）
+  let openTotal = 0, openSettled = 0, openRet = 0;
+  for (const o of allOrders) { if (from && o.created_at >= from) continue; openTotal += Number(o.total || 0); openSettled += Number(o.settle || 0); }
+  for (const r of allRets) { if (from && r.created_at >= from) continue; openRet += Number(r.total || 0); }
+  const opening = +Math.max(0, openTotal - openSettled - openRet).toFixed(2);
+  // 本期发生
+  const orders = allOrders.filter(o => inRange(o.created_at)).map(o => ({
+    id: o.id, code: o.code, date: o.created_at, total: Number(o.total || 0),
+    settle: Number(o.settle || 0), due: +(Number(o.total || 0) - Number(o.settle || 0)).toFixed(2), note: o.note || '',
+  }));
+  const payments = allPays.filter(x => inRange(x.created_at)).map(x => ({
+    id: x.id, dir: x.dir, amount: Number(x.amount), method: x.method || '', note: x.note || '', date: x.created_at,
+  }));
+  const returns = allRets.filter(r => inRange(r.created_at)).map(r => ({
+    id: r.id, code: r.code, total: Number(r.total || 0), date: r.created_at, reason: r.reason || '',
+  }));
+  const periodTotal = +orders.reduce((s, o) => s + o.total, 0).toFixed(2);
+  const periodSettled = +payments.reduce((s, x) => s + x.amount, 0).toFixed(2);
+  const periodRet = +returns.reduce((s, r) => s + r.total, 0).toFixed(2);
+  const closing = +(opening + periodTotal - periodSettled - (isCus ? periodRet : 0)).toFixed(2);
+  return {
+    kind, from, to,
+    party: { id: p.id, name: p.name || '', contact: p.contact || '', phone: p.phone || '',
+             address: p.address || '', tier_name: p.tier_name || '' },
+    direction: isCus ? '应收' : '应付',
+    opening, period_total: periodTotal, period_settled: periodSettled, period_return: periodRet,
+    closing: Math.max(0, closing),
+    order_count: orders.length, orders, payments, returns,
+    generated_at: Date.now(),
+  };
+}
+
+// ---------- 2) 智能预警中心：统一聚合 8 类预警 ----------
+export async function alertCenter(db, owner) {
+  const now = Date.now(), DAY = 86400000;
+  const [lowRows, invAgg, slowHealth, due, credC, credS, memberRows, promoRows] = await Promise.all([
+    // 低库存 / 超储：多仓合并后与上下限比较（缺货 qty<=0 也计入低库存）
+    all(db,
+      `SELECT p.id, p.name, p.sku, p.unit, p.safety_stock, p.max_stock,
+              COALESCE((SELECT SUM(qty) FROM inventory WHERE product_id=p.id),0) AS qty,
+              COALESCE((SELECT SUM(qty*cost_price) FROM inventory WHERE product_id=p.id),0) AS val
+       FROM products p WHERE p.owner=? AND p.enabled=1`,
+      [owner]),
+    null,
+    reportInventoryHealth(db, owner),
+    dueSummary(db, owner, { days: 7, tz: SITE_TZ_OFFSET_MIN }),
+    creditOverview(db, owner, 'customer'),
+    creditOverview(db, owner, 'supplier'),
+    // 会员沉睡：无消费记录 或 最近消费 > 90 天
+    all(db,
+      `SELECT m.id, m.name, m.phone, m.level, m.points, m.balance, m.created_at,
+              (SELECT MAX(created_at) FROM member_points_log l WHERE l.member_id=m.id AND l.reason='consume') AS last_consume
+       FROM members m WHERE m.owner=?`,
+      [owner]),
+    // 促销过期：已到 end_at 仍未结束
+    all(db,
+      `SELECT id, name, promo_type, start_at, end_at, status FROM promotions WHERE owner=? AND status='active' AND end_at IS NOT NULL AND end_at<?`,
+      [owner, now]),
+  ]);
+  void invAgg;
+  const low_stock = [], high_stock = [];
+  for (const r of lowRows) {
+    const qty = Number(r.qty || 0), ss = Number(r.safety_stock || 0), ms = Number(r.max_stock || 0);
+    if (ss > 0 && qty <= ss) low_stock.push({ product_id: r.id, name: r.name, sku: r.sku, unit: r.unit, qty, line: ss, shortage: +(ss - qty).toFixed(2) });
+    if (ms > 0 && qty >= ms) high_stock.push({ product_id: r.id, name: r.name, sku: r.sku, unit: r.unit, qty, line: ms, over: +(qty - ms).toFixed(2) });
+  }
+  low_stock.sort((a, b) => (a.shortage - b.shortage) || (a.qty - b.qty));
+  high_stock.sort((a, b) => b.over - a.over);
+  const slow = { count: slowHealth.slow.count, value: slowHealth.slow.value, top: (slowHealth.top_slow || []).slice(0, 10) };
+  const ar_due = (due.overdue || []).filter(x => x.direction !== 'in');
+  const ap_due = (due.overdue || []).filter(x => x.direction === 'in');
+  const ar_soon = (due.due_soon || []).filter(x => x.direction !== 'in');
+  const ap_soon = (due.due_soon || []).filter(x => x.direction === 'in');
+  const credit = [
+    ...(credC || []).filter(x => x.exceeded).map(x => ({ kind: 'customer', party_id: x.party_id, name: x.name, due: x.due, credit_limit: x.credit_limit, usage: x.usage })),
+    ...(credS || []).filter(x => x.exceeded).map(x => ({ kind: 'supplier', party_id: x.party_id, name: x.name, due: x.due, credit_limit: x.credit_limit, usage: x.usage })),
+  ];
+  const member_sleep = (memberRows || []).filter(m => {
+    const lc = Number(m.last_consume || 0);
+    return !lc || (now - lc) > 90 * DAY;
+  }).map(m => ({ member_id: m.id, name: m.name, phone: m.phone, level: m.level,
+    last_consume: Number(m.last_consume || 0), sleep_days: m.last_consume ? Math.max(0, Math.floor((now - Number(m.last_consume)) / DAY)) : -1 }));
+  const promo_end = (promoRows || []).map(r => ({ id: r.id, name: r.name, promo_type: r.promo_type, end_at: r.end_at, expired_days: Math.max(0, Math.floor((now - Number(r.end_at)) / DAY)) }));
+  const counts = {
+    low_stock: low_stock.length, high_stock: high_stock.length, slow: slow.count,
+    ar_overdue: ar_due.length, ap_overdue: ap_due.length,
+    ar_due_soon: ar_soon.length, ap_due_soon: ap_soon.length,
+    credit: credit.length, member_sleep: member_sleep.length, promo_end: promo_end.length,
+  };
+  counts.total = Object.values(counts).reduce((s, v) => s + Number(v || 0), 0);
+  return { counts, now, low_stock, high_stock, slow, ar_due, ap_due, ar_due_soon: ar_soon, ap_due_soon: ap_soon,
+    credit, member_sleep, promo_end };
+}
+
+// ---------- 3) 商品批量调价 + 价格历史 ----------
+// 范围：category_id 分类 / ids 指定商品 / 全部；mode：fixed 固定值 / percent 百分比；field：sale_price 售价 / cost_price 进价
+export async function bulkAdjustPrice(db, owner, { category_id = 0, ids = [], field = 'sale_price', mode = 'fixed', value = 0, note = '' } = {}) {
+  value = Number(value) || 0;
+  if (!['sale_price', 'cost_price'].includes(field)) return { error: '字段仅支持 sale_price/cost_price' };
+  if (!['fixed', 'percent'].includes(mode)) return { error: '模式仅支持 fixed/percent' };
+  let sql = `SELECT id,name,${field} AS old_price FROM products WHERE owner=?`;
+  const args = [owner];
+  if (Number(category_id)) { sql += ` AND category_id=?`; args.push(Number(category_id)); }
+  else if (Array.isArray(ids) && ids.length) { sql += ` AND id IN (${ids.map(() => '?').join(',')})`; args.push(...ids.map(Number)); }
+  const rows = await all(db, sql, args);
+  if (!rows.length) return { ok: true, updated: 0, skipped: 0 };
+  const batchId = 'B' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const now = Date.now();
+  let updated = 0, skipped = 0;
+  const scope = Number(category_id)
+    ? `分类:${Number(category_id)}`
+    : (Array.isArray(ids) && ids.length ? `指定商品(${ids.length})` : '全部商品');
+  for (const r of rows) {
+    const oldP = Number(r.old_price || 0);
+    const newP = mode === 'fixed' ? value : +(oldP * (1 + value / 100)).toFixed(4);
+    if (Math.abs(newP - oldP) < 0.001) { skipped++; continue; }
+    await run(db, `UPDATE products SET ${field}=? WHERE id=? AND owner=?`, [newP, r.id, owner]);
+    await run(db,
+      `INSERT INTO price_history(owner,product_id,field,old_price,new_price,change_type,scope,batch_id,operator_id,note,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      [owner, r.id, field, oldP, newP, mode, scope, batchId, null, note || '', now]);
+    updated++;
+  }
+  return { ok: true, updated, skipped, batch_id: batchId, scope };
+}
+
+export async function listPriceHistory(db, owner, productId, { limit = 50 } = {}) {
+  return all(db,
+    `SELECT ph.*, u.name AS operator_name FROM price_history ph
+     LEFT JOIN users u ON u.id=ph.operator_id
+     WHERE ph.owner=? AND ph.product_id=? ORDER BY ph.id DESC LIMIT ?`,
+    [owner, productId, limit]);
+}
+
+// ---------- 4) 单据附件 ----------
+export async function addDocAttachment(db, owner, { ref_type = '', ref_id = 0, file_key = '', file_name = '', file_size = 0, mime = '', uploaded_by = null } = {}) {
+  if (!ref_type || !ref_id || !file_key) return { error: '参数缺失' };
+  const now = Date.now();
+  const r = await run(db,
+    `INSERT INTO doc_attachments(owner,ref_type,ref_id,file_key,file_name,file_size,mime,uploaded_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+    [owner, ref_type, ref_id, file_key, file_name || '', Number(file_size) || 0, mime || '', uploaded_by, now]);
+  return { ok: true, id: r.lastInsertRowid };
+}
+export async function listDocAttachments(db, owner, { ref_type = '', ref_id = 0 } = {}) {
+  if (!ref_type || !ref_id) return [];
+  return all(db,
+    `SELECT a.*, u.name AS uploader_name FROM doc_attachments a
+     LEFT JOIN users u ON u.id=a.uploaded_by
+     WHERE a.owner=? AND a.ref_type=? AND a.ref_id=? ORDER BY a.id DESC`,
+    [owner, ref_type, ref_id]);
+}
+// 返回被删记录的 file_key，由路由层负责 R2 删除
+export async function deleteDocAttachment(db, owner, id) {
+  const r = await first(db, `SELECT * FROM doc_attachments WHERE id=? AND owner=?`, [id, owner]);
+  if (!r) return { error: 'not_found' };
+  await run(db, `DELETE FROM doc_attachments WHERE id=? AND owner=?`, [id, owner]);
+  return { ok: true, file_key: r.file_key };
+}
+
+// ---------- 5) 经营快报 ----------
+// 今日快报：今日销售额/毛利/收款/开单数/入库数，对比前7日（不含今日）日均值，输出涨跌箭头所需 delta
+export async function dailyBrief(db, owner) {
+  const now = Date.now(), DAY = 86400000;
+  const today0 = monthStartTs(now, SITE_TZ_OFFSET_MIN); // 兜底：仅用于极少数跨天边界
+  const todayStr = resolveToday('', now, SITE_TZ_OFFSET_MIN);
+  const dayStart = Date.parse(`${todayStr}T00:00:00+08:00`) + 8 * 3600 * 1000;
+  void today0;
+  const from7 = dayStart - 7 * DAY;
+  const sum = (rows, key) => Number(rows.reduce((s, r) => s + Number(r[key] || 0), 0).toFixed(2));
+  const [td, wk] = await Promise.all([
+    // 今日：已确认销售单
+    first(db, `SELECT COALESCE(SUM(total),0) AS sales, COUNT(*) AS orders FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`, [owner, dayStart, now]),
+    // 今日毛利
+    first(db, `SELECT COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross FROM sales_items si JOIN sales_orders so ON so.id=si.order_id WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<?`, [owner, dayStart, now]),
+    // 今日收款（未作废）
+    first(db, `SELECT COALESCE(SUM(amount),0) AS collected, COUNT(*) AS cnt FROM payments WHERE owner=? AND voided=0 AND dir='receive' AND created_at>=? AND created_at<?`, [owner, dayStart, now]),
+    // 今日入库单数（已确认采购）
+    first(db, `SELECT COUNT(*) AS cnt FROM purchase_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`, [owner, dayStart, now]),
+    // 今日入库数量（stock_logs 正向）
+    first(db, `SELECT COALESCE(SUM(qty_change),0) AS qty FROM stock_logs WHERE owner=? AND qty_change>0 AND created_at>=? AND created_at<?`, [owner, dayStart, now]),
+    // 前7日（不含今日）聚合
+    first(db, `SELECT COALESCE(SUM(total),0) AS sales, COUNT(*) AS orders FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`, [owner, from7, dayStart]),
+    first(db, `SELECT COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross FROM sales_items si JOIN sales_orders so ON so.id=si.order_id WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<?`, [owner, from7, dayStart]),
+    first(db, `SELECT COALESCE(SUM(amount),0) AS collected, COUNT(*) AS cnt FROM payments WHERE owner=? AND voided=0 AND dir='receive' AND created_at>=? AND created_at<?`, [owner, from7, dayStart]),
+    first(db, `SELECT COUNT(*) AS cnt FROM purchase_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`, [owner, from7, dayStart]),
+    first(db, `SELECT COALESCE(SUM(qty_change),0) AS qty FROM stock_logs WHERE owner=? AND qty_change>0 AND created_at>=? AND created_at<?`, [owner, from7, dayStart]),
+  ]);
+  const tdSales = Number(td.sales || 0), wkSales = Number(wk.sales || 0);
+  const item = (label, cur, avg, digits = 2) => {
+    const delta = avg > 0 ? +((cur - avg) / avg * 100).toFixed(1) : (cur > 0 ? 100 : 0);
+    return { label, cur: +Number(cur).toFixed(digits), avg: +avg.toFixed(digits), delta, up: delta >= 0 };
+  };
+  return {
+    today: todayStr,
+    items: [
+      item('今日销售额', tdSales, wkSales / 7),
+      item('今日毛利', Number(tdGross.gross || 0), Number(wkGross.gross || 0) / 7),
+      item('今日收款', Number(tdColl.collected || 0), Number(wkColl.collected || 0) / 7),
+      item('今日开单数', Number(td.orders || 0), Number(wk.orders || 0) / 7, 0),
+      item('今日入库数', Number(tdInQty.qty || 0), Number(wkInQty.qty || 0) / 7, 0),
+    ],
+    generated_at: now,
+  };
+}
+
+// 任意区间经营简报：销售趋势（按日）+ 品类 Top（金额/毛利）+ 毛利构成 + 收款/入库汇总
+export async function businessBrief(db, owner, { from = 0, to = 0 } = {}) {
+  from = Number(from) || 0; to = Number(to) || 0;
+  const trend = await all(db,
+    `SELECT date(so.created_at/1000 + ${TZ_SHIFT_SEC},'unixepoch') AS day,
+            COALESCE(SUM(si.qty*si.price),0) AS revenue,
+            COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
+            COUNT(DISTINCT so.id) AS orders
+     FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+     WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?
+     GROUP BY day ORDER BY day`, [owner, from, to]);
+  const cat = await all(db,
+    `SELECT COALESCE(c.name,'未分类') AS cat_name,
+            COALESCE(SUM(si.qty*si.price),0) AS revenue,
+            COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
+            COALESCE(SUM(si.qty),0) AS qty
+     FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+     LEFT JOIN products p ON p.id=si.product_id
+     LEFT JOIN categories c ON c.id=p.category_id
+     WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?
+     GROUP BY COALESCE(c.name,'未分类') ORDER BY revenue DESC LIMIT 10`, [owner, from, to]);
+  const [summ, pay, pur] = await Promise.all([
+    first(db, `SELECT COALESCE(SUM(si.qty*si.price),0) AS revenue,
+                      COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross,
+                      COUNT(DISTINCT so.id) AS orders
+               FROM sales_items si JOIN sales_orders so ON so.id=si.order_id
+               WHERE so.owner=? AND so.status='confirmed' AND so.created_at>=? AND so.created_at<=?`, [owner, from, to]),
+    first(db, `SELECT COALESCE(SUM(amount),0) AS amt, COUNT(*) AS cnt FROM payments WHERE owner=? AND voided=0 AND created_at>=? AND created_at<=?`, [owner, from, to]),
+    first(db, `SELECT COALESCE(SUM(total),0) AS amt, COUNT(*) AS cnt FROM purchase_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<=?`, [owner, from, to]),
+  ]);
+  const revenue = Number(summ.revenue || 0), gross = Number(summ.gross || 0);
+  return {
+    from, to,
+    summary: { revenue: +revenue.toFixed(2), gross: +gross.toFixed(2), margin: revenue > 0 ? +((gross / revenue) * 100).toFixed(1) : 0, orders: Number(summ.orders || 0) },
+    trend: trend.map(r => ({ day: r.day, revenue: Number(r.revenue), gross: Number(r.gross), orders: Number(r.orders) })),
+    category_top: cat.map(r => ({ name: r.cat_name, revenue: Number(r.revenue), gross: Number(r.gross), qty: Number(r.qty), share: revenue > 0 ? +((Number(r.revenue) / revenue) * 100).toFixed(1) : 0 })),
+    collect: { amount: +Number(pay.amt || 0).toFixed(2), count: Number(pay.cnt || 0) },
+    purchase: { amount: +Number(pur.amt || 0).toFixed(2), count: Number(pur.cnt || 0) },
+    generated_at: Date.now(),
+  };
+}
+
+// ---------- 6) 库存上下限批量设置 ----------
+// 范围：category_id 分类 / supplier_id 供应商（经 purchase_items 关联）/ ids 指定 / 全部
+// mode：fixed 固定值（safety_stock/max_stock 直接用传入值）；ratio 按当前库存比例（safety=round(qty*ratio_s)，max=round(qty*ratio_m)）
+export async function bulkSetStockLimits(db, owner, { category_id = 0, supplier_id = 0, ids = [], mode = 'fixed', safety_stock = null, max_stock = null, ratio_s = 0, ratio_m = 0 } = {}) {
+  let sql = `SELECT p.id, p.name, p.safety_stock, p.max_stock, COALESCE((SELECT SUM(qty) FROM inventory WHERE product_id=p.id),0) AS qty FROM products p WHERE p.owner=?`;
+  const args = [owner];
+  if (Number(category_id)) { sql += ` AND p.category_id=?`; args.push(Number(category_id)); }
+  else if (Number(supplier_id)) {
+    sql += ` AND p.id IN (SELECT DISTINCT pi.product_id FROM purchase_items pi JOIN purchase_orders po ON po.id=pi.order_id WHERE po.owner=? AND po.supplier_id=?)`;
+    args.push(owner, Number(supplier_id));
+  }
+  else if (Array.isArray(ids) && ids.length) { sql += ` AND p.id IN (${ids.map(() => '?').join(',')})`; args.push(...ids.map(Number)); }
+  const rows = await all(db, sql, args);
+  if (!rows.length) return { ok: true, updated: 0 };
+  const now = Date.now();
+  let updated = 0;
+  for (const r of rows) {
+    const qty = Number(r.qty || 0);
+    const ss = mode === 'ratio'
+      ? Math.round(qty * (Number(ratio_s) || 0))
+      : (safety_stock == null ? Number(r.safety_stock || 0) : Number(safety_stock) || 0);
+    const ms = mode === 'ratio'
+      ? Math.round(qty * (Number(ratio_m) || 0))
+      : (max_stock == null ? Number(r.max_stock || 0) : Number(max_stock) || 0);
+    await run(db, `UPDATE products SET safety_stock=?, max_stock=?, updated_at=? WHERE id=? AND owner=?`,
+      [ss, ms, now, r.id, owner]);
+    updated++;
+  }
+  return { ok: true, updated, mode };
 }
