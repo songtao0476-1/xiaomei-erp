@@ -104,7 +104,25 @@ public class ScreenOrder {
         head.addView(k.divider());
         head.addView(pickRow(Ico.EDIT, "备注", h.draft.note.isEmpty() ? "选填：收货信息、约定等" : h.draft.note,
             false, this::editNote));
+        head.addView(k.divider());
+        // v1.15.0 手写签字：进全屏签名页，保存为 PNG + base64 附单据
+        head.addView(pickRow(Ico.EDIT, "签字",
+            h.draft.signPath.isEmpty() ? "客户手写签字（选填）" : "已签字（点此重签）",
+            false, () -> h.push("sign", null)));
         col.addView(head, k.full(12));
+
+        // ==================== 离线状态条（v1.15.0） ====================
+        final boolean online = h.isOnline();
+        final int pend = OfflineDb.get(h).pendingCount();
+        LinearLayout offCard = k.card();
+        TextView offTv = k.txt((online ? "● 在线" : "● 离线") + (pend > 0 ? " · 待同步 " + pend + " 单" : ""),
+            Kit.T_SM, online ? th.OK : th.WARN);
+        offCard.addView(offTv, k.full(4));
+        if (pend > 0) {
+            offCard.addView(k.txt("点击查看离线单据 / 手动同步", Kit.T_MICRO, th.DIM), k.fullTop(3));
+        }
+        k.tap(offCard, Kit.R_CARD, () -> h.push("offline", null));
+        col.addView(offCard, k.full(12));
 
         // ==================== 扫码连扫条（键盘楔入通道） ====================
         // 不能省：EDA51 出厂默认是「键盘楔入」模式——扫码头把条码当键盘事件打进**当前聚焦的输入框**。
@@ -545,17 +563,36 @@ public class ScreenOrder {
 
     private void listProducts(final LinearLayout box, final String q) {
         box.removeAllViews();
-        box.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        box.addView(k.loadingRow("加载中…"));
         h.bg(() -> {
             JSONArray rows = null;
             String err = null;
+            boolean fromCache = false;
             try {
                 String url = "/api/products?pageSize=80" + (q.isEmpty() ? "" : "&q=" + android.net.Uri.encode(q));
                 rows = Api.get(h, url).optJSONArray("rows");
-            } catch (Exception e) { err = e.getMessage(); }
-            final JSONArray rs = rows; final String ee = err;
+                if (rows != null) {
+                    // v1.15.0 离线开单选品缓存：每次成功拉取覆盖缓存（带时间戳）
+                    OfflineDb.get(h).cachePut("products", rows.toString());
+                }
+            } catch (Exception e) {
+                err = e.getMessage();
+                // 网络不可用时回退到最近一次成功拉取的缓存，保证断网也能开单
+                String cached = OfflineDb.get(h).cacheGet("products");
+                if (cached != null && !cached.isEmpty()) {
+                    try {
+                        rows = new JSONArray(cached);
+                        err = null;
+                        fromCache = true;
+                    } catch (Exception ignore) { }
+                }
+            }
+            final JSONArray rs = rows; final String ee = err; final boolean fc = fromCache;
             h.ui(() -> {
                 box.removeAllViews();
+                if (fc) {
+                    box.addView(k.txt("网络不可用，已使用缓存商品（可离线开单）", Kit.T_MICRO, th.WARN), k.full(6));
+                }
                 if (ee != null) { box.addView(k.txt(ee, Kit.T_SM, th.DANGER)); return; }
                 if (rs == null || rs.length() == 0) {
                     box.addView(k.emptyState(Ico.SEARCH, "没有找到商品",
@@ -938,7 +975,7 @@ public class ScreenOrder {
         // 可选出库件
         c.addView(k.sectionHeader("同仓可选的在库件", "点条目挂载 / 取消"), k.full(6));
         LinearLayout availBox = k.card();
-        availBox.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        availBox.addView(k.loadingRow("加载中…"));
         c.addView(availBox, k.full(12));
 
         LinearLayout btnRow = k.row();
@@ -981,7 +1018,7 @@ public class ScreenOrder {
         if (box == null || box.getParent() == null) return;
         box.removeAllViews();
         if (snLoading) {
-            box.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+            box.addView(k.loadingRow("加载中…"));
             return;
         }
         if (snAvail.length() == 0) {
@@ -1103,8 +1140,8 @@ public class ScreenOrder {
         final long custId = h.draft.custId;
         final String note = h.draft.note;
         h.bg(() -> {
+            JSONObject body = new JSONObject();
             try {
-                JSONObject body = new JSONObject();
                 body.put("warehouse_id", whId);
                 if (custId != 0) body.put("customer_id", custId);
                 if (!note.isEmpty()) body.put("note", note);
@@ -1131,8 +1168,40 @@ public class ScreenOrder {
                     h.render();
                     h.toast("✓ 开单成功（单号 #" + sid + "）");
                 });
-            } catch (Exception e) {
+            } catch (Api.ApiException | Api.AuthException e) {
+                // 业务/鉴权失败：后端明确拒绝，不入离线队列（避免把无效单存进本地）
                 h.ui(() -> h.toastErr(e));
+            } catch (Exception e) {
+                // v1.15.0 网络不可用：落本地 SQLite 离线队列，联网自动同步
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("body", body);
+                    JSONArray summary = new JSONArray();
+                    double total = 0;
+                    for (JSONObject ln : snapshot) {
+                        JSONObject s = new JSONObject();
+                        s.put("name", ln.optString("name", "货品"));
+                        s.put("qty", ln.optInt("qty", 1));
+                        double price = ln.optDouble("price", 0);
+                        s.put("price", k.money(price));
+                        s.put("sub", k.money(price * ln.optInt("qty", 1)));
+                        summary.put(s);
+                        total += price * ln.optInt("qty", 1);
+                    }
+                    payload.put("items_summary", summary);
+                    payload.put("customer_name", h.draft.custName);
+                    payload.put("note", note);
+                    payload.put("total", k.money(total));
+                    if (!h.draft.signB64.isEmpty()) payload.put("signature", h.draft.signB64);
+                    String no = OfflineDb.get(h).insertOrder(Api.wsName(h), "sales", payload.toString());
+                    h.ui(() -> {
+                        h.draft.clear();
+                        h.render();
+                        h.toast("网络不可用，已离线保存（单号 " + no + "），联网后自动同步");
+                    });
+                } catch (Exception saveErr) {
+                    h.ui(() -> h.toastErr(saveErr));
+                }
             }
         });
     }

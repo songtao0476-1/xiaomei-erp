@@ -665,6 +665,39 @@ public class Kit {
         return l;
     }
 
+    // ==================== 加载动画（v1.14.0） ====================
+
+    /** v1.14.0：旋转加载图标（REFRESH 无限旋转） */
+    public View spinner(final int dpSize, final int color) {
+        FrameLayout wrap = new FrameLayout(act);
+        final IconView iv = new IconView(act, Ico.REFRESH, color, dpSize, 1.15f);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dpSize, dpSize);
+        p.gravity = Gravity.CENTER;
+        wrap.addView(iv, p);
+        wrap.post(() -> {
+            android.view.animation.RotateAnimation ra = new android.view.animation.RotateAnimation(
+                0f, 360f, android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+                android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
+            ra.setDuration(900);
+            ra.setRepeatCount(android.view.animation.Animation.INFINITE);
+            ra.setInterpolator(new android.view.animation.LinearInterpolator());
+            iv.startAnimation(ra);
+        });
+        return wrap;
+    }
+
+    /** v1.14.0：统一的加载行（旋转图标 + 文字），替换纯文字"加载中…" */
+    public LinearLayout loadingRow(String text) {
+        LinearLayout row = row();
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(0), dp(14), dp(0), dp(14));
+        row.addView(spinner(dp(16), th.ACC));
+        TextView tv = txt(text == null ? "加载中…" : text, T_SM, th.SUB);
+        tv.setPadding(dp(9), 0, 0, 0);
+        row.addView(tv);
+        return row;
+    }
+
     /** 细进度条 */
     public View progressBar(float pct, int color) {
         FrameLayout f = new FrameLayout(act);

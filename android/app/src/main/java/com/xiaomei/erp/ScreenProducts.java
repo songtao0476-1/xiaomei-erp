@@ -199,7 +199,7 @@ public class ScreenProducts {
     public static void detailSheet(final MainActivity h, final long pid, String title) {
         final Kit k = h.k;
         LinearLayout c = k.col();
-        c.addView(k.txt("加载中…", Kit.T_SM, h.th.DIM));
+        c.addView(k.loadingRow("加载中…"));
         h.showSheet(title == null || title.isEmpty() ? "商品详情" : title, null, c);
         h.bg(() -> {
             JSONObject p = null;
@@ -341,6 +341,10 @@ public class ScreenProducts {
                 JSONObject o = Api.get(h, url.toString());
                 final JSONArray rs = o.optJSONArray("rows");
                 final int tot = o.optInt("total", 0);
+                // 最近一次成功拉取（首页、无筛选）写入本地缓存，供离线开单选品
+                if (reqPage == 1 && q.isEmpty() && filter == 0) {
+                    try { OfflineDb.get(h).cachePut("products", rs == null ? "[]" : rs.toString()); } catch (Exception ignore) { }
+                }
                 h.ui(() -> {
                     loading = false;
                     if (h.isFinishing() || seq != reqSeq) return;
@@ -356,11 +360,29 @@ public class ScreenProducts {
                     h.doneRefresh();
                 });
             } catch (Exception e) {
+                // 网络异常：回退本地商品缓存（仅当当前列表为空时填充）
+                String cached0 = null;
+                try { cached0 = OfflineDb.get(h).cacheGet("products"); } catch (Exception ignore) { }
+                final String cached = cached0;
+                final boolean useCache = cached != null && !cached.isEmpty();
                 loading = false;
                 h.ui(() -> {
                     if (seq != reqSeq) return;
+                    if (useCache && rows.isEmpty()) {
+                        try {
+                            JSONArray ca = new JSONArray(cached);
+                            for (int i = 0; i < ca.length(); i++) {
+                                JSONObject p = ca.optJSONObject(i);
+                                if (p != null) rows.add(p);
+                            }
+                            total = rows.size();
+                            noMore = true;
+                            h.toast("离线模式：已加载本地商品缓存");
+                        } catch (Exception ignore) { }
+                    } else {
+                        h.toastErr(e);
+                    }
                     renderList();
-                    h.toastErr(e);
                     h.doneRefresh();
                 });
             }
@@ -385,7 +407,7 @@ public class ScreenProducts {
         TextView c1 = k.txt(filter == 0 ? ("共 " + total + " 个商品") : (filterName(filter) + " · " + show.size() + " 个"),
             Kit.T_CAP, th.DIM);
         cnt.addView(c1, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (loading && rows.isEmpty()) cnt.addView(k.txt("加载中…", Kit.T_CAP, th.DIM));
+        if (loading && rows.isEmpty()) cnt.addView(k.loadingRow("加载中…"));
         listBox.addView(cnt, k.full(8));
 
         if (show.isEmpty() && !loading) {

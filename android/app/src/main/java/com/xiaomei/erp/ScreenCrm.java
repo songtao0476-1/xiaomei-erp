@@ -210,7 +210,7 @@ public class ScreenCrm {
 
     private void detail(final long id, String name) {
         LinearLayout c = k.col();
-        c.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        c.addView(k.loadingRow("加载中…"));
         h.showSheet("客户 360", name, c);
         h.bg(() -> {
             JSONObject o = null; String err = null;

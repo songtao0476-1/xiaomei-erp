@@ -205,7 +205,7 @@ public class ScreenMine {
         LinearLayout statsCard = k.card();
         final LinearLayout statsGrid = k.col();
         statsCard.addView(statsGrid);
-        statsGrid.addView(k.txt("加载中…", Kit.T_CAP, th.DIM));
+        statsGrid.addView(k.loadingRow("加载中…"));
         stats.addView(statsCard);
         col.addView(stats, k.full(14));
 
@@ -235,6 +235,22 @@ public class ScreenMine {
         // ==================== 功能菜单（v1.9.0：一二级菜单 · 按功能域自动归集） ====================
         // 页面入口不再逐条手写：由 DOMAINS / PAGES 注册表自动归集（与网页端 PAGES 同口径，v1.9.1 固定 5 个一级菜单）
         addFunctionMenu(h, k, th, col);
+
+        // ==================== 离线能力（v1.15.0：离线单据 / 打印中心 / 签字） ====================
+        final int pendCnt = OfflineDb.get(h).pendingCount();
+        col.addView(k.sectionHeader("离线能力", pendCnt > 0 ? "待同步 " + pendCnt + " 单" : null, null));
+        LinearLayout offCard = k.card();
+        offCard.setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6));
+        offCard.addView(k.listRow(Ico.CLOCK, th.WARN, "离线单据",
+            (h.isOnline() ? "在线" : "离线") + (pendCnt > 0 ? " · 待同步 " + pendCnt + " 单" : " · 无待同步"),
+            null, () -> h.push("offline", null)));
+        offCard.addView(k.divider());
+        offCard.addView(k.listRow(Ico.TAG, th.ACC, "打印中心", "单据 / 条码标签 / 物料卡（蓝牙）", null,
+            () -> h.push("print", null)));
+        offCard.addView(k.divider());
+        offCard.addView(k.listRow(Ico.EDIT, th.BLUE, "签字", "客户手写签字，随单据保存", null,
+            () -> h.push("sign", null)));
+        col.addView(offCard, k.full(14));
 
         // ==================== 设置 ====================
         col.addView(k.sectionHeader("设置", null, null));
@@ -329,7 +345,7 @@ public class ScreenMine {
     private static void moduleSheet(final MainActivity h) {
         final Kit k = h.k;
         LinearLayout c = k.col();
-        c.addView(k.txt("加载中…", Kit.T_SM, h.th.DIM));
+        c.addView(k.loadingRow("加载中…"));
         h.showSheet("功能模块", h.industry.isEmpty() ? "按账套启用能力" : ("行业：" + h.industry), c);
 
         h.bg(() -> {

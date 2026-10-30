@@ -72,8 +72,10 @@ public class MainActivity extends AppCompatActivity {
         public long whId = 0; public String whName = "";
         public long custId = 0; public String custName = "";
         public String note = "";
+        public String signPath = "";   // v1.15.0 签字 PNG 私有路径
+        public String signB64 = "";    // v1.15.0 签字 base64（附单据）
         public final List<JSONObject> lines = new ArrayList<>();
-        public void clear() { whId = 0; whName = ""; custId = 0; custName = ""; note = ""; lines.clear(); }
+        public void clear() { whId = 0; whName = ""; custId = 0; custName = ""; note = ""; signPath = ""; signB64 = ""; lines.clear(); }
         public boolean isEmpty() { return lines.isEmpty(); }
     }
     public final OrderDraft draft = new OrderDraft();
@@ -124,7 +126,8 @@ public class MainActivity extends AppCompatActivity {
         setContentView(root);
 
         // EDA51 / 霍尼韦尔硬件扫描引擎：默认启用，扫描键结果路由到当前前台屏的消费者
-        HoneywellScanner.get().init(this, this::onHardwareScan);
+        // v1.14.0：延迟到首帧后再初始化（反射探测 + 广播注册不阻塞冷启动首屏）
+        ui.postDelayed(() -> HoneywellScanner.get().init(this, this::onHardwareScan), 300);
 
         overlayHost = new FrameLayout(this);
         overlayHost.setVisibility(View.GONE);
@@ -133,22 +136,66 @@ public class MainActivity extends AppCompatActivity {
         if (Api.token(this) != null) {
             activeWsId = Api.wsid(this); activeWsName = Api.wsName(this);
             activeRole = Api.role(this); needSetup = Api.needSetup(this);
-            if (needSetup) { nav("setup"); } else { loadMe(); }
+            if (needSetup) {
+                nav("setup");
+            } else if (activeWsId != 0 && !Api.meWsName(this).isEmpty()) {
+                // v1.14.0：缓存首屏——先用上次账套缓存立即渲染工作台（加载态），后台刷新 /api/me
+                startedWithCache = true;
+                nav("dash");
+                loadMe();
+            } else {
+                loadMe();
+            }
         } else {
             nav("auth");
         }
     }
 
+    // v1.14.0：本次冷启动是否走了缓存首屏（loadMe 刷新后避免重复重建工作台）
+    private boolean startedWithCache = false;
+
     // ==================== 网络工具 ====================
 
-    public void bg(final Runnable r) { new Thread(r, "erp-net").start(); }
+    // v1.14.0：固定线程池复用，避免每次请求新建线程（线程创建/销毁开销 + 无并发上限）
+    private static final java.util.concurrent.ExecutorService NET =
+        java.util.concurrent.Executors.newFixedThreadPool(4);
+
+    public void bg(final Runnable r) { NET.execute(r); }
     public void ui(final Runnable r) { ui.post(r); }
 
     public void toast(String s) {
-        ui(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show());
+        ui(() -> showToast(s));
     }
 
-    public void toastNow(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    public void toastNow(String s) { showToast(s); }
+
+    /** v1.14.0：自定义圆角深色 Toast（替代系统默认白底），深浅色主题自适应 */
+    private void showToast(String s) {
+        try {
+            Toast t = Toast.makeText(this, s, Toast.LENGTH_SHORT);
+            View v = t.getView();
+            if (v != null) {
+                v.setBackground(k.round(R_PILL_DP, XTheme.alpha(th.TXT, 0.93f)));
+                if (v instanceof android.widget.LinearLayout) {
+                    android.widget.LinearLayout ll = (android.widget.LinearLayout) v;
+                    for (int i = 0; i < ll.getChildCount(); i++) {
+                        View c = ll.getChildAt(i);
+                        if (c instanceof TextView) {
+                            TextView tv = (TextView) c;
+                            tv.setTextColor(th.PANEL);
+                            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Kit.T_BODY);
+                            tv.setTypeface(null, android.graphics.Typeface.BOLD);
+                            tv.setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10));
+                        }
+                    }
+                }
+                v.setPadding(k.dp(4), k.dp(4), k.dp(4), k.dp(4));
+            }
+            t.show();
+        } catch (Exception e) {
+            Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        }
+    }
 
     public void toastErr(Exception e) {
         String m = e instanceof Api.ApiException ? e.getMessage() : "网络异常，请检查连接后重试";
@@ -174,6 +221,8 @@ public class MainActivity extends AppCompatActivity {
     public void loadMe() {
         bg(() -> {
             try {
+                final String oldWsName = Api.wsName(this);   // 启动缓存值（v1.14.0 缓存首屏比较基准）
+                final String oldRole = Api.role(this);
                 JSONObject o = Api.get(this, "/api/me");
                 JSONObject u = o.optJSONObject("user");
                 userEmail = u != null ? u.optString("email", "") : "";
@@ -185,16 +234,80 @@ public class MainActivity extends AppCompatActivity {
                 boolean ns = o.optBoolean("need_setup", ws != null && "initial".equals(ws.optString("status")));
                 activeWsId = wsid; activeWsName = wsName; activeRole = role; needSetup = ns;
                 Api.saveWorkspace(this, wsid, wsName, role, ns);
+                Api.saveMeCache(this, userEmail, wsName, industry, role);
                 ui(() -> {
                     loadThemeCloud();
                     loadFeatures();
                     refreshWsList();
-                    if (ns) nav("setup");
-                    else nav("dash");
+                    if (ns) {
+                        nav("setup");
+                    } else if (startedWithCache && stack.size() == 1 && TABS[0].equals(peekRoute())) {
+                        // 缓存首屏路径：仅刷新账套名/顶栏，不整页重建（避免闪屏与重复请求）
+                        if (!wsName.equals(oldWsName) || !role.equals(oldRole)) {
+                            activeWsId = wsid; activeWsName = wsName; activeRole = role;
+                            buildShell(); render(false);
+                        } else {
+                            activeWsId = wsid; activeWsName = wsName; activeRole = role;
+                            refreshTopBar();
+                        }
+                        startedWithCache = false;
+                    } else {
+                        nav("dash");
+                    }
+                    syncOfflineNow();   // v1.15.0 登录成功自动同步离线单据
                 });
             } catch (Exception e) {
                 ui(() -> { Api.clearSession(this); nav("auth"); });
             }
+        });
+    }
+
+    // ==================== 离线能力（v1.15.0） ====================
+
+    /** 网络可达性：有可用网络即视为在线（WiFi/移动数据/以太网任一） */
+    public boolean isOnline() {
+        try {
+            android.net.ConnectivityManager cm =
+                (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) { return false; }
+    }
+
+    /** 自动同步：登录成功/联网后调用，把 pending 离线单据逐条 POST 到后端并标记 synced */
+    public void syncOfflineNow() {
+        bg(() -> {
+            try {
+                if (!isOnline()) return;
+                final OfflineDb db = OfflineDb.get(this);
+                if (db.pendingCount() == 0) return;
+                int ok = 0, fail = 0;
+                for (JSONObject o : db.pendingOrders()) {
+                    long id = o.optLong("id", -1);
+                    try {
+                        JSONObject payload = o.optJSONObject("payload");
+                        JSONObject body = payload == null ? null : payload.optJSONObject("body");
+                        if (body == null) { db.markFailed(id, "无body"); fail++; continue; }
+                        JSONObject r = Api.post(this, "/api/sales", body);
+                        String sid = r.optString("id", "");
+                        if (!sid.isEmpty()) {
+                            try { Api.postNoBody(this, "/api/sales/" + sid + "/confirm"); } catch (Exception ignore) { }
+                            db.markSynced(id, sid);
+                        } else {
+                            db.markSynced(id, "");
+                        }
+                        ok++;
+                    } catch (Exception e) {
+                        db.markFailed(id, e.getMessage());
+                        fail++;
+                    }
+                }
+                if (ok > 0) {
+                    final int okf = ok, fl = fail;
+                    ui(() -> toast("✓ 离线单据自动同步完成：成功 " + okf + "，失败 " + fl));
+                }
+            } catch (Exception ignore) { }
         });
     }
 
@@ -215,6 +328,7 @@ public class MainActivity extends AppCompatActivity {
             loadFeatures();
             refreshWsList();
             if (needSetup) nav("setup"); else nav("dash");
+            syncOfflineNow();   // v1.15.0 登录成功自动同步离线单据
         } catch (Exception e) { toastErr(e); }
     }
 
@@ -519,12 +633,15 @@ public class MainActivity extends AppCompatActivity {
             case "scanner": return ScreenScanner.build(this);
             case "serial": return ScreenSerial.build(this, arg);
             case "returns": return ScreenReturns.build(this, arg);
+            case "sign": return ScreenSignature.build(this);
+            case "offline": return ScreenOffline.build(this);
+            case "print": return ScreenPrint.build(this);
             case "dash":
             default: return ScreenDash.build(this);
         }
     }
 
-    private boolean fullScreen(String route) { return "auth".equals(route) || "reg".equals(route) || "setup".equals(route); }
+    private boolean fullScreen(String route) { return "auth".equals(route) || "reg".equals(route) || "setup".equals(route) || "sign".equals(route); }
 
     // ==================== 外壳装配 ====================
 
@@ -721,6 +838,9 @@ public class MainActivity extends AppCompatActivity {
             case "service": return "工单";
             case "mine": return "我的";
             case "setup": return "开账引导";
+            case "sign": return "手写签字";
+            case "offline": return "离线单据";
+            case "print": return "打印中心";
             default: return "工作台";
         }
     }
@@ -959,13 +1079,25 @@ public class MainActivity extends AppCompatActivity {
     public void pickEntity(final String title, final String url, final String nameKey,
                            final String subKey, final long currentId, final boolean allowNone,
                            final String noneLabel, final IdPick cb) {
+        final MainActivity me = this;
         final LinearLayout c = k.col();
         c.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
         showSheet(title, null, c);
         bg(() -> {
             JSONArray rows = null;
             String err = null;
-            try { rows = Api.get(this, url).optJSONArray("rows"); } catch (Exception e) { err = e.getMessage(); }
+            try {
+                rows = Api.get(this, url).optJSONArray("rows");
+                // v1.15.0 离线开单：成功拉取即覆盖缓存（带时间戳），供断网时回退选仓/选客户
+                if (rows != null) OfflineDb.get(this).cachePut("ent:" + url, rows.toString());
+            } catch (Exception e) { err = e.getMessage(); }
+            if (err != null) {
+                // v1.15.0 离线回退：网络失败时读取本地缓存，保证断网仍可开单选仓/选客户
+                String cached = OfflineDb.get(this).cacheGet("ent:" + url);
+                if (cached != null && !cached.isEmpty()) {
+                    try { rows = new JSONArray(cached); err = null; } catch (Exception ignore) { }
+                }
+            }
             final JSONArray rs = rows;
             final String ee = err;
             ui(() -> {
@@ -975,6 +1107,9 @@ public class MainActivity extends AppCompatActivity {
                     c2.addView(k.ghostBtn("重试", () -> pickEntity(title, url, nameKey, subKey, currentId, allowNone, noneLabel, cb)), k.fullTop(12));
                     if (sheetOpen) showSheet(title, null, c2);
                     return;
+                }
+                if (rs != null && ee == null && !Api.isOnline(me)) {
+                    c2.addView(k.txt("离线模式：已加载本地缓存", Kit.T_MICRO, th.WARN), k.fullTop(4));
                 }
                 if (allowNone) {
                     LinearLayout r = k.row();

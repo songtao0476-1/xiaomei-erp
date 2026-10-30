@@ -258,7 +258,7 @@ public class ScreenMachines {
 
         c.addView(k.strong("服务历史", Kit.T_CAP, th.SUB), k.full(8));
         LinearLayout his = k.card();
-        his.addView(k.txt("加载中…", Kit.T_CAP, th.DIM));
+        his.addView(k.loadingRow("加载中…"));
         c.addView(his);
         h.showSheet("整机档案", Mob.dash(Mob.str(r, "machine_no")), c);
 

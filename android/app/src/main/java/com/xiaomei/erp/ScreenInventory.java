@@ -426,7 +426,7 @@ public class ScreenInventory {
 
     private void transferDetail(final long id) {
         LinearLayout c = k.col();
-        c.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        c.addView(k.loadingRow("加载中…"));
         h.showSheet("调拨单", "单号 #" + id, c);
         h.bg(() -> {
             JSONObject o = null; String err = null;
@@ -545,7 +545,7 @@ public class ScreenInventory {
 
     private void takeDetail(final long id) {
         LinearLayout c = k.col();
-        c.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+        c.addView(k.loadingRow("加载中…"));
         h.showSheet("盘点单", "#" + id, c);
         h.bg(() -> {
             JSONObject o = null; String err = null;

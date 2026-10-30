@@ -7,6 +7,16 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 霍尼韦尔 EDA51 硬件扫码（AidcManager / Data Intent）；声明无害，无该权限定义的设备忽略 -->
     <uses-permission android:name="com.honeywell.decode.permission.DECODE" />
+    <!-- v1.15.0 蓝牙打印：传统蓝牙（API 31 前）与 Android 12+ 运行时权限（API 31+ 拆分） -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- 经典蓝牙打印设备在部分机型上仍按位置权限归组（旧系统）；此处用 maxSdk 限定旧系统即可，Android 12+ 走 SCAN/CONNECT -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+
+    <!-- 蓝牙打印 feature：蓝牙非必需，无蓝牙设备仍可运行（离线单据/模拟打印可用） -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
     <application
         android:allowBackup="true"
