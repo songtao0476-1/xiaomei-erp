@@ -101,7 +101,7 @@ public class ScreenAuth {
                 if (u.isEmpty() || p.isEmpty()) { h.toast("请输入用户名与密码"); return; }
                 k.hideKb(v);
                 go.setEnabled(false);
-                go.setAlpha(0.6f);
+                go.setAlpha(Kit.BTN_DISABLED_ALPHA);
                 h.bg(() -> {
                     try {
                         JSONObject o = Api.post(h, "/api/auth/login",
@@ -154,7 +154,7 @@ public class ScreenAuth {
                 if (p.length() < 6) { h.toast("密码至少 6 位"); return; }
                 k.hideKb(v);
                 go.setEnabled(false);
-                go.setAlpha(0.6f);
+                go.setAlpha(Kit.BTN_DISABLED_ALPHA);
                 h.bg(() -> {
                     try {
                         JSONObject req = new JSONObject();

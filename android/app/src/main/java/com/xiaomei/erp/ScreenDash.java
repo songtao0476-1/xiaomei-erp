@@ -173,8 +173,8 @@ public class ScreenDash {
 
         Charts.Trend chart = new Charts.Trend(h, k, th);
         chart.setData(series, labels);
-        LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-1, k.dp(168));
-        chp.topMargin = k.dp(2);
+        LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-1, k.dp(128));
+        chp.topMargin = 0;
         trendCard.addView(chart, chp);
 
         LinearLayout sums = k.row();

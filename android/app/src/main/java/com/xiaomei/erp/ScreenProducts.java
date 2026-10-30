@@ -426,7 +426,7 @@ public class ScreenProducts {
         double cost = p.optDouble("cost_price", 0);
 
         LinearLayout card = k.card();
-        card.setPadding(k.dp(15), k.dp(14), k.dp(15), k.dp(13));
+        card.setPadding(k.dp(15), k.dp(14), k.dp(15), k.dp(14));
 
         LinearLayout top = k.row();
         LinearLayout left = k.col();

@@ -10,14 +10,19 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -530,6 +535,9 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(th.BG);
+        // 允许底栏凸起圆钮向上溢出绘制，不被内容区裁剪
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
 
         if (!fullScreen(r)) {
             topBar = new LinearLayout(this);
@@ -764,58 +772,79 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout navBarView() {
         String[] ids = navTabIds();
         String cur = route();
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.TOP);
-        bar.setBackgroundColor(th.TOP);
-        bar.setPadding(k.dp(6), k.dp(7), k.dp(6), k.dp(9));
-
-        for (String id : ids) {
-            boolean sel = id.equals(cur);
-            boolean isOrder = "order".equals(id);
-            LinearLayout item = k.col();
-            item.setGravity(Gravity.CENTER);
-
-            // 所有项统一用「图标盒(48dp) + 标签」两段式，中间凸起圆钮也装进同样的盒子里 ——
-            // 否则 48dp 的圆钮会把「开单」标签整体压低 18dp，五个标签不在一条基线上。
-            FrameLayout box = new FrameLayout(this);
-            if (isOrder) {
-                // 中间凸起主色圆钮 —— 最高频动作给最大视觉权重
-                FrameLayout fab = new FrameLayout(this);
-                fab.setBackground(k.heroBgRound());
-                IconView ic = new IconView(this, navIcon(id), k.onAccent(), k.dp(23), 1.15f);
-                FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(k.dp(23), k.dp(23));
-                fp.gravity = Gravity.CENTER;
-                fab.addView(ic, fp);
-                FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(k.dp(48), k.dp(48));
-                flp.gravity = Gravity.CENTER;
-                box.addView(fab, flp);
-            } else {
-                FrameLayout pill = new FrameLayout(this);
-                if (sel) pill.setBackground(k.softBlock(th.ACC, R_PILL_DP));
-                IconView ic = new IconView(this, navIcon(id), sel ? th.ACC : th.SUB, k.dp(20), sel ? 1.25f : 1f);
-                FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(k.dp(20), k.dp(20));
-                fp.gravity = Gravity.CENTER;
-                pill.addView(ic, fp);
-                FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(k.dp(56), k.dp(30));
-                pp.gravity = Gravity.CENTER;
-                box.addView(pill, pp);
-            }
-            item.addView(box, new LinearLayout.LayoutParams(-1, k.dp(48)));
-            TextView lb = k.strong(navLabel(id), 10.5f, sel ? th.ACC : th.SUB);
-            lb.setPadding(0, k.dp(4), 0, 0);
-            item.addView(lb);
-            k.tap(item, isOrder ? 18f : 16f, () -> nav(id));
-            bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
-
         LinearLayout wrap = k.col();
         View hr = new View(this);
         hr.setBackgroundColor(th.hairline());
         wrap.addView(hr, new LinearLayout.LayoutParams(-1, Math.max(1, k.dp(1f))));
+
+        // 标准 56dp 底部导航：5 Tab 等宽，图标在上、文字在下、固定 4dp gap，无凸起
+        // 每个 item 内容(图标+文字)整体垂直居中于底栏、水平居中，保证图标与文字同一垂线
+        LinearLayout bar = k.row();
+        bar.setBackgroundColor(th.TOP);
+        int barH = k.dp(56);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(-1, barH));
+
+        for (int i = 0; i < ids.length; i++) {
+            String id = ids[i];
+            boolean sel = id.equals(cur);
+            FrameLayout item = new FrameLayout(this);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, barH, 1f);
+            item.setLayoutParams(ilp);
+
+            // 选中态：柔和主色胶囊（36dp 高、水平 8dp 边距，居中不凸起），深浅色主题自适应
+            View pill = new View(this);
+            android.graphics.drawable.GradientDrawable pillBg = new android.graphics.drawable.GradientDrawable();
+            pillBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            pillBg.setCornerRadius(k.dp(18));
+            pillBg.setColor(sel ? th.accSoft() : 0x00000000);
+            pill.setBackground(pillBg);
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, k.dp(36));
+            plp.leftMargin = k.dp(8);
+            plp.rightMargin = k.dp(8);
+            plp.gravity = Gravity.CENTER;
+            item.addView(pill, plp);
+
+            // 内容列：图标 24dp + 固定 4dp gap + 文字 11sp，整体垂直居中、水平居中
+            LinearLayout content = k.col();
+            content.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-2, -2);
+            clp.gravity = Gravity.CENTER;
+            item.addView(content, clp);
+
+            IconView ic = new IconView(this, navIcon(id), sel ? th.ACC : th.SUB, k.dp(24),
+                    "order".equals(id) ? 1.3f : 1.1f);
+            content.addView(ic, new LinearLayout.LayoutParams(k.dp(24), k.dp(24)));
+
+            TextView tv = new TextView(this);
+            tv.setText(navLabel(id));
+            tv.setTextSize(11f); // sp，随系统字体缩放
+            tv.setTextColor(sel ? th.ACC : th.SUB);
+            tv.setGravity(Gravity.CENTER);
+            tv.setIncludeFontPadding(false);
+            tv.setSingleLine(true);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+            tlp.topMargin = k.dp(4); // 图标-文字固定 4dp gap
+            content.addView(tv, tlp);
+
+            k.tap(item, 18f, () -> nav(id));
+            bar.addView(item, ilp);
+        }
+
         wrap.addView(bar);
         wrap.setBackgroundColor(th.TOP);
         return wrap;
+    }
+
+    /** 将自绘 IconView 渲染为 BitmapDrawable，供官方菜单项使用 */
+    private android.graphics.drawable.Drawable iconDrawable(String name, int color, int px) {
+        IconView iv = new IconView(this, name, color, px, 1f);
+        iv.measure(View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY),
+                  View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY));
+        iv.layout(0, 0, px, px);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas cv = new android.graphics.Canvas(bm);
+        iv.draw(cv);
+        return new android.graphics.drawable.BitmapDrawable(getResources(), bm);
     }
 
     // ==================== 浮层 / 底部抽屉 ====================

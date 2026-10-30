@@ -45,7 +45,10 @@ public class Kit {
     public static final float T_DISPLAY = 30f, T_H1 = 21f, T_H2 = 17f, T_H3 = 15.5f;
     public static final float T_BODY = 14f, T_SM = 13f, T_CAP = 12f, T_MICRO = 11f;
 
-    public static final float R_CTRL = 12f, R_CARD = 18f, R_HERO = 24f, R_PILL = 999f;
+    /** 统一圆角体系：卡片 12dp / 控件 8dp / 胶囊 999（不随改）；R_HERO 英雄渐变卡并入卡片 12dp */
+    public static final float R_CTRL = 8f, R_CARD = 12f, R_HERO = 12f, R_PILL = 999f;
+    /** 按钮禁用态统一透明度（normal=实底 / pressed=涟漪 / disabled=降透明度+禁点） */
+    public static final float BTN_DISABLED_ALPHA = 0.55f;
 
     public final Activity act;
     public XTheme th;
@@ -121,7 +124,7 @@ public class Kit {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
             new int[]{th.GRAD_FROM, th.GRAD_TO});
         g.setShape(GradientDrawable.RECTANGLE);
-        float r = dp(30);
+        float r = dp(20);
         g.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
         return g;
     }
@@ -353,7 +356,7 @@ public class Kit {
     public LinearLayout heroCard(String label, String value, String unit, String foot, String iconName, Runnable onClick) {
         LinearLayout c = col();
         c.setBackground(heroBg());
-        c.setPadding(dp(20), dp(18), dp(20), dp(18));
+        c.setPadding(dp(20), dp(14), dp(20), dp(14));
         int fg = onAccent();
 
         LinearLayout top = row();
@@ -402,9 +405,10 @@ public class Kit {
         head.addView(txt(label, T_CAP, th.SUB), new LinearLayout.LayoutParams(0, -2, 1f));
         c.addView(head);
 
-        TextView v = num(value, 19f, th.TXT, true);
+        TextView v = num(value, 19f, accent, true);
         v.setPadding(0, dp(9), 0, 0);
-        v.setSingleLine(true);
+        v.setSingleLine(false);
+        v.setMaxLines(2);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         c.addView(v);
 

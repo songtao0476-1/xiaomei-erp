@@ -315,7 +315,7 @@ public class ScreenSetup {
             st.setText("尚未就绪");
             st.setTextColor(th.WARN);
             sd.setText("至少建立 1 个仓库才可开账");
-            go.setAlpha(0.55f);
+            go.setAlpha(Kit.BTN_DISABLED_ALPHA);
         }
     }
 
