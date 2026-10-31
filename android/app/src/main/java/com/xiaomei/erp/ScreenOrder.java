@@ -1166,7 +1166,7 @@ public class ScreenOrder {
                 h.ui(() -> {
                     h.draft.clear();
                     h.render();
-                    h.toast("✓ 开单成功（单号 #" + sid + "）");
+                    showSubmitSuccess(sid);
                 });
             } catch (Api.ApiException | Api.AuthException e) {
                 // 业务/鉴权失败：后端明确拒绝，不入离线队列（避免把无效单存进本地）
@@ -1204,5 +1204,18 @@ public class ScreenOrder {
                 }
             }
         });
+    }
+
+    /** 开单成功后的动作面板：可继续开单，或一键对该单发起退货（深链接到退货屏，按原单退） */
+    private void showSubmitSuccess(final long sid) {
+        LinearLayout c = k.col();
+        c.addView(k.strong("✓ 开单成功", Kit.T_H3, th.OK));
+        c.addView(k.txt("单号 #" + sid + " 已确认出库", Kit.T_SM, th.SUB), k.fullTop(4));
+        c.addView(k.primaryBtn("退货此单", () -> {
+            h.hideSheet();
+            h.push("returns", String.valueOf(sid));
+        }), k.fullTop(14));
+        c.addView(k.ghostBtn("继续开单", () -> h.hideSheet()), k.fullTop(8));
+        h.showSheet("开单完成", "单号 #" + sid, c);
     }
 }

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">小莓ERP系统</string>
+    <!-- app_name 由 build.gradle 的 resValue 注入为「小莓ERP v<versionName>」，随版本号自动同步 -->
 </resources>

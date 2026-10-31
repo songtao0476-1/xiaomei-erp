@@ -83,7 +83,28 @@ public class ScreenReturns {
         ScreenReturns s = new ScreenReturns(h);
         if (arg instanceof Integer) s.kind = (Integer) arg == 1 ? 1 : 0;
         else if ("purchase".equals(arg)) s.kind = 1;
-        return s.assemble();
+        View v = s.assemble();
+        // 深链接：从一张已确认销售单直接发起退货（开单成功页「退货此单」跳转至此），
+        // 复用现有「按原单退」UI，跳过人工选单。
+        if (arg instanceof Long && (Long) arg > 0) s.openReturnForSale((Long) arg);
+        else if (arg instanceof String && ((String) arg).matches("\\d+")) {
+            try { long id = Long.parseLong((String) arg); if (id > 0) s.openReturnForSale(id); } catch (Exception ignore) {}
+        }
+        return v;
+    }
+
+    /**
+     * 深链接入口：从某张已确认销售单直接发起退货。
+     * 仅做状态预置（销售退货 + 按原单退 + 锁定源单），其余完全复用既有逻辑，
+     * 不引入任何新的后端契约：loadAvail 走 GET /api/sales/:id/returnable，submit 走 POST /api/returns。
+     */
+    public void openReturnForSale(long saleId) {
+        if (saleId <= 0) return;
+        resetForm();              // 清空表单（srcMode=true / srcId=0 / 往来单位清空…）
+        kind = 0;                 // 销售退货
+        srcId = saleId;           // 预置源单，跳过 pickSource 人工选择
+        rebuildNewSheet();        // 先弹出新建退货表单（此时可退清单尚空）
+        loadAvail();              // 拉取该单可退清单并刷新表单
     }
 
     private ScreenReturns(MainActivity h) {
@@ -695,6 +716,9 @@ public class ScreenReturns {
                     avails = new JSONArray();
                 } else {
                     avails = Mob.arr(oo, "items");
+                    // 深链接场景 srcCode 尚未从选单步骤拿到，这里用可退接口回带的源单号补上
+                    JSONObject sale = oo.optJSONObject("sale");
+                    if (sale != null) srcCode = Mob.str(sale, "code");
                 }
                 if (h.overlay().getVisibility() == View.VISIBLE) rebuildNewSheet();
             });
