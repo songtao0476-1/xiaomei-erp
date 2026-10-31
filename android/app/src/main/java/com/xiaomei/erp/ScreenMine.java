@@ -63,6 +63,7 @@ public class ScreenMine {
         // —— 财务管理 ——
         {"fin", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1, ""},
         {"fin", "finance",   "fpq",       Ico.RECEIPT,   "在线收款", "富掌柜扫码支付 · 主扫 / 被扫",        2, ""},
+        {"fin", "finance",   "invoice",   Ico.WALLET,    "发票核销", "销项进项 · 待核销 · 逾期催收",         3, ""},
         // —— 人员管理 ——
         {"hr",  "service",   "service",   Ico.JOB,       "售后工单", "进厂维修 · 保养 · 领料出库",          1, ""},
         {"hr",  "machines",  "machines",  Ico.TAG,       "整机档案", "机号状态 · 去向追踪 · 服务历史",      2, ""},

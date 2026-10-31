@@ -7,8 +7,8 @@ android {
         applicationId "com.xiaomei.erp"
         minSdk 26
         targetSdk 34
-        versionCode 28
-        versionName "1.15.0"
+        versionCode 29
+        versionName "1.16.0"
         // 小莓进销存云端 API 基址（Cloudflare Worker custom domain）
         buildConfigField "String", "SERVER_BASE", "\"https://erp.mbbm.asia\""
     }

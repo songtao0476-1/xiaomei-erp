@@ -635,6 +635,7 @@ public class MainActivity extends AppCompatActivity {
             case "returns": return ScreenReturns.build(this, arg);
             case "sign": return ScreenSignature.build(this);
             case "offline": return ScreenOffline.build(this);
+            case "invoice": return ScreenInvoice.build(this, arg);
             case "print": return ScreenPrint.build(this);
             case "dash":
             default: return ScreenDash.build(this);
@@ -832,6 +833,7 @@ public class MainActivity extends AppCompatActivity {
             case "reports": return "报表分析";
             case "finance": return "财务管理";
             case "fpq": return "在线收款";
+            case "invoice": return "发票核销";
             case "products": return "货品";
             case "order": return "开单";
             case "aiorder": return "AI 一句话开单";
@@ -1330,6 +1332,7 @@ public class MainActivity extends AppCompatActivity {
             case "reports": return moduleOn("reports");
             case "finance": return moduleOn("finance");
             case "fpq": return moduleOn("finance");
+            case "invoice": return moduleOn("finance");
             case "service": return moduleOn("service");
             default: return true;
         }
@@ -1411,6 +1414,7 @@ public class MainActivity extends AppCompatActivity {
             case "reports": return "报表分析";
             case "finance": return "财务管理";
             case "fpq": return "在线收款";
+            case "invoice": return "发票核销";
             case "service": return "售后工单";
             case "returns": return "退货办理";
             default: return "该";
