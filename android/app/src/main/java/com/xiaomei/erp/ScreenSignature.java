@@ -1,5 +1,6 @@
 package com.xiaomei.erp;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -163,6 +164,8 @@ public final class ScreenSignature {
             return cur != null && !cur.isEmpty();
         }
 
+        // 签名画板是绘图表面（非按钮），触摸仅用于绘制轨迹；此处抑制 ClickableViewAccessibility 误报
+        @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent e) {
             float x = e.getX(), y = e.getY();
             switch (e.getActionMasked()) {

@@ -344,7 +344,7 @@ public class ScreenFpq {
     }
 
     private static String chLabel(String t) {
-        t = t == null ? "" : t.toUpperCase();
+        t = t == null ? "" : t.toUpperCase(java.util.Locale.ROOT);
         if (t.equals("WECHAT") || t.equals("WXAPP") || t.equals("WXH5") || t.equals("WXXS")) return "微信";
         if (t.equals("ALIPAY")) return "支付宝";
         if (t.equals("UNIONPAY")) return "银联";

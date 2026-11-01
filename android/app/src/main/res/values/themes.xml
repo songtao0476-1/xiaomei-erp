@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.XiaomeiERP" parent="Theme.Material3.Dark.NoActionBar">
+    <!-- 基础主题（全版本通用，不含 API31+ 专属闪屏属性） -->
+    <style name="Theme.XiaomeiERP.Base" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@color/bg_black</item>
         <item name="android:statusBarColor">@color/bg_black</item>
         <item name="android:navigationBarColor">@color/bg_black</item>
@@ -11,11 +12,8 @@
         <item name="android:textColorSecondary">@color/text_sub</item>
         <item name="colorSurface">@color/bg_panel</item>
         <item name="android:windowLightStatusBar">false</item>
-
-        <!-- Android 12+ 系统启动闪屏：深色底 + 品牌图标，衔接 windowBackground 首帧，避免白闪 -->
-        <item name="android:windowSplashScreenBackground">@color/bg_black</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/transparent</item>
-        <item name="android:windowSplashScreenAnimationDuration">250</item>
     </style>
+
+    <!-- 对外主题名（保持 AndroidManifest 引用不变）；低于 API31 仅用 Base -->
+    <style name="Theme.XiaomeiERP" parent="Theme.XiaomeiERP.Base" />
 </resources>

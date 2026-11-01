@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.annotation.SuppressLint;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,13 +49,15 @@ public class HoneywellScanner {
         void onBarcode(String code);
     }
 
+    // 仅持有 ApplicationContext（见 init），进程级单例可安全静态引用，不会泄漏 Activity
+    @SuppressLint("StaticFieldLeak")
     private static HoneywellScanner inst;
     public static synchronized HoneywellScanner get() {
         if (inst == null) inst = new HoneywellScanner();
         return inst;
     }
 
-    private Activity ctx;
+    private Context ctx;
     private OnBarcode cb;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -105,7 +108,8 @@ public class HoneywellScanner {
     private String lastCode = "";
 
     public void init(Activity a, OnBarcode callback) {
-        this.ctx = a;
+        // 仅保留 ApplicationContext：静态单例若持有 Activity 会导致整个 Activity 无法被回收（内存泄漏）
+        this.ctx = a.getApplicationContext();
         this.cb = callback;
         // ① 真 SDK（反射，无 AAR 时静默失败）→ ② Data Intent（兜底，零依赖）
         tryInitAidc();
@@ -286,16 +290,16 @@ public class HoneywellScanner {
         for (String act : DI_ACTIONS) {
             // <PKG>.honeywell.barcode.DATA 按宿主包名派生，覆盖 Honeywell Data Collection 服务
             if ("<PKG>.honeywell.barcode.DATA".equals(act) && a != null) {
-                f.addAction(a.getPackageName() + ".honeywell.barcode.DATA");
+                f.addAction(ctx.getPackageName() + ".honeywell.barcode.DATA");
             } else {
                 f.addAction(act);
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                a.registerReceiver(diReceiver, f, Context.RECEIVER_EXPORTED);
+                ctx.registerReceiver(diReceiver, f, Context.RECEIVER_EXPORTED);
             } else {
-                a.registerReceiver(diReceiver, f);
+                ctx.registerReceiver(diReceiver, f);
             }
             dataIntentMode = true;
             return true;

@@ -147,7 +147,7 @@ public class ScreenAuth {
                 String b = bizE.getText().toString().trim();
                 String e = emE.getText().toString().trim();
                 String p = pwE.getText().toString();
-                String c = cdE.getText().toString().trim().toUpperCase();
+                String c = cdE.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);
                 if (n.isEmpty() || e.isEmpty() || p.isEmpty() || c.isEmpty()) {
                     h.toast("请填写姓名、邮箱、密码与注册码"); return;
                 }

@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- 经典蓝牙打印设备在部分机型上仍按位置权限归组（旧系统）；此处用 maxSdk 限定旧系统即可，Android 12+ 走 SCAN/CONNECT -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />
 
     <!-- 蓝牙打印 feature：蓝牙非必需，无蓝牙设备仍可运行（离线单据/模拟打印可用） -->
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />

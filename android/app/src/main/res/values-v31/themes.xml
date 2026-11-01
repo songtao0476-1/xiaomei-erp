@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ 覆盖层：在基础主题上追加 Android 12 系统启动闪屏，衔接 windowBackground 首帧，避免白闪 -->
+    <style name="Theme.XiaomeiERP" parent="Theme.XiaomeiERP.Base">
+        <item name="android:windowSplashScreenBackground">@color/bg_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">250</item>
+    </style>
+</resources>

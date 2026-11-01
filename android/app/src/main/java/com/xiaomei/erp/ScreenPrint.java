@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.annotation.SuppressLint;
 import android.os.Build;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -110,8 +111,23 @@ public final class ScreenPrint {
         }
     }
 
+    /** 是否已具备蓝牙连接/读取权限（API31+ 为 BLUETOOTH_CONNECT，旧版为 BLUETOOTH） */
+    private static boolean hasConnect(Context c) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            return c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        return c.checkSelfPermission(Manifest.permission.BLUETOOTH) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** 是否已具备蓝牙扫描权限（API31+ 为 BLUETOOTH_SCAN，旧版为 BLUETOOTH） */
+    private static boolean hasScan(Context c) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            return c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
+        return c.checkSelfPermission(Manifest.permission.BLUETOOTH) == PackageManager.PERMISSION_GRANTED;
+    }
+
     // ==================== 设备列表 ====================
 
+    @SuppressLint("MissingPermission")
     private static void renderDevices(final MainActivity h, final OfflineDb db,
                                       final TextView stateTv, final LinearLayout devList,
                                       final LinearLayout devCard, final LinearLayout hisList) {
@@ -136,6 +152,17 @@ public final class ScreenPrint {
         stateTv.setText("蓝牙已开启 · 扫描配对中…");
         stateTv.setTextColor(th.OK);
         devList.removeAllViews();
+
+        // Android 12+：getBondedDevices 需要 BLUETOOTH_CONNECT 运行时权限；未授予则请求并提示，避免 SecurityException
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasConnect(h)) {
+            ensurePermissions(h);
+            stateTv.setText("蓝牙权限未授予：请在弹窗中允许「附近设备」以列出打印机");
+            stateTv.setTextColor(th.WARN);
+            devList.removeAllViews();
+            devList.addView(k.emptyState(Ico.ALERT, "需蓝牙权限", "授予后下拉刷新即可列出已配对打印机。", null, null));
+            renderHistory(h, db, hisList);
+            return;
+        }
 
         Set<BluetoothDevice> bonded = ba.getBondedDevices();
         List<BluetoothDevice> devs = new ArrayList<>();
@@ -164,11 +191,18 @@ public final class ScreenPrint {
         } catch (Exception e) { return null; }
     }
 
+    @SuppressLint("MissingPermission")
     private static void startScan(final MainActivity h, final OfflineDb db,
                                   final TextView stateTv, final LinearLayout devList,
                                   final LinearLayout devCard, final LinearLayout hisList) {
         BluetoothAdapter ba = bluetooth(h);
         if (ba == null || !ba.isEnabled()) { h.toast("蓝牙未开启"); return; }
+        // Android 12+：startDiscovery 需要 BLUETOOTH_SCAN 运行时权限
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasScan(h)) {
+            ensurePermissions(h);
+            h.toast("需要蓝牙扫描权限，请在弹窗中允许");
+            return;
+        }
         stateTv.setText("正在扫描附近蓝牙设备…");
         h.toast("开始扫描（结果出现在列表中）");
         try {
@@ -322,11 +356,12 @@ public final class ScreenPrint {
     }
 
     /** 发送打印：有设备走蓝牙 socket；无设备回退模拟（生成 hex 文件） */
+    @SuppressLint("MissingPermission")
     private static void sendPrint(final MainActivity h, final OfflineDb db,
                                   final String docType, final String title, final byte[] data) {
         BluetoothAdapter ba = bluetooth(h);
         BluetoothDevice target = null;
-        if (ba != null && ba.isEnabled()) {
+        if (ba != null && ba.isEnabled() && hasConnect(h)) {
             Set<BluetoothDevice> bonded = ba.getBondedDevices();
             if (bonded != null && !bonded.isEmpty()) {
                 target = bonded.iterator().next();
@@ -341,17 +376,20 @@ public final class ScreenPrint {
     }
 
     /** 连接并写入指令流 */
+    @SuppressLint("MissingPermission")
     private static void connectAndPrint(final MainActivity h, final OfflineDb db,
                                         final BluetoothDevice dev, final String title, final byte[] data) {
-        final String name = dev.getName() == null ? dev.getAddress() : dev.getName();
         h.bg(() -> {
+            // Android 12+：读取设备名/地址与建立 RFCOMM 连接均需 BLUETOOTH_CONNECT 运行时权限；
+            // 必须在读取设备信息「之前」就完成权限校验，否则 getAddress()/getName() 会抛 SecurityException 崩溃
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    && h.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                h.ui(() -> h.toast("缺少 BLUETOOTH_CONNECT 权限，无法打印"));
+                return;
+            }
+            final String name = dev.getName() == null ? dev.getAddress() : dev.getName();
             BluetoothSocket sock = null;
-            String err = null;
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                        && h.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                    throw new Exception("缺少 BLUETOOTH_CONNECT 权限");
-                }
                 sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
                 sock.connect();
                 OutputStream os = sock.getOutputStream();
