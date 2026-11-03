@@ -1413,7 +1413,7 @@ export async function createSale(db, owner, data, items) {
        salesperson_emp_id, commission_rate, commission_amount,
        promo_id, promo_name, promo_discount,
        created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, code, data.customer_id || null, data.warehouse_id, 'draft', 0, 0, data.pay_method || '', data.note || '',
      machine_model_id, machine_no,
      receiver_emp_id, receiver_name,
@@ -8506,8 +8506,8 @@ export async function commissionStats(db, owner, { from = '', to = '', emp_id = 
              LEFT JOIN employees e ON e.id=so.salesperson_emp_id
              WHERE so.owner=? AND so.status='confirmed' AND so.salesperson_emp_id IS NOT NULL`;
   const args = [owner];
-  if (from) { sql += ` AND so.created_at >= ?`; args.push(+new Date(from + 'T00:00:00')); }
-  if (to)   { sql += ` AND so.created_at <= ?`; args.push(+new Date(to + 'T23:59:59')); }
+  if (from) { sql += ` AND so.created_at >= ?`; args.push(Date.parse(from + 'T00:00:00Z') - SITE_TZ_OFFSET_MIN * 60000); }
+  if (to)   { sql += ` AND so.created_at <= ?`; args.push(Date.parse(to + 'T00:00:00Z') - SITE_TZ_OFFSET_MIN * 60000 + 86399999); }
   if (emp_id) { sql += ` AND so.salesperson_emp_id=?`; args.push(emp_id); }
   sql += ` GROUP BY so.salesperson_emp_id, e.name ORDER BY sales_amount DESC`;
   const rows = await all(db, sql, args);
@@ -8522,8 +8522,8 @@ export async function commissionDetail(db, owner, { emp_id = 0, from = '', to = 
              WHERE so.owner=? AND so.status='confirmed' AND so.salesperson_emp_id IS NOT NULL`;
   const args = [owner];
   if (emp_id) { sql += ` AND so.salesperson_emp_id=?`; args.push(emp_id); }
-  if (from) { sql += ` AND so.created_at >= ?`; args.push(+new Date(from + 'T00:00:00')); }
-  if (to)   { sql += ` AND so.created_at <= ?`; args.push(+new Date(to + 'T23:59:59')); }
+  if (from) { sql += ` AND so.created_at >= ?`; args.push(Date.parse(from + 'T00:00:00Z') - SITE_TZ_OFFSET_MIN * 60000); }
+  if (to)   { sql += ` AND so.created_at <= ?`; args.push(Date.parse(to + 'T00:00:00Z') - SITE_TZ_OFFSET_MIN * 60000 + 86399999); }
   sql += ` ORDER BY so.id DESC LIMIT ?`;
   args.push(Math.min(limit || 100, 500));
   return all(db, sql, args);
@@ -9041,7 +9041,7 @@ export async function createPicking(db, owner, { warehouse_id = null, sale_ids =
   const code = await nextCode(db, owner, 'picking_orders', 'PK');
   const now = Date.now();
   const rid = lid(await run(db,
-    `INSERT INTO picking_orders(owner,code,warehouse_id,status,item_kinds,item_qty,sale_count,created_by,created_at,note) VALUES(?,?,?,?,0,0,?,?,?,?,?)`,
+    `INSERT INTO picking_orders(owner,code,warehouse_id,status,item_kinds,item_qty,sale_count,created_by,created_at,note) VALUES(?,?,?,?,0,0,?,?,?,?)`,
     [owner, code, wid || null, 'draft', orders.length, null, now, note || '']));
   const agg = new Map();
   for (const o of orders) {

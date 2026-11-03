@@ -300,6 +300,7 @@ export async function deleteVoucher(db, owner, id) {
   const v = await first(db, 'SELECT status FROM vouchers WHERE id=? AND owner=?', [id, owner]);
   if (!v) return { error: 'not_found' };
   if (v.status === 'posted') return { error: 'posted_locked' };
+  if (v.status === 'void') return { error: 'void_locked' }; // 作废凭证留痕，禁止物理删除
   await run(db, 'DELETE FROM voucher_entries WHERE voucher_id=?', [id]);
   await run(db, 'DELETE FROM vouchers WHERE id=? AND owner=?', [id, owner]);
   return { ok: true };
@@ -552,7 +553,10 @@ export async function closingVoucher(db, owner, period, user) {
   if (dup) return { error: 'already_exists', voucher_id: dup.id, code: dup.code };
 
   const [yy, mm] = p.split('-').map(Number);
-  const vdate = new Date(yy, mm, 1).getTime() - 1; // 该期间最后一刻
+  // v3.78 时区修复：期间最后一刻按站点时区计算（原 new Date(yy,mm,1) 依赖运行时区，
+  // Cloudflare UTC 下会落到上一期间，与 periodOf 的站点时区口径漂移）
+  const nextMonthStart = Date.UTC(yy, mm, 1) - SITE_TZ_OFFSET_MIN * 60000;
+  const vdate = nextMonthStart - 1; // 站点时区下该期间最后一刻
   const r = await createVoucher(db, owner, {
     vdate, summary: `${p} 期末结转损益`, source: 'closing',
     ref_kind: 'closing', ref_id: refId2, entries,

@@ -247,6 +247,7 @@ public class ScreenDash {
             }
             col.addView(risk, k.full(14));
         }
+        android.util.Log.e("XMERP-DASH", "after risk hasRisk=" + hasRisk + " top=" + (top==null?0:top.length()));
 
         // ==================== 畅销榜 ====================
         if (top != null && top.length() > 0) {
@@ -279,6 +280,7 @@ public class ScreenDash {
         if (h.moduleOn("reports")) biz.add(new String[]{Ico.CHART, "报表分析", "reports"});
         if (h.moduleOn("finance")) biz.add(new String[]{Ico.WALLET, "财务管理", "finance"});
         if (h.moduleOn("finance")) biz.add(new String[]{Ico.RECEIPT, "在线收款", "fpq"});
+        android.util.Log.e("XMERP-DASH", "biz size=" + biz.size() + " featuresAll=" + h.moduleOn("purchase"));
         if (!biz.isEmpty()) {
             col.addView(k.sectionHeader("业务中心", "手机端与网页端同源", null));
             LinearLayout bizGrid = k.col();
@@ -302,6 +304,7 @@ public class ScreenDash {
         }
 
         // ==================== 快捷操作 ====================
+        android.util.Log.e("XMERP-DASH", "quick section reached");
         col.addView(k.sectionHeader("快捷操作", null, null));
         LinearLayout grid = k.col();
         grid.setBackground(k.cardBg());

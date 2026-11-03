@@ -291,6 +291,27 @@ public class ScreenOrder {
             try {
                 p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(cd)).optJSONObject("product");
             } catch (Exception e) { err = e.getMessage(); }
+            if (p == null) {
+                // v1.16.0 离线扫码回退：断网时按 sku/名称/条码从本地缓存匹配商品，保证离线也能扫码加车
+                String cached = OfflineDb.get(h).cacheGet("products");
+                if (cached != null && !cached.isEmpty()) {
+                    try {
+                        JSONArray arr = new JSONArray(cached);
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o == null) continue;
+                            String sku = o.optString("sku");
+                            String nm = o.optString("name");
+                            String bc = o.optString("barcode");
+                            if (cd.equals(sku) || cd.equals(nm) || (!bc.isEmpty() && cd.equals(bc))) {
+                                p = o;
+                                err = null;
+                                break;
+                            }
+                        }
+                    } catch (Exception ignore) { }
+                }
+            }
             final JSONObject pp = p;
             final String ee = err;
             final String code = cd;

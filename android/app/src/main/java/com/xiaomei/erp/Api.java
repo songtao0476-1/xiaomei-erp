@@ -88,6 +88,14 @@ public class Api {
     }
 
     private static JSONObject callOnce(Context ctx, String method, String path, String bodyJson) throws Exception {
+        try {
+            return callOnce0(ctx, method, path, bodyJson);
+        } catch (Exception e) {
+            android.util.Log.e("XMERP-API", "FAIL " + method + " " + path, e);
+            throw e;
+        }
+    }
+    private static JSONObject callOnce0(Context ctx, String method, String path, String bodyJson) throws Exception {
         URL url = new URL(BASE + path);
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setRequestMethod(method);
@@ -108,7 +116,7 @@ public class Api {
         int code = c.getResponseCode();
         InputStream is = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
         String enc = c.getContentEncoding();
-        if (is != null && enc != null && enc.toLowerCase().contains("gzip")) {
+        if (is != null && enc != null && enc.toLowerCase(java.util.Locale.ROOT).contains("gzip")) {
             is = new GZIPInputStream(is);
         }
         StringBuilder sb = new StringBuilder();

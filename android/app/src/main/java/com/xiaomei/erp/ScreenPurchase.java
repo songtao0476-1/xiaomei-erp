@@ -24,6 +24,13 @@ import java.util.function.Consumer;
 
 public class ScreenPurchase {
 
+    private static String kindLabel(String kind) {
+        if ("hub".equals(kind)) return "中心库";
+        if ("station".equals(kind)) return "服务站";
+        if ("store".equals(kind)) return "门店";
+        return kind;
+    }
+
     private final MainActivity h;
     private final Kit k;
     private final XTheme th;
@@ -282,38 +289,124 @@ public class ScreenPurchase {
 
     /** 现场新建采购单；initCode 非空时按条码自动预填商品 */
     private void openNewPurchase(final String initCode) {
-        final LinearLayout c = k.col();
-        final long[] sup = {0}, wh = {0}, pid = {0};
+        android.util.Log.e("XMERP-TAP", "openNewPurchase entered");
+        new PurchaseSheet().open(initCode);
+    }
 
-        final TextView supBtn = k.ghostBtn("① 选择供应商", null);
-        k.tap(supBtn, Kit.R_CTRL, () -> h.pickEntity("选择供应商", "/api/suppliers", "name", "phone",
-            0, false, null, (id, nm) -> { sup[0] = id; supBtn.setText("① 供应商：" + nm); }));
-        c.addView(supBtn, k.full(9));
+    /**
+     * 新建采购弹层（v1.16.0 重构）。
+     * 修复：原实现通过 pickEntity 弹实体选择，其 showSheet 会替换并最终关闭整个弹层，
+     *       导致选中供应商/到货仓/商品后采购表单直接丢失、无法继续录入。
+     * 现在表单视图与实体选择列表在同一个弹层内来回切换，选中后自动回表单。
+     */
+    private class PurchaseSheet {
+        private long supId, whId, pid;
+        private String supName = "", whName = "", pName = "";
+        private EditText qty, price;
 
-        final TextView whBtn = k.ghostBtn("② 选择到货仓", null);
-        k.tap(whBtn, Kit.R_CTRL, () -> h.pickEntity("选择到货仓", "/api/warehouses", "name", "location",
-            0, false, null, (id, nm) -> { wh[0] = id; whBtn.setText("② 到货仓：" + nm); }));
-        c.addView(whBtn, k.full(9));
+        void open(final String initCode) {
+            renderForm();
+            if (initCode != null && !initCode.isEmpty()) fillProduct(initCode);
+        }
 
-        final TextView pBtn = k.ghostBtn("③ 选择商品", null);
-        k.tap(pBtn, Kit.R_CTRL, () -> h.pickEntity("选择商品", "/api/products?pageSize=100", "name", "sku",
-            0, false, null, (id, nm) -> { pid[0] = id; pBtn.setText("③ 商品：" + nm); }));
-        c.addView(pBtn, k.full(9));
+        /** 渲染五步表单；qty/price 通过文本保留已输入内容（每次重建视图，避免旧实例残留父节点导致 addView 崩溃） */
+        private void renderForm() {
+            LinearLayout c = k.col();
+            String qtyText = qty == null ? "" : qty.getText().toString();
+            String priceText = price == null ? "" : price.getText().toString();
 
-        c.addView(k.txt("提示：按设备扫描键可扫码快速填入商品", Kit.T_MICRO, th.DIM), k.fullTop(8));
+            TextView supBtn = k.ghostBtn(supId == 0 ? "① 选择供应商" : "① 供应商：" + supName, null);
+            k.tap(supBtn, Kit.R_CTRL, () -> loadPick("选择供应商", "/api/suppliers", "name", "phone", o -> {
+                supId = o.optLong("id"); supName = o.optString("name");
+            }));
+            c.addView(supBtn, k.full(9));
 
-        final EditText qty = k.field("④ 数量，如 20");
-        qty.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        c.addView(qty, k.full(9));
+            TextView whBtn = k.ghostBtn(whId == 0 ? "② 选择到货仓" : "② 到货仓：" + whName, null);
+            k.tap(whBtn, Kit.R_CTRL, () -> loadPick("选择到货仓", "/api/warehouses", "name", "location", o -> {
+                whId = o.optLong("id"); whName = o.optString("name");
+            }));
+            c.addView(whBtn, k.full(9));
 
-        final EditText price = k.field("⑤ 进货单价，如 78.5");
-        price.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        c.addView(price, k.full(9));
+            TextView pBtn = k.ghostBtn(pid == 0 ? "③ 选择商品" : "③ 商品：" + pName, null);
+            k.tap(pBtn, Kit.R_CTRL, () -> loadPick("选择商品", "/api/products?pageSize=100", "name", "sku", o -> {
+                pid = o.optLong("id"); pName = o.optString("name");
+            }));
+            c.addView(pBtn, k.full(9));
 
-        c.addView(k.primaryBtn("创建采购单", () -> {
-            if (sup[0] == 0) { h.toast("请选择供应商"); return; }
-            if (wh[0] == 0) { h.toast("请选择到货仓"); return; }
-            if (pid[0] == 0) { h.toast("请选择商品"); return; }
+            c.addView(k.txt("提示：按设备扫描键可扫码快速填入商品", Kit.T_MICRO, th.DIM), k.fullTop(8));
+
+            qty = k.field("④ 数量，如 20");
+            qty.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            if (!qtyText.isEmpty()) qty.setText(qtyText);
+            c.addView(qty, k.full(9));
+
+            price = k.field("⑤ 进货单价，如 78.5");
+            price.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            if (!priceText.isEmpty()) price.setText(priceText);
+            c.addView(price, k.full(9));
+
+            c.addView(k.primaryBtn("创建采购单", this::create), k.fullTop(14));
+            c.addView(k.txt("手机端单次录入一个商品；多品采购可创建后在网页端补明细。", Kit.T_MICRO, th.DIM), k.fullTop(10));
+
+            h.showSheet("新建采购单", "现场进货 · 五步完成", c, this::fillProduct);
+        }
+
+        /** 实体选择列表：与表单在同一弹层内切换，选中后回表单 */
+        private void loadPick(final String title, final String url, final String nameKey, final String subKey,
+                              final Consumer<JSONObject> cb) {
+            LinearLayout c = k.col();
+            c.addView(k.txt("加载中…", Kit.T_SM, th.DIM));
+            h.showSheet(title, null, c, null);
+            h.bg(() -> {
+                JSONArray rows = null; String err = null;
+                try { rows = Api.get(h, url).optJSONArray("rows"); }
+                catch (Exception e) { err = e.getMessage(); }
+                final JSONArray rs = rows; final String ee = err;
+                h.ui(() -> {
+                    if (h.overlay().getVisibility() != View.VISIBLE) return;
+                    LinearLayout c2 = k.col();
+                    c2.addView(k.ghostBtn("← 返回表单", this::renderForm), k.full(9));
+                    if (ee != null) {
+                        c2.addView(k.txt(ee, Kit.T_SM, th.DANGER));
+                        c2.addView(k.ghostBtn("重试", () -> loadPick(title, url, nameKey, subKey, cb)), k.fullTop(12));
+                    } else if (rs == null || rs.length() == 0) {
+                        c2.addView(k.emptyState(Ico.WAREHOUSE, "暂无数据", "请先到网页端建立" + title.replace("选择", "") + "档案。", null, null));
+                    } else {
+                        for (int i = 0; i < rs.length(); i++) {
+                            JSONObject o = rs.optJSONObject(i);
+                            if (o == null) continue;
+                            String nm = o.optString(nameKey, "—");
+                            String sub = o.optString(subKey, "");
+                            LinearLayout r = k.row();
+                            r.setPadding(k.dp(2), k.dp(12), k.dp(2), k.dp(12));
+                            r.addView(IconView.badge(h, Ico.WAREHOUSE, th.ACC, th.accSoft(), 34, 0.52f),
+                                new LinearLayout.LayoutParams(k.dp(34), k.dp(34)));
+                            LinearLayout mid = k.col();
+                            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1f);
+                            mp.leftMargin = k.dp(11);
+                            mid.addView(k.strong(nm, Kit.T_BODY, th.TXT));
+                            String code = o.optString("code", "");
+                            String kind = o.optString("kind", "");
+                            StringBuilder sb = new StringBuilder();
+                            if (sub != null && !sub.isEmpty() && !"null".equals(sub)) sb.append(sub);
+                            if (!kind.isEmpty()) { if (sb.length() > 0) sb.append(" · "); sb.append(kindLabel(kind)); }
+                            if (!code.isEmpty()) { if (sb.length() > 0) sb.append(" · "); sb.append("编号 ").append(code); }
+                            mid.addView(k.txt(sb.length() == 0 ? "—" : sb.toString(), Kit.T_MICRO, th.DIM));
+                            r.addView(mid, mp);
+                            k.tap(r, Kit.R_CTRL, () -> { cb.accept(o); renderForm(); });
+                            c2.addView(r);
+                            c2.addView(k.divider());
+                        }
+                    }
+                    h.showSheet(title, rs == null ? null : ("共 " + rs.length() + " 条"), c2, null);
+                });
+            });
+        }
+
+        private void create() {
+            if (supId == 0) { h.toast("请选择供应商"); return; }
+            if (whId == 0) { h.toast("请选择到货仓"); return; }
+            if (pid == 0) { h.toast("请选择商品"); return; }
             double qv, pv;
             try { qv = Double.parseDouble(qty.getText().toString().trim()); } catch (Exception e) { h.toast("数量不正确"); return; }
             try { pv = Double.parseDouble(price.getText().toString().trim()); } catch (Exception e) { h.toast("单价不正确"); return; }
@@ -321,13 +414,13 @@ public class ScreenPurchase {
             JSONObject b = new JSONObject();
             try {
                 JSONObject it = new JSONObject();
-                it.put("product_id", pid[0]);
+                it.put("product_id", pid);
                 it.put("qty", qv);
                 it.put("price", pv);
                 JSONArray arr = new JSONArray();
                 arr.put(it);
-                b.put("supplier_id", sup[0]);
-                b.put("warehouse_id", wh[0]);
+                b.put("supplier_id", supId);
+                b.put("warehouse_id", whId);
                 b.put("items", arr);
             } catch (Exception ignore) { }
             h.hideSheet();
@@ -337,32 +430,27 @@ public class ScreenPurchase {
                     h.ui(() -> { h.toast("采购单已创建，待确认入库"); filter = 1; renderChips(); reload(); });
                 } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
             });
-        }), k.fullTop(14));
-        c.addView(k.txt("手机端单次录入一个商品；多品采购可创建后在网页端补明细。", Kit.T_MICRO, th.DIM), k.fullTop(10));
+        }
 
-        // 浮层内：硬件扫描键直接填当前商品（单商品采购场景），关闭浮层自动恢复页面级消费者
-        final Consumer<String> onScan = c2 -> fillProduct(c2, pid, pBtn);
-        h.showSheet("新建采购单", "现场进货 · 五步完成", c, onScan);
-        if (initCode != null && !initCode.isEmpty()) fillProduct(initCode, pid, pBtn);
-    }
-
-    /** 按条码查询商品并填入采购单商品字段 */
-    private void fillProduct(final String code, final long[] pid, final TextView pBtn) {
-        h.bg(() -> {
-            JSONObject p = null;
-            String err = null;
-            try {
-                p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(code)).optJSONObject("product");
-            } catch (Exception e) { err = e.getMessage(); }
-            final JSONObject pp = p;
-            final String ee = err;
-            h.ui(() -> {
-                if (ee != null) { h.toast("查询失败：" + ee); return; }
-                if (pp == null) { h.toast("未找到编码 " + code); h.vibrate(false); return; }
-                pid[0] = pp.optLong("id");
-                pBtn.setText("③ 商品：" + pp.optString("name"));
-                h.vibrate(true);
+        /** 按条码查询商品并填入采购单商品字段 */
+        private void fillProduct(final String code) {
+            h.bg(() -> {
+                JSONObject p = null;
+                String err = null;
+                try {
+                    p = Api.get(h, "/api/products/by-code?code=" + android.net.Uri.encode(code)).optJSONObject("product");
+                } catch (Exception e) { err = e.getMessage(); }
+                final JSONObject pp = p;
+                final String ee = err;
+                h.ui(() -> {
+                    if (ee != null) { h.toast("查询失败：" + ee); return; }
+                    if (pp == null) { h.toast("未找到编码 " + code); h.vibrate(false); return; }
+                    pid = pp.optLong("id");
+                    pName = pp.optString("name");
+                    h.vibrate(true);
+                    renderForm();
+                });
             });
-        });
+        }
     }
 }

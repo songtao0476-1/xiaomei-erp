@@ -178,7 +178,7 @@ public class Kit {
         if (r == null) return v;
         ripple(v, radiusDp);
         v.setClickable(true);
-        v.setOnClickListener(x -> r.run());
+        v.setOnClickListener(x -> { android.util.Log.i("XMERP-TAP", "tap fired"); r.run(); });
         return v;
     }
 

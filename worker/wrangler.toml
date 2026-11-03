@@ -80,8 +80,10 @@ FPQ_NOTIFY_URL = "https://erp.mbbm.asia/api/fpq/notify"
 # 取舍：当天完全无人访问则不备份（免费档约束下的显式妥协，付费恢复后取消注释即回到 03:30 UTC 定时）。
 # ✅ 2026-09-29 部署：恢复每日 03:30 UTC 定时备份（免费档 cron 账户级上限 5 条，家族现用 1 条 mbbm-chat-cf，
 #    本机 +1 条共 2 条，仍有 3 条空位）。惰性定时 maybeDailyBackup 保留为双保险。
+# 2026-11-02 账号级 cron 上限 5 个收敛：备份已改「惰性定时」驱动（maybeDailyBackup），
+# 本 Worker 的 cron 触发器移除，释放配额给小莓大脑（xiaomei-ai 每小时认知循环）。
 [triggers]
-crons = ["30 3 * * *"]
+crons = []
 
 # 🔻 2026-09-24 免费化 · [limits] 段注释：cpu_ms 仅 Standard/Paid 生效，免费档被忽略。
 #    免费档边界：CPU 10ms/请求、subrequest 50/请求。ERP 的 AI 查数与备份链路已全部改为
