@@ -102,6 +102,11 @@ import {
   saveCreditDays,
   // v3.30 期初开账：开账配额/快照/期初库存（均走 workspace_settings，零 schema 迁移）
   FREE_OPENING_QUOTA, openingQuota, recordOpening, getOpeningSnapshot, setOpeningSnapshot, setOpeningStocks,
+  // v3.74 运营层（迁移035）：信用额度 / 经营目标 / 到期提醒 / 催收记录
+  // v3.81：这一组函数在 store.js 早有导出，却整段漏写 import —— 接口一律 ReferenceError 500，
+  // 前端只能靠 try/catch 降级（往来单位页曾因此整页空白）。补回归用例后不再允许脱节。
+  creditOverview, listMonthlyGoals, saveMonthlyGoal, deleteMonthlyGoal, goalProgress,
+  dueSummary, addCollectionRecord, listCollectionRecords,
   // v3.75 高价值能力6项（迁移036）：对账区间 / 预警中心 / 批量调价+价格历史 / 单据附件 / 经营快报 / 库存上下限
   statementForPartyRange, alertCenter, bulkAdjustPrice, listPriceHistory,
   addDocAttachment, listDocAttachments, deleteDocAttachment,
@@ -1722,14 +1727,16 @@ export default {
     }
     // v3.77（038）快捷操作中心：收藏配置存用户偏好（workspace_settings key='quick_favs'，含排序）
     if (p === '/api/settings/quick-favs' && method === 'GET') {
-      const v = await getWorkspaceSetting(db, wsid, 'quick_favs', null);
-      let favs = []; try { favs = v ? JSON.parse(v) : []; } catch (e) { favs = []; }
+      const v = await getWorkspaceSetting(db, wsid, 'quick_favs', []);
+      let favs = Array.isArray(v) ? v : [];
+      // v3.81：兼容旧版写入的双层 JSON（曾把已序列化的字符串再交给 KV 层）。
+      if (typeof v === 'string') { try { const x = JSON.parse(v); if (Array.isArray(x)) favs = x; } catch (e) { /* 保留空 */ } }
       return json({ favs });
     }
     if (p === '/api/settings/quick-favs' && method === 'POST') {
       const b = await body(request);
       if (!Array.isArray(b.favs)) return fail('favs 必填数组', 400);
-      await setWorkspaceSetting(db, wsid, 'quick_favs', JSON.stringify(b.favs.slice(0, 30)));
+      await setWorkspaceSetting(db, wsid, 'quick_favs', b.favs.slice(0, 30));
       notify(env, wsid, 'settings');
       return json({ ok: true });
     }

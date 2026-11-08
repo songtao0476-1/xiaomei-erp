@@ -37,6 +37,10 @@ async function run(db, sql, params = []) {
 function lid(r) {
   return (r && r.meta && (r.meta.lastRowId ?? r.meta.last_row_id)) ?? 0;
 }
+/** D1 run() 的受影响行数：真实 D1 在 meta.changes，旧垫片曾放在顶层 changes。 */
+function changesOf(r) {
+  return Number((r && ((r.meta && (r.meta.changes ?? r.meta.rows_affected)) ?? r.changes)) || 0);
+}
 
 // ---------- 会话（D1 随机令牌，免每请求 HMAC）----------
 export async function createSession(db, owner, activeWorkspaceId = null, ttlDays = 30) {
@@ -2766,7 +2770,7 @@ export async function upsertCustomFieldDef(db, owner, entityType, def) {
     `INSERT INTO custom_field_defs(owner, entity_type, field_key, label, field_type, options_json, required, show_in_list, sort_order, created_at, updated_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?)`
   ).bind(owner, entityType, key, label, type, optionsJson, required, showInList, sortOrder, now, now).run();
-  return { ok: true, id: Number(r.lastRowId || 0) };
+  return { ok: true, id: lid(r) };
 }
 
 export async function listCustomFieldDefs(db, owner, entityType) {
@@ -3946,7 +3950,7 @@ export async function setPartyCreditLimit(db, owner, kind, partyId, creditLimit)
   const tbl = kind === 'supplier' ? 'suppliers' : 'customers';
   const r = await run(db, `UPDATE ${tbl} SET credit_limit=? WHERE id=? AND owner=?`,
     [Math.max(0, Number(creditLimit || 0)), partyId, owner]);
-  return { ok: r.changes > 0 };
+  return { ok: changesOf(r) > 0 };
 }
 
 // 往来单位信用概览：额度 + 未结余额 + 使用率（往来列表/报表共用）
@@ -3987,11 +3991,11 @@ export async function saveMonthlyGoal(db, owner, ym, { sale_goal, gross_goal, co
   const r = await run(db,
     `INSERT INTO monthly_goals(owner,ym,sale_goal,gross_goal,collection_goal,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
     [owner, ym, Number(sale_goal || 0), Number(gross_goal || 0), Number(collection_goal || 0), now, now]);
-  return { ok: true, id: r.lastInsertRowid };
+  return { ok: true, id: lid(r) };
 }
 export async function deleteMonthlyGoal(db, owner, id) {
   const r = await run(db, `DELETE FROM monthly_goals WHERE id=? AND owner=?`, [id, owner]);
-  return { ok: r.changes > 0 };
+  return { ok: changesOf(r) > 0 };
 }
 
 // 目标进度：销售=已确认销售单总额，毛利=已确认销售单 profit 合计，回款=当月收款核销（payments receive 非作废）
@@ -4065,7 +4069,7 @@ export async function addCollectionRecord(db, owner, data) {
     `INSERT INTO collection_records(owner,party_kind,party_id,party_name,direction,amount,invoice_id,invoice_code,method,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     [owner, data.party_kind || 'customer', data.party_id || 0, data.party_name || '', data.direction || 'out',
       Number(data.amount || 0), data.invoice_id || null, data.invoice_code || '', data.method || '电话', data.note || '', now]);
-  return { ok: true, id: r.lastInsertRowid };
+  return { ok: true, id: lid(r) };
 }
 export async function listCollectionRecords(db, owner, { direction = '', party_id = 0, limit = 200 } = {}) {
   let sql = `SELECT * FROM collection_records WHERE owner=?`;
@@ -4073,7 +4077,7 @@ export async function listCollectionRecords(db, owner, { direction = '', party_i
   if (direction) { sql += ` AND direction=?`; args.push(direction); }
   if (party_id) { sql += ` AND party_id=?`; args.push(Number(party_id)); }
   sql += ` ORDER BY created_at DESC LIMIT ?`; args.push(limit);
-  return all(db, sql);
+  return all(db, sql, args);
 }
 
 // 账龄报表：按往来单位聚合未结金额 + 账龄分桶
@@ -8618,9 +8622,9 @@ export async function createCombo(db, owner, { name, price, note = '', items = [
   for (const it of items) {
     if (!it.product_id || !(Number(it.qty) > 0)) continue;
     await run(db, `INSERT INTO combo_items(owner,combo_id,product_id,qty,created_at) VALUES(?,?,?,?,?)`,
-      [owner, r.lastID, it.product_id, Number(it.qty), now]);
+      [owner, lid(r), it.product_id, Number(it.qty), now]);
   }
-  return { id: r.lastID };
+  return { id: lid(r) };
 }
 export async function updateCombo(db, owner, id, { name, price, note = '', status, items }) {
   const c = await first(db, `SELECT id FROM combos WHERE id=? AND owner=?`, [id, owner]);
@@ -8748,7 +8752,7 @@ export async function createPrintTask(db, owner, { ref_type, ref_id, doc_code = 
     `INSERT INTO print_tasks(owner,ref_type,ref_id,doc_code,status,share_token,created_by,created_at)
      VALUES(?,?,?,?,?,?,?,?)`,
     [owner, ref_type, ref_id, doc_code, 'queued', token, created_by || null, Date.now()]);
-  return { id: r.lastID, share_token: token };
+  return { id: lid(r), share_token: token };
 }
 export async function listPrintTasks(db, owner, status = '') {
   const where = status ? `owner=? AND status=?` : `owner=?`;
@@ -8833,11 +8837,11 @@ export async function listCustomerPrices(db, owner, { customer_id = 0, product_i
   const where = ['cp.owner = ?']; const params = [owner];
   if (customer_id) { where.push('cp.customer_id = ?'); params.push(Number(customer_id)); }
   if (product_id) { where.push('cp.product_id = ?'); params.push(Number(product_id)); }
-  if (q) { where.push('(p.name LIKE ? OR p.code LIKE ? OR c.name LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
+  if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR c.name LIKE ?)'); const like = `%${q}%`; params.push(like, like, like); }
   const w = where.join(' AND ');
   const total = await first(db, `SELECT COUNT(*) AS c FROM customer_prices cp JOIN products p ON p.id=cp.product_id JOIN customers c ON c.id=cp.customer_id WHERE ${w}`, params);
   const rows = await all(db,
-    `SELECT cp.*, p.name AS product_name, p.code AS product_code, p.retail_price, p.wholesale_price, p.min_sale_price, c.name AS customer_name
+    `SELECT cp.*, p.name AS product_name, p.sku AS product_code, p.retail_price, p.wholesale_price, p.min_sale_price, c.name AS customer_name
      FROM customer_prices cp
      JOIN products p ON p.id=cp.product_id
      JOIN customers c ON c.id=cp.customer_id
@@ -9008,7 +9012,7 @@ export async function pickingCandidates(db, owner) {
   const agg = new Map();
   for (const o of orders) {
     const items = await all(db,
-      `SELECT it.product_id, it.qty, p.name AS product_name, p.code AS product_code
+      `SELECT it.product_id, it.qty, p.name AS product_name, p.sku AS product_code
        FROM sales_items it JOIN products p ON p.id=it.product_id
        WHERE it.order_id=?`, [o.id]);
     for (const it of items) {
@@ -9303,7 +9307,7 @@ export async function addDocAttachment(db, owner, { ref_type = '', ref_id = 0, f
   const r = await run(db,
     `INSERT INTO doc_attachments(owner,ref_type,ref_id,file_key,file_name,file_size,mime,uploaded_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
     [owner, ref_type, ref_id, file_key, file_name || '', Number(file_size) || 0, mime || '', uploaded_by, now]);
-  return { ok: true, id: r.lastInsertRowid };
+  return { ok: true, id: lid(r) };
 }
 export async function listDocAttachments(db, owner, { ref_type = '', ref_id = 0 } = {}) {
   if (!ref_type || !ref_id) return [];
@@ -9487,7 +9491,7 @@ export async function listApprovalFlows(db, owner, { status = '', page = 1, page
     const table = APPROVAL_REF_TABLES[f.ref_type];
     let doc = null;
     if (table) {
-      doc = await first(db, `SELECT id, code, total, status, customer_id, supplier_id, from_wh, to_wh FROM ${table} WHERE id=?`, [f.ref_id]);
+      doc = await first(db, `SELECT * FROM ${table} WHERE id=? AND owner=?`, [f.ref_id, owner]);
       if (doc && (f.ref_type === 'sale')) doc.party_name = (await first(db, `SELECT name FROM customers WHERE id=?`, [doc.customer_id]) || {}).name || '';
       if (doc && (f.ref_type === 'purchase')) doc.party_name = (await first(db, `SELECT name FROM suppliers WHERE id=?`, [doc.supplier_id]) || {}).name || '';
       if (doc && f.ref_type === 'transfer') {
@@ -9573,7 +9577,7 @@ export async function saveDocTemplate(db, owner, { id = 0, name = '', ref_type =
   if (id) {
     const r = await run(db, `UPDATE doc_templates SET name=?, ref_type=?, customer_id=?, discount_type=?, discount_value=?, note=?, items=?, updated_at=? WHERE id=? AND owner=?`,
       [name, ref_type, customer_id, discount_type, discount_value, note || '', it, now, id, owner]);
-    if (!r || r.changes === 0) return { error: 'not_found' };
+    if (!r || changesOf(r) === 0) return { error: 'not_found' };
   } else {
     await run(db, `INSERT INTO doc_templates (owner, name, ref_type, customer_id, discount_type, discount_value, note, items, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       [owner, name, ref_type, customer_id, discount_type, discount_value, note || '', it, now, now]);
@@ -9713,7 +9717,7 @@ export async function restoreDeleted(db, owner, { type = '', id = 0 } = {}) {
   const t = RECYCLE_TYPES.find(x => x.type === type);
   if (!t) return { error: 'bad_type' };
   const r = await run(db, `UPDATE ${t.table} SET deleted_at=NULL WHERE id=? AND owner=?`, [id, owner]);
-  if (!r || r.changes === 0) return { error: 'not_found' };
+  if (!r || changesOf(r) === 0) return { error: 'not_found' };
   await bumpRevision(db, owner);
   return { ok: true };
 }
@@ -9843,7 +9847,14 @@ const SYS_PARAMS_DEFAULT = { currency: '¥', money_digits: 2, qty_digits: 2, def
 export async function getSysParams(db, owner) {
   const row = await first(db, `SELECT value FROM workspace_settings WHERE owner=? AND key='sys_params'`, [owner]);
   let v = {};
-  try { v = row && row.value ? JSON.parse(row.value) : {}; } catch (e) { v = {}; }
+  if (row && row.value) {
+    try {
+      let x = JSON.parse(row.value);
+      // v3.81：兼容历史双层 JSON（写入侧曾多序列化一次）；读到字符串再解一层。
+      if (typeof x === 'string') { try { x = JSON.parse(x); } catch (_) { x = {}; } }
+      if (x && typeof x === 'object' && !Array.isArray(x)) v = x;
+    } catch (e) { v = {}; }
+  }
   return { ...SYS_PARAMS_DEFAULT, ...v };
 }
 export async function saveSysParams(db, owner, p = {}) {
@@ -9858,7 +9869,8 @@ export async function saveSysParams(db, owner, p = {}) {
   if ('approval_enabled' in p) next.approval_enabled = p.approval_enabled ? 1 : 0;
   if ('notify_enabled' in p) next.notify_enabled = p.notify_enabled ? 1 : 0;
   if ('print_copies' in p) next.print_copies = Math.min(Math.max(Number(p.print_copies) || 1, 1), 9);
-  await setWorkspaceSetting(db, owner, 'sys_params', JSON.stringify(next));
+  // setWorkspaceSetting 内部自带 JSON.stringify，这里必须传对象，不能再序列化一次。
+  await setWorkspaceSetting(db, owner, 'sys_params', next);
   await bumpRevision(db, owner);
   return next;
 }
@@ -9869,9 +9881,9 @@ export async function reportStaffRanking(db, owner, { days = 30, limit = 10 } = 
   return all(db, `SELECT COALESCE(e.name, so.maker_name, '未署名') AS staff,
       COUNT(DISTINCT so.id) AS orders,
       COALESCE(SUM(so.total),0) AS revenue,
-      COALESCE(SUM(si.qty*(si.price-si.cost)),0) AS gross
+      COALESCE(SUM(si.gross),0) AS gross
     FROM sales_orders so
-    LEFT JOIN sales_items si ON si.order_id=so.id AND si.deleted_at IS NULL
+    LEFT JOIN (SELECT order_id, SUM(qty*(price-cost)) AS gross FROM sales_items GROUP BY order_id) si ON si.order_id=so.id
     LEFT JOIN employees e ON e.id=so.salesperson_emp_id
     WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL
       AND so.created_at>=? AND so.created_at<=?
@@ -9879,7 +9891,7 @@ export async function reportStaffRanking(db, owner, { days = 30, limit = 10 } = 
 }
 export async function reportSalesHourly(db, owner, { days = 30 } = {}) {
   const from = Date.now() - Math.max(days, 1) * 86400000;
-  return all(db, `SELECT CAST(strftime('%H', datetime(so.created_at + ?, 'unixepoch')) AS INTEGER) AS hour,
+  return all(db, `SELECT CAST(strftime('%H', datetime(so.created_at/1000 + ?, 'unixepoch')) AS INTEGER) AS hour,
       COUNT(*) AS orders, COALESCE(SUM(so.total),0) AS revenue
     FROM sales_orders so
     WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL
@@ -9924,9 +9936,9 @@ export async function reportCostChanges(db, owner, { days = 30, limit = 200 } = 
 // ===================== 039 高价值 6 项（v3.78） =====================
 // ---- 1) 供应商报价与比价：supplier_quotes 增删查 + 有效期内最低报价映射 ----
 export async function listSupplierQuotes(db, owner, { supplier_id = 0, product_id = 0 } = {}) {
-  const cond = ['owner=?'], args = [owner];
-  if (supplier_id) { cond.push('supplier_id=?'); args.push(supplier_id); }
-  if (product_id) { cond.push('product_id=?'); args.push(product_id); }
+  const cond = ['sq.owner=?'], args = [owner];
+  if (supplier_id) { cond.push('sq.supplier_id=?'); args.push(supplier_id); }
+  if (product_id) { cond.push('sq.product_id=?'); args.push(product_id); }
   return all(db, `SELECT sq.id, sq.supplier_id, s.name AS supplier_name, sq.product_id,
       p.name AS product_name, p.sku AS product_sku, p.unit AS product_unit,
       sq.price, sq.valid_from, sq.valid_until, sq.note, sq.created_at, sq.updated_at
@@ -9959,7 +9971,7 @@ export async function saveSupplierQuote(db, owner, d = {}) {
   const r = await run(db, `INSERT INTO supplier_quotes(owner, supplier_id, product_id, price, valid_from, valid_until, note, created_at, updated_at)
     VALUES (?,?,?,?,?,?,?,?,?)`,
     [owner, supplier_id, product_id, price, valid_from, valid_until, String(d.note || ''), now, now]);
-  return { ok: true, id: r.lastID };
+  return { ok: true, id: lid(r) };
 }
 export async function deleteSupplierQuote(db, owner, id) {
   await run(db, `DELETE FROM supplier_quotes WHERE id=? AND owner=?`, [id, owner]);
@@ -9968,9 +9980,9 @@ export async function deleteSupplierQuote(db, owner, id) {
 /** 有效期内最低报价映射：{product_id: {price, supplier_id, supplier_name, valid_until}}；无有效报价则返回 null 值 */
 export async function bestQuoteMap(db, owner, productIds = []) {
   const now = Date.now();
-  const cond = ['owner=?', '(valid_from IS NULL OR valid_from<=?)', '(valid_until IS NULL OR valid_until>=?)'];
+  const cond = ['sq.owner=?', '(sq.valid_from IS NULL OR sq.valid_from<=?)', '(sq.valid_until IS NULL OR sq.valid_until>=?)'];
   const args = [owner, now, now];
-  if (productIds && productIds.length) { cond.push('product_id IN (' + productIds.map(() => '?').join(',') + ')'); args.push(...productIds); }
+  if (productIds && productIds.length) { cond.push('sq.product_id IN (' + productIds.map(() => '?').join(',') + ')'); args.push(...productIds); }
   const rows = await all(db, `SELECT sq.product_id, MIN(sq.price) AS price, sq.supplier_id, s.name AS supplier_name, sq.valid_until
     FROM supplier_quotes sq LEFT JOIN suppliers s ON s.id=sq.supplier_id
     WHERE ${cond.join(' AND ')}
@@ -10006,7 +10018,8 @@ export async function salesMonthly(db, owner, months = 12) {
   const start = Date.now() - Math.max(months, 3) * 31 * 86400000;
   return all(db, `SELECT strftime('%Y-%m', datetime(so.created_at/1000 + ${TZ_SHIFT_SEC}, 'unixepoch')) AS ym,
       COALESCE(SUM(si.qty),0) AS qty, COALESCE(SUM(so.total),0) AS amount, COUNT(DISTINCT so.id) AS orders
-    FROM sales_orders so LEFT JOIN sales_items si ON si.order_id=so.id AND si.deleted_at IS NULL
+    FROM sales_orders so
+    LEFT JOIN (SELECT order_id, SUM(qty) AS qty FROM sales_items GROUP BY order_id) si ON si.order_id=so.id
     WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL AND so.created_at>=?
     GROUP BY ym ORDER BY ym ASC`, [owner, start]);
 }
