@@ -1,0 +1,28 @@
+<view class="pg">
+  <view class="bar">
+    <view class="tab {{onlyUnread ? 'on' : ''}}" bindtap="onToggle">{{onlyUnread ? '仅看未读' : '全部消息'}}</view>
+    <view class="act" bindtap="onReadAll">全部已读</view>
+  </view>
+
+  <view class="section-title">未读 {{unread}} 条 · 共 {{list.length}} 条</view>
+  <view class="list">
+    <view class="item card {{item.is_read ? '' : 'unread'}}" wx:for="{{list}}" wx:key="id" bindtap="onOpen" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.title}}</view>
+        <view class="tag">{{item.typeLabel}}</view>
+      </view>
+      <view class="meta"><text class="code">{{item.body}}</text></view>
+      <view class="foot"><text class="muted">{{item.time}}</text><text class="dot" wx:if="{{!item.is_read}}">未读</text></view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无消息</view>
+
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">{{detail.title}}</view>
+      <view class="dn">{{detail.typeLabel}} · {{detail.time}}</view>
+      <view class="body">{{detail.body || '（无正文）'}}</view>
+      <view class="close" bindtap="closeDetail">关 闭</view>
+    </view>
+  </view>
+</view>

@@ -57,5 +57,20 @@
       <view class="t">我的</view>
       <view class="d">账套/退出</view>
     </view>
+    <view class="tile" bindtap="goTodos">
+      <view class="ico" style="background:#fff4e5">📌</view>
+      <view class="t">待办预警</view>
+      <view class="d">今日待办/智能预警</view>
+    </view>
+    <view class="tile" bindtap="goApprovals">
+      <view class="ico" style="background:#e9f6ff">✅</view>
+      <view class="t">审批中心</view>
+      <view class="d">单据送审与批复</view>
+    </view>
+    <view class="tile" bindtap="goMessages">
+      <view class="ico" style="background:#f0f0ff">🔔</view>
+      <view class="t">消息中心</view>
+      <view class="d">通知与审批结果</view>
+    </view>
   </view>
 </view>

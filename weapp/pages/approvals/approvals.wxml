@@ -1,0 +1,53 @@
+<view class="pg">
+  <view class="tabs">
+    <view class="tab {{filter == 'pending' ? 'on' : ''}}" bindtap="onFilter" data-v="pending">待审批 {{pending}}</view>
+    <view class="tab {{filter == 'approved' ? 'on' : ''}}" bindtap="onFilter" data-v="approved">已通过</view>
+    <view class="tab {{filter == 'rejected' ? 'on' : ''}}" bindtap="onFilter" data-v="rejected">已驳回</view>
+    <view class="tab {{filter == '' ? 'on' : ''}}" bindtap="onFilter" data-v="">全部</view>
+  </view>
+
+  <view class="section-title">共 {{total}} 条单据</view>
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.code}}</view>
+        <view class="tag {{item.status}}">{{item.statusLabel}}</view>
+      </view>
+      <view class="meta">
+        <text class="code">{{item.typeLabel}}</text>
+        <text class="spec" wx:if="{{item.party}}"> · {{item.party}}</text>
+      </view>
+      <view class="foot">
+        <text>{{item.amount}}</text>
+        <text class="muted">{{item.submitter}} {{item.time}}</text>
+      </view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无该类审批单据</view>
+
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">审批详情</view>
+      <view class="dn">{{detail.code}}</view>
+      <view class="tag {{detail.status}} big">{{detail.statusLabel}}</view>
+      <view class="dr"><text class="dk">单据类型</text><text class="dv">{{detail.typeLabel}}</text></view>
+      <view class="dr"><text class="dk">金额</text><text class="dv">{{detail.amount}}</text></view>
+      <view class="dr" wx:if="{{detail.party}}"><text class="dk">往来单位</text><text class="dv">{{detail.party}}</text></view>
+      <view class="dr"><text class="dk">提交人</text><text class="dv">{{detail.submitter || '—'}}</text></view>
+      <view class="dr"><text class="dk">提交时间</text><text class="dv">{{detail.time || '—'}}</text></view>
+
+      <view class="sub">审批记录（{{logs.length}}）</view>
+      <view class="ev" wx:for="{{logs}}" wx:key="time">
+        <view class="et">{{item.action}}<text class="em" wx:if="{{item.who}}"> · {{item.who}}</text></view>
+        <view class="etm">{{item.time}}<text wx:if="{{item.note}}"> · {{item.note}}</text></view>
+      </view>
+      <view class="empty sm" wx:if="{{!logs.length}}">暂无审批记录</view>
+
+      <view class="row" wx:if="{{detail.status == 'pending'}}">
+        <button class="btn ghost" bindtap="onReview" data-act="reject">驳 回</button>
+        <button class="btn primary" bindtap="onReview" data-act="approve">通 过</button>
+      </view>
+      <view class="close" bindtap="closeDetail">关 闭</view>
+    </view>
+  </view>
+</view>

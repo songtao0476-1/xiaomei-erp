@@ -1,0 +1,32 @@
+<view class="pg">
+  <view class="hero card">
+    <view class="hi">今日待办</view>
+    <view class="big">{{total}} <text class="unit">项</text></view>
+    <view class="sub-txt">涉及金额 {{amountText}} · 紧急 {{urgent}} 项 · {{day}}</view>
+  </view>
+
+  <view class="quick">
+    <view class="q card" bindtap="goApprovals">审批中心 <text class="ar">›</text></view>
+    <view class="q card" bindtap="goMessages">消息中心 <text class="ar">›</text></view>
+  </view>
+
+  <view class="section-title" wx:if="{{alerts.length}}">智能预警</view>
+  <view class="chips" wx:if="{{alerts.length}}">
+    <view class="chip" wx:for="{{alerts}}" wx:key="key">
+      <text class="cn">{{item.n}}</text><text class="cl">{{item.label}}</text>
+    </view>
+  </view>
+
+  <view class="section-title">待办清单（点击直达或查看处理建议）</view>
+  <view class="list">
+    <view class="item card" wx:for="{{items}}" wx:key="key" bindtap="onItem" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.label}}</view>
+        <view class="tag {{item.level}}">{{item.count}}</view>
+      </view>
+      <view class="meta"><text class="code">{{item.hint}}</text></view>
+      <view class="foot"><text class="muted">涉及金额 {{item.amount}}</text></view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !items.length}}">今日无待办，一切就绪</view>
+</view>

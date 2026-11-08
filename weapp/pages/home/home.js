@@ -76,4 +76,8 @@ Page({
   goMine() { wx.switchTab({ url: '/pages/mine/mine' }); },
   // 发票核销页非 tabBar 页，须用 navigateTo
   goInvoices() { wx.navigateTo({ url: '/pages/invoices/invoices' }); },
+  // v3.81 协同办公三页：审批 / 消息 / 待办预警，均为非 tabBar 页
+  goApprovals() { wx.navigateTo({ url: '/pages/approvals/approvals' }); },
+  goMessages() { wx.navigateTo({ url: '/pages/messages/messages' }); },
+  goTodos() { wx.navigateTo({ url: '/pages/todos/todos' }); },
 });

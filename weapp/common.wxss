@@ -1,0 +1,57 @@
+/* v3.81 新增三页（审批 / 消息 / 待办）共用样式；配色沿用 app.wxss 全局令牌 */
+.pg { padding: 24rpx; }
+.tabs { display: flex; gap: 12rpx; flex-wrap: wrap; margin-bottom: 18rpx; }
+.tab { padding: 14rpx 22rpx; border-radius: 999rpx; background: var(--card); font-size: 24rpx; color: var(--txt2); }
+.tab.on { background: #e23744; color: #fff; }
+.list { margin-top: 12rpx; }
+.item { padding: 24rpx; margin-bottom: 16rpx; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
+.name { font-size: 30rpx; font-weight: 700; }
+.tag { font-size: 22rpx; color: #fff; background: #9aa0a6; border-radius: 8rpx; padding: 4rpx 14rpx; flex: none; }
+.tag.pending { background: #f0a020; }
+.tag.approved { background: #2ba471; }
+.tag.rejected { background: #e23744; }
+.tag.danger { background: #e23744; }
+.tag.warn { background: #f0a020; }
+.meta { margin-top: 10rpx; font-size: 24rpx; color: var(--txt2); }
+.code { color: var(--txt2); }
+.spec { color: var(--txt3); }
+.foot { display: flex; justify-content: space-between; margin-top: 12rpx; font-size: 24rpx; }
+.muted { color: var(--txt3); font-size: 22rpx; }
+.empty { text-align: center; color: var(--txt3); padding: 60rpx 0; font-size: 26rpx; }
+.empty.sm { padding: 24rpx 0; font-size: 23rpx; }
+.row { display: flex; gap: 16rpx; margin-top: 24rpx; }
+.btn { flex: 1; font-size: 28rpx; border-radius: 14rpx; }
+.btn.primary { background: #e23744; color: #fff; }
+.btn.ghost { background: #f2f3f5; color: var(--txt); }
+.mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: flex-end; }
+.sheet { width: 100%; max-height: 82vh; overflow-y: auto; background: #fff; border-radius: 28rpx 28rpx 0 0; padding: 32rpx 28rpx 48rpx; box-sizing: border-box; }
+.dh { font-size: 34rpx; font-weight: 800; }
+.dn { font-size: 24rpx; color: var(--txt3); margin-top: 8rpx; }
+.big { display: inline-block; margin-top: 16rpx; }
+.dr { display: flex; justify-content: space-between; padding: 18rpx 0; border-bottom: 1rpx solid #f0f1f3; font-size: 26rpx; }
+.dk { color: var(--txt3); }
+.dv { color: var(--txt); }
+.sub { margin-top: 28rpx; font-size: 26rpx; font-weight: 700; }
+.ev { padding: 14rpx 0; border-bottom: 1rpx solid #f6f7f8; }
+.et { font-size: 26rpx; }
+.em { color: var(--txt3); font-size: 22rpx; }
+.etm { font-size: 22rpx; color: var(--txt3); margin-top: 6rpx; }
+.close { margin-top: 32rpx; text-align: center; padding: 22rpx; background: #f2f3f5; border-radius: 14rpx; font-size: 28rpx; }
+.body { font-size: 27rpx; line-height: 1.7; margin-top: 24rpx; }
+.bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
+.act { font-size: 25rpx; color: #e23744; }
+.unread { border-left: 6rpx solid #e23744; }
+.dot { color: #e23744; font-size: 22rpx; }
+.hero { padding: 28rpx; }
+.hero .hi { font-size: 26rpx; color: var(--txt3); }
+.hero .big { font-size: 60rpx; font-weight: 800; margin-top: 10rpx; }
+.hero .unit { font-size: 26rpx; font-weight: 400; }
+.sub-txt { font-size: 23rpx; color: var(--txt3); margin-top: 10rpx; }
+.quick { display: flex; gap: 16rpx; margin-top: 18rpx; }
+.q { flex: 1; padding: 24rpx; font-size: 26rpx; display: flex; justify-content: space-between; }
+.ar { color: var(--txt3); }
+.chips { display: flex; flex-wrap: wrap; gap: 14rpx; }
+.chip { background: var(--card); border-radius: 14rpx; padding: 16rpx 20rpx; display: flex; flex-direction: column; min-width: 140rpx; }
+.cn { font-size: 32rpx; font-weight: 800; color: #e23744; }
+.cl { font-size: 22rpx; color: var(--txt3); margin-top: 4rpx; }
