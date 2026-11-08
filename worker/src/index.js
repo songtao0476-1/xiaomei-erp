@@ -107,6 +107,9 @@ import {
   // 前端只能靠 try/catch 降级（往来单位页曾因此整页空白）。补回归用例后不再允许脱节。
   creditOverview, listMonthlyGoals, saveMonthlyGoal, deleteMonthlyGoal, goalProgress,
   dueSummary, addCollectionRecord, listCollectionRecords,
+  // v3.82：同组还有两个漏网（信用额度写入 / 账龄桶），探针实测 3 个接口 ReferenceError。
+  // 护栏：v382_deep_water.test.mjs 逐条打这三个接口，杜绝「补一批漏一批」。
+  setPartyCreditLimit, agingBuckets,
   // v3.75 高价值能力6项（迁移036）：对账区间 / 预警中心 / 批量调价+价格历史 / 单据附件 / 经营快报 / 库存上下限
   statementForPartyRange, alertCenter, bulkAdjustPrice, listPriceHistory,
   addDocAttachment, listDocAttachments, deleteDocAttachment,
@@ -1301,6 +1304,7 @@ export default {
         categoryId: q.get('categoryId') ? +q.get('categoryId') : null,
         warehouseId: q.get('warehouseId') ? +q.get('warehouseId') : null,
         q: q.get('q') || '', lowStock: q.get('lowStock') === '1',
+        enabled: q.get('enabled') || '',   // v3.82：v3.74 商品启停筛选此前从未传到 store
         page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 50),
       });
       return json(res);
@@ -2868,14 +2872,18 @@ export default {
     }
     if (p === '/api/doc-templates/delete' && method === 'POST') {
       const b = await body(request);
-      return json(await deleteDocTemplate(db, wsid, Number(b.id || 0)));
+      const r = await deleteDocTemplate(db, wsid, Number(b.id || 0));
+      if (r && r.error) return fail(r.error, 400);
+      return json(r);
     }
 
     // ================= 草稿箱（v3.76 / 037）=================
     if (p === '/api/drafts' && method === 'GET') return json({ rows: await listDrafts(db, wsid) });
     if (p === '/api/drafts/delete' && method === 'POST') {
       const b = await body(request);
-      return json(await deleteDraft(db, wsid, { ref_type: b.ref_type || '', ref_id: Number(b.ref_id || 0) }));
+      const r = await deleteDraft(db, wsid, { ref_type: b.ref_type || '', ref_id: Number(b.ref_id || 0) });
+      if (r && r.error) return fail(r.error, 400);   // v3.82：失败回 200 会让前端「假绿」
+      return json(r);
     }
 
     // ================= 客户关怀计划（v3.76 / 037）=================
@@ -2898,11 +2906,15 @@ export default {
     }
     if (p === '/api/recycle/restore' && method === 'POST') {
       const b = await body(request);
-      return json(await restoreDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) }));
+      const r = await restoreDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) });
+      if (r && r.error) return fail(r.error, 400);
+      return json(r);
     }
     if (p === '/api/recycle/purge' && method === 'POST') {
       const b = await body(request);
-      return json(await purgeDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) }));
+      const r = await purgeDeleted(db, wsid, { type: b.type || '', id: Number(b.id || 0) });
+      if (r && r.error) return fail(r.error, 400);
+      return json(r);
     }
 
     // 网点聚合报表（v3.5）：全部网点汇总卡片
@@ -3477,7 +3489,8 @@ export default {
       const m = p.match(/^\/api\/borrows\/(\d+)\/return$/);
       if (m && method === 'POST') {
         if (!(await may('inventory','audit'))) return fail('no_permission', 403);
-        const r = await returnBorrowOrder(db, wsid, +m[1]);
+        const b = await body(request);   // 不传 items 时保持「整单归还」旧行为
+        const r = await returnBorrowOrder(db, wsid, +m[1], Array.isArray(b.items) ? b.items : null);
         if (r.error) return fail(r.error, 400); notify(env, wsid, 'inventory'); return json(r);
       }
     }
@@ -3631,7 +3644,9 @@ export default {
       if (m && method === 'POST') {
         if (!(await may('crm','update'))) return fail('no_permission', 403);
         const b = await body(request);
-        const r = await setPartyCreditLimit(db, wsid, m[1], +m[2], b.limit);
+        // v3.82：store 判的是单数 customer|supplier，路由原先直接传复数 m[1]，
+        // 导致「设置供应商额度」写进 customers 表覆盖同 id 客户额度。
+        const r = await setPartyCreditLimit(db, wsid, m[1] === 'suppliers' ? 'supplier' : 'customer', +m[2], b.limit);
         notify(env, wsid, 'crm'); return json(r);
       }
     }

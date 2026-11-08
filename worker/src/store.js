@@ -380,7 +380,9 @@ export async function updateProduct(db, owner, id, data) {
   // v3.49 序列号开关与质保月数：强制数值化，避免前端传 "1"/"" 造成 INTEGER 列类型漂移
   if ('serial_tracked' in data) data.serial_tracked = data.serial_tracked ? 1 : 0;
   if ('warranty_months' in data) data.warranty_months = Number(data.warranty_months || 0);
-  for (const k of ['sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','retail_price','wholesale_price','min_sale_price','max_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months','attrs','barcodes']) {
+  // v3.82：v3.74 商品启停建了列、做了筛选，却漏了写入白名单 → PUT 永远静默丢弃 enabled。
+  if ('enabled' in data) data.enabled = data.enabled ? 1 : 0;
+  for (const k of ['enabled','sku','name','category_id','spec','unit','cost_price','sale_price','image_key','barcode','safety_stock','retail_price','wholesale_price','min_sale_price','max_stock','big_unit','big_ratio','material_code','model','note','track_batch','shelf_life_days','expire_warn_days','machine_model_id','serial_tracked','warranty_months','attrs','barcodes']) {
     if (k in data) { fields.push(`${k}=?`); params.push(k === 'attrs' || k === 'barcodes' ? JSON.stringify(data[k] || []) : data[k]); }
   }
   if (!fields.length) return;
@@ -3900,7 +3902,7 @@ export async function listPayments(db, owner, { dir, party_id, order_id, limit =
 // 某客户/供应商未结余额 + 已结总额
 // 客户应收口径：确认销售单应计(+total) - 确认销售退货应冲(-total)；已收 settle 不变。
 export async function partyBalance(db, owner, kind, partyId) {
-  const isCus = kind === 'customer';
+  const isCus = kind === 'customer' || kind === 'customers';   // v3.82：兼容路由复数口径
   const tOrd = isCus ? 'sales_orders' : 'purchase_orders';
   const idCol = isCus ? 'customer_id' : 'supplier_id';
   const p = await first(db, `SELECT id FROM ${isCus ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`, [partyId, owner]);
@@ -3947,7 +3949,8 @@ export async function creditCheckForOrder(db, owner, kind, partyId, orderTotal) 
 
 // 设置客户/供应商信用额度（0=取消限额）
 export async function setPartyCreditLimit(db, owner, kind, partyId, creditLimit) {
-  const tbl = kind === 'supplier' ? 'suppliers' : 'customers';
+  // v3.82：路由传复数 'customers'/'suppliers' 时，旧判断恒落到 customers → 数据串表。
+  const tbl = (kind === 'supplier' || kind === 'suppliers') ? 'suppliers' : 'customers';
   const r = await run(db, `UPDATE ${tbl} SET credit_limit=? WHERE id=? AND owner=?`,
     [Math.max(0, Number(creditLimit || 0)), partyId, owner]);
   return { ok: changesOf(r) > 0 };
@@ -8350,6 +8353,9 @@ export async function createPosSale(db, owner, {
     await cancelSale(db, owner, saleId);
     return cf;
   }
+  // v3.82：POS 零售当场交货，确认扣库存后即标记已出库；否则 shipped_at 恒 NULL，
+  // pickingCandidates 会把它当「待配货」列进配货单，造成同一批货二次出库记录。
+  await run(db, `UPDATE sales_orders SET shipped_at=? WHERE id=? AND owner=?`, [Date.now(), saleId, owner]);
   const sale = await getSale(db, saleId, owner);
   // 收款：储值支付 + 实收分别过 payments，保证 settle=total、欠款为 0
   if (balance_paid > 0) {
@@ -8448,8 +8454,10 @@ export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id,
   await bumpRevision(db, owner);
   return { ok: true, id: orderId, kind, total_qty };
 }
-// 归还：借出归还 → 库存+ ; 借入归还 → 库存-（一次性整单归还）
-export async function returnBorrowOrder(db, owner, id) {
+// 归还：借出归还 → 库存+ ; 借入归还 → 库存-。
+// v3.82：不传 items = 整单一次性归还（旧行为，前端零改动）；传 items=[{product_id,qty}]
+// = 按项部分归还，未还完保持 open，使 deleteBorrowOrder 的 partially_returned 分支真正可达。
+export async function returnBorrowOrder(db, owner, id, partialItems = null) {
   const o = await getBorrowOrder(db, owner, id);
   if (!o) return { error: 'not_found' };
   if (o.status === 'closed') return { error: 'already_closed' };
@@ -8457,10 +8465,19 @@ export async function returnBorrowOrder(db, owner, id) {
   if (!items.length) return { error: 'no_items' };
   const now = Date.now();
   const stmts = [];
+  const partial = Array.isArray(partialItems) && partialItems.length > 0;
+  const byPid = new Map();
+  if (partial) for (const x of partialItems) {
+    const k = Number(x.product_id);
+    if (k) byPid.set(k, (byPid.get(k) || 0) + Number(x.qty || 0));
+  }
+  let returnedTotal = 0, allReturned = true;
   for (const it of items) {
     const remain = Number(it.qty) - Number(it.returned_qty);
     if (remain <= 0) continue;
-    const sign = o.kind === 'in' ? -remain : remain;
+    const qty = Math.min(remain, partial ? Math.max(0, byPid.get(Number(it.product_id)) || 0) : remain);
+    if (!(qty > 0)) { allReturned = false; continue; }
+    const sign = o.kind === 'in' ? -qty : qty;
     stmts.push(db.prepare(
       `INSERT INTO inventory(owner,product_id,warehouse_id,qty) VALUES(?,?,?,?)
        ON CONFLICT(owner,product_id,warehouse_id) DO UPDATE SET qty = qty + ?`)
@@ -8468,12 +8485,16 @@ export async function returnBorrowOrder(db, owner, id) {
     stmts.push(db.prepare(
       `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, o.warehouse_id, o.kind === 'in' ? 'borrow_in_return' : 'borrow_out_return', sign, id, now));
-    stmts.push(db.prepare(`UPDATE borrow_items SET returned_qty = qty WHERE id=?`).bind(it.id));
+    stmts.push(db.prepare(`UPDATE borrow_items SET returned_qty = returned_qty + ? WHERE id=?`).bind(qty, it.id));
+    returnedTotal += qty;
+    if (qty < remain) allReturned = false;
   }
-  stmts.push(db.prepare(`UPDATE borrow_orders SET status='closed', returned_qty=total_qty, returned_at=? WHERE id=? AND owner=?`).bind(now, id, owner));
+  if (!returnedTotal) return { error: 'nothing_to_return' };
+  stmts.push(db.prepare(`UPDATE borrow_orders SET status=?, returned_qty=returned_qty+?, returned_at=? WHERE id=? AND owner=?`)
+    .bind(allReturned ? 'closed' : 'open', returnedTotal, allReturned ? now : null, id, owner));
   await db.batch(stmts);
   await bumpRevision(db, owner);
-  return { ok: true };
+  return { ok: true, returned_qty: returnedTotal, closed: allReturned };
 }
 // 删除/作废借入借出单：仅 open 且未部分归还；反向冲销库存
 export async function deleteBorrowOrder(db, owner, id) {
@@ -9716,7 +9737,8 @@ export async function recycleList(db, owner, { type = '' } = {}) {
 export async function restoreDeleted(db, owner, { type = '', id = 0 } = {}) {
   const t = RECYCLE_TYPES.find(x => x.type === type);
   if (!t) return { error: 'bad_type' };
-  const r = await run(db, `UPDATE ${t.table} SET deleted_at=NULL WHERE id=? AND owner=?`, [id, owner]);
+  // v3.82：只恢复「确已删除」的行；否则对未删除单据也回 ok:true，前端会误报已恢复。
+  const r = await run(db, `UPDATE ${t.table} SET deleted_at=NULL WHERE id=? AND owner=? AND deleted_at IS NOT NULL`, [id, owner]);
   if (!r || changesOf(r) === 0) return { error: 'not_found' };
   await bumpRevision(db, owner);
   return { ok: true };

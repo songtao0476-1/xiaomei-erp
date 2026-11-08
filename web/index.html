@@ -2970,8 +2970,10 @@ function unitTag(p){p=p||{};const r=Number(p.big_ratio||0);return (p.big_unit&&r
 async function renderProducts(){
   await ensureBase();renderNav();
   const rows=state.cache.products;
+  // v3.82：状态下拉此前画了却从未读值 → 筛选恒等于「全部状态」，且后端也没接 enabled 参数。
+  const pf=String($('#prodsFilter')?.value||'');
   // 注入库存与低库存
-  const d=await get('/api/products?pageSize=200');
+  const d=await get('/api/products?pageSize=200'+(pf?'&enabled='+encodeURIComponent(pf):''));
   const list=d.rows||d.results||[];
   // v3.45：商品自定义字段（仅「列表显示」的字段追加列；无定义时零多余 DOM）
   await cfLoadDefs('product');
@@ -2981,7 +2983,7 @@ async function renderProducts(){
   const mdlName=(id)=>{ if(!id)return ''; const mm=(state._mModels||[]); const f=mm.find(x=>Number(x.id)===Number(id)); return f?f.name:''; };
   $('#content').innerHTML=`
   <div class="toolbar"><div class="toolbar-left">
-    <select id="prodsFilter" class="sel" onchange="renderProducts()" style="min-width:120px"><option value="">全部状态</option><option value="active">仅启用</option><option value="inactive">仅停用</option></select>
+    <select id="prodsFilter" class="sel" onchange="renderProducts()" style="min-width:120px"><option value="" ${pf===''?'selected':''}>全部状态</option><option value="active" ${pf==='active'?'selected':''}>仅启用</option><option value="inactive" ${pf==='inactive'?'selected':''}>仅停用</option></select>
   </div><div class="toolbar-right">
     <button class="btn btn-primary" onclick="openProductModal()">＋ 新增商品</button>
     <button class="btn btn-ghost" onclick="openBulkImport()">📥 批量导入</button>
@@ -2997,7 +2999,7 @@ async function renderProducts(){
       let pattrs='';try{const a=typeof p.attrs==='string'?JSON.parse(p.attrs||'{}'):(p.attrs||{});pattrs=a&&typeof a==='object'?Object.entries(a).map(([k,v])=>`${k}:${v}`).join(' · '):'';}catch(e){}
       const bcLine=pbc||palias;
       return `<tr><td style="vertical-align:middle">${p.image_key?`<img src="${prodImagePath(p.image_key)}" onclick="openMaterialCard(${p.id})" style="width:40px;height:40px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in">`:'<div style="width:40px;height:40px;border-radius:8px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--txt3);font-size:18px">'+(isMach?'🚜':'📦')+'</div>'}</td>
-      <td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${isMach?'<span class="tag tag-blue" style="margin-left:6px">整机</span>':unitTag(p)}${isMach?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">机型：<b>${esc(mName||pspec||'—')}</b> · 按台销售</div>`:''}</td>
+      <td style="max-width:200px;white-space:normal"><b>${esc(p.name)}</b>${Number(p.enabled??1)?'':'<span class="tag tag-warn" style="margin-left:6px">已停用</span>'}${isMach?'<span class="tag tag-blue" style="margin-left:6px">整机</span>':unitTag(p)}${isMach?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">机型：<b>${esc(mName||pspec||'—')}</b> · 按台销售</div>`:''}</td>
       <td>${pcode?`<b style="color:#1d5fd0">🔖 ${esc(pcode)}</b>`:'<span style="color:var(--txt3)">—</span>'}${bcLine?`<div style="font-size:11px;color:var(--txt3);white-space:nowrap">▮▮ ${esc(bcLine)}</div>`:''}</td>
       <td style="max-width:200px;white-space:normal">${pspec?esc(pspec):'<span style="color:var(--txt3)">—</span>'}${pattrs?`<div style="font-size:11px;color:var(--txt3);white-space:normal;margin-top:2px">${esc(pattrs)}</div>`:''}</td><td>${isMach?'<span style="color:var(--txt3);font-size:12px">整机</span>':catName(p.category_id)}</td>
       <td class="money" title="零售 ${money(p.retail_price||p.sale_price)} · 批发 ${money(p.wholesale_price||p.sale_price)} · 最低 ${money(p.min_sale_price||0)}">${money(p.sale_price)}${(p.retail_price||p.wholesale_price)?`<div style="font-size:10px;color:var(--txt3)">零${money(p.retail_price||p.sale_price)} · 批${money(p.wholesale_price||p.sale_price)}</div>`:''}</td><td class="money down">${money(p.cost_price)}</td>
@@ -3008,10 +3010,18 @@ async function renderProducts(){
       <button class="btn btn-ghost btn-sm" onclick="openInterchangeModal(${p.id})">⇄ 互换</button>
       <button class="btn btn-ghost btn-sm" onclick="openMaterialCard(${p.id})">📇 物料卡</button>
       <button class="btn btn-ghost btn-sm" onclick="openPriceHistory(${p.id},'${esc(String(p.name).replace(/'/g,"\\'"))}')">📜 价格</button>
+      <button class="btn btn-ghost btn-sm" onclick="toggleProductEnabled(${p.id},${Number(p.enabled??1)})">${Number(p.enabled??1)?'停用':'启用'}</button>
       <button class="btn btn-danger btn-sm" onclick="delProduct(${p.id})">删</button></td></tr>`}).join('')}
     </tbody></table></div></div>`:'<div class="empty"><div class="e-ico">📦</div><div class="e-t">还没有商品</div><div class="e-s">点击右上角「新增商品」开始建立货品档案</div></div>'}`;
 }
 
+// v3.82：商品启停写入通道（PUT enabled）；此前 store 白名单漏列 + 前端无按钮，整功能不可用。
+async function toggleProductEnabled(id, cur){
+  const next=cur?0:1;
+  if(!confirm(next?'确认启用该商品？':'确认停用该商品？停用后仍可在「仅停用」筛选中找到并随时启用。'))return;
+  try{await put('/api/products/'+id,{enabled:next});toast(next?'已启用':'已停用');state.cache.products=[];await renderProducts();dirty()}
+  catch(e){toastErr(e)}
+}
 async function delProduct(id){
   if(!confirm('确认删除该商品？删除后将进入回收站，30 天内可恢复，业务列表不再显示。'))return;
   try{await del('/api/products/'+id);toast('已删除');state.cache.products=[];await renderProducts();dirty()}
