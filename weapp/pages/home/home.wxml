@@ -72,5 +72,25 @@
       <view class="t">消息中心</view>
       <view class="d">通知与审批结果</view>
     </view>
+    <view class="tile" bindtap="goPurchase">
+      <view class="ico" style="background:#eaf7ff">🛒</view>
+      <view class="t">采购单</view>
+      <view class="d">进货单据查询</view>
+    </view>
+    <view class="tile" bindtap="goReturns">
+      <view class="ico" style="background:#fff0ec">↩️</view>
+      <view class="t">退货单</view>
+      <view class="d">销售/采购退货</view>
+    </view>
+    <view class="tile" bindtap="goTransfers">
+      <view class="ico" style="background:#eef8ee">🔀</view>
+      <view class="t">调拨单</view>
+      <view class="d">仓库间调货</view>
+    </view>
+    <view class="tile" bindtap="goServices">
+      <view class="ico" style="background:#fff7e6">🔧</view>
+      <view class="t">售后工单</view>
+      <view class="d">维修进度跟踪</view>
+    </view>
   </view>
 </view>

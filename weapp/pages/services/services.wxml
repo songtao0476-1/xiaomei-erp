@@ -1,0 +1,42 @@
+<view class="pg">
+  <view class="hero card">
+    <view class="hi">售后维修工单</view>
+    <view class="big">{{count}} <text class="unit">张</text></view>
+    <view class="sub-txt">近 20 张合计 {{totalText}} · 下拉可刷新</view>
+  </view>
+
+  <view class="tabs">
+    <view class="tab {{filter==='' ? 'on' : ''}}" bindtap="onFilter" data-v="">全部</view>
+    <view class="tab {{filter==='open' ? 'on' : ''}}" bindtap="onFilter" data-v="open">待处理</view>
+    <view class="tab {{filter==='progress' ? 'on' : ''}}" bindtap="onFilter" data-v="progress">维修中</view>
+    <view class="tab {{filter==='settle' ? 'on' : ''}}" bindtap="onFilter" data-v="settle">待结算</view>
+    <view class="tab {{filter==='done' ? 'on' : ''}}" bindtap="onFilter" data-v="done">已完工</view>
+  </view>
+
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.code}}</view>
+        <view class="tag {{item.status==='done' ? 'approved' : (item.status==='cancelled' ? 'danger' : 'pending')}}">{{item.statusLabel}}</view>
+      </view>
+      <view class="meta"><text class="code">{{item.party}}</text><text wx:if="{{item.machine}}"> · {{item.machine}}</text></view>
+      <view class="meta spec" wx:if="{{item.fault}}">{{item.fault}}</view>
+      <view class="foot"><text class="muted">{{item.time}}</text><text class="name">{{item.amount}}</text></view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无售后工单</view>
+
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="bar"><view class="dh">工单详情</view><view class="act" bindtap="closeDetail">关闭</view></view>
+      <view class="dn">{{detail.code}} · {{detail.statusLabel}}</view>
+      <view class="dr"><text class="dk">客户</text><text class="dv">{{detail.party}}</text></view>
+      <view class="dr"><text class="dk">整机/机型</text><text class="dv">{{detail.machine || '—'}}</text></view>
+      <view class="dr"><text class="dk">维修技师</text><text class="dv">{{detail.tech || '未指派'}}</text></view>
+      <view class="dr"><text class="dk">工单金额</text><text class="dv">{{detail.amount}}</text></view>
+      <view class="dr"><text class="dk">建单时间</text><text class="dv">{{detail.time}}</text></view>
+      <view class="dr"><text class="dk">故障描述</text><text class="dv">{{detail.fault || '—'}}</text></view>
+      <view class="close" bindtap="closeDetail">知道了</view>
+    </view>
+  </view>
+</view>

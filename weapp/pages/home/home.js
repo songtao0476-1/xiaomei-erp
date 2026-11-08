@@ -80,4 +80,9 @@ Page({
   goApprovals() { wx.navigateTo({ url: '/pages/approvals/approvals' }); },
   goMessages() { wx.navigateTo({ url: '/pages/messages/messages' }); },
   goTodos() { wx.navigateTo({ url: '/pages/todos/todos' }); },
+  // v3.82 业务单据基本盘四页，均为非 tabBar 页
+  goPurchase() { wx.navigateTo({ url: '/pages/purchase/purchase' }); },
+  goReturns() { wx.navigateTo({ url: '/pages/returns/returns' }); },
+  goTransfers() { wx.navigateTo({ url: '/pages/transfers/transfers' }); },
+  goServices() { wx.navigateTo({ url: '/pages/services/services' }); },
 });

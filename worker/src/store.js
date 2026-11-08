@@ -6136,6 +6136,9 @@ export async function getServiceOrder(db, id, owner) {
   return o;
 }
 export async function createServiceOrder(db, owner, data, items) {
+  // v3.82：warehouse_id 是 NOT NULL 列，但 assertOwnedRefs 对 undefined 会直接跳过校验，
+  // 缺字段时原样 INSERT → NOT NULL 约束异常冒泡成 500。这里先拦成可预期的业务错误。
+  if (!data.warehouse_id) return { error: 'warehouse_required' };
   // v3.28 账套引用校验
   const badRef = await assertOwnedRefs(db, owner, [
     ['customers', data.customer_id, '客户'],

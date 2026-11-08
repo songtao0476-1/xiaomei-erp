@@ -1,0 +1,40 @@
+<view class="pg">
+  <view class="hero card">
+    <view class="hi">采购进货单</view>
+    <view class="big">{{count}} <text class="unit">张</text></view>
+    <view class="sub-txt">近 30 张合计 {{totalText}} · 下拉可刷新</view>
+  </view>
+
+  <view class="tabs">
+    <view class="tab {{filter==='' ? 'on' : ''}}" bindtap="onFilter" data-v="">全部</view>
+    <view class="tab {{filter==='draft' ? 'on' : ''}}" bindtap="onFilter" data-v="draft">草稿</view>
+    <view class="tab {{filter==='confirmed' ? 'on' : ''}}" bindtap="onFilter" data-v="confirmed">已确认</view>
+    <view class="tab {{filter==='cancelled' ? 'on' : ''}}" bindtap="onFilter" data-v="cancelled">已取消</view>
+  </view>
+
+  <view class="list">
+    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+      <view class="top">
+        <view class="name">{{item.code}}</view>
+        <view class="tag {{item.status==='confirmed' ? 'approved' : (item.status==='cancelled' ? 'danger' : 'pending')}}">{{item.statusLabel}}</view>
+      </view>
+      <view class="meta"><text class="code">{{item.party}}</text><text wx:if="{{item.wh}}"> · {{item.wh}}</text></view>
+      <view class="foot"><text class="muted">{{item.time}}</text><text class="name">{{item.amount}}</text></view>
+    </view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !list.length}}">暂无采购单</view>
+
+  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="bar"><view class="dh">采购单详情</view><view class="act" bindtap="closeDetail">关闭</view></view>
+      <view class="dn">{{detail.code}} · {{detail.statusLabel}}</view>
+      <view class="dr"><text class="dk">供应商</text><text class="dv">{{detail.party}}</text></view>
+      <view class="dr"><text class="dk">入库仓库</text><text class="dv">{{detail.wh || '—'}}</text></view>
+      <view class="dr"><text class="dk">采购金额</text><text class="dv">{{detail.amount}}</text></view>
+      <view class="dr" wx:if="{{detail.model}}"><text class="dk">关联机型</text><text class="dv">{{detail.model}}</text></view>
+      <view class="dr"><text class="dk">制单时间</text><text class="dv">{{detail.time}}</text></view>
+      <view class="dr"><text class="dk">备注</text><text class="dv">{{detail.note || '—'}}</text></view>
+      <view class="close" bindtap="closeDetail">知道了</view>
+    </view>
+  </view>
+</view>

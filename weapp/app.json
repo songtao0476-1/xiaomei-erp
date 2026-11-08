@@ -11,7 +11,11 @@
     "pages/reports/reports",
     "pages/approvals/approvals",
     "pages/messages/messages",
-    "pages/todos/todos"
+    "pages/todos/todos",
+    "pages/purchase/purchase",
+    "pages/returns/returns",
+    "pages/transfers/transfers",
+    "pages/services/services"
   ],
   "window": {
     "navigationBarBackgroundColor": "#1f1f1f",
