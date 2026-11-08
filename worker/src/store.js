@@ -4554,6 +4554,9 @@ export const DASH_KPI_CARDS = [
   { id: 'inv_value',   label: '库存货值' },
   { id: 'slow_value',  label: '呆滞货值' },
   { id: 'low_stock',   label: '低库存预警' },
+  { id: 'high_stock',  label: '高库存预警' },   // v3.80：前端 DASH_DEF_KPI 早已渲染此卡并随布局回传，
+                                                // 后端此前漏登记 → normDashLayout 把未知 id 剔除，
+                                                // 用户存一次布局这张卡就消失（前后端清单漂移）
   { id: 'service_open',label: '在修工单' },
 ];
 const DASH_BLOCK_IDS = DASH_BLOCKS.map(b => b.id);
@@ -9136,8 +9139,15 @@ export async function statementForPartyRange(db, owner, kind, partyId, { from = 
   const isCus = kind === 'customer';
   const tOrd = isCus ? 'sales_orders' : 'purchase_orders';
   const idCol = isCus ? 'customer_id' : 'supplier_id';
-  const p = await first(db,
-    `SELECT id,name,contact,phone,address,tier_name FROM ${isCus ? 'customers' : 'suppliers'} WHERE id=? AND owner=?`,
+  // v3.80 修复：tier_name 不是 customers/suppliers 的物理列（customers 只有 tier_id，
+  // 名称在 price_tiers 里；suppliers 连 tier_id 都没有）。旧 SQL 直接 SELECT tier_name
+  // → 任何对账区间请求必 `no such column: tier_name` 500 → 前端弹窗永远卡「加载中…」。
+  const p = await first(db, isCus
+    ? `SELECT c.id,c.name,c.contact,c.phone,c.address,pt.name AS tier_name
+       FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id
+       WHERE c.id=? AND c.owner=?`
+    : `SELECT id,name,contact,phone,address,'' AS tier_name
+       FROM suppliers WHERE id=? AND owner=?`,
     [partyId, owner]);
   if (!p) return { error: 'not_found' };
   from = Number(from) || 0; to = Number(to) || 0;

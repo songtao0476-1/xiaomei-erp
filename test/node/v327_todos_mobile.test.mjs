@@ -120,7 +120,13 @@ async function main() {
   t('kinds = items.length', td.kinds === td.items.length);
   t('total = Σcount', td.total === td.items.reduce((s, x) => s + x.count, 0), `${td.total}`);
   t('urgent 只统计 danger 项', td.urgent === 1, `${td.urgent}`);
-  t('amount = 40+60+40+50+40 = 230', Math.abs(td.amount - 230) < 0.01, `${td.amount}`);
+  // v3.80：v3.7x 新增了带金额的待办项（到期/审批等），总量已不止经典五项。
+  // 写死 230 会误报；改成「总量 = Σ各项 amount」的动态口径，同时保留经典五项的 230 回归断言。
+  t('amount = Σ 各项 amount（含后续版本新增待办项）',
+    Math.abs(td.amount - td.items.reduce((s, x) => s + Number(x.amount || 0), 0)) < 0.01, `${td.amount}`);
+  const classicAmount = ['sale_draft', 'sale_due_cus', 'sale_due_retail', 'pur_draft', 'pur_unpaid']
+    .reduce((s, k) => s + Number((byKey[k] || {}).amount || 0), 0);
+  t('经典五项待办金额仍为 40+60+40+50+40 = 230', Math.abs(classicAmount - 230) < 0.01, `${classicAmount}`);
   t('每项都带 label/page/hint', td.items.every(x => x.label && x.page && x.hint));
   t('day 为 YYYY-MM-DD', /^\d{4}-\d{2}-\d{2}$/.test(td.day), td.day);
 

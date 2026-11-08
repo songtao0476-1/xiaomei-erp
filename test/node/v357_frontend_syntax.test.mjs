@@ -67,11 +67,16 @@ test('web/index.html 内联事件引用的自定义函数均有定义（防按�
     'Object', 'Set', 'Map', 'JSON', 'stringify', 'parse', 'replace', 'trim', 'slice', 'split',
     'join', 'forEach', 'map', 'filter', 'then', 'catch', 'finally', 'getElementById', 'querySelector',
     'alert', 'confirm', 'prompt', 'open', 'close', 'print', 'focus', 'blur', 'select', 'setTimeout',
-    'setInterval', 'encodeURIComponent', 'decodeURIComponent', 'parseInt', 'parseFloat', 'isNaN', 'toFixed', 'push']);
+    'setInterval', 'encodeURIComponent', 'decodeURIComponent', 'parseInt', 'parseFloat', 'isNaN', 'toFixed', 'push',
+    // v3.80：内置构造器/对象（内联事件里出现 `new Date(...)` 属正常）
+    'Date', 'Math', 'RegExp', 'Promise']);
 
   const refs = new Map();
   for (const m of html.matchAll(/on(?:click|change|input|keyup|keydown|submit|blur|focus|dblclick|mouseenter|mouseleave|load|error)\s*=\s*"([^"]+)"/g)) {
-    for (const f of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)) refs.set(f[1], (refs.get(f[1]) || 0) + 1);
+    // v3.80：只认「独立函数调用」——前面带 `.` 的是成员方法（Math.floor / this.getAttribute /
+    // arr.splice / new Date().getTime），不是本项目需定义的自定义函数，旧正则把它们全误报成未定义。
+    // 负向后顾同时排除标识符字符，避免把 `obj.fn(` 的 fn 抽出来。
+    for (const f of m[1].matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) refs.set(f[1], (refs.get(f[1]) || 0) + 1);
   }
   const missing = [...refs.keys()].filter((k) => !defs.has(k) && !NATIVE.has(k)).sort((a, b) => refs.get(b) - refs.get(a));
   assert.deepEqual(missing, [], '内联事件引用了未定义函数（多为误删函数导致按钮/输入框静默失效）：' + missing.join(', '));

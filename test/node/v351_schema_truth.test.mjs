@@ -55,7 +55,15 @@ console.log('\n① 安装路径可建出「代码引用到的每一张表」');
 const db1 = fullDb();
 const tableCount = db1.q(
   `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).length;
-t('重放库有 72 张业务表', tableCount === 72, `实际 ${tableCount}`);
+// v3.80：表数写死 72 是「迁移每加一张表就红一次」的假阳性来源（031~039 已到 105）。
+// 真正的护栏应是：① 不许比 v3.51 基线少；② schema.sql 声明的每张表都真建出来了。
+// 代码引用表的全量覆盖由本文件 ① 段下面的动态遍历断言负责，不靠一个常数。
+const declaredTables = [...SCHEMA.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)/gi)]
+  .map(m => m[1]);
+t('重放库业务表数不低于 v3.51 基线 72（迁移只增不减）', tableCount >= 72, `实际 ${tableCount}`);
+t('schema.sql 声明的每张表都被真实建出',
+  declaredTables.length > 30 && declaredTables.every(n => hasTable(db1, n)),
+  `声明 ${declaredTables.length} 张，缺失 ${declaredTables.filter(n => !hasTable(db1, n)).join(',') || '无'}`);
 
 // 与 tools/schema_drift_check.py 同一套抽取口径：扫源码 SQL 里的表名
 const KW = new Set(['select', 'where', 'set', 'values', 'from', 'and', 'or', 'as',

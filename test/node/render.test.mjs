@@ -98,11 +98,13 @@ const src = 'let curOrderType="purchase";\n' + [
 
 let renderBatches, healthHtml, expiringHtml, batchLineHtml;
 try {
+  // v3.80：money() 现在读 window.__sysCur / __sysMoneyDigits（币种设置），沙箱必须注入 window；
+  // 传空对象即可走函数内的 ¥ / 2 位默认分支，不需要伪造完整浏览器。
   const fn = new Function('state', 'get', 'post', 'put', 'ensureBase', 'renderNav', 'toast', 'toastErr',
-    'exportListCsv', 'exportRowsCsv', 'confirm', 'debounce', '$', 'document',
+    'exportListCsv', 'exportRowsCsv', 'confirm', 'debounce', '$', 'document', 'window',
     src + '\nreturn {renderBatches, healthHtml, expiringHtml, batchLineHtml};');
   ({ renderBatches, healthHtml, expiringHtml, batchLineHtml } = fn(state, get, post, put, ensureBase, renderNav,
-    toast, toastErr, exportListCsv, exportRowsCsv, confirm, debounce, $, document));
+    toast, toastErr, exportListCsv, exportRowsCsv, confirm, debounce, $, document, {}));
   t('函数抽取并执行成功', true);
 } catch (e) {
   t('函数抽取并执行成功', false, e.message);

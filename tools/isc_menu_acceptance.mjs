@@ -482,7 +482,12 @@ if (DOMAIN === 'fin') {
   t('财务·对账单收付款流水可查', (stR.data?.payments || []).length >= 1, `笔数=${(stR.data?.payments || []).length}`);
   await sandbox.openStatement('customer', ids.customer);
   const stHtml = captured.get('#modalBox') || '';
-  t('财务·对账单逐笔补凭证入口', stHtml.includes('收款记录') && stHtml.includes('生成凭证'), `len=${stHtml.length} 记录=${stHtml.includes('收款记录')} 按钮=${stHtml.includes('生成凭证')}`);
+  // v3.75 起对账单改为「区间版」：期初/本期/期末三段式卡片 + 逐笔「🧾 凭证」按钮，
+  // 旧断言写死「收款记录 / 生成凭证」文案已失效。仍要求弹窗真渲染（长度）且入口真挂载，
+  // 不允许用「加载中…」空壳换绿灯。
+  t('财务·对账单逐笔补凭证入口（区间版）',
+    stHtml.length > 1000 && stHtml.includes('期末余额') && stHtml.includes('genVoucherFromOrder('),
+    `len=${stHtml.length} 期末卡=${stHtml.includes('期末余额')} 凭证入口=${stHtml.includes('genVoucherFromOrder(')}`);
 
   const rcV = await call('POST', '/api/vouchers/auto', { type: 'receive', ref_id: ids.payment });
   t('财务·收款流水一键生成凭证',

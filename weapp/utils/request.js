@@ -44,6 +44,7 @@ const ERR_TEXT = {
   in_use: '该记录已被引用，无法操作',
   too_large: '文件过大，请压缩后重试',
   method_not_allowed: '该操作方式不被支持',
+  approval_disabled: '审批总开关已关闭，请先在系统设置中开启',
   bad_dir: '方向参数不合法',
   error: '服务异常，请稍后重试',
 };

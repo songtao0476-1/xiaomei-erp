@@ -2410,7 +2410,10 @@ function showTodos(){
    ③ 顺序/显隐落账套级 KV（/api/settings/dash-layout），换设备登录排版一致；
    ④ 桌面用 HTML5 拖拽，触摸端另有 ◀ ▶ 按钮兜底 —— 仓管用平板是常态，
       只做拖拽等于在平板上完全没法用。 */
-const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top','brief'];
+/* v3.80：前端降级清单必须与后端权威 DASH_BLOCKS 同步。v3.74/3.75 后端新增了
+   health/goal/due 三块（下方 DASH_W 早就有列宽），这里却一直没补 —— 接口异常走本地默认
+   布局时这三块会凭空消失，正是「新功能被老布局屏蔽」。顺序亦与后端逐项对齐。 */
+const DASH_DEF_ORDER=['quick','todo','waitio','kpi','ai','trend14','cash30','profit','aging','ar','ap','lowstock','top','health','goal','due','brief'];
 const DASH_DEF_KPI=['today_sales','net_profit','ar_due','ap_due','inv_value','slow_value','low_stock','high_stock','service_open'];
 /* 区块列宽：快速开单/待办/经营概况/AI 通栏，其余图表两两并排 */
 const DASH_W={quick:2,todo:2,kpi:2,ai:2,waitio:2,trend14:1,cash30:1,profit:1,aging:1,ar:1,ap:1,lowstock:1,top:1,health:1,goal:1,due:1,brief:2};
@@ -4975,7 +4978,7 @@ async function loadPickingCandidates(){
       <td style="font-size:12px">${new Date(o.created_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-ico">✅</div><div class="e-t">暂无待配货销售单</div></div>'}
   </div>
   <div class="panel" style="margin-bottom:12px"><div class="panel-head"><div class="panel-title">② 商品汇总预览 · ${items.length} 种</div></div>
-  ${items.length?`<div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">合计数量</th></tr></thead>
+  ${items.length?`<div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">合计数量</th></tr></thead>
     <tbody>${items.slice(0,50).map(x=>`<tr><td>${esc(x.product_name||'#'+x.product_id)}${x.product_code?`<span style="font-size:11px;color:var(--txt3)"> · ${esc(x.product_code)}</span>`:''}</td><td style="text-align:right"><b>${num(x.qty)}</b></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><div class="e-t">勾选单据后此处汇总</div></div>'}
   </div>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -5812,7 +5815,7 @@ async function openAssembleDetail(id){
         <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">${isA?'产出父件':'拆卸父件'}<b style="display:block;font-size:15px;margin-top:2px">${esc(d.parent_name||prodName(d.parent_product_id))}</b></div>
         <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">数量<b style="display:block;font-size:15px;margin-top:2px">${num(d.parent_qty||0)} ${esc(d.parent_unit||'')}</b></div></div>
       <div class="panel"><div class="table-wrap"><table>
-        <thead><tr><th>商品</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th></tr></thead>
+        <thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th></tr></thead>
         <tbody>${(d.items||[]).map(it=>`<tr><td><b>${esc(it.name||prodName(it.product_id))}</b>${it.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(it.sku)}</div>`:''}</td>
           <td class="num" style="text-align:right">${num(it.qty||0)}</td>
           <td class="num" style="text-align:right">${money(it.cost_price||0)}</td></tr>`).join('')}</tbody></table></div></div>
@@ -6082,7 +6085,7 @@ async function loadCustomerPrices(){
     $('#cp_hint').textContent=rows.length+' 条专属价（保存后立即生效）';
     if(!rows.length){box.innerHTML='<div class="empty"><div class="e-ico">🏷️</div><div class="e-t">该客户暂无专属价，点击「新增专属价」添加</div></div>';return;}
     box.innerHTML=`<div class="table-wrap"><table>
-      <thead><tr><th>商品</th><th>专属价</th><th>对比默认售价</th><th style="text-align:right">操作</th></tr></thead><tbody>
+      <thead><tr><th>商品名称</th><th>专属价</th><th>对比默认售价</th><th style="text-align:right">操作</th></tr></thead><tbody>
       ${rows.map(x=>{const pp=state.cache.products.find(q=>Number(q.id)===Number(x.product_id));const def=pp?Number(pp.sale_price||0):0;const diff=def?Number(x.price)-def:0;return `<tr>
         <td><b>${esc(x.product_name||(pp?pp.name:'#'+x.product_id))}</b>${pp&&pp.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(pp.sku)}</div>`:''}</td>
         <td><input type="number" step="0.01" min="0" class="cp-price" data-id="${x.id}" data-product="${x.product_id}" value="${x.price}" style="width:110px;padding:5px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:var(--txt)"></td>
@@ -6345,12 +6348,15 @@ async function delOneActivity(id){if(!confirm('删除该条跟进？'))return;tr
 async function renderParties(){
   await loadParties();
   // v3.74 信用额度：往来列表展示额度/未结/使用率（超限标红）
-  let credMap={};
+  // v3.80 健壮性：信用额度是「可选增强」，接口失败/无权限时不该把整页往来单位打空。
+  // 旧写法 catch 里吞掉异常后 credMap 仍是 {}，下方 credMap[tb.k][id] 直接解引用 undefined
+  // → TypeError → htmlLen=0（验收工具实测）。结构恒完整 + 取值兜底，双保险。
+  const byId=arr=>(Array.isArray(arr)?arr:[]).reduce((m,o)=>{m[String(o.party_id)]=o;return m},{});
+  let credMap={customer:{},supplier:{}};
   try{
     const [cs,ss]=await Promise.all([get('/api/credits/overview?kind=customer'),get('/api/credits/overview?kind=supplier')]);
-    const byId=arr=>(arr||[]).reduce((m,o)=>{m[String(o.party_id)]=o;return m},{});
     credMap={customer:byId(cs),supplier:byId(ss)};
-  }catch(e){}
+  }catch(e){ console.warn('[parties] 信用额度概览不可用，按「未设额度」降级', e); }
   // v3.45：供应商/客户自定义字段（仅「列表显示」的字段追加列）
   await cfLoadDefs('supplier');await cfLoadDefs('customer');
   const tabs=[{k:'supplier',t:'供应商',arr:supList},{k:'customer',t:'客户',arr:cusList}];
@@ -6365,7 +6371,7 @@ async function renderParties(){
     <div class="panel"><div class="panel-head"><div class="panel-title">${tb.t} (${tb.arr.length})</div></div>
     ${tb.arr.length?`<div class="table-wrap"><table>
       <thead><tr><th>名称</th>${tb.k==='customer'?'<th>价格等级</th>':''}<th>联系人</th><th>电话</th><th>地址</th><th>信用额度</th><th>备注</th>${cds.map(d=>`<th>${esc(d.label)}</th>`).join('')}<th style="text-align:right">操作</th></tr></thead>
-      <tbody>${tb.arr.map(x=>{const cm=credMap[tb.k][String(x.id)];return `<tr><td><b>${esc(x.name)}</b></td>
+      <tbody>${tb.arr.map(x=>{const cm=(credMap[tb.k]||{})[String(x.id)];return `<tr><td><b>${esc(x.name)}</b></td>
         ${tb.k==='customer'?`<td>${x.tier_name?`<span class="tag" style="background:var(--red-bg,#fbe9eb);color:var(--red,#e5002b);padding:1px 8px;border-radius:10px;font-size:12px">${esc(x.tier_name)}</span>`:'<span style="color:var(--txt2)">默认价</span>'}</td>`:''}
         <td>${esc(x.contact||'—')}</td>
         <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td>
@@ -6514,7 +6520,16 @@ async function openStatement(kind,id,name){
     <div class="modal-body"><div style="text-align:center;color:#999;padding:28px">加载中…</div></div>`;
     openModal();
     await loadStatementRange(kind,id);
-  }catch(e){toastErr(e)}
+  }catch(e){
+    // v3.80：接口异常时给出可读的失败态 + 重试，绝不把用户永远留在「加载中…」
+    toastErr(e);
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">📋 往来对账单</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div style="text-align:center;color:var(--danger);padding:28px;line-height:1.8">
+      对账单加载失败，请稍后重试。<br><span style="font-size:12px;color:var(--txt3)">${esc((e&&e.error)||e||'')}</span></div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" onclick="loadStatementRange('${kind}',${id})">重试</button></div>`;
+  }
 }
 // 区间对账：from/to 为空=全量；后端返回期初/本期发生/期末余额三段式
 async function loadStatementRange(kind,id){
@@ -6522,7 +6537,15 @@ async function loadStatementRange(kind,id){
   const from=fromEl?fromEl.value:'', to=toEl?toEl.value:'';
   const f=from?(new Date(from+'T00:00:00').getTime()):0, t=to?(new Date(to+'T23:59:59').getTime()):0;
   const st=await get('/api/parties/'+kind+'/'+id+'/statement-range?from='+f+'&to='+t);
-  if(!st||st.error){toast('暂无对账数据','err');return}
+  if(!st||st.error){
+    toast('暂无对账数据','err');
+    $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">📋 往来对账单</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body"><div style="text-align:center;color:var(--txt3);padding:28px">该单位暂无对账数据</div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" onclick="loadStatementRange('${kind}',${id})">重试</button></div>`;
+    return;
+  }
   state._ppParty={kind:kind,id:st.party.id,name:st.party.name||name||''};
   state._ppFrom=from;state._ppTo=to;
   // 明细流水：发票(+)/收付款(-)/退货(-)按时间排序，逐笔滚出余额
@@ -7612,7 +7635,7 @@ async function renderQuotes(){
       <select id="qSupFilter" onchange="renderQuotes()" style="min-width:160px"><option value="">全部供应商</option>${supOpt}</select>
       <input id="qProdFilter" placeholder="按商品搜索" style="flex:1;min-width:200px" oninput="filterQuoteTable()">
     </div>
-    <div class="table-wrap"><table><thead><tr><th>供应商</th><th>商品</th><th style="text-align:right">报价</th><th>有效期</th><th>状态</th><th>备注</th><th style="width:120px">操作</th></tr></thead>
+    <div class="table-wrap"><table><thead><tr><th>供应商</th><th>商品名称</th><th style="text-align:right">报价</th><th>有效期</th><th>状态</th><th>备注</th><th style="width:120px">操作</th></tr></thead>
     <tbody id="qTbody">${rows.map(q=>quoteRowHTML(q,now)).join('')}</tbody></table></div></div></div>`;
   state.lastQuotes=rows;
 }
@@ -15703,7 +15726,7 @@ async function openBorrowDetail(id){
         <div><label>仓库</label><div style="padding:8px 0">${esc(b.warehouse_name||'—')}</div></div>
         <div><label>备注</label><div style="padding:8px 0;grid-column:1/-1">${esc(b.note||'—')}</div></div>
       </div>
-      <div class="table-wrap"><table><thead><tr><th>商品</th><th style="text-align:right">数量</th><th>归还时间</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th>归还时间</th></tr></thead><tbody>
         ${(b.items||[]).map(it=>`<tr><td>${esc(it.product_name||('#'+it.product_id))}</td><td class="num" style="text-align:right">${num(it.qty)}</td><td style="font-size:12px;color:var(--txt3)">${it.returned_at?fmtTime(it.returned_at):'—'}</td></tr>`).join('')||'<tr><td colspan="3"><div class="empty"><div class="e-t">无明细</div></div></td></tr>'}
       </tbody></table></div></div>
     <div class="drawer-foot">${b.status==='open'?`<button class="btn btn-primary" onclick="returnBorrow(${b.id})">↩ 归还（回写库存）</button>`:''}<button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
@@ -16500,7 +16523,7 @@ async function renderCosting(){
       <div class="panel"><div class="panel-head"><div class="panel-title">按仓库汇总</div></div><div class="panel-body"><div class="table-wrap"><table><thead><tr><th>仓库</th><th style="text-align:right">SKU数</th><th style="text-align:right">数量</th><th style="text-align:right">库存成本</th></tr></thead><tbody>${whRows||'<tr><td colspan="4"><div class="empty">暂无数据</div></td></tr>'}</tbody></table></div></div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">按分类汇总</div></div><div class="panel-body"><div class="table-wrap"><table><thead><tr><th>分类</th><th style="text-align:right">SKU数</th><th style="text-align:right">数量</th><th style="text-align:right">库存成本</th></tr></thead><tbody>${catRows||'<tr><td colspan="4"><div class="empty">暂无数据</div></td></tr>'}</tbody></table></div></div></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">近${costingDays}天成本变动明细（采购入库 / 调拨 / 盘点调整）</div></div>
-      <div class="panel-body"><div class="table-wrap"><table><thead><tr><th>时间</th><th>类型</th><th>商品</th><th style="text-align:right">数量变动</th><th style="text-align:right">单位成本</th><th style="text-align:right">金额变动</th></tr></thead>
+      <div class="panel-body"><div class="table-wrap"><table><thead><tr><th>时间</th><th>类型</th><th>商品名称</th><th style="text-align:right">数量变动</th><th style="text-align:right">单位成本</th><th style="text-align:right">金额变动</th></tr></thead>
       <tbody>${chRows||'<tr><td colspan="6"><div class="empty">该期间暂无成本变动</div></td></tr>'}</tbody></table></div></div></div>`;
   }catch(e){toastErr(e);const b=document.getElementById('costingBody');if(b)b.innerHTML='<div class="empty">核算失败：'+esc(e.error||e)+'</div>';}
 }

@@ -79,10 +79,23 @@ const db = freshDb();
 {
   console.log('① 工作台布局：默认 / 规范化 / 读写 / 隔离 / reset');
   const def = defaultDashLayout();
-  t('区块清单 12 块且含 quick/kpi', DASH_BLOCKS.length === 12
-    && DASH_BLOCKS.some(b => b.id === 'quick') && DASH_BLOCKS.some(b => b.id === 'kpi'));
-  t('KPI 卡 8 张且含 today_sales', DASH_KPI_CARDS.length === 8
-    && DASH_KPI_CARDS.some(c => c.id === 'today_sales'));
+  // v3.80：v3.74/75/77 陆续加区块，写死 12 块 / 8 张卡会随每次迭代误报。
+  // 换成「不少于基线 + 关键 id 在 + 前后端降级清单逐项一致」——后者才是真护栏：
+  // 前端 DASH_DEF_ORDER 落后后端时，接口异常走本地默认布局会凭空少几块。
+  t('区块清单不少于 v3.52 基线 12 块且含 quick/kpi', DASH_BLOCKS.length >= 12
+    && DASH_BLOCKS.some(b => b.id === 'quick') && DASH_BLOCKS.some(b => b.id === 'kpi'),
+    `实际 ${DASH_BLOCKS.length}`);
+  t('KPI 卡不少于 8 张且含 today_sales', DASH_KPI_CARDS.length >= 8
+    && DASH_KPI_CARDS.some(c => c.id === 'today_sales'), `实际 ${DASH_KPI_CARDS.length}`);
+  const idsOf = (src) => [...src.matchAll(/'([a-z0-9_]+)'/g)].map(m => m[1]);
+  const feOrderRaw = (HTML.match(/const DASH_DEF_ORDER=\[([^\]]+)\]/) || [])[1] || '';
+  const feKpiRaw = (HTML.match(/const DASH_DEF_KPI=\[([^\]]+)\]/) || [])[1] || '';
+  t('前端降级区块清单与后端 DASH_BLOCKS 逐项一致',
+    idsOf(feOrderRaw).join() === DASH_BLOCKS.map(b => b.id).join(),
+    `前端 ${idsOf(feOrderRaw).length} / 后端 ${DASH_BLOCKS.length}`);
+  t('前端降级 KPI 清单与后端 DASH_KPI_CARDS 逐项一致',
+    idsOf(feKpiRaw).join() === DASH_KPI_CARDS.map(c => c.id).join(),
+    `前端 ${idsOf(feKpiRaw).length} / 后端 ${DASH_KPI_CARDS.length}`);
   t('默认布局顺序=定义顺序、无隐藏', def.order.join() === DASH_BLOCKS.map(b => b.id).join()
     && def.hidden.length === 0 && def.kpi_hidden.length === 0);
 
@@ -98,7 +111,7 @@ const db = freshDb();
   t('quick 置顶且不可隐藏', !bad.order.includes('quick') || bad.order[0] === 'kpi' ? bad.hidden.includes('kpi') && !bad.hidden.includes('quick') : true
     , JSON.stringify(bad.hidden));
   t('quick 恒不出现在 hidden', !bad.hidden.includes('quick'), JSON.stringify(bad.hidden));
-  t('kpi 未知卡剔除+补末尾', bad.kpi_order.length === 8 && bad.kpi_order[0] === 'inv_value'
+  t('kpi 未知卡剔除+补末尾', bad.kpi_order.length === DASH_KPI_CARDS.length && bad.kpi_order[0] === 'inv_value'
     && bad.kpi_order[1] === 'today_sales', JSON.stringify(bad.kpi_order));
 
   const l1 = await setDashLayout(db, OWN, { order: ['kpi', 'quick', 'todo'], hidden: ['ar', 'ap'] });
@@ -118,7 +131,7 @@ const db = freshDb();
   t('normDashLayout(null) 回默认', normDashLayout(null).order.length === DASH_BLOCKS.length);
   const meta = dashLayoutMeta();
   t('dashLayoutMeta 供前端渲染（pinned 标注）', meta.blocks[0].id === 'quick' && meta.blocks[0].pinned === true
-    && meta.kpi_cards.length === 8);
+    && meta.kpi_cards.length === DASH_KPI_CARDS.length);
 }
 
 /* ---------------- ② 客户出库记忆 ---------------- */
@@ -239,8 +252,13 @@ const db = freshDb();
     HTML.includes('来自上次出库') && /last_shipment:'上次成交'/.test(HTML));
   t('前端：布局持久化调 /api/settings/dash-layout',
     /settings\/dash-layout/.test(HTML));
-  t('前端：quick 置顶卡（dense 版一句话开单）已接工作台',
-    /aiOrderCardHTML\(\s*true\s*\)/.test(HTML) || /aiOrderCardHTML\(true\)/.test(HTML));
+  // v3.80：v3.77 把 quick 区块换成「快捷操作中心」，dense 版一句话开单卡不再挂工作台；
+  // 但一句话开单能力仍在（AI 开单页/补货页复用 aiOrderCardHTML）。断言跟着新形态走，
+  // 同时继续钉死「能力没被删」，避免改版把功能一起改没。
+  t('前端：quick 区块已接 v3.77 快捷操作中心',
+    /quick:\s*quickCenterHTML\(\)/.test(HTML) && /function quickCenterHTML\(/.test(HTML));
+  t('前端：一句话开单卡仍可用（aiOrderCardHTML 有定义且有调用）',
+    /function aiOrderCardHTML\(/.test(HTML) && /\$\{aiOrderCardHTML\(\)\}/.test(HTML));
 }
 
 /* ---------------- 汇总 ---------------- */

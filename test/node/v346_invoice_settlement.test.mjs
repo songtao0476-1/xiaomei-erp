@@ -356,9 +356,16 @@ async function main() {
   // 账龄：到期未核销票进 overdue（销项侧回款提醒的依据）
   const odId = (await createInvoice(db, 101, { order_kind: 'manual', amount: 300, party_id: 2, due_date: '2020-01-01' })).id;
   const sum2 = await invoiceSummary(db, 101, {});
-  t('账龄：到期未核销票进入 overdue（计数/金额/明细一致）',
-    sum2.overdue.count === 1 && Number(sum2.overdue.amount) === 300 && sum2.overdue.top[0].id === odId,
+  // v3.80：v3.60 把逾期判定收敛为单一真源 invoiceOverdueDays 后，用例先前建的另一张
+  // 到期票（2026-10-01）也被正确计入 overdue —— 写死 count===1 反而会把正确行为判红。
+  // 改为校验「新票确实进榜 + 金额一致 + 计数与明细自洽」，口径升级不影响断言成立。
+  const odRow = (sum2.overdue.top || []).find(x => x.id === odId);
+  t('账龄：新增到期未核销票进入 overdue（金额/剩余一致）',
+    !!odRow && Number(odRow.remain) === 300 && Number(sum2.overdue.amount) >= 300,
     JSON.stringify(sum2.overdue));
+  t('账龄：overdue 计数与明细条数自洽',
+    Number(sum2.overdue.count) === (sum2.overdue.top || []).length && Number(sum2.overdue.count) >= 1,
+    JSON.stringify([sum2.overdue.count, (sum2.overdue.top || []).length]));
   t('看板时间窗过滤生效（未来窗口 → 空）',
     (await invoiceSummary(db, 101, { from: now + 60000 })).all.count === 0);
 

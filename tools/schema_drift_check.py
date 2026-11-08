@@ -96,8 +96,26 @@ def columns_of(ddl):
     return cols
 
 
+def _statements(sql):
+    """逐条切分 SQL（剥行注释 + sqlite3.complete_statement 判完整）。
+
+    为什么不能整文件 executescript：历史迁移里的 ALTER 常与 schema.sql 回写的列重复，
+    旧版一旦某条报 duplicate column，整个文件**后面的语句全部不再执行** →
+    012_crm.sql 里三张 CRM 表被误判成「代码引用但安装路径造不出」。逐条执行后，
+    幂等错误只跳过这一条，后续 CREATE TABLE 照常建出（与 test/node/d1.mjs 同口径）。
+    """
+    buf = ''
+    for line in sql.splitlines():
+        buf += re.sub(r'--.*$', '', line) + '\n'
+        if sqlite3.complete_statement(buf):
+            yield buf
+            buf = ''
+    if buf.strip():
+        yield buf
+
+
 def build_replay_db():
-    """空库 → schema.sql → 全量迁移（文件名排序），返回临时库路径"""
+    """空库 → schema.sql → 全量迁移（文件名排序，逐语句执行），返回临时库路径"""
     fd, path = tempfile.mkstemp(suffix='.db', prefix='erp_replay_')
     os.close(fd)
     os.remove(path)
@@ -106,13 +124,18 @@ def build_replay_db():
     for f in [SCHEMA] + sorted(
         os.path.join(MIG_DIR, x) for x in os.listdir(MIG_DIR) if x.endswith('.sql')
     ):
-        try:
-            with open(f, encoding='utf-8') as fh:
-                con.executescript(fh.read())
-        except sqlite3.Error as e:
-            msg = str(e)
-            # 重放时 schema.sql 已含迁移列 → duplicate column 属预期，不计错
-            if 'duplicate column name' not in msg:
+        with open(f, encoding='utf-8') as fh:
+            sql = fh.read()
+        for stmt in _statements(sql):
+            if not stmt.strip():
+                continue
+            try:
+                con.execute(stmt)
+            except sqlite3.Error as e:
+                msg = str(e)
+                # 幂等叠加的预期错误（列/表/索引已存在），跳过本条继续
+                if 'duplicate column name' in msg or 'already exists' in msg:
+                    continue
                 errors.append((os.path.basename(f), msg))
     con.commit()
     return path, con, errors
@@ -150,6 +173,10 @@ def referenced_tables():
                 'select', 'where', 'set', 'values', 'from', 'and', 'or', 'as',
                 'on', 'not', 'exists', 'if', 'table', 'index', 'dual',
             ):
+                continue
+            # SQLite 系统表（sqlite_master / sqlite_sequence）由引擎自建，不是业务表，
+            # 不该要求「安装路径把它 CREATE 出来」（demo.js 读 sqlite_master 属正当用法）。
+            if low.startswith('sqlite_') or t in IGNORE_TABLES:
                 continue
             found.setdefault(t, set()).add(fn)
     return found

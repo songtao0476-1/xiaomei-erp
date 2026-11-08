@@ -80,8 +80,9 @@ const src = `(function(){
 })();`;
 
 try {
-  const factory = new Function('state', 'get', 'post', 'put', 'del', 'ensureBase', 'ensureCustomers', 'renderNav', 'toast', 'toastErr', 'esc', 'money', 'num', 'fmtTime', 'fmtDay', 'confirm', 'FX', 'debounce', 'openModal', 'closeModal', '$', src);
-  factory(state, get, post, put, del, ensureBase, ensureCustomers, renderNav, toast, toastErr, esc, money, num, fmtTime, fmtDay, confirm, FX, debounce, openModal, closeModal, $);
+  // v3.80：行业块里部分渲染函数会读 window.__sysCur（币种），沙箱需注入 window（空对象走默认 ¥）。
+  const factory = new Function('state', 'get', 'post', 'put', 'del', 'ensureBase', 'ensureCustomers', 'renderNav', 'toast', 'toastErr', 'esc', 'money', 'num', 'fmtTime', 'fmtDay', 'confirm', 'FX', 'debounce', 'openModal', 'closeModal', '$', 'window', src);
+  factory(state, get, post, put, del, ensureBase, ensureCustomers, renderNav, toast, toastErr, esc, money, num, fmtTime, fmtDay, confirm, FX, debounce, openModal, closeModal, $, {});
 } catch (e) {
   console.error('加载行业块失败', e.message);
   process.exit(1);
