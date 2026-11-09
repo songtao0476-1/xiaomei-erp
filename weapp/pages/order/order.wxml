@@ -26,7 +26,12 @@
       <view class="nm">{{item.name}}</view>
       <view class="rm" bindtap="onDel" data-i="{{index}}">✕</view>
     </view>
-    <view class="meta">{{item.material_code || item.sku || '—'}} · 库存 {{f.num(item.stock)}} {{item.unit}}</view>
+    <view class="meta {{item.short ? 'warn' : ''}}">
+      {{item.material_code || item.sku || '—'}} · 总库存 {{f.num(item.stock)}} {{item.unit}}
+      <text wx:if="{{item.has_wh}}"> · 本仓 {{f.num(item.wh_qty)}}</text>
+      <text wx:if="{{item.short}}" class="short"> · 库存不足</text>
+      <text wx:if="{{item.tracked}}" class="badge"> 序列号件</text>
+    </view>
     <view class="ctrl">
       <view class="price">
         <text class="pl">单价</text>
@@ -46,6 +51,11 @@
   <view class="card note">
     <view class="pl">备注</view>
     <input class="ni" placeholder="选填：收货信息、约定等" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
+  </view>
+
+  <view class="warnbar" wx:if="{{trackedCnt || stockWarn}}">
+    <block wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端开单</block>
+    <block wx:else>⚠ {{stockWarn}} 项本仓可用量不足，提交可能被拒绝（如已开启允许负库存则可正常出库）</block>
   </view>
 </view>
 

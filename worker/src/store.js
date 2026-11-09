@@ -216,13 +216,14 @@ export async function listProducts(db, owner, opts = {}) {
   if (q) { where.push('(p.name LIKE ? OR p.sku LIKE ? OR p.material_code LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ? OR p.model LIKE ?)'); const like = `%${q}%`; params.push(like, like, like, like, like, like); }
   // 低库存筛选：无 GROUP BY 时不能使用 HAVING（workerd/SQLite 均报 "HAVING clause on a non-aggregate query"），
   // 改为等价 WHERE 子查询条件
-  if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) <= p.safety_stock'); }
+  // v3.87：库存子查询一律带 owner，避免同 product_id 的其它账套库存串进本账套（与 findProductByCode 同源红线）
+  if (lowStock) { where.push('(SELECT COALESCE(SUM(qty),0) FROM inventory i WHERE i.product_id=p.id AND i.owner=p.owner) <= p.safety_stock'); }
   // 整机商品(machine_model_id 非空)不进 inventory；可售量 = 该机型 status='instock' 的机器台数
   let sql = `SELECT p.*,
       CASE WHEN p.machine_model_id IS NOT NULL
         THEN (SELECT COUNT(*) FROM machines m WHERE m.owner=p.owner AND m.model_id=p.machine_model_id AND m.status='instock')
-        ELSE (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) END AS total_qty
-     FROM products p WHERE ${where.join(' AND ')}`;
+        ELSE (SELECT COALESCE(SUM(qty),0) FROM inventory i WHERE i.product_id=p.id AND i.owner=p.owner) END AS total_qty
+      FROM products p WHERE ${where.join(' AND ')}`;
   sql += ` ORDER BY p.id DESC LIMIT ? OFFSET ?`;
   params.push(pageSize, (page - 1) * pageSize);
   const rows = (await all(db, sql, params)).map(r => ({ ...r, convertRatio: multiRatio(r) }));
@@ -335,9 +336,14 @@ export async function findProductByCode(db, owner, code) {
   //   ② material_code/sku 精确等于 —— 扫的正是商品编码本身
   //   ③ 别名整词命中 —— 再按 barcode 串长度升序（别名越少越专属，避免"别名大户"吸走扫码）
   //   ④ 同分并列时按 id 升序，保证同一输入永远返回同一件（不随查询计划漂移）
+  // v3.87 现场开单护栏：① 停用(enabled=0)与已软删商品不再被扫码命中——035 迁移原文即
+  // 「停用不可开单/不可选」，此前只做了下拉筛选，扫码/顶栏速查两条路径一直能绕过；
+  // ② total_qty 子查询必须带 owner，否则同 product_id 的其它账套库存会被算进本账套（跨账套串数）。
+  // COALESCE(enabled,1) 兼容 035 之前写入、未显式赋值的历史行；deleted_at 由 037 加入，默认 NULL。
   return first(db,
-    `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory WHERE product_id=p.id) AS total_qty
-     FROM products p WHERE p.owner=? AND (p.barcode=? OR p.sku=? OR p.material_code=?
+    `SELECT p.*, (SELECT COALESCE(SUM(qty),0) FROM inventory i WHERE i.product_id=p.id AND i.owner=p.owner) AS total_qty
+     FROM products p WHERE p.owner=? AND COALESCE(p.enabled,1)=1 AND p.deleted_at IS NULL
+       AND (p.barcode=? OR p.sku=? OR p.material_code=?
        OR (' '||TRIM(COALESCE(p.barcode,''))||' ') LIKE ?)
      ORDER BY (TRIM(COALESCE(p.barcode,''))=?) DESC, (p.material_code=?) DESC,
               LENGTH(TRIM(COALESCE(p.barcode,''))) ASC, p.id ASC
@@ -9707,7 +9713,9 @@ export async function deleteDraft(db, owner, { ref_type = '', ref_id = 0 } = {})
   if (!d) return { error: 'not_found' };
   if (d.status !== 'draft') return { error: 'not_draft' };
   await run(db, `DELETE FROM ${v.table} WHERE id=? AND owner=?`, [ref_id, owner]);
-  await run(db, `DELETE FROM ${v.ref_type === 'sale' ? 'sales_items' : v.ref_type === 'purchase' ? 'purchase_items' : 'transfer_items'} WHERE ${v.ref_type === 'sale' ? 'sale_id' : v.ref_type === 'purchase' ? 'purchase_id' : 'transfer_id'}=?`, [ref_id]);
+  const ITEM_TABLE = { sale: 'sales_items', purchase: 'purchase_items', transfer: 'transfer_items' };
+  const ITEM_FK = { sale: 'order_id', purchase: 'order_id', transfer: 'transfer_id' };
+  await run(db, `DELETE FROM ${ITEM_TABLE[v.ref_type]} WHERE ${ITEM_FK[v.ref_type]}=?`, [ref_id]);
   await run(db, `DELETE FROM approval_flows WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
   await run(db, `DELETE FROM approval_logs WHERE owner=? AND ref_type=? AND ref_id=?`, [owner, ref_type, ref_id]);
   await bumpRevision(db, owner);

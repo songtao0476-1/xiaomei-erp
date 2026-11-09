@@ -80,7 +80,9 @@ function request(method, path, data) {
           return;
         }
         if (code >= 400) {
-          const raw = (body && body.error) ? body.error : '';
+          // v3.87：后端业务失败优先给 message 中文；error 仍是码（Web 按码做二次确认）。
+          // 没有 message 时把 error 码翻中文（errText），未收录的码原样透出，避免掩盖真实错误。
+          const raw = (body && body.message) ? body.message : ((body && body.error) ? body.error : '');
           reject(new Error(raw ? errText(raw) : ('请求失败(' + code + ')')));
           return;
         }

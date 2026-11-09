@@ -16713,3 +16713,193 @@ async function renderCostingExport(){
   toast('✅ 已导出 2 个 CSV（成本汇总 / 成本变动明细）');
 }
 </script>
+<script id="v387-cmd">
+/* ============================================================
+   v3.87 全局命令面板（Ctrl+K / Cmd+K）——「最好用的 ERP」效率层
+   单一真相源：PAGES + NAV_GROUPS + PINNED_PAGES；权限与 showPage 同口径。
+   纯前端零 DDL、零新增接口；不改动既有函数体，只包装 window.showPage 记录最近访问。
+   ============================================================ */
+(function () {
+  var CSS = ".cmd-mask{position:fixed;inset:0;z-index:10080;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:none;align-items:flex-start;justify-content:center;padding-top:11vh}\n.cmd-mask.on{display:flex}\n.cmd-box{width:min(680px,92vw);background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;max-height:76vh}\n.cmd-head{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}\n.cmd-head .cmd-ico{font-size:22px;color:var(--red)}\n.cmd-head input{flex:1;background:transparent;border:0;outline:0;color:var(--txt);font-size:16px;min-width:0}\n.cmd-head input::placeholder{color:var(--txt3)}\n.cmd-head kbd{font-size:11px;color:var(--txt3);border:1px solid var(--line2);border-radius:6px;padding:3px 7px;background:var(--inset)}\n.cmd-list{overflow:auto;padding:8px}\n.cmd-group{font-size:11px;color:var(--txt3);padding:12px 12px 6px;letter-spacing:.06em}\n.cmd-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer}\n.cmd-item:hover,.cmd-item.on{background:var(--red-soft)}\n.cmd-item .cmd-ico2{width:28px;text-align:center;font-size:17px;flex:none}\n.cmd-item .cmd-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}\n.cmd-item .cmd-txt b{font-size:14px;color:var(--txt);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-txt small{font-size:11px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-dom{font-size:11px;color:var(--txt2);flex:none;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-key{font-size:12px;color:var(--txt3);flex:none}\n.cmd-empty{padding:28px 14px;text-align:center;color:var(--txt3);font-size:13px}\n.cmd-foot{padding:10px 16px;border-top:1px solid var(--line);font-size:11px;color:var(--txt3);display:flex;gap:14px;flex-wrap:wrap}\n.cmd-trigger{display:flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--line2);border-radius:9px;background:var(--inset);color:var(--txt2);font-size:12px;cursor:pointer;white-space:nowrap}\n.cmd-trigger:hover{border-color:var(--red);color:var(--txt)}\n.cmd-trigger kbd{font-size:10px;color:var(--txt3);border:1px solid var(--line2);border-radius:4px;padding:1px 5px}\n@media(max-width:720px){.cmd-trigger .cmd-trigger-txt{display:none}}";
+  var RECENT_KEY = 'erpCmdRecent', MAX_RECENT = 8;
+  var mask, input, list, items = [], sel = 0, seq = 0, timer = null, lastQ = '';
+
+  function recent() {
+    try { var a = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  function record(id) {
+    if (!id || !PAGES[id]) return;
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify([id].concat(recent().filter(function (x) { return x !== id; })).slice(0, MAX_RECENT))); }
+    catch (e) {}
+  }
+  // 包装而非修改 showPage：所有导航（侧栏/深链/待办跳转）都自然被记录
+  var origShow = window.showPage;
+  if (typeof origShow === 'function') {
+    window.showPage = function () { try { record(arguments[0]); } catch (e) {} return origShow.apply(this, arguments); };
+  }
+
+  function eligible(id) {
+    if (!PAGES[id] || (typeof pageEnabled === 'function' && !pageEnabled(id))) return false;
+    var mod = PAGE_MOD[id] || PAGE_MOD[(typeof isInvPage === 'function' && isInvPage(id)) ? 'inventory' : ''];
+    return !(mod && typeof can === 'function' && !can(mod, 'view'));
+  }
+  function domainOf(id) {
+    var gs = (typeof NAV_GROUPS !== 'undefined') ? NAV_GROUPS : [];
+    for (var i = 0; i < gs.length; i++) {
+      var g = gs[i];
+      if ((g.pages || []).some(function (x) { return x[0] === id; })) return g.label || '';
+      if ((g.groups || []).some(function (sg) { return (sg.pages || []).some(function (x) { return x[0] === id; }); })) return (g.label || '') + ' · ' + (function () {
+        var hit = g.groups.filter(function (sg) { return (sg.pages || []).some(function (x) { return x[0] === id; }); })[0];
+        return hit ? (hit.label || '') : '';
+      })();
+    }
+    return PAGES[id] ? (PAGES[id].domain || '') : '';
+  }
+  function pageItem(id) {
+    var p = PAGES[id];
+    return { type: 'page', id: id, title: p.title || id, sub: p.sub || '', dom: domainOf(id), icon: p.icon || '•' };
+  }
+  function hay(it, q) {
+    return ((it.title || '') + ' ' + (it.sub || '') + ' ' + (it.dom || '') + ' ' + (it.id || '')).toLowerCase();
+  }
+  function matches(it, q) {
+    var h = hay(it, q);
+    return q.split(/\s+/).filter(Boolean).every(function (w) { return h.indexOf(w) >= 0; });
+  }
+
+  function build(q) {
+    var out = [];
+    if (!q) {
+      var rec = recent().filter(eligible).slice(0, 6);
+      if (rec.length) { out.push({ group: '最近访问' }); rec.forEach(function (id) { out.push(pageItem(id)); }); }
+      var pins = (typeof PINNED_PAGES !== 'undefined' ? PINNED_PAGES : []).filter(eligible);
+      if (pins.length) { out.push({ group: '常用功能' }); pins.forEach(function (id) { out.push(pageItem(id)); }); }
+      out.push({ group: '全部功能（' + Object.keys(PAGES).filter(eligible).length + '）' });
+      Object.keys(PAGES).filter(eligible).forEach(function (id) { out.push(pageItem(id)); });
+    } else {
+      var hit = Object.keys(PAGES).filter(eligible).map(pageItem).filter(function (it) { return matches(it, q); });
+      // 置顶页在匹配时优先
+      hit.sort(function (a, b) { return (PAGES[b.id].pin ? 1 : 0) - (PAGES[a.id].pin ? 1 : 0); });
+      out.push({ group: '功能 · ' + hit.length + ' 项' });
+      hit.forEach(function (x) { out.push(x); });
+      out.push({ group: '商品', key: 'products' });
+      out.push({ type: 'hint', key: 'products', title: q.length >= 2 ? '搜索中…' : '再输入 ' + (2 - q.length) + ' 个字以搜索商品' });
+    }
+    return out;
+  }
+
+  function render() {
+    var groups = build(input.value.trim().toLowerCase());
+    items = groups.filter(function (x) { return !x.group && x.type !== 'hint'; });
+    if (sel >= items.length) sel = 0;
+    var html = '', n = 0;
+    groups.forEach(function (g) {
+      if (g.group) { html += '<div class="cmd-group">' + esc(g.group) + '</div>'; return; }
+      if (g.type === 'hint') { html += '<div class="cmd-hint" data-hint="' + esc(g.key || '') + '" style="padding:8px 12px;font-size:12px;color:var(--txt3)">' + esc(g.title) + '</div>'; return; }
+      var i = n++;
+      html += '<div class="cmd-item' + (i === sel ? ' on' : '') + '" data-i="' + i + '">'
+        + '<span class="cmd-ico2">' + esc(g.icon || '•') + '</span>'
+        + '<span class="cmd-txt"><b>' + esc(g.title) + '</b><small>' + esc(g.sub || '') + '</small></span>'
+        + '<span class="cmd-dom">' + esc(g.dom || '') + '</span>'
+        + '<span class="cmd-key">' + (g.type === 'product' ? '搜索' : '↵') + '</span></div>';
+    });
+    if (!items.length) html += '<div class="cmd-empty">没有匹配的功能，换个关键词试试</div>';
+    list.innerHTML = html;
+    var on = list.querySelector('.cmd-item.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  }
+
+  function open() {
+    mask.classList.add('on'); input.value = ''; sel = 0; lastQ = ''; render();
+    setTimeout(function () { input.focus(); }, 0);
+  }
+  function close() { mask.classList.remove('on'); input.blur(); }
+  function exec(i) {
+    var it = items[i]; if (!it) return;
+    close();
+    if (it.type === 'product') {
+      // 复用既有全局搜索渲染，不另造一套结果页
+      var q = lastQ || input.value.trim();
+      if (typeof renderSearch === 'function') {
+        try { var pr = renderSearch(q); if (pr && pr.catch) pr.catch(function (e) { toastErr(e); }); }
+        catch (e) { toastErr(e); }
+      } else showPage('products');
+    } else showPage(it.id);
+  }
+
+  function searchProducts(q) {
+    var my = ++seq;
+    get('/api/products?q=' + encodeURIComponent(q) + '&pageSize=5').then(function (d) {
+      if (my !== seq || input.value.trim() !== q) return;
+      var rows = (d && (d.rows || d.results)) || [];
+      var hint = list.querySelector('[data-hint="products"]');
+      if (hint) hint.remove();
+      var box = document.createElement('div');
+      if (!rows.length) { box.innerHTML = '<div style="padding:8px 12px;font-size:12px;color:var(--txt3)">没有匹配的商品</div>'; }
+      else {
+        box.innerHTML = rows.map(function (p, k) {
+          return '<div class="cmd-item" data-pi="' + (items.length + k) + '">'
+            + '<span class="cmd-ico2">📦</span>'
+            + '<span class="cmd-txt"><b>' + esc(p.name || '未命名商品') + '</b><small>' + esc(p.material_code || p.sku || '') + ' · 库存 ' + esc(String(p.total_qty || 0)) + '</small></span>'
+            + '<span class="cmd-key">查看</span></div>';
+        }).join('');
+        rows.forEach(function (p, k) { items.push({ type: 'product', id: p.id, title: p.name }); });
+      }
+      list.appendChild(box);
+    }).catch(function () {
+      var hint = list.querySelector('[data-hint="products"]');
+      if (hint) hint.textContent = '商品搜索暂不可用';
+    });
+  }
+  function onInput() {
+    var q = input.value.trim(); lastQ = q; sel = 0; render();
+    clearTimeout(timer);
+    if (q.length >= 2) timer = setTimeout(function () { searchProducts(q); }, 260);
+    else seq++;
+  }
+
+  function init() {
+    if (typeof document === 'undefined') return; // 无 DOM 环境（如渲染冒烟测试）直接跳过
+    var st = document.createElement('style'); st.id = 'v387-cmd-css'; st.textContent = CSS;
+    document.head.appendChild(st);
+    mask = document.createElement('div'); mask.className = 'cmd-mask'; mask.id = 'cmdMaskV387';
+    mask.innerHTML = '<div class="cmd-box"><div class="cmd-head"><span class="cmd-ico">⌕</span>'
+      + '<input id="cmdInputV387" placeholder="搜索功能、页面或商品编码…" autocomplete="off" spellcheck="false">'
+      + '<kbd>Esc</kbd></div><div class="cmd-list" id="cmdListV387"></div>'
+      + '<div class="cmd-foot"><span>↑ ↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span><span>Ctrl / ⌘ + K 随时唤起</span></div></div>';
+    document.body.appendChild(mask);
+    input = mask.querySelector('#cmdInputV387'); list = mask.querySelector('#cmdListV387');
+    input.addEventListener('input', onInput);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); render(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); render(); }
+      else if (e.key === 'Enter') { e.preventDefault(); exec(sel); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    list.addEventListener('click', function (e) {
+      var n = e.target.closest && e.target.closest('.cmd-item');
+      if (!n) return;
+      exec(Number(n.getAttribute('data-i') !== null ? n.getAttribute('data-i') : n.getAttribute('data-pi')));
+    });
+    mask.addEventListener('click', function (e) { if (e.target === mask) close(); });
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); mask.classList.contains('on') ? close() : open(); }
+      else if (e.key === 'Escape' && mask.classList.contains('on')) close();
+    });
+    var bar = document.querySelector('.topbar-right');
+    if (bar) {
+      var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'cmd-trigger';
+      btn.id = 'cmdTriggerV387'; btn.title = '全局命令面板（Ctrl / ⌘ + K）';
+      btn.innerHTML = '⌕ <span class="cmd-trigger-txt">快速跳转</span><kbd>Ctrl K</kbd>';
+      btn.addEventListener('click', open);
+      bar.insertBefore(btn, bar.firstChild);
+    }
+  }
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+  }
+})();
+</script>
+

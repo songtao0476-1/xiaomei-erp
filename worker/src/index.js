@@ -1,7 +1,7 @@
 // 小莓ERP系统 —— Cloudflare Worker 入口
 // 路由：/api/auth/* 免鉴权；其余 /api/* 需 Bearer JWT；D1 存数据、R2 存图、AI 智能、DO 实时同步
 import {
-  json, fail, corsPreflight, bearer,
+  json, fail as rawFail, corsPreflight, bearer,
   hashPassword, verifyPassword,
 } from './util.js';
 // v3.42 一句话开单：自然语言 → 草稿单（规则解析优先，Workers AI 兜底）
@@ -223,6 +223,14 @@ const SVC_ERR = {
   invalid: '别名内容不合法', alias_too_short: '别名太短', invalid_scope: '别名作用域不合法',
   ref_not_found: '关联的商品或往来单位不存在', same_as_name: '别名与名称相同，无需保存',
   name_conflict: '别名与其它名称冲突',
+  // v3.87 开单确认链路：与 web/index.html 的 ERR_MSG 对齐，后端一次给中文，
+  // 三端不再各维护一份映射（小程序/安卓只看 HTTP status 与 error 原文）。
+  serial_required: '该商品需逐件登记序列号，请在网页端或安卓端开单',
+  serial_qty_mismatch: '序列号件数量与已登记序列号件数不一致',
+  insufficient_machine: '该机型在该仓无足够在库整机，无法出库',
+  machine_unavailable: '所选机号已不在库/已售/不在该仓，请重新选择',
+  not_draft: '仅草稿单可编辑', cancelled: '该单据已作废',
+  owner_locked: '老板（超管）权限不可修改',
 };
 function svcErrMsg(r) {
   const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
@@ -234,6 +242,17 @@ function svcErrMsg(r) {
   if (r && r.error === 'unsettled_first' && r.due !== undefined) return `工单尚欠 ${r.due}，先核销收款再完工`;
   if (r && r.error === 'unsettled' && r.due !== undefined) return `工单尚欠 ${r.due}`;
   return base;
+}
+
+// v3.87 业务失败文案统一出口：error 恒为「码」，额外挂 message 中文。
+// 🔴 绝不能把 error 直接换成中文：web/index.html 的确认出库靠 error==='insufficient'
+// 弹「是否允许负库存」二次确认，改文案会让该分支失效（禁无差别中性化）。
+// 小程序/安卓此前只能显示 insufficient / serial_required 这类原始码 ⇒ 现在直接读 message，
+// 与 v3.85「后端给中文、三端不各维护映射」同口径。extra 可覆盖 message。
+function fail(msg, status = 400, extra = {}) {
+  const m = (typeof msg === 'string' && Object.prototype.hasOwnProperty.call(SVC_ERR, msg))
+    ? SVC_ERR[msg] : '';
+  return rawFail(msg, status, m ? { message: m, ...extra } : extra);
 }
 
 // v3.85 写操作结果统一出口。🔴 小程序 / 安卓客户端只看 HTTP status：
@@ -1352,10 +1371,20 @@ export default {
         skipped: res.skipped, skipped_count: res.skipped_count });
     }
     // 扫码精确查商品：?code= 按 barcode/sku 命中（owner 隔离）
+    // v3.87：可选 ?warehouse_id= 回带该仓可用量，供三端在「提交前」提示库存不足，
+    // 不再让用户填完整单、点了确认才看到 400（此时草稿单已经落到库里）。
     if (p === '/api/products/by-code' && method === 'GET') {
       const code = url.searchParams.get('code') || '';
+      const whId = +(url.searchParams.get('warehouse_id') || 0);
       const pr = await findProductByCode(db, wsid, code);
-      return json(pr ? { product: pr } : { product: null });
+      if (!pr) return json({ product: null });
+      if (whId > 0) {
+        const inv = await db.prepare(
+          'SELECT COALESCE(SUM(qty),0) AS q FROM inventory WHERE owner=? AND product_id=? AND warehouse_id=?')
+          .bind(wsid, pr.id, whId).first();
+        pr.warehouse_qty = Number((inv && inv.q) || 0);
+      }
+      return json({ product: pr });
     }
     {
       const m = p.match(/^\/api\/products\/(\d+)\/stock$/);
