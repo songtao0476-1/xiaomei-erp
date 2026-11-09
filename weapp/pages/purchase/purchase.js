@@ -1,7 +1,7 @@
-// v3.82 小程序业务单据基本盘：采购进货
-// 只读定位：移动端查单据状态/明细，开单与审核仍在 Web / 安卓端完成。
+// v3.82 只读列表 + v3.88 移动端开单：采购入库（现场收货也能手机开）
 const api = require('../../utils/request.js');
 const { ensureLogin, toast, money } = require('../../utils/util.js');
+const { editor } = require('../../utils/tradeCreate.js');
 
 function fmtTime(ts) {
   const n = Number(ts);
@@ -13,37 +13,34 @@ function fmtTime(ts) {
 
 const STATUS = { draft: '草稿', confirmed: '已确认', partial: '部分入库', completed: '已完成', cancelled: '已取消' };
 
-Page({
+Page(Object.assign({}, editor, {
   data: {
+    mode: 'list', // list | create
     filter: '', list: [], loading: false, detail: null,
     count: 0, totalText: '¥0.00',
+    // 开单区
+    warehouses: [], whNames: ['请选择入库仓库'], whIndex: -1,
+    suppliers: [], supNames: ['不指定供应商'], supIndex: 0,
+    lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0, creating: false,
   },
 
-  onShow() { if (ensureLogin()) this.load(); },
-
+  onShow() { if (ensureLogin()) { if (this.data.mode === 'list') this.load(); } },
   onPullDownRefresh() { this.load().then(() => wx.stopPullDownRefresh()); },
 
+  // ---- 列表 ----
   async load() {
     this.setData({ loading: true });
     try {
       const r = await api.get('/api/purchases?status=' + this.data.filter + '&page=1&pageSize=30');
       const rows = (r && r.rows) || [];
       const list = rows.map((x) => ({
-        id: x.id,
-        code: x.code || ('#' + x.id),
+        id: x.id, code: x.code || ('#' + x.id),
         party: x.supplier_name || '未指定供应商',
-        wh: x.warehouse_name || '',
-        amount: money(x.total || 0),
-        status: x.status || '',
-        statusLabel: STATUS[x.status] || x.status || '',
-        time: fmtTime(x.created_at),
-        note: x.note || '',
-        model: x.machine_model_name || '',
+        wh: x.warehouse_name || '', amount: money(x.total || 0),
+        status: x.status || '', statusLabel: STATUS[x.status] || x.status || '',
+        time: fmtTime(x.created_at), note: x.note || '', model: x.machine_model_name || '',
       }));
-      this.setData({
-        list, count: rows.length,
-        totalText: money(rows.reduce((n, x) => n + Number(x.total || 0), 0)),
-      });
+      this.setData({ list, count: rows.length, totalText: money(rows.reduce((n, x) => n + Number(x.total || 0), 0)) });
     } catch (e) {
       toast(e.message || '采购单加载失败');
       this.setData({ list: [], count: 0 });
@@ -51,17 +48,63 @@ Page({
       this.setData({ loading: false });
     }
   },
-
-  onFilter(e) {
-    this.setData({ filter: e.currentTarget.dataset.v || '' }, () => this.load());
-  },
-
-  onDetail(e) {
-    const row = this.data.list[Number(e.currentTarget.dataset.i)];
-    if (row) this.setData({ detail: row });
-  },
-
+  onFilter(e) { this.setData({ filter: e.currentTarget.dataset.v || '' }, () => this.load()); },
+  onDetail(e) { const row = this.data.list[Number(e.currentTarget.dataset.i)]; if (row) this.setData({ detail: row }); },
   closeDetail() { this.setData({ detail: null }); },
 
+  // ---- 开单 ----
+  async enterCreate() {
+    if (!ensureLogin()) return;
+    this.setData({ mode: 'create', whIndex: -1, supIndex: 0, lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0 });
+    this.loadMeta();
+  },
+  exitCreate() { this.setData({ mode: 'list' }); this.load(); },
+
+  async loadMeta() {
+    try {
+      const [wh, su] = await Promise.all([
+        api.get('/api/warehouses'),
+        api.get('/api/suppliers?pageSize=200'),
+      ]);
+      const warehouses = (wh && wh.rows) || [];
+      const suppliers = (su && su.rows) || [];
+      this.setData({
+        warehouses,
+        whNames: ['请选择入库仓库'].concat(warehouses.map((w) => w.name)),
+        suppliers,
+        supNames: ['不指定供应商'].concat(suppliers.map((s) => s.name)),
+      });
+    } catch (e) { toast(e.message || '加载基础数据失败'); }
+  },
+  onWhChange(e) { this.setData({ whIndex: Number(e.detail.value) }); },
+  onSupChange(e) { this.setData({ supIndex: Number(e.detail.value) }); },
+  currentWhId() { const w = this.data.warehouses[this.data.whIndex]; return w ? w.id : null; },
+  linePrice(p) { return Number(p.cost_price || p.price || 0); },
+
+  async onSubmit() {
+    if (this.data.mode !== 'create') return;
+    if (this.data.whIndex < 0) { toast('请先选择入库仓库'); return; }
+    if (!this.data.lines.length) { toast('请先添加商品'); return; }
+    if (this.data.trackedCnt > 0) {
+      wx.showModal({ title: '该单需在电脑或安卓端开', content: '明细含序列号追踪商品，需逐件登记序列号。请在网页端或安卓端完成入库。', showCancel: false });
+      return;
+    }
+    if (this.data.stockWarn > 0) {
+      const ok = await new Promise((r) => wx.showModal({ title: '库存不足', content: '有 ' + this.data.stockWarn + ' 项本仓可用量不足，仍可入库（入库是增加库存）。仍要提交吗？', success: (x) => r(!!x.confirm), fail: () => r(false) }));
+      if (!ok) return;
+    }
+    const wh = this.data.warehouses[this.data.whIndex];
+    const body = {
+      warehouse_id: wh.id,
+      items: this.data.lines.map((l) => ({ product_id: l.product_id, qty: l.qty, price: l.price })),
+    };
+    if (this.data.supIndex > 0) body.supplier_id = this.data.suppliers[this.data.supIndex - 1].id;
+    if (this.data.note.trim()) body.note = this.data.note.trim();
+    try {
+      const id = await this.submitPipeline(() => body, '/api/purchases', '/api/purchases/{id}/confirm', 'id');
+      wx.showModal({ title: '入库成功', content: '采购单 #' + id + ' 已提交并入库', showCancel: false, success: () => this.exitCreate() });
+    } catch (e) { toast(e.message || '提交失败'); }
+  },
+
   noop() {},
-});
+}));

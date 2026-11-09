@@ -1,43 +1,104 @@
-<view class="pg">
-  <view class="hero card">
-    <view class="hi">{{kind==='sale' ? '销售退货' : '采购退货'}}</view>
-    <view class="big">{{count}} <text class="unit">张</text></view>
-    <view class="sub-txt">近 30 张合计 {{totalText}} · 下拉可刷新</view>
+<wxs src="../../utils/format.wxs" module="f" />
+
+<!-- 列表模式 -->
+<view wx:if="{{mode==='list'}}" class="pg">
+  <view class="topbar">
+    <view class="title">退货单</view>
+    <view class="nb" bindtap="enterCreate">＋ 新建</view>
   </view>
 
-  <view class="tabs">
-    <view class="tab {{kind==='sale' ? 'on' : ''}}" bindtap="onKind" data-v="sale">销售退货</view>
-    <view class="tab {{kind==='purchase' ? 'on' : ''}}" bindtap="onKind" data-v="purchase">采购退货</view>
+  <view class="kindbar">
+    <view class="kb {{kind==='sale'?'on':''}}" bindtap="onKind" data-v="sale">销售退货</view>
+    <view class="kb {{kind==='purchase'?'on':''}}" bindtap="onKind" data-v="purchase">采购退货</view>
   </view>
-  <view class="tabs">
-    <view class="tab {{filter==='' ? 'on' : ''}}" bindtap="onFilter" data-v="">全部</view>
-    <view class="tab {{filter==='draft' ? 'on' : ''}}" bindtap="onFilter" data-v="draft">草稿</view>
-    <view class="tab {{filter==='confirmed' ? 'on' : ''}}" bindtap="onFilter" data-v="confirmed">已确认</view>
+  <view class="filters">
+    <view class="fb {{filter===''?'on':''}}" bindtap="onFilter" data-v="">全部</view>
+    <view class="fb {{filter==='draft'?'on':''}}" bindtap="onFilter" data-v="draft">草稿</view>
+    <view class="fb {{filter==='confirmed'?'on':''}}" bindtap="onFilter" data-v="confirmed">已确认</view>
   </view>
 
-  <view class="list">
-    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
-      <view class="top">
-        <view class="name">{{item.code}}</view>
-        <view class="tag {{item.status==='confirmed' ? 'approved' : (item.status==='cancelled' ? 'danger' : 'pending')}}">{{item.statusLabel}}</view>
+  <view class="row card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+    <view class="r1"><text class="code">{{item.code}}</text><text class="st st-{{item.status}}">{{item.statusLabel}}</text></view>
+    <view class="r2">{{item.party}}<text class="wh">{{item.wh}}</text></view>
+    <view class="r3"><text class="amt">{{item.amount}}</text><text class="tm">{{item.time}}</text></view>
+  </view>
+  <view class="empty" wx:if="{{!list.length}}">暂无退货单</view>
+</view>
+
+<!-- 详情弹层 -->
+<view wx:if="{{detail}}" class="mask" bindtap="closeDetail">
+  <view class="sheet" catchtap="noop">
+    <view class="sh-t">{{detail.code}} · {{detail.statusLabel}}</view>
+    <view class="sh-l">往来单位：{{detail.party}}</view>
+    <view class="sh-l">仓库：{{detail.wh}}</view>
+    <view class="sh-l">金额：{{detail.amount}}</view>
+    <view class="sh-l" wx:if="{{detail.source}}">源单：{{detail.source}}</view>
+    <view class="sh-l">时间：{{detail.time}}</view>
+    <view class="sh-l" wx:if="{{detail.reason}}">原因：{{detail.reason}}</view>
+    <button class="sh-close" bindtap="closeDetail">关闭</button>
+  </view>
+</view>
+
+<!-- 开单模式 -->
+<view wx:if="{{mode==='create'}}" class="pg">
+  <view class="topbar">
+    <view class="back" bindtap="exitCreate">← 返回</view>
+    <view class="title">{{kind==='purchase' ? '新建采购退货' : '新建销售退货'}}</view>
+  </view>
+
+  <view class="kindbar">
+    <view class="kb {{kind==='sale'?'on':''}}" bindtap="onKind" data-v="sale">销售退货</view>
+    <view class="kb {{kind==='purchase'?'on':''}}" bindtap="onKind" data-v="purchase">采购退货</view>
+  </view>
+
+  <view class="card pick">
+    <view class="pl">退货仓库<text class="req">*</text></view>
+    <picker mode="selector" range="{{whNames}}" value="{{whIndex}}" bindchange="onWhChange">
+      <view class="pv {{whIndex<0?'ph':''}}">{{whNames[whIndex<0?0:whIndex]}}</view>
+    </picker>
+  </view>
+  <view class="card pick">
+    <view class="pl">{{kind==='purchase' ? '供应商' : '客户'}}</view>
+    <picker mode="selector" range="{{partyNames}}" value="{{partyIndex}}" bindchange="onPartyChange">
+      <view class="pv">{{partyNames[partyIndex]}}</view>
+    </picker>
+  </view>
+
+  <view class="card add">
+    <input class="ai" placeholder="扫描或输入商品编码 / 条码" placeholder-class="ph" value="{{code}}" bindinput="onCode" confirm-type="done" bindconfirm="onAddCode" />
+    <view class="ab" bindtap="onScan">📷</view>
+    <view class="ab go" bindtap="onAddCode">添加</view>
+  </view>
+
+  <view class="section-title" wx:if="{{lines.length}}">明细（{{lines.length}} 项）</view>
+  <view class="line card" wx:for="{{lines}}" wx:key="product_id">
+    <view class="ln"><view class="nm">{{item.name}}</view><view class="rm" bindtap="onDel" data-i="{{index}}">✕</view></view>
+    <view class="meta {{item.short ? 'warn' : ''}}">
+      {{item.material_code || item.sku || '—'}} · 总库存 {{f.num(item.stock)}} {{item.unit}}
+      <text wx:if="{{item.has_wh}}"> · 本仓 {{f.num(item.wh_qty)}}</text>
+      <text wx:if="{{item.tracked}}" class="badge"> 序列号件</text>
+    </view>
+    <view class="ctrl">
+      <view class="price"><text class="pl">单价</text><input class="pi" type="digit" value="{{item.price}}" data-i="{{index}}" bindinput="onPrice" /></view>
+      <view class="stepper">
+        <view class="sm" bindtap="onDec" data-i="{{index}}">−</view>
+        <view class="sq">{{item.qty}}</view>
+        <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
       </view>
-      <view class="meta"><text class="code">{{item.party}}</text><text wx:if="{{item.source}}"> · 源单 {{item.source}}</text></view>
-      <view class="foot"><text class="muted">{{item.time}}</text><text class="name">{{item.amount}}</text></view>
     </view>
+    <view class="sub">小计 {{f.money(item.price * item.qty)}}</view>
   </view>
-  <view class="empty" wx:if="{{!loading && !list.length}}">暂无退货单</view>
+  <view class="empty" wx:if="{{!lines.length}}">扫码或输入编码，添加要退货的货品</view>
 
-  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
-    <view class="sheet" catchtap="noop">
-      <view class="bar"><view class="dh">退货单详情</view><view class="act" bindtap="closeDetail">关闭</view></view>
-      <view class="dn">{{detail.code}} · {{detail.statusLabel}}</view>
-      <view class="dr"><text class="dk">往来单位</text><text class="dv">{{detail.party}}</text></view>
-      <view class="dr"><text class="dk">退货仓库</text><text class="dv">{{detail.wh || '—'}}</text></view>
-      <view class="dr"><text class="dk">源单号</text><text class="dv">{{detail.source || '—'}}</text></view>
-      <view class="dr"><text class="dk">退货金额</text><text class="dv">{{detail.amount}}</text></view>
-      <view class="dr"><text class="dk">制单时间</text><text class="dv">{{detail.time}}</text></view>
-      <view class="dr"><text class="dk">原因/备注</text><text class="dv">{{detail.reason || '—'}}</text></view>
-      <view class="close" bindtap="closeDetail">知道了</view>
-    </view>
+  <view class="card note">
+    <view class="pl">备注</view>
+    <input class="ni" placeholder="选填" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
   </view>
+
+  <view class="warnbar" wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端退货</view>
+</view>
+
+<view wx:if="{{mode==='create'}}" class="footbar">
+  <view class="total">合计 <text class="red">{{f.money(total)}}</text></view>
+  <button class="btn-primary submit {{lines.length && whIndex>=0 && partyIndex>=0 ? '' : 'dis'}}" loading="{{loading}}" disabled="{{loading}}" bindtap="onSubmit">提交退货</button>
 </view>

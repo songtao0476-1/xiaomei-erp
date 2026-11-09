@@ -23,7 +23,10 @@ const appJson = JSON.parse(read('../../weapp/app.json'));
 const homeWxml = read('../../weapp/pages/home/home.wxml');
 const homeJs = read('../../weapp/pages/home/home.js');
 const PAGES = ['purchase', 'returns', 'transfers', 'services'];
-const JS = Object.fromEntries(PAGES.map(p => [p, read(`../../weapp/pages/${p}/${p}.js`)]));
+// v3.88：purchase/returns/transfers 的明细行事件处理器委托给共享模块 utils/tradeCreate.js
+// （经 Object.assign 并入 Page），校验事件定义时需一并纳入，否则误报未定义。
+const EDITOR = read('../../weapp/utils/tradeCreate.js');
+const JS = Object.fromEntries(PAGES.map(p => [p, read(`../../weapp/pages/${p}/${p}.js`) + '\n' + EDITOR]));
 const WXML = Object.fromEntries(PAGES.map(p => [p, read(`../../weapp/pages/${p}/${p}.wxml`)]));
 
 console.log('\n--- 1) 注册 / 四件套 / 首页入口（静态）---');

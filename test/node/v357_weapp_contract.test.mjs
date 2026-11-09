@@ -99,6 +99,9 @@ function tagCheck(xml) {
 }
 
 let wxmlCount = 0, bindCount = 0;
+// v3.88：明细行编辑器抽成共享模块 utils/tradeCreate.js，页面通过 Object.assign 把其方法并入 Page，
+// 因此事件处理器可能定义在共享模块里；静态校验需一并纳入，否则会误报「处理器未定义」。
+const editorSrc = read(join(WEAPP, 'utils/tradeCreate.js'));
 for (const dir of pages) {
   const wxmlPath = join(WEAPP, 'pages', dir, `${dir}.wxml`);
   let xml;
@@ -106,7 +109,7 @@ for (const dir of pages) {
   wxmlCount++;
   const tagErr = tagCheck(xml);
   t(`标签配对：pages/${dir}/${dir}.wxml`, !tagErr, tagErr || '');
-  const js = read(join(WEAPP, 'pages', dir, `${dir}.js`));
+  const js = read(join(WEAPP, 'pages', dir, `${dir}.js`)) + '\n' + editorSrc;
   const re = /(?:bind|catch)[a-zA-Z]*\s*=\s*"([^"{}]+)"/g;
   let m;
   const seen = new Set();

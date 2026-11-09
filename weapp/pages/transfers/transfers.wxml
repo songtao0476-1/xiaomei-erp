@@ -1,39 +1,95 @@
-<view class="pg">
-  <view class="hero card">
-    <view class="hi">库存调拨单</view>
-    <view class="big">{{count}} <text class="unit">张</text></view>
-    <view class="sub-txt">近 30 张共 {{qtyText}} 件 · 下拉可刷新</view>
+<wxs src="../../utils/format.wxs" module="f" />
+
+<!-- 列表模式 -->
+<view wx:if="{{mode==='list'}}" class="pg">
+  <view class="topbar">
+    <view class="title">库存调拨</view>
+    <view class="nb" bindtap="enterCreate">＋ 新建</view>
   </view>
 
-  <view class="tabs">
-    <view class="tab {{filter==='' ? 'on' : ''}}" bindtap="onFilter" data-v="">全部</view>
-    <view class="tab {{filter==='draft' ? 'on' : ''}}" bindtap="onFilter" data-v="draft">草稿</view>
-    <view class="tab {{filter==='confirmed' ? 'on' : ''}}" bindtap="onFilter" data-v="confirmed">已确认</view>
-    <view class="tab {{filter==='cancelled' ? 'on' : ''}}" bindtap="onFilter" data-v="cancelled">已取消</view>
+  <view class="filters">
+    <view class="fb {{filter===''?'on':''}}" bindtap="onFilter" data-v="">全部</view>
+    <view class="fb {{filter==='draft'?'on':''}}" bindtap="onFilter" data-v="draft">草稿</view>
+    <view class="fb {{filter==='confirmed'?'on':''}}" bindtap="onFilter" data-v="confirmed">已调出</view>
   </view>
 
-  <view class="list">
-    <view class="item card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
-      <view class="top">
-        <view class="name">{{item.code}}</view>
-        <view class="tag {{item.status==='confirmed' ? 'approved' : (item.status==='cancelled' ? 'danger' : 'pending')}}">{{item.statusLabel}}</view>
+  <view class="row card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+    <view class="r1"><text class="code">{{item.code}}</text><text class="st st-{{item.status}}">{{item.statusLabel}}</text></view>
+    <view class="r2">{{item.from}} → {{item.to}}</view>
+    <view class="r3"><text class="tm">{{item.time}}</text><text class="nt" wx:if="{{item.note}}">📝 {{item.note}}</text></view>
+  </view>
+  <view class="empty" wx:if="{{!list.length}}">暂无调拨单</view>
+</view>
+
+<!-- 详情弹层 -->
+<view wx:if="{{detail}}" class="mask" bindtap="closeDetail">
+  <view class="sheet" catchtap="noop">
+    <view class="sh-t">{{detail.code}} · {{detail.statusLabel}}</view>
+    <view class="sh-l">路线：{{detail.from}} → {{detail.to}}</view>
+    <view class="sh-l">时间：{{detail.time}}</view>
+    <view class="sh-l" wx:if="{{detail.note}}">备注：{{detail.note}}</view>
+    <button class="sh-close" bindtap="closeDetail">关闭</button>
+  </view>
+</view>
+
+<!-- 开单模式 -->
+<view wx:if="{{mode==='create'}}" class="pg">
+  <view class="topbar">
+    <view class="back" bindtap="exitCreate">← 返回</view>
+    <view class="title">新建调拨</view>
+  </view>
+
+  <view class="card pick">
+    <view class="pl">调出仓库<text class="req">*</text></view>
+    <picker mode="selector" range="{{whNames}}" value="{{fromIndex}}" bindchange="onFromChange">
+      <view class="pv {{fromIndex<0?'ph':''}}">{{whNames[fromIndex<0?0:fromIndex]}}</view>
+    </picker>
+  </view>
+  <view class="card pick">
+    <view class="pl">调入仓库<text class="req">*</text></view>
+    <picker mode="selector" range="{{whNames}}" value="{{toIndex}}" bindchange="onToChange">
+      <view class="pv {{toIndex<0?'ph':''}}">{{whNames[toIndex<0?0:toIndex]}}</view>
+    </picker>
+  </view>
+
+  <view class="card add">
+    <input class="ai" placeholder="扫描或输入商品编码 / 条码" placeholder-class="ph" value="{{code}}" bindinput="onCode" confirm-type="done" bindconfirm="onAddCode" />
+    <view class="ab" bindtap="onScan">📷</view>
+    <view class="ab go" bindtap="onAddCode">添加</view>
+  </view>
+
+  <view class="section-title" wx:if="{{lines.length}}">明细（{{lines.length}} 项）</view>
+  <view class="line card" wx:for="{{lines}}" wx:key="product_id">
+    <view class="ln"><view class="nm">{{item.name}}</view><view class="rm" bindtap="onDel" data-i="{{index}}">✕</view></view>
+    <view class="meta {{item.short ? 'warn' : ''}}">
+      {{item.material_code || item.sku || '—'}} · 总库存 {{f.num(item.stock)}} {{item.unit}}
+      <text wx:if="{{item.has_wh}}"> · 调出仓 {{f.num(item.wh_qty)}}</text>
+      <text wx:if="{{item.short}}" class="short"> · 调出仓不足</text>
+      <text wx:if="{{item.tracked}}" class="badge"> 序列号件</text>
+    </view>
+    <view class="ctrl">
+      <view class="qty"><text class="pl">数量</text><input class="pi" type="digit" value="{{item.qty}}" data-i="{{index}}" bindinput="onQty" /></view>
+      <view class="stepper">
+        <view class="sm" bindtap="onDec" data-i="{{index}}">−</view>
+        <view class="sq">{{item.qty}}</view>
+        <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
       </view>
-      <view class="meta"><text class="code">{{item.from}} → {{item.to}}</text></view>
-      <view class="foot"><text class="muted">{{item.time}}</text><text class="name">{{item.qty}} 件</text></view>
     </view>
   </view>
-  <view class="empty" wx:if="{{!loading && !list.length}}">暂无调拨单</view>
+  <view class="empty" wx:if="{{!lines.length}}">扫码或输入编码，添加要调拨的货品</view>
 
-  <view class="mask" wx:if="{{detail}}" bindtap="closeDetail">
-    <view class="sheet" catchtap="noop">
-      <view class="bar"><view class="dh">调拨单详情</view><view class="act" bindtap="closeDetail">关闭</view></view>
-      <view class="dn">{{detail.code}} · {{detail.statusLabel}}</view>
-      <view class="dr"><text class="dk">调出仓库</text><text class="dv">{{detail.from}}</text></view>
-      <view class="dr"><text class="dk">调入仓库</text><text class="dv">{{detail.to}}</text></view>
-      <view class="dr"><text class="dk">调拨件数</text><text class="dv">{{detail.qty}} 件</text></view>
-      <view class="dr"><text class="dk">制单时间</text><text class="dv">{{detail.time}}</text></view>
-      <view class="dr"><text class="dk">备注</text><text class="dv">{{detail.note || '—'}}</text></view>
-      <view class="close" bindtap="closeDetail">知道了</view>
-    </view>
+  <view class="card note">
+    <view class="pl">备注</view>
+    <input class="ni" placeholder="选填" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
   </view>
+
+  <view class="warnbar" wx:if="{{trackedCnt || stockWarn}}">
+    <block wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端调拨</block>
+    <block wx:else>⚠ {{stockWarn}} 项调出仓可用量不足，提交可能被拒绝（如已开启允许负库存则可调出）</block>
+  </view>
+</view>
+
+<view wx:if="{{mode==='create'}}" class="footbar">
+  <view class="total">共 {{lines.length}} 项</view>
+  <button class="btn-primary submit {{lines.length && fromIndex>=0 && toIndex>=0 ? '' : 'dis'}}" loading="{{loading}}" disabled="{{loading}}" bindtap="onSubmit">提交调拨</button>
 </view>

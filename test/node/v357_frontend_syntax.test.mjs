@@ -92,7 +92,10 @@ test('weapp 各页面 js/wxml 结构完好（标签配对 + 事件已定义）',
   for (const dir of dirs) {
     let xml, js;
     try { xml = readFileSync(join(WEAPP, 'pages', dir, `${dir}.wxml`), 'utf8'); } catch { continue; }
-    js = readFileSync(join(WEAPP, 'pages', dir, `${dir}.js`), 'utf8');
+    // v3.88：共享明细行编辑器 utils/tradeCreate.js 的方法经 Object.assign 并入 Page，
+    // 故 wxml 事件处理器可能定义在共享模块；一并纳入校验。
+    js = readFileSync(join(WEAPP, 'pages', dir, `${dir}.js`), 'utf8')
+      + '\n' + readFileSync(join(WEAPP, 'utils/tradeCreate.js'), 'utf8');
     const stack = [];
     for (const m of xml.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>/g)) {
       const [, close, tag, , selfClose] = m;
