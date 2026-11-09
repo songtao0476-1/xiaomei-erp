@@ -7647,7 +7647,7 @@ async function loadCockpit(manual){
       get('/api/reports/cockpit').catch(()=>null),
       get('/api/reports/sales?days=30').catch(()=>null),
       get('/api/reports/profit?days=30').catch(()=>null),
-      get('/api/reports/brief').catch(()=>null),
+      get('/api/brief/range?from='+(Date.now()-30*86400000)+'&to='+Date.now()).catch(()=>null),
       get('/api/reports/warehouse-value').catch(()=>null),
       get('/api/payments?dir=receive&limit=500').catch(()=>null),
     ]);

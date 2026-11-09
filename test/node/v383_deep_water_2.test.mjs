@@ -244,6 +244,39 @@ t('报价列表区分「未生效」状态', HTML.includes("'<span class=\"tag\"
 t('比价页说明「最低价只比较当前有效报价」', HTML.includes('最低价只在同一商品'));
 t('周权重合计提示 100%', HTML.includes('合计应为 100%'));
 
+console.log('\n--- G) 静态护栏：前端不得调用后端不存在的接口（catch 吞掉＝静默失效） ---');
+// 真实缺陷：驾驶舱调 get('/api/reports/brief').catch(()=>null)，后端只有 /api/brief/daily 与 /api/brief/range
+// ⇒ 品类 Top 环形图恒空且从不报错。护栏按「后端 src 全量字面量」比对前端非拼接静态路径。
+const { readdirSync } = await import('node:fs');
+const srcDir = new URL('../../worker/src/', import.meta.url);
+const BACKEND = readdirSync(srcDir).filter(f => f.endsWith('.js'))
+  .map(f => read('worker/src/' + f)).join('\n');
+const backendLits = new Set([...BACKEND.matchAll(/([/]api\/[A-Za-z0-9_/:.-]+)/g)].map(m => m[1]));
+// 6 项由动态拼接/子路由实现（线上实测 200），显式白名单，禁止扩大
+const ALLOW = new Set(['/api/customers', '/api/suppliers', '/api/fpq/barcode', '/api/fpq/native', '/api/fpq/orders', '/api/fpq/stats']);
+function unknownFrontendPaths(html) {
+  const out = new Set();
+  for (const m of html.matchAll(/\b(?:get|post|del|put)\('(\/api\/[^']*)'/g)) {
+    const s = m[1];
+    if (s.includes('${') || s.includes('"+')) continue;
+    const p = s.split('?')[0];
+    if (p === '/api/' || p.endsWith('/')) continue;   // 拼接前缀另有动态路由，不在此判
+    if (!backendLits.has(p) && !ALLOW.has(p)) out.add(p);
+  }
+  return [...out];
+}
+t('🔴 前端不再调用不存在的 /api/reports/brief', !HTML.includes("'/api/reports/brief'"), '驾驶舱曾被 catch 吞成恒空');
+t('驾驶舱改走 /api/brief/range 并显式给 30 天窗口', HTML.includes('/api/brief/range?from=') && HTML.includes('Date.now()-30*86400000'));
+t('后端确有 /api/brief/range 且 businessBrief 返回 category_top',
+  backendLits.has('/api/brief/range') && /export async function businessBrief[\s\S]{0,6000}category_top/.test(read('worker/src/store.js')));
+const unknown = unknownFrontendPaths(HTML);
+t('前端静态接口路径全部能在后端找到（白名单 6 项）', unknown.length === 0, JSON.stringify(unknown));
+t('护栏变异自测：把 brief/range 改回 reports/brief 应被检出', (() => {
+  const broken = HTML.replace('/api/brief/range?from=', '/api/reports/brief?from=');
+  return broken !== HTML && unknownFrontendPaths(broken).includes('/api/reports/brief');
+})());
+t('护栏变异自测：新增一个虚构接口应被检出', unknownFrontendPaths(HTML + "get('/api/this-route-does-not-exist')").includes('/api/this-route-does-not-exist'));
+
 console.log('\n--- 汇总 ---');
 t('全程零 5xx / 零未捕获异常', serverErrors.length === 0, JSON.stringify(serverErrors.slice(0, 5)));
 t('全程无非幂等 SQL 错误', sqlDiagnostics().length === 0, JSON.stringify(sqlDiagnostics().slice(0, 3)));
