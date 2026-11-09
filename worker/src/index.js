@@ -1584,7 +1584,11 @@ export default {
     // ---- 账套设置：功能模块开关 / 货位编码规则（v3.26） ----
     if (p === '/api/settings/modules' && method === 'GET') {
       const f = await getWorkspaceFeatures(db, wsid);
-      const row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first().catch(() => null);
+      // v3.84：D1 的 first() 返回 Promise，但本地 node:sqlite 兼容层是同步值；
+      // 直接 .first().catch() 会在后者抛 TypeError。用 try/catch 兼容两种客户端。
+      let row = null;
+      try { row = await db.prepare(`SELECT industry FROM workspaces WHERE id=?`).bind(wsid).first(); }
+      catch (_) { /* 账套行业取不到时按 null 处理 */ }
       const ind = (row && row.industry) || null;
       const modulesCustom = await getModuleCustomization(db, wsid);
       const schemaHealth = await moduleCustomHealth(db);

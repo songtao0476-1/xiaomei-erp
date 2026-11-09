@@ -8710,14 +8710,18 @@ export async function reportTopCustomers(db, owner, limit = 10) {
     [owner, limit]);
 }
 export async function reportInventoryDistribution(db, owner) {
+  // v3.84：products 没有 category 列，真相源是 category_id → categories.name；
+  // inventory 必须按 owner 关联，否则 LEFT JOIN 会把其它账套的库存算进本账套。
   return all(db,
-    `SELECT COALESCE(NULLIF(p.category,''),'未分类') AS category,
+    `SELECT COALESCE(NULLIF(c.name,''),'未分类') AS category,
             COUNT(DISTINCT p.id) AS skus,
             COALESCE(SUM(inv.qty),0) AS qty,
             COALESCE(SUM(inv.qty * p.cost_price),0) AS value
-     FROM products p LEFT JOIN inventory inv ON inv.product_id=p.id
-     WHERE p.owner=?
-     GROUP BY category ORDER BY value DESC`,
+     FROM products p
+     LEFT JOIN categories c ON c.id=p.category_id AND c.owner=p.owner
+     LEFT JOIN inventory inv ON inv.product_id=p.id AND inv.owner=p.owner
+     WHERE p.owner=? AND (p.deleted_at IS NULL OR p.deleted_at=0)
+     GROUP BY category ORDER BY value DESC, category`,
     [owner]);
 }
 
@@ -8814,11 +8818,17 @@ export async function getPrintTaskByToken(db, token) {
 // ---- 7) 待出入库面板：列出待出库销售单 / 待入库采购单（工作台直达） ----
 export async function getWaitIOOrders(db, owner, limit = 10) {
   const [ship, inn] = await Promise.all([
-    all(db, `SELECT o.id,o.code,o.customer_name,o.total,o.created_at,o.customer_confirmed_at
-             FROM sales_orders o WHERE o.owner=? AND o.status='confirmed' AND o.shipped_at IS NULL
+    // v3.84：订单表只有 customer_id / supplier_id，名称须 JOIN 往来单位；
+    // customer_confirmed_at / supplier_confirmed_at 是分享签收回写列，确实存在。
+    all(db, `SELECT o.id,o.code,COALESCE(c.name,'') AS customer_name,o.total,o.created_at,o.customer_confirmed_at
+             FROM sales_orders o LEFT JOIN customers c ON c.id=o.customer_id AND c.owner=o.owner
+             WHERE o.owner=? AND o.status='confirmed' AND o.shipped_at IS NULL
+               AND (o.deleted_at IS NULL OR o.deleted_at=0)
              ORDER BY o.id DESC LIMIT ?`, [owner, limit]),
-    all(db, `SELECT o.id,o.code,o.supplier_name,o.total,o.created_at,o.supplier_confirmed_at
-             FROM purchase_orders o WHERE o.owner=? AND o.status='confirmed' AND o.received_at IS NULL
+    all(db, `SELECT o.id,o.code,COALESCE(sp.name,'') AS supplier_name,o.total,o.created_at,o.supplier_confirmed_at
+             FROM purchase_orders o LEFT JOIN suppliers sp ON sp.id=o.supplier_id AND sp.owner=o.owner
+             WHERE o.owner=? AND o.status='confirmed' AND o.received_at IS NULL
+               AND (o.deleted_at IS NULL OR o.deleted_at=0)
              ORDER BY o.id DESC LIMIT ?`, [owner, limit]),
   ]);
   return { wait_ship: ship, wait_in: inn };
@@ -9373,13 +9383,17 @@ export async function deleteDocAttachment(db, owner, id) {
 // 今日快报：今日销售额/毛利/收款/开单数/入库数，对比前7日（不含今日）日均值，输出涨跌箭头所需 delta
 export async function dailyBrief(db, owner) {
   const now = Date.now(), DAY = 86400000;
-  const today0 = monthStartTs(now, SITE_TZ_OFFSET_MIN); // 兜底：仅用于极少数跨天边界
+  // v3.84：原手写 `Date.parse(todayStr+'T00:00:00+08:00') + 8h` 把「今日」起点
+  // 推到站点时间 08:00，凌晨 0~8 点的单据全被算进「前 7 日」；且 today0 是月初、
+  // 注释声称兜底却直接 void 丢弃。一律改走 day.js 同源的 dayStartTs()。
   const todayStr = resolveToday('', now, SITE_TZ_OFFSET_MIN);
-  const dayStart = Date.parse(`${todayStr}T00:00:00+08:00`) + 8 * 3600 * 1000;
-  void today0;
+  const dayStart = dayStartTs(now, SITE_TZ_OFFSET_MIN);
   const from7 = dayStart - 7 * DAY;
   const sum = (rows, key) => Number(rows.reduce((s, r) => s + Number(r[key] || 0), 0).toFixed(2));
-  const [td, wk] = await Promise.all([
+  // v3.84：原本 10 个查询只解构了 [td, wk]，导致 tdGross/tdColl/tdInQty/
+  // wkGross/wkColl/wkInQty 全部 ReferenceError ⇒ /api/brief/daily 线上恒 500，
+  // 而工作台用 .catch(()=>null) 吞掉，今日快报长期空白。
+  const [td, tdGross, tdColl, tdInCnt, tdInQty, wk, wkGross, wkColl, wkInCnt, wkInQty] = await Promise.all([
     // 今日：已确认销售单
     first(db, `SELECT COALESCE(SUM(total),0) AS sales, COUNT(*) AS orders FROM sales_orders WHERE owner=? AND status='confirmed' AND created_at>=? AND created_at<?`, [owner, dayStart, now]),
     // 今日毛利
