@@ -2028,7 +2028,7 @@ export default {
         const r = await confirmSaleReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
         notify(env, wsid, 'returns'); notify(env, wsid, 'inventory');
-        return json({ ok: true });
+        return json({ ok: true, serials: r.serials || null });
       }
     }
     {
@@ -2089,7 +2089,7 @@ export default {
         const r = await confirmPurchaseReturn(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
         notify(env, wsid, 'purchase-returns'); notify(env, wsid, 'inventory');
-        return json({ ok: true });
+        return json({ ok: true, serials: r.serials || null });
       }
     }
     {

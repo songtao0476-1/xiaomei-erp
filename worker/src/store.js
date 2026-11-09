@@ -4912,8 +4912,8 @@ async function writeReturnItems(db, owner, rid, items, sourceSaleId) {
       if (qty > left) throw new Error('over_return:' + product_id);
     }
     await run(db,
-      `INSERT INTO sales_return_items(return_id,product_id,qty,price,cost,src_item_id) VALUES(?,?,?,?,?,?)`,
-      [rid, product_id, qty, price, cost, it.src_item_id || null]);
+      `INSERT INTO sales_return_items(return_id,product_id,qty,price,cost,src_item_id,serial_nos) VALUES(?,?,?,?,?,?,?)`,
+      [rid, product_id, qty, price, cost, it.src_item_id || null, normSerialList(it.serial_nos).join(',')]);
   }
 }
 
@@ -4963,11 +4963,14 @@ export async function confirmSaleReturn(db, owner, rid) {
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
-  const items = await all(db, `SELECT product_id, qty FROM sales_return_items WHERE return_id=?`, [rid]);
+  const items = await all(db, `SELECT product_id, qty, serial_nos FROM sales_return_items WHERE return_id=?`, [rid]);
   if (!items.length) return { error: 'no_items' };
   // 仓库必须存在
   const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [o.warehouse_id, owner]);
   if (!wh) return { error: 'bad_warehouse' };
+  // v3.93 件状态回写：先规划（纯读校验），过账前就把不合法 SN 挡掉
+  const sPlan = await planReturnSerials(db, owner, o, items, 'sale');
+  if (sPlan.error) return sPlan;
   const stmts = [];
   for (const it of items) {
     stmts.push(db.prepare(
@@ -4981,8 +4984,13 @@ export async function confirmSaleReturn(db, owner, rid) {
   stmts.push(db.prepare(`UPDATE sales_returns SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`)
     .bind(Date.now(), rid, owner));
   await db.batch(stmts);
+  // 件收回在库（换退货仓 + 清客户归属），不合法的一律在前置校验阶段已挡下
+  const sSer = await commitReturnSerials(db, owner, o, sPlan.plan, 'sale', '');
   await bumpRevision(db, owner);
-  return { ok: true };
+  return {
+    ok: true,
+    serials: { ...sSer, shortage: sPlan.shortage || 0, warnings: sPlan.warnings && sPlan.warnings.length ? sPlan.warnings : undefined },
+  };
 }
 
 // 撤销未确认退货单（回补前撤销，无库存影响）
@@ -5096,8 +5104,8 @@ async function writePurReturnItems(db, owner, rid, items, srcPurId) {
       if (qty > left) throw new Error('over_return:' + product_id);
     }
     await run(db,
-      `INSERT INTO purchase_return_items(return_id,product_id,qty,price,src_item_id) VALUES(?,?,?,?,?)`,
-      [rid, product_id, qty, price, it.src_item_id || null]);
+      `INSERT INTO purchase_return_items(return_id,product_id,qty,price,src_item_id,serial_nos) VALUES(?,?,?,?,?,?)`,
+      [rid, product_id, qty, price, it.src_item_id || null, normSerialList(it.serial_nos).join(',')]);
   }
 }
 
@@ -5146,10 +5154,13 @@ export async function confirmPurchaseReturn(db, owner, rid) {
   if (!o) return { error: 'not_found' };
   if (o.status === 'confirmed') return { error: 'already' };
   if (o.status === 'cancelled') return { error: 'cancelled' };
-  const items = await all(db, `SELECT product_id, qty FROM purchase_return_items WHERE return_id=?`, [rid]);
+  const items = await all(db, `SELECT product_id, qty, serial_nos FROM purchase_return_items WHERE return_id=?`, [rid]);
   if (!items.length) return { error: 'no_items' };
   const wh = await first(db, `SELECT id FROM warehouses WHERE id=? AND owner=?`, [o.warehouse_id, owner]);
   if (!wh) return { error: 'bad_warehouse' };
+  // v3.93 件退厂：先规划（纯读校验），过账前挡掉不合法 SN
+  const pPlan = await planReturnSerials(db, owner, o, items, 'purchase');
+  if (pPlan.error) return pPlan;
   const stmts = [];
   for (const it of items) {
     const neg = -Number(it.qty);
@@ -5164,8 +5175,12 @@ export async function confirmPurchaseReturn(db, owner, rid) {
   stmts.push(db.prepare(`UPDATE purchase_returns SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`)
     .bind(Date.now(), rid, owner));
   await db.batch(stmts);
+  const pSer = await commitReturnSerials(db, owner, o, pPlan.plan, 'purchase', '');
   await bumpRevision(db, owner);
-  return { ok: true };
+  return {
+    ok: true,
+    serials: { ...pSer, shortage: pPlan.shortage || 0, warnings: pPlan.warnings && pPlan.warnings.length ? pPlan.warnings : undefined },
+  };
 }
 
 // 撤销未确认进货退货单（未过账，无库存影响）
@@ -7823,6 +7838,96 @@ export async function commitSaleSerials(db, owner, order, plan, actor = '') {
   }
   if (sns.length) await bumpRevision(db, owner);
   return { shipped, sns, failed };
+}
+
+/**
+ * 退货的序列号「先规划、后提交」两段式。
+ * 🔴 为什么拆两步：校验必须在库存过账**之前** —— 否则 SN 不合法时库存已经动了，
+ *    回滚的代价远高于前置校验（与 checkSaleSerials/commitSaleSerials 同一纪律）。
+ * kind='sale'：件从 已售/装机/售后 收回「在库」，换到退货仓并**清掉客户归属**；
+ * kind='purchase'：件从 在库 置「已退回」，记供应商（与作废回退 rollbackSerialsByRef 同口径）。
+ * 未指定 SN 时：候选件数**恰好等于**退货数量才自动认领（无歧义）；否则不回写并告警 ——
+ *    猜错一件（把 A 客户退的件记成 B 客户的）比不做更糟，宁可让用户补录。
+ */
+export async function planReturnSerials(db, owner, ord, items, kind) {
+  const isSale = kind !== 'purchase';
+  const plan = []; const warnings = []; let shortage = 0;
+  for (const it of items || []) {
+    const pid = Number(it.product_id) || 0;
+    if (!pid) continue;
+    const p = await first(db, `SELECT serial_tracked FROM products WHERE id=? AND owner=?`, [pid, owner]);
+    if (!p || Number(p.serial_tracked) !== 1) continue;   // 未启用序列号 → 零影响
+    const qty = Number(it.qty) || 0;
+    const list = normSerialList(it.serial_nos);
+    if (!list.length) {
+      const cands = isSale
+        ? await all(db, `SELECT id, sn, status FROM product_serials
+             WHERE owner=? AND product_id=? AND status IN ('sold','installed','service')
+               AND (? IS NULL OR party_id=?)
+             ORDER BY out_at ASC, id ASC`,
+            [owner, pid, ord.customer_id || null, ord.customer_id || null])
+        : await all(db, `SELECT id, sn, status FROM product_serials
+             WHERE owner=? AND product_id=? AND status='instock' AND warehouse_id=?
+             ORDER BY in_at ASC, id ASC`, [owner, pid, ord.warehouse_id]);
+      if (cands.length && cands.length === qty) {
+        for (const c of cands) plan.push({ id: c.id, sn: c.sn, productId: pid, from: c.status });
+      } else {
+        shortage += qty;
+        warnings.push(`商品#${pid} 有 ${qty} 件退货未指定序列号（候选 ${cands.length} 件无法唯一认定），件状态未回写`);
+      }
+      continue;
+    }
+    if (list.length !== qty) return { error: 'serial_qty_mismatch', product_id: pid, qty, got: list.length };
+    for (const sn of list) {
+      const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+      if (!row) return { error: 'serial_not_found', product_id: pid, sn };
+      if (Number(row.product_id) !== pid) return { error: 'serial_wrong_product', product_id: pid, sn };
+      const okFrom = isSale
+        ? ['sold', 'installed', 'service'].includes(row.status)
+        : row.status === 'instock';
+      if (!okFrom) return { error: 'serial_bad_status', product_id: pid, sn, status: row.status };
+      if (!isSale && ord.warehouse_id && row.warehouse_id
+        && Number(row.warehouse_id) !== Number(ord.warehouse_id)) {
+        return { error: 'serial_wrong_warehouse', product_id: pid, sn, warehouse_id: row.warehouse_id };
+      }
+      plan.push({ id: row.id, sn, productId: pid, from: row.status });
+    }
+  }
+  return { plan, warnings, shortage };
+}
+
+export async function commitReturnSerials(db, owner, ord, plan, kind, actor = '') {
+  const isSale = kind !== 'purchase';
+  const code = String(ord.code || '');
+  const now = Date.now();
+  let done = 0; const sns = []; const failed = [];
+  for (const s of plan || []) {
+    try {
+      if (isSale) {
+        await run(db,
+          `UPDATE product_serials SET status='instock', warehouse_id=?, party_id=NULL, party_kind='', updated_at=?
+           WHERE owner=? AND sn=?`,
+          [ord.warehouse_id ? Number(ord.warehouse_id) : null, now, owner, s.sn]);
+      } else {
+        await run(db,
+          `UPDATE product_serials SET status='returned', party_id=?, party_kind='supplier', updated_at=?
+           WHERE owner=? AND sn=?`,
+          [ord.supplier_id ? Number(ord.supplier_id) : null, now, owner, s.sn]);
+      }
+      await logSerialEvent(db, owner, {
+        serialId: s.id, sn: s.sn, etype: 'return', ref: code,
+        from: s.from, to: isSale ? 'instock' : 'returned',
+        warehouseId: ord.warehouse_id ? Number(ord.warehouse_id) : null,
+        partyId: isSale ? null : (ord.supplier_id ? Number(ord.supplier_id) : null),
+        actor, note: isSale ? '销售退货入库' : '采购退货退厂',
+      });
+      done++; sns.push(s.sn);
+    } catch (e) {
+      failed.push({ sn: s.sn, msg: String((e && e.message) || e) });
+    }
+  }
+  if (done) await bumpRevision(db, owner);
+  return { reverted: done, sns, failed };
 }
 
 /**

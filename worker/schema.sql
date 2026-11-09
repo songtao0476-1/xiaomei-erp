@@ -514,6 +514,7 @@ CREATE TABLE IF NOT EXISTS sales_return_items (
   price REAL DEFAULT 0,              -- 退货单价（通常=原销售单价）
   cost REAL DEFAULT 0,               -- 原出库单位成本
   src_item_id INTEGER,               -- 关联原 sales_items 行（溯源）
+  serial_nos TEXT,                   -- v3.93 退回的逐件序列号（逗号分隔，经 normSerialList 归一）
   FOREIGN KEY(return_id) REFERENCES sales_returns(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
@@ -580,6 +581,7 @@ CREATE TABLE IF NOT EXISTS purchase_return_items (
   qty REAL NOT NULL,
   price REAL DEFAULT 0,              -- 退货单价（通常=原采购单价）
   src_item_id INTEGER,               -- 关联原 purchase_items 行（溯源）
+  serial_nos TEXT,                   -- v3.93 退厂的逐件序列号（逗号分隔，经 normSerialList 归一）
   FOREIGN KEY(return_id) REFERENCES purchase_returns(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );

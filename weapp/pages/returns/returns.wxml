@@ -86,6 +86,11 @@
         <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
       </view>
     </view>
+    <!-- v3.93 逐件指定：销售从该客户已售件里选，采购从本仓在库件里选 -->
+    <view wx:if="{{item.tracked}}" class="serline">
+      <text class="serchip {{item.serialOk ? 'ok' : ''}}" bindtap="openSerials" data-i="{{index}}">序列号 {{item.serialCnt}}/{{item.qty}} ›</text>
+      <text class="sertip">{{item.serialOk ? '已配平' : '未指定时按候选自动认定'}}</text>
+    </view>
     <view class="sub">小计 {{f.money(item.price * item.qty)}}</view>
   </view>
   <view class="empty" wx:if="{{!lines.length}}">扫码或输入编码，添加要退货的货品</view>
@@ -95,7 +100,24 @@
     <input class="ni" placeholder="选填" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
   </view>
 
-  <view class="warnbar" wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端退货</view>
+  <view class="warnbar" wx:if="{{serialShort}}">⚠ {{serialShort}} 项追踪件未逐件指定：件数与退货数一致时自动认定，否则只入库存、件状态不变</view>
+</view>
+
+<!-- v3.93 选件抽屉 -->
+<view wx:if="{{showSerials}}" class="mask" bindtap="closeSerials">
+  <view class="sheet" catchtap="noop">
+    <view class="sh-t">{{serialTarget.name}} · 选退回件</view>
+    <view class="sh-l">退货数量 {{serialTarget.need}} 件，已选 {{serialSelected.length}} 件</view>
+    <scroll-view class="serlist" scroll-y>
+      <view class="serrow" wx:for="{{serialAvailable}}" wx:key="sn" bindtap="toggleSerial" data-sn="{{item.sn}}">
+        <text class="sn">{{item.sn}}</text>
+        <text class="on {{item.on ? '' : 'off'}}">{{item.on ? '✓' : ''}}</text>
+      </view>
+      <view class="empty" wx:if="{{serialLoading}}">加载中…</view>
+      <view class="empty" wx:elif="{{!serialAvailable.length}}">没有可选件（该客户无已售件 / 本仓无在库件）</view>
+    </scroll-view>
+    <button class="sh-close" bindtap="confirmSerials">确定</button>
+  </view>
 </view>
 
 <view wx:if="{{mode==='create'}}" class="footbar">
