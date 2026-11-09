@@ -3542,8 +3542,8 @@ function exportBatches(){
  *   登记（粘贴清单 / 区间生成）→ 出库 → 装机 → 报废 → 全程流水追溯 → 质保看板
  * 状态字典与后端 SERIAL_STATUS 一一对应，导出/标签渲染共用这一份。
  * ========================================================================== */
-const SERIAL_ST={instock:'在库',sold:'已售',installed:'已装机',service:'售后中',returned:'已退回',scrap:'已报废'};
-const SERIAL_TAG={instock:'tag-done',sold:'tag-info',installed:'tag-info',service:'tag-warn',returned:'tag-cancel',scrap:'tag-cancel'};
+const SERIAL_ST={instock:'在库',lent:'借出',sold:'已售',installed:'已装机',service:'售后中',returned:'已退回',scrap:'已报废'};
+const SERIAL_TAG={instock:'tag-done',lent:'tag-warn',sold:'tag-info',installed:'tag-info',service:'tag-warn',returned:'tag-cancel',scrap:'tag-cancel'};
 const SERIAL_EV={register:'登记',inbound:'入库',outbound:'出库',install:'装机',uninstall:'拆机',service:'售后',return:'退回',scrap:'报废',transfer:'调拨',note:'备注'};
 function snDate(ts){if(!ts)return '—';const d=new Date(Number(ts));if(isNaN(d.getTime()))return '—';const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());}
 function serialFilter(){return state.serialFilter||(state.serialFilter={page:1,q:'',status:'',warehouse_id:'',warranty_days:30});}
@@ -5180,8 +5180,10 @@ async function cancelOrder(type,id){
 /* ---------- v3.94 退货选件浮层（销售退货 / 进货退货共用） ----------
    选件是「哪个实物件要退回」的唯一真相：不指定时后端只有候选件恰好等于退货数才自动回写，
    有歧义就只动库存不动件（客户手里仍算已售 / 退厂的件仍算在库）。所以这里必须能精确选。 */
-let spState=null; // {kind:'sale'|'purchase'|'pos', i, need, rows:[{sn,meta,on}], loading}
-function spKindLines(kind){return kind==='sale'?returnLines:kind==='purchase'?purLines:posCart;}
+let spState=null; // {kind:'sale'|'purchase'|'pos'|'borrow', i, need, rows:[{sn,meta,on}], loading}
+function spKindLines(kind){return kind==='sale'?returnLines:kind==='purchase'?purLines:kind==='pos'?posCart:(brEditing.items||[]);}
+// 借出仓：与 saveBorrow 同源（先读界面上真正选中的仓，再退到 brEditing / 首个仓）
+function brWhId(){const s=$('#b_wh');const v=Number(s?s.value:0);return v||Number(brEditing.warehouse_id)||((state.cache.warehouses||[])[0]||{}).id||0;}
 // POS 收银固定第一个仓（与 posCheckout 同源，绝不能两处各写一份）
 function posWhId(){const ws=state.cache.warehouses||[];return ws.length?Number(ws[0].id):0;}
 function spChipHtml(kind,it,i){
@@ -5192,16 +5194,18 @@ function spChipHtml(kind,it,i){
 }
 function rtRefreshChip(kind,i){
   const lines=spKindLines(kind),it=lines[i];if(!it)return;
-  const sel=kind==='sale'?`#rtsc-${i}`:kind==='purchase'?`#prtsc-${i}`:`#possc-${i}`;
+  const sel=kind==='sale'?`#rtsc-${i}`:kind==='purchase'?`#prtsc-${i}`:kind==='pos'?`#possc-${i}`:`#brsc-${i}`;
   const el=$(sel);if(el)el.innerHTML=spChipHtml(kind,it,i);
 }
 async function spOpen(kind,i){
   const lines=spKindLines(kind),it=lines[i];
   if(!it)return;
   const need=Number(it.qty)||0;
-  if(need<=0)return toast('请先填写退货数量，再选件','err');
+  if(need<=0)return toast('请先填写数量，再选件','err');
   const kept=(it.serials||[]).slice();
-  spState={kind,i,need,rows:kept.map(sn=>({sn,meta:'已选',on:true})),loading:true,title:it.product_name||('#'+it.product_id)};
+  const topic=kind==='borrow'?'选择借出的序列号':kind==='pos'?'选择出库的序列号':'选择退回的序列号';
+  const unitWord=kind==='borrow'?'借出':(kind==='pos'?'出库':'退货');
+  spState={kind,i,need,rows:kept.map(sn=>({sn,meta:'已选',on:true})),loading:true,title:it.product_name||('#'+it.product_id),topic,unitWord};
   $('#spMask').classList.add('open');
   spRender();
   try{
@@ -5212,7 +5216,11 @@ async function spOpen(kind,i){
     }else if(kind==='pos'){
       // 收银卖的是本仓实物：只列本仓在库件（跨仓件 confirmSale 会判串仓）
       q='/api/serials/available?limit=200&product_id='+encodeURIComponent(it.product_id)+(posWhId()?('&warehouse_id='+posWhId()):'');
+    }else if(kind==='borrow'){
+      // 借出的必须是本仓在库件（跨仓件后端会判 serial_wrong_warehouse）
+      q='/api/serials/available?limit=200&product_id='+encodeURIComponent(it.product_id)+(brWhId()?('&warehouse_id='+brWhId()):'');
     }else{
+      // 退货：销售按该客户已售件、采购按所选退货仓在库件
       const wh=Number($('#prt_wh')?$('#prt_wh').value:0);
       q+='&status=instock'+(wh?('&warehouse_id='+wh):'');
     }
@@ -5233,8 +5241,8 @@ function spRender(){
   const ok=sel===st.need;
   $('#spBox').innerHTML=`
     <div class="sp-head">
-      <div><div class="modal-title">🎯 选择退回的序列号</div>
-        <div class="sp-meta" style="margin-top:3px">${esc(st.title||'')} · 需选 <b style="color:var(--txt)">${st.need}</b> 件（与退货数量一致）</div></div>
+      <div><div class="modal-title">🎯 ${esc(st.topic||'选择退回的序列号')}</div>
+        <div class="sp-meta" style="margin-top:3px">${esc(st.title||'')} · 需选 <b style="color:var(--txt)">${st.need}</b> 件（与${st.unitWord||'退货'}数量一致）</div></div>
       <div class="modal-x" onclick="spClose()">×</div>
     </div>
     <div class="sp-body">
@@ -5242,7 +5250,7 @@ function spRender(){
         <input id="spManual" placeholder="件不在列表里？手输/粘贴序列号（逗号或空格分隔）" style="flex:1;font-size:12px;padding:7px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg2,transparent);color:var(--txt)" onkeydown="if(event.key==='Enter')spAddManual()">
         <button class="btn btn-ghost btn-sm" onclick="spAddManual()">加入</button>
       </div>
-      ${st.loading?'<div class="empty" style="padding:26px 0"><div class="e-s">加载可退件…</div></div>'
+      ${st.loading?'<div class="empty" style="padding:26px 0"><div class="e-s">加载可选件…</div></div>'
         : st.rows.length?st.rows.map((r,ix)=>`
           <div class="sp-row ${r.on?'on':''}" onclick="spToggle(${ix})">
             <div style="min-width:0"><div class="sp-sn">${esc(r.sn)}</div>${r.meta?`<div class="sp-meta">${esc(r.meta)}</div>`:''}</div>
@@ -5261,7 +5269,7 @@ function spRender(){
 function spToggle(ix){
   const st=spState;if(!st)return;
   const r=st.rows[ix];if(!r)return;
-  if(!r.on&&st.rows.filter(x=>x.on).length>=st.need)return toast('只需选 '+st.need+' 件（与退货数量一致）','err');
+  if(!r.on&&st.rows.filter(x=>x.on).length>=st.need)return toast('只需选 '+st.need+' 件（与'+(st.unitWord||'退货')+'数量一致）','err');
   r.on=!r.on;spRender();
 }
 function spClear(){if(!spState)return;spState.rows.forEach(r=>r.on=false);spRender();}
@@ -16029,14 +16037,14 @@ async function renderBorrows(){
     </tbody></table></div></div>`;
 }
 async function openBorrowModal(){
-  brEditing={kind:'in',warehouse_id:(state.cache.warehouses[0]||{}).id||0,items:[{product_id:'',qty:1}]};
+  brEditing={kind:'in',warehouse_id:(state.cache.warehouses[0]||{}).id||0,items:[{product_id:'',qty:1,serials:[]}]};
   $('#modalTitle').textContent='新增借入/借出';
   $('#modalBody').innerHTML=`
     <div class="form-grid">
       <div><label>类型 *</label><select id="b_type" onchange="brEditing.kind=this.value"><option value="in" selected>借入（别人借给我）</option><option value="out">借出（我借给别人）</option></select></div>
       <div><label>往来单位 *</label><input id="b_party" placeholder="单位或个人名称"></div>
       <div><label>联系电话</label><input id="b_phone"></div>
-      <div><label>仓库</label><select id="b_wh">${(state.cache.warehouses||[]).map(w=>`<option value="${w.id}" ${w.id===Number(brEditing.warehouse_id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
+      <div><label>仓库</label><select id="b_wh" onchange="brWhChanged(this.value)">${(state.cache.warehouses||[]).map(w=>`<option value="${w.id}" ${w.id===Number(brEditing.warehouse_id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
       <div style="grid-column:1/-1"><label>备注</label><input id="b_note" placeholder="如：预计归还时间、经手人"></div>
     </div>
     <div class="panel-head" style="margin:12px 0 6px"><b>商品明细</b><button class="btn btn-ghost btn-sm" onclick="brAddRow()">＋ 加一行</button></div>
@@ -16044,25 +16052,78 @@ async function openBorrowModal(){
   openModal();
 }
 function brRowHtml(i,it){
+  const tracked=Number(it.serial_tracked)===1;
   return `<div class="br-row" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
-    <select style="flex:1" onchange="brEditing.items[${i}].product_id=this.value">
+    <select style="flex:1" onchange="brPickProduct(${i},this.value)">
       <option value="">选择商品</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" ${Number(it.product_id)===p.id?'selected':''}>${esc(p.name)}（${esc(p.material_code||p.sku||'')}）</option>`).join('')}
     </select>
-    <input type="number" min="1" value="${it.qty||1}" style="width:80px" onchange="brEditing.items[${i}].qty=Math.max(1,Math.floor(Number(this.value)||1))" placeholder="数量">
+    <input type="number" min="1" value="${it.qty||1}" style="width:80px" onchange="brSetQty(${i},this.value)" placeholder="数量">
+    ${tracked?`<span id="brsc-${i}">${spChipHtml('borrow',it,i)}</span>`:''}
     <button class="btn btn-ghost btn-sm" onclick="brDelRow(${i})">✕</button></div>`;
 }
-function brAddRow(){brEditing.items.push({product_id:'',qty:1});renderBrRows()}
+// 换商品必须清空已选件：型号变了，原来的件必然不属于新商品
+function brPickProduct(i,v){
+  const it=brEditing.items[i];if(!it)return;
+  const p=(state.cache.products||[]).find(x=>x.id===Number(v));
+  it.product_id=v?Number(v):'';
+  it.product_name=p?p.name:'';
+  it.serial_tracked=p&&Number(p.serial_tracked)===1?1:0;
+  it.serials=[];
+  renderBrRows();
+}
+// 改数量只裁掉多余的已选件（不能留着一堆不匹配的件让后端 400）
+function brSetQty(i,v){
+  const it=brEditing.items[i];if(!it)return;
+  it.qty=Math.max(1,Math.floor(Number(v)||1));
+  if((it.serials||[]).length>it.qty)it.serials=it.serials.slice(0,it.qty);
+  renderBrRows();
+}
+// 换仓 = 换一批实物件，已选件必须清空（否则必被 serial_wrong_warehouse 拦）
+function brWhChanged(v){
+  brEditing.warehouse_id=Number(v)||0;
+  (brEditing.items||[]).forEach(it=>{it.serials=[];});
+  renderBrRows();
+}
+function brAddRow(){brEditing.items.push({product_id:'',qty:1,serials:[]});renderBrRows()}
 function brDelRow(i){brEditing.items.splice(i,1);renderBrRows()}
 function renderBrRows(){const el=$('#brRows');if(el)el.innerHTML=(brEditing.items||[]).map((it,i)=>brRowHtml(i,it)).join('')}
+// 提交前拦截：件数与数量不一致直接挡（别等 400）；完全没选则说明后果后由用户决定
+function brSerialGuard(kind){
+  const bad=[],miss=[];
+  (brEditing.items||[]).filter(it=>it.product_id&&Number(it.qty)>0&&Number(it.serial_tracked)===1).forEach(it=>{
+    const n=(it.serials||[]).length;
+    if(n&&n!==Number(it.qty))bad.push(`${it.product_name||('#'+it.product_id)} 需${it.qty}件却选了${n}个件`);
+    if(!n)miss.push(it.product_name||('#'+it.product_id));
+  });
+  if(bad.length){toast('序列号件数与数量不一致：'+bad.join('；'),'err');return false}
+  if(!miss.length)return true;
+  const msg=kind==='out'
+    ? `有 ${miss.length} 项追踪件未指定序列号：${miss.join('、')}\n\n未指定时系统按「先入先出」代选本仓实物件并置为「借出」（回执会提示核对）；代选不到足够件时，件状态不会变 —— 那台机器仍算在库、还能被卖掉。\n\n建议点「序列号」逐台选定。仍要提交吗？`
+    : `有 ${miss.length} 项追踪件未填序列号：${miss.join('、')}\n\n借入件不填就不登记件，只动库存 —— 以后既卖不出（缺件被拦）也追溯不到。\n\n建议补填。仍要提交吗？`;
+  return confirm(msg);
+}
 async function saveBorrow(){
   const kind=brEditing.kind||$('#b_type').value;
   const party_name=($('#b_party').value||'').trim();if(!party_name){toast('请填写往来单位','err');return}
-  const items=brEditing.items.filter(it=>it.product_id&&Number(it.qty)>0).map(it=>({product_id:Number(it.product_id),qty:Number(it.qty)}));
+  if(!brSerialGuard(kind))return;
+  const items=brEditing.items.filter(it=>it.product_id&&Number(it.qty)>0).map(it=>{
+    const o={product_id:Number(it.product_id),qty:Number(it.qty)};
+    if((it.serials||[]).length)o.serial_nos=it.serials.join(',');
+    return o;
+  });
   if(!items.length){toast('请至少添加一行商品明细','err');return}
   const body={kind,party_name,party_phone:($('#b_phone').value||'').trim(),warehouse_id:Number($('#b_wh').value||0),note:($('#b_note').value||'').trim(),items};
   try{
     const r=await post('/api/borrows',body);
-    toast('已创建 '+((r&&r.id)?('#B'+r.id):'')+(kind==='in'?'（借入入库已生效，归还时自动回写）':'（借出已扣减库存，归还时自动回写）'));
+    const ser=(r&&r.serials)||{};
+    let extra='';
+    if(ser.lent>0)extra+=`；件已置「借出」${ser.lent} 台`;
+    if(ser.registered>0)extra+=`；已登记件 ${ser.registered} 台`;
+    const auto=(r&&r.warnings||[]).find(w=>w.code==='serial_auto_picked');
+    if(auto)extra+=`（其中 ${auto.count} 行由系统代选，请核对实物）`;
+    const short=(r&&r.warnings||[]).find(w=>w.code==='serial_shortage');
+    if(short)extra+=`；⚠ 有 ${short.count} 件未登记到实物，件状态未变`;
+    toast('已创建 '+((r&&r.id)?('#B'+r.id):'')+(kind==='in'?'（借入入库已生效，归还时自动回写）':'（借出已扣减库存，归还时自动回写）')+extra);
     closeModal();renderBorrows();
   }catch(e){toastErr(e)}
 }
@@ -16075,18 +16136,25 @@ async function openBorrowDetail(id){
         <div><label>仓库</label><div style="padding:8px 0">${esc(b.warehouse_name||'—')}</div></div>
         <div><label>备注</label><div style="padding:8px 0;grid-column:1/-1">${esc(b.note||'—')}</div></div>
       </div>
-      <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th>归还时间</th></tr></thead><tbody>
-        ${(b.items||[]).map(it=>`<tr><td>${esc(it.product_name||('#'+it.product_id))}</td><td class="num" style="text-align:right">${num(it.qty)}</td><td style="font-size:12px;color:var(--txt3)">${it.returned_at?fmtTime(it.returned_at):'—'}</td></tr>`).join('')||'<tr><td colspan="3"><div class="empty"><div class="e-t">无明细</div></div></td></tr>'}
+      <div class="table-wrap"><table><thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th>序列号</th><th>归还时间</th></tr></thead><tbody>
+        ${(b.items||[]).map(it=>`<tr><td>${esc(it.product_name||('#'+it.product_id))}</td><td class="num" style="text-align:right">${num(it.qty)}</td><td style="font-size:12px;color:var(--txt3);max-width:220px;word-break:break-all">${esc(it.serial_nos||'—')}</td><td style="font-size:12px;color:var(--txt3)">${it.returned_at?fmtTime(it.returned_at):'—'}</td></tr>`).join('')||'<tr><td colspan="4"><div class="empty"><div class="e-t">无明细</div></div></td></tr>'}
       </tbody></table></div></div>
     <div class="drawer-foot">${b.status==='open'?`<button class="btn btn-primary" onclick="returnBorrow(${b.id})">↩ 归还（回写库存）</button>`:''}<button class="btn btn-ghost" onclick="closeDrawer()">关闭</button></div>`;
   openDrawer();
 }
 async function returnBorrow(id){
   if(!confirm('确认该单据已归还？\n\n借入单：归还后库存回写（调减）；借出单：归还后库存回写（调增）。此操作不可撤销。'))return;
-  try{await post('/api/borrows/'+id+'/return',{});toast('已登记归还，库存已回写');closeDrawer();renderBorrows()}catch(e){toastErr(e)}
+  try{
+    const r=await post('/api/borrows/'+id+'/return',{});
+    const ser=(r&&r.serials)||{};
+    let extra='';
+    if(ser.released>0)extra+=`；件已回写 ${ser.released} 台`;
+    if(ser.unverified>0)extra+=`；⚠ ${ser.unverified} 件状态对不上未回写`;
+    toast('已登记归还，库存已回写'+extra);closeDrawer();renderBorrows();
+  }catch(e){toastErr(e)}
 }
 async function delBorrow(id){
-  if(!confirm('删除该借入借出单据？\n\n未还的借出单删除后不会自动补回库存，请确认业务已处理。'))return;
+  if(!confirm('删除该借入借出单据？\n\n库存会反向冲销；已挂在该单上的序列号会被放回（借出件收回在库、借入件置已退回）。请确认业务已处理。'))return;
   try{await del('/api/borrows/'+id);toast('已删除');closeDrawer();renderBorrows()}catch(e){toastErr(e)}
 }
 

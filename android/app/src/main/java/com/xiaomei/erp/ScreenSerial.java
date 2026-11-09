@@ -36,6 +36,7 @@ public class ScreenSerial {
     /** 序列号状态机（与后端 SERIAL_STATUS 同口径，单一真相镜像，避免两端漂移） */
     private static final String[][] STATUS_DEFS = {
         {"instock",   "在库"},
+        {"lent",      "借出"},
         {"sold",      "已售"},
         {"installed", "已装机"},
         {"service",   "售后中"},
@@ -51,7 +52,8 @@ public class ScreenSerial {
     private static String[] allowedNext(String from) {
         switch (from == null ? "" : from) {
             case "":          return new String[]{"instock"};
-            case "instock":   return new String[]{"sold", "installed", "service", "scrap", "returned"};
+            case "instock":   return new String[]{"sold", "installed", "service", "scrap", "returned", "lent"};
+            case "lent":      return new String[]{"instock", "returned", "scrap"};
             case "sold":      return new String[]{"instock", "returned", "installed", "service", "scrap"};
             case "installed": return new String[]{"service", "scrap"};
             case "service":   return new String[]{"instock", "installed", "scrap"};
@@ -230,9 +232,9 @@ public class ScreenSerial {
         JSONObject dist = st.optJSONObject("dist");
         addKpi(card, new String[]{"序列号总数", "已追踪商品"},
             new String[]{String.valueOf(st.optInt("total")), String.valueOf(st.optInt("trackedProducts"))});
-        addKpi(card, new String[]{"在库", "已售", "已装机"},
-            new String[]{String.valueOf(distInt(dist, "instock")), String.valueOf(distInt(dist, "sold")),
-                String.valueOf(distInt(dist, "installed"))});
+        addKpi(card, new String[]{"在库", "借出", "已售", "已装机"},
+            new String[]{String.valueOf(distInt(dist, "instock")), String.valueOf(distInt(dist, "lent")),
+                String.valueOf(distInt(dist, "sold")), String.valueOf(distInt(dist, "installed"))});
         addKpi(card, new String[]{"售后中", "已退回", "已报废"},
             new String[]{String.valueOf(distInt(dist, "service")), String.valueOf(distInt(dist, "returned")),
                 String.valueOf(distInt(dist, "scrap"))});

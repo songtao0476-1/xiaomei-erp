@@ -3,6 +3,7 @@
 
 var SERIAL_STATUS = {
   instock: '在库',
+  lent: '借出',
   sold: '已售',
   installed: '已装机',
   service: '售后中',
@@ -28,8 +29,8 @@ var directionLabel = function (d) {
   return d === 'in' ? '进项' : (d === 'out' ? '销项' : '');
 };
 
-// 序列化状态分布数组（固定顺序，供 KPI 渲染）
-var SERIAL_STATUS_ORDER = ['instock', 'sold', 'installed', 'service', 'returned', 'scrap'];
+// 序列化状态分布数组（固定顺序，供 KPI 渲染）—— 顺序与后端 SERIAL_STATUS 一致
+var SERIAL_STATUS_ORDER = ['instock', 'lent', 'sold', 'installed', 'service', 'returned', 'scrap'];
 var serialStatusList = function (dist) {
   var out = [];
   for (var i = 0; i < SERIAL_STATUS_ORDER.length; i++) {

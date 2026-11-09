@@ -2,13 +2,14 @@ const api = require('../../utils/request.js');
 const { ensureLogin, toast } = require('../../utils/util.js');
 
 // 状态跃迁镜像后端 SERIAL_FLOWS（serialTransit 先校验再写，界面只列后端必接受的目标，消灭"点了才 400"）
-const SERIAL_STATUS = { instock: '在库', sold: '已售', installed: '已装机', service: '售后中', returned: '已退回', scrap: '已报废' };
+const SERIAL_STATUS = { instock: '在库', lent: '借出', sold: '已售', installed: '已装机', service: '售后中', returned: '已退回', scrap: '已报废' };
 const SERIAL_FLOWS = {
   '': ['instock'],
-  instock: ['sold','installed','service','scrap','returned'],
+  instock: ['sold','installed','service','scrap','returned','lent'],
   sold: ['instock','returned','installed','service','scrap'],
   installed: ['service','scrap'],
   service: ['instock','installed','scrap'],
+  lent: ['instock','returned','scrap'],
   returned: ['instock','scrap'],
   scrap: [],
 };

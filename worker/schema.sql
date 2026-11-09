@@ -1341,6 +1341,7 @@ CREATE TABLE IF NOT EXISTS borrow_items (
   unit TEXT DEFAULT '',
   qty REAL DEFAULT 0,
   returned_qty REAL DEFAULT 0,    -- 已归还数量
+  serial_nos TEXT DEFAULT '',     -- v3.96 该行在外的序列号（借出/借入，逗号分隔）
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_borrow_items_order ON borrow_items(order_id);

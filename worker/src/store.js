@@ -7428,6 +7428,7 @@ export async function clearAlias(db, owner, scope, refId, alias = '') {
 /** 序列号状态机：值 → 中文标签 */
 export const SERIAL_STATUS = {
   instock:   '在库',
+  lent:      '借出',   // v3.96：借出给外部（不在自家仓、**不可销售**），归还回在库
   sold:      '已售',
   installed: '已装机',
   service:   '售后中',
@@ -7439,10 +7440,13 @@ const SERIAL_FLOWS = {
   '':            ['instock'],
   // v3.49 单据作废回退需要两条新跃迁：
   //   sold→instock 销售作废（货回自己仓，可再售）；instock→returned 采购作废（货退供应商）
-  instock:       ['sold', 'installed', 'service', 'scrap', 'returned'],
+  instock:       ['sold', 'installed', 'service', 'scrap', 'returned', 'lent'],
   sold:          ['instock', 'returned', 'installed', 'service', 'scrap'],
   installed:     ['service', 'scrap'],
   service:       ['instock', 'installed', 'scrap'],
+  // v3.96 借出：货在别人手里 → 只能回来（instock）、被退掉（returned）或报废；
+  //   绝不能直接卖 —— checkSaleSerials 只认 instock，所以借出件天然卖不出去
+  lent:          ['instock', 'returned', 'scrap'],
   returned:      ['instock', 'scrap'],
   scrap:         [],
 };
@@ -8606,6 +8610,139 @@ export async function getBorrowOrder(db, owner, id) {
 export async function getBorrowItems(db, orderId) {
   return all(db, `SELECT * FROM borrow_items WHERE order_id=? ORDER BY id`, [orderId]);
 }
+/**
+ * v3.96 借出/借入的序列号规划 —— **纯读校验，必须在动库存之前**（同 v3.93 退货口径：
+ * 校验不过就一分库存都不许动）。返回 { plan } 或 { error }。
+ *
+ * 借出(out)：件必须在我方仓、状态在库。显式指定优先并**严格校验**；未指定时按先入先出
+ *   代选（同 v3.92 调拨）并打 auto 标记 —— 代选是近似归属，必须在回执里明说让人核对。
+ * 借入(in)：件本来不在我方库，只有指定了 SN 才登记（不指定就只动库存并告警）。
+ */
+async function planBorrowSerials(db, owner, { kind, warehouseId, items }) {
+  const plan = [];
+  for (const it of items || []) {
+    const pid = Number(it.product_id) || 0;
+    const qty = Number(it.qty) || 0;
+    if (!pid || qty <= 0) continue;
+    const p = await first(db, `SELECT serial_tracked FROM products WHERE id=? AND owner=?`, [pid, owner]);
+    if (!p || Number(p.serial_tracked) !== 1) continue;   // 未启用序列号 → 原路径，零影响
+    const list = [...new Set(normSerialList(it.serial_nos))];
+    if (kind === 'in') {
+      if (!list.length) { plan.push({ productId: pid, qty, rows: [], sns: [], mode: 'none', shortage: qty }); continue; }
+      if (list.length !== qty) return { error: 'serial_qty_mismatch', product_id: pid, qty, got: list.length };
+      // 🔴 已存在的 SN 必须剔除：registerSerials 遇到重复会静默跳过，
+      // 但我们若把它记到这一行上，归还时就会把「我方真在库的件」误置为已退回（比不登记糟得多）
+      const fresh = [], dup = [];
+      for (const sn of list) {
+        const row = await first(db, `SELECT id FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+        if (row) dup.push(sn); else fresh.push(sn);
+      }
+      plan.push({ productId: pid, qty, rows: [], sns: fresh, dup, mode: 'register' });
+      continue;
+    }
+    if (list.length) {
+      if (list.length !== qty) return { error: 'serial_qty_mismatch', product_id: pid, qty, got: list.length };
+      const picked = [];
+      for (const sn of list) {
+        const row = await first(db,
+          `SELECT id, sn, product_id, status, warehouse_id FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+        if (!row) return { error: 'serial_not_found', product_id: pid, sn };
+        if (Number(row.product_id) !== pid) return { error: 'serial_wrong_product', product_id: pid, sn };
+        if (row.status !== 'instock') return { error: 'serial_not_instock', product_id: pid, sn, status: row.status };
+        // 串仓拦截：件有仓且与借出仓不同 → 不许借出（否则源仓还挂着它，销售时被判串仓）
+        if (row.warehouse_id && Number(row.warehouse_id) !== Number(warehouseId)) {
+          return { error: 'serial_wrong_warehouse', product_id: pid, sn, warehouse_id: row.warehouse_id };
+        }
+        picked.push(row);
+      }
+      plan.push({ productId: pid, qty, rows: picked, sns: picked.map((r) => r.sn), mode: 'explicit' });
+      continue;
+    }
+    // 未指定：先入先出代选（含老数据无仓件兜底，同 moveSerialsWarehouse）
+    let rows = await all(db,
+      `SELECT id, sn FROM product_serials
+        WHERE owner=? AND product_id=? AND status='instock' AND warehouse_id=?
+        ORDER BY in_at ASC, id ASC LIMIT ?`, [owner, pid, warehouseId, qty]);
+    if (rows.length < qty) {
+      const orphans = await all(db,
+        `SELECT id, sn FROM product_serials
+          WHERE owner=? AND product_id=? AND status='instock' AND warehouse_id IS NULL
+          ORDER BY in_at ASC, id ASC LIMIT ?`, [owner, pid, qty - rows.length]);
+      rows = rows.concat(orphans);
+    }
+    plan.push({ productId: pid, qty, rows, sns: rows.map((r) => r.sn), mode: 'auto', shortage: Math.max(0, qty - rows.length) });
+  }
+  return { plan };
+}
+
+/** 规划落地：借出件 instock→lent；借入件按登记口径新建为在库（in_ref=借用单号）。 */
+async function commitBorrowSerials(db, owner, { kind, orderId, warehouseId, plan, actor = '' }) {
+  const out = { lent: 0, registered: 0, shortage: 0, auto: 0, dup: 0, sns: [] };
+  for (const p of plan || []) {
+    if (p.mode === 'none') { out.shortage += p.shortage || 0; continue; }
+    if (p.mode === 'register') {
+      out.dup += (p.dup || []).length;
+      if (!(p.sns || []).length) continue;
+      const pv = await first(db, `SELECT warranty_months FROM products WHERE id=? AND owner=?`, [p.productId, owner]);
+      const r = await registerSerials(db, owner, {
+        productId: p.productId, warehouseId,
+        warrantyMonths: Number(pv?.warranty_months || 0),
+        snList: p.sns, inRef: 'B' + orderId, note: '借入',
+      }, actor);
+      if (r && r.error) return { error: r.error, product_id: p.productId };
+      out.registered += Number(r.created || 0);
+      out.sns.push(...p.sns);
+      continue;
+    }
+    for (const row of p.rows || []) {
+      await run(db, `UPDATE product_serials SET status='lent', updated_at=? WHERE owner=? AND id=?`,
+        [Date.now(), owner, row.id]);
+      await logSerialEvent(db, owner, {
+        serialId: row.id, sn: row.sn, etype: 'borrow_out', ref: 'B' + orderId,
+        from: 'instock', to: 'lent', warehouseId, actor,
+        note: p.mode === 'auto' ? '借出（系统按先入先出代选，请核对实物）' : '借出',
+      });
+      out.lent++;
+    }
+    if (p.mode === 'auto') out.auto++;
+    out.shortage += p.shortage || 0;
+    out.sns.push(...p.sns);
+  }
+  return out;
+}
+
+/**
+ * 归还/作废时释放某一行挂着的件：借出→回在库；借入→置已退回。
+ * 按先入先出弹出前 qty 个（该行的 serial_nos 就是「仍在外的」清单），余下的留在行上。
+ * 件不存在或状态对不上 → 跳过并计入 unverified，**绝不硬改**（乱改状态比不改更糟）。
+ */
+async function releaseBorrowSerials(db, owner, { kind, orderId, item, qty, warehouseId, actor = '', note = '' }) {
+  const all1 = normSerialList(item.serial_nos);
+  const take = Math.min(all1.length, Math.max(0, Number(qty) || 0));
+  const used = all1.slice(0, take), rest = all1.slice(take);
+  const to = kind === 'in' ? 'returned' : 'instock';
+  const expect = kind === 'in' ? 'instock' : 'lent';
+  let released = 0;
+  const skipped = [];
+  for (const sn of used) {
+    const row = await first(db, `SELECT id, sn, status FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+    if (!row || row.status !== expect) { skipped.push(sn); continue; }
+    await run(db, `UPDATE product_serials SET status=?, updated_at=? WHERE owner=? AND id=?`,
+      [to, Date.now(), owner, row.id]);
+    await logSerialEvent(db, owner, {
+      serialId: row.id, sn, etype: kind === 'in' ? 'borrow_in_return' : 'borrow_out_return',
+      ref: 'B' + orderId, from: expect, to, warehouseId, actor, note: note || (kind === 'in' ? '借入归还' : '借出归还'),
+    });
+    released++;
+  }
+  // 没释放掉的（件缺失 / 状态对不上）继续挂在行上，别让账更糊
+  const remainList = skipped.concat(rest);
+  if (take > 0) {
+    await run(db, `UPDATE borrow_items SET serial_nos=? WHERE id=?`, [remainList.join(','), item.id]);
+  }
+  return { released, unverified: skipped.length, remaining: remainList.length };
+}
+
 export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id, party_name = '', party_phone = '', note = '', created_by = '' }, items) {
   if (kind !== 'in' && kind !== 'out') return { error: 'bad_kind' };
   if (!warehouse_id) return { error: 'warehouse_required' };
@@ -8614,6 +8751,9 @@ export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id,
   if (!wh) return { error: 'bad_warehouse' };
   const badRef = await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
   if (badRef) return badRef;
+  // v3.96 序列号规划必须在动库存之前：不合法就一分库存都不动（同退货口径）
+  const pl = await planBorrowSerials(db, owner, { kind, warehouseId: warehouse_id, items });
+  if (pl.error) return pl;
   const now = Date.now();
   let total_qty = 0;
   const orderId = lid(await run(db,
@@ -8628,9 +8768,12 @@ export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id,
     const qty = Number(it.qty || 0);
     if (!(qty > 0)) continue;
     total_qty += qty;
+    // 该行在外的件 = 规划结果里的件（借出=已选定件；借入=本次登记的件）
+    const planned = (pl.plan || []).find((x) => Number(x.productId) === Number(it.product_id));
+    const sns = planned ? planned.sns.join(',') : '';
     stmts.push(db.prepare(
-      `INSERT INTO borrow_items(owner,order_id,product_id,product_name,unit,qty,returned_qty,created_at) VALUES(?,?,?,?,?,?,?,?)`)
-      .bind(owner, orderId, it.product_id, p.name, p.unit || '', qty, 0, now));
+      `INSERT INTO borrow_items(owner,order_id,product_id,product_name,unit,qty,returned_qty,serial_nos,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .bind(owner, orderId, it.product_id, p.name, p.unit || '', qty, 0, sns, now));
   }
   if (!total_qty) { await run(db, `DELETE FROM borrow_orders WHERE id=?`, [orderId]); return { error: 'items_required' }; }
   stmts.push(db.prepare(`UPDATE borrow_orders SET total_qty=? WHERE id=?`).bind(total_qty, orderId));
@@ -8647,8 +8790,20 @@ export async function createBorrowOrder(db, owner, { kind = 'out', warehouse_id,
       .bind(owner, it.product_id, warehouse_id, kind === 'in' ? 'borrow_in' : 'borrow_out', sign, orderId, now));
   }
   await db.batch(stmts);
+  // 库存已动，落实件状态（借出→借出；借入→登记为在库）
+  const ser = await commitBorrowSerials(db, owner, { kind, orderId, warehouseId: warehouse_id, plan: pl.plan, actor: created_by });
   await bumpRevision(db, owner);
-  return { ok: true, id: orderId, kind, total_qty };
+  const warnings = [];
+  if (ser.error) warnings.push({ code: ser.error, product_id: ser.product_id });
+  // 代选是近似归属，必须明说让人核对（不阻断单据：货已经实际搬走了）
+  if (Number(ser.auto) > 0) warnings.push({ code: 'serial_auto_picked', count: Number(ser.auto) });
+  if (Number(ser.shortage) > 0) warnings.push({ code: 'serial_shortage', count: Number(ser.shortage) });
+  if (Number(ser.dup) > 0) warnings.push({ code: 'serial_exists', count: Number(ser.dup) });
+  return {
+    ok: true, id: orderId, kind, total_qty,
+    serials: { lent: Number(ser.lent) || 0, registered: Number(ser.registered) || 0, shortage: Number(ser.shortage) || 0, auto: Number(ser.auto) || 0, dup: Number(ser.dup) || 0, sns: ser.sns || [] },
+    warnings: warnings.length ? warnings : undefined,
+  };
 }
 // 归还：借出归还 → 库存+ ; 借入归还 → 库存-。
 // v3.82：不传 items = 整单一次性归还（旧行为，前端零改动）；传 items=[{product_id,qty}]
@@ -8668,6 +8823,7 @@ export async function returnBorrowOrder(db, owner, id, partialItems = null) {
     if (k) byPid.set(k, (byPid.get(k) || 0) + Number(x.qty || 0));
   }
   let returnedTotal = 0, allReturned = true;
+  const releases = [];   // v3.96 待释放的件（库存批处理之后再做，避免批内批外混写）
   for (const it of items) {
     const remain = Number(it.qty) - Number(it.returned_qty);
     if (remain <= 0) continue;
@@ -8682,6 +8838,7 @@ export async function returnBorrowOrder(db, owner, id, partialItems = null) {
       `INSERT INTO stock_logs(owner,product_id,warehouse_id,type,qty_change,ref_id,created_at) VALUES(?,?,?,?,?,?,?)`)
       .bind(owner, it.product_id, o.warehouse_id, o.kind === 'in' ? 'borrow_in_return' : 'borrow_out_return', sign, id, now));
     stmts.push(db.prepare(`UPDATE borrow_items SET returned_qty = returned_qty + ? WHERE id=?`).bind(qty, it.id));
+    releases.push({ item: it, qty });
     returnedTotal += qty;
     if (qty < remain) allReturned = false;
   }
@@ -8689,8 +8846,19 @@ export async function returnBorrowOrder(db, owner, id, partialItems = null) {
   stmts.push(db.prepare(`UPDATE borrow_orders SET status=?, returned_qty=returned_qty+?, returned_at=? WHERE id=? AND owner=?`)
     .bind(allReturned ? 'closed' : 'open', returnedTotal, allReturned ? now : null, id, owner));
   await db.batch(stmts);
+  // v3.96 借出归还 → 件回在库（可再售）；借入归还 → 件置已退回
+  let serReleased = 0, serUnverified = 0;
+  for (const r of releases) {
+    const x = await releaseBorrowSerials(db, owner, {
+      kind: o.kind, orderId: id, item: r.item, qty: r.qty,
+      warehouseId: o.warehouse_id, actor: '', note: o.kind === 'in' ? '借入归还' : '借出归还',
+    });
+    serReleased += x.released; serUnverified += x.unverified;
+  }
   await bumpRevision(db, owner);
-  return { ok: true, returned_qty: returnedTotal, closed: allReturned };
+  const warnings = [];
+  if (serUnverified > 0) warnings.push({ code: 'serial_unverified', count: serUnverified });
+  return { ok: true, returned_qty: returnedTotal, closed: allReturned, serials: { released: serReleased, unverified: serUnverified }, warnings: warnings.length ? warnings : undefined };
 }
 // 删除/作废借入借出单：仅 open 且未部分归还；反向冲销库存
 export async function deleteBorrowOrder(db, owner, id) {
@@ -8714,8 +8882,22 @@ export async function deleteBorrowOrder(db, owner, id) {
   stmts.push(db.prepare(`DELETE FROM borrow_items WHERE order_id=?`).bind(id));
   stmts.push(db.prepare(`DELETE FROM borrow_orders WHERE id=? AND owner=?`).bind(id, owner));
   await db.batch(stmts);
+  // v3.96 作废同样要放件：借出件收回在库（否则永远卡在「借出」再也卖不了）；
+  // 借入件置已退回。items 已在内存里，行被删掉也不影响按 SN 改件状态。
+  let serReleased = 0, serUnverified = 0;
+  for (const it of items) {
+    const x = await releaseBorrowSerials(db, owner, {
+      kind: o.kind, orderId: id, item: it, qty: Number(it.qty),
+      warehouseId: o.warehouse_id, actor: '', note: '借用单作废',
+    });
+    serReleased += x.released; serUnverified += x.unverified;
+  }
   await bumpRevision(db, owner);
-  return { ok: true };
+  return {
+    ok: true,
+    serials: { released: serReleased, unverified: serUnverified },
+    warnings: serUnverified > 0 ? [{ code: 'serial_unverified', count: serUnverified }] : undefined,
+  };
 }
 
 // ============================================================================

@@ -77,7 +77,10 @@ const db = freshDb();
   t('warrantyUntil 月末对齐（1/31 + 1 月 = 2/28）', warrantyUntil(d.getTime(), 1) === '2025-02-28', warrantyUntil(d.getTime(), 1));
   t('warrantyUntil 跨年（2025-11-30 + 3 月 = 2026-02-28）',
     warrantyUntil(Date.UTC(2025, 10, 30), 3) === '2026-02-28', warrantyUntil(Date.UTC(2025, 10, 30), 3));
-  t('状态字典含 6 个状态', Object.keys(SERIAL_STATUS).length === 6, String(Object.keys(SERIAL_STATUS).length));
+  // v3.96 新增 lent（借出）→ 6 变 7。用显式集合断言，避免「数字对上但状态写错」
+  const stKeys = Object.keys(SERIAL_STATUS).sort().join(',');
+  t('状态字典含全部 7 个状态（含借出 lent）',
+    stKeys === ['instock', 'lent', 'sold', 'installed', 'service', 'returned', 'scrap'].sort().join(','), stKeys);
 }
 
 /* ---------------- ③ 批量登记 ---------------- */
@@ -200,7 +203,7 @@ const db = freshDb();
   t('按仓库筛选', byWh.rows.every((r) => r.warehouse_id === 2), '');
   const st = await serialStats(db, 101, { dueDays: 30 });
   t('统计总数与列表一致', st.total === all.total, `${st.total} vs ${all.total}`);
-  t('统计含 6 个状态分布', Object.keys(st.dist).length === 6);
+  t('统计覆盖全部 7 个状态分布（含借出）', Object.keys(st.dist).length === 7, String(Object.keys(st.dist).length));
   t('已启用序列号的商品数 = 1', st.trackedProducts === 1, String(st.trackedProducts));
   const wq = await serialWarranty(db, 101, { days: 400 });
   t('质保看板能查到 12 个月到期的件', (wq.rows || []).length >= 1, String((wq.rows || []).length));
