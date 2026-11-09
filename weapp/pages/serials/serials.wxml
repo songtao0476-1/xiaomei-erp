@@ -7,6 +7,11 @@
   </view>
   <button class="btn-ghost sch" bindtap="onSearch">查 询</button>
 
+  <view class="acts">
+    <view class="act" bindtap="openReg">＋ 登记序列号</view>
+    <view class="act ghost" bindtap="openTransit">⇄ 变更状态</view>
+  </view>
+
   <!-- 状态概览 -->
   <view class="section-title" wx:if="{{stats}}">序列号总览</view>
   <view class="kpis" wx:if="{{stats}}">
@@ -84,7 +89,67 @@
         </view>
       </view>
 
-      <view class="close" bindtap="closeDetail">关 闭</view>
+      <view class="actrow" wx:if="{{detail}}">
+        <view class="close sm" bindtap="openTransitFromDetail">变更状态</view>
+        <view class="close" bindtap="closeDetail">关 闭</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 登记抽屉 -->
+  <view class="mask" wx:if="{{showReg}}" bindtap="closeReg">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">登记序列号<text class="x" bindtap="closeReg">✕</text></view>
+      <view class="form">
+        <view class="fl"><text class="flk">商品</text>
+          <picker mode="selector" range="{{prodNames}}" value="{{prodIndex}}" bindchange="onProdChange">
+            <view class="fp">{{prodNames[prodIndex+1] || '请选择商品'}}</view>
+          </picker>
+        </view>
+        <view class="fl"><text class="flk">仓库</text>
+          <picker mode="selector" range="{{whNames}}" value="{{whIndex}}" bindchange="onWhChange">
+            <view class="fp">{{whNames[whIndex+1] || '请选择仓库'}}</view>
+          </picker>
+        </view>
+        <view class="fl"><text class="flk">质保(月)</text><input class="fi" type="number" placeholder="0" value="{{regWarranty}}" data-f="regWarranty" bindinput="onRegField" /></view>
+        <view class="fl"><text class="flk">区间生成</text><switch checked="{{regUseRange}}" bindchange="onRegSwitch" /></view>
+        <block wx:if="{{regUseRange}}">
+          <view class="fl"><text class="flk">前缀</text><input class="fi" placeholder="如 SN-" value="{{regPrefix}}" data-f="regPrefix" bindinput="onRegField" /></view>
+          <view class="row3">
+            <view class="fl"><text class="flk">起</text><input class="fi" type="number" placeholder="1" value="{{regStart}}" data-f="regStart" bindinput="onRegField" /></view>
+            <view class="fl"><text class="flk">止</text><input class="fi" type="number" placeholder="100" value="{{regEnd}}" data-f="regEnd" bindinput="onRegField" /></view>
+            <view class="fl"><text class="flk">补零</text><input class="fi" type="number" placeholder="0" value="{{regPad}}" data-f="regPad" bindinput="onRegField" /></view>
+          </view>
+        </block>
+        <block wx:else>
+          <view class="fl col"><text class="flk">序列号（每行 / 逗号分隔，可扫码追加）</text>
+            <textarea class="ta" placeholder="SN001&#10;SN002" value="{{regSnText}}" data-f="regSnText" bindinput="onRegField" />
+            <view class="scanadd" bindtap="regScan">📷 扫码追加</view>
+          </view>
+        </block>
+      </view>
+      <view class="submit" bindtap="submitReg">{{regSubmitting ? '登记中…' : '确 认 登 记'}}</view>
+      <view class="res" wx:if="{{regResult}}">登记 {{regResult.created}} 件 · 跳过 {{regResult.skipped.length}} 件 · 失败 {{regResult.errors.length}} 件<text wx:if="{{regResult.productName}}"> · {{regResult.productName}}</text></view>
+    </view>
+  </view>
+
+  <!-- 变更状态抽屉 -->
+  <view class="mask" wx:if="{{showTransit}}" bindtap="closeTransit">
+    <view class="sheet" catchtap="noop">
+      <view class="dh">变更序列号状态<text class="x" bindtap="closeTransit">✕</text></view>
+      <view class="form">
+        <view class="fl"><text class="flk">序列号</text><input class="fi" placeholder="输入或扫码" value="{{trSn}}" data-f="trSn" bindinput="onTrField" /><text class="scanadd sm" bindtap="trScan">📷</text></view>
+        <view class="lk" wx:if="{{trTrace}}" bindtap="trLookup">当前：{{trTrace.sn}} · {{trTrace.product}} · {{trTrace.statusLabel}}（点击重新查询）</view>
+        <view class="fl col" wx:if="{{trTargets.length}}"><text class="flk">目标状态</text>
+          <view class="targets">
+            <view class="tg {{trTo===item.key ? 'on' : ''}}" wx:for="{{trTargets}}" wx:key="key" data-k="{{item.key}}" bindtap="onTrTarget">{{item.label}}</view>
+          </view>
+        </view>
+        <view class="fl" wx:if="{{trTargets.length}}"><text class="flk">单据号</text><input class="fi" placeholder="可选" value="{{trRef}}" data-f="trRef" bindinput="onTrField" /></view>
+        <view class="fl col" wx:if="{{trTargets.length}}"><text class="flk">备注</text><input class="fi" placeholder="可选" value="{{trNote}}" data-f="trNote" bindinput="onTrField" /></view>
+      </view>
+      <view class="submit" wx:if="{{trTargets.length}}" bindtap="submitTransit">{{trSubmitting ? '处理中…' : '确 认 变 更'}}</view>
+      <view class="res" wx:if="{{trResult}}">已变更：{{trResult.from}} → {{trResult.to}}</view>
     </view>
   </view>
 </view>

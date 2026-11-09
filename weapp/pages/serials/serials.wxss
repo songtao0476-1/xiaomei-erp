@@ -45,10 +45,38 @@
 .stag { font-size: 20rpx; color: var(--txt3); }
 .empty.sm { padding: 24rpx 0; font-size: 23rpx; }
 
+/* 写操作入口 */
+.acts { display: flex; gap: 16rpx; margin-top: 18rpx; }
+.act { flex: 1; text-align: center; padding: 22rpx; border-radius: 14rpx; font-size: 28rpx; font-weight: 700; color: #fff; background: linear-gradient(120deg, var(--red), var(--red-deep)); }
+.act.ghost { background: #fff; color: var(--red); border: 2rpx solid var(--red); }
+
+/* 表单 */
+.form { margin: 18rpx 0 8rpx; }
+.fl { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0; border-bottom: 1rpx solid var(--line); }
+.fl.col { flex-direction: column; align-items: stretch; }
+.flk { width: 150rpx; flex-shrink: 0; font-size: 26rpx; color: var(--txt3); }
+.fp { flex: 1; font-size: 27rpx; color: var(--txt); padding: 10rpx 0; }
+.fi { flex: 1; font-size: 27rpx; color: var(--txt); background: #f2f3f5; border-radius: 10rpx; padding: 16rpx 18rpx; }
+.ta { width: 100%; min-height: 180rpx; font-size: 27rpx; color: var(--txt); background: #f2f3f5; border-radius: 10rpx; padding: 16rpx 18rpx; box-sizing: border-box; margin-top: 10rpx; }
+.row3 { display: flex; gap: 14rpx; }
+.row3 .fl { flex: 1; flex-direction: column; align-items: stretch; border-bottom: none; }
+.row3 .flk { width: auto; }
+.scanadd { align-self: flex-start; margin-top: 10rpx; font-size: 24rpx; color: var(--red); background: #fff0f1; border-radius: 10rpx; padding: 12rpx 20rpx; }
+.scanadd.sm { margin: 0 0 0 12rpx; padding: 8rpx 16rpx; }
+.lk { font-size: 24rpx; color: var(--txt2); background: #f6f7f9; border-radius: 10rpx; padding: 14rpx 18rpx; margin: 4rpx 0 12rpx; }
+.targets { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 10rpx; }
+.tg { font-size: 26rpx; color: var(--txt2); background: #f2f3f5; border-radius: 10rpx; padding: 14rpx 24rpx; }
+.tg.on { color: #fff; background: linear-gradient(120deg, var(--red), var(--red-deep)); font-weight: 700; }
+.submit { margin-top: 18rpx; background: linear-gradient(120deg, var(--red), var(--red-deep)); color: #fff; text-align: center; border-radius: 14rpx; padding: 24rpx; font-size: 30rpx; font-weight: 700; }
+.res { margin-top: 14rpx; font-size: 24rpx; color: var(--ok); text-align: center; }
+.actrow { display: flex; gap: 16rpx; margin-top: 24rpx; }
+.close.sm { flex: 1; background: #f2f3f5; color: var(--txt2); text-align: center; border-radius: 14rpx; padding: 22rpx; font-size: 28rpx; font-weight: 700; }
+
 /* 抽屉 */
 .mask { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 50; display: flex; align-items: flex-end; }
-.sheet { width: 100%; max-height: 86vh; overflow-y: auto; background: #fff; border-radius: 28rpx 28rpx 0 0; padding: 32rpx; }
+.sheet { width: 100%; max-height: 86vh; overflow-y: auto; background: #fff; border-radius: 28rpx 28rpx 0 0; padding: 32rpx; position: relative; }
 .dh { font-size: 30rpx; font-weight: 800; }
+.x { position: absolute; right: 0; top: 0; font-size: 30rpx; color: var(--txt3); padding: 8rpx 12rpx; }
 .dr { display: flex; padding: 12rpx 0; border-bottom: 1rpx solid var(--line); font-size: 26rpx; }
 .dk { width: 140rpx; color: var(--txt3); flex-shrink: 0; }
 .dv { flex: 1; color: var(--txt); }
