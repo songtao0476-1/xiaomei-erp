@@ -26,7 +26,7 @@ import {
   createAssembleOrder, listAssembleOrders, getAssembleOrder, deleteAssembleOrder, confirmAssembleOrder,
   addIncome, updateIncome, voidIncome, listIncomes, incomesByCategory,
   addFundTransfer, listFundTransfers, voidFundTransfer,
-  bulkImportProducts, bulkImportParties,
+  bulkImportProducts, bulkImportParties, normalizePartyTable,
   listPurchases, getPurchase, getPurchaseItems, purchasePrintData, createPurchase, updatePurchase, confirmPurchase, cancelPurchase,
   listSales, getSale, getSaleItems, salePrintData, createSale, updateSale, confirmSale, cancelSale,
   bumpSalePrintCount, bumpPurchasePrintCount, listPrintLogs,
@@ -1497,11 +1497,16 @@ export default {
     }
     // 客户/供应商批量导入（v3.70）：POST /api/parties/bulk?table=customers|suppliers
     if (p === '/api/parties/bulk' && method === 'POST') {
-      const table = url.searchParams.get('table') || 'customers';
+      const b = await body(request);
+      // v3.86：table 兼容 query 与 body，且兼容前端 UI 的单数 customer/supplier。
+      // 历史实现只读 query 且默认 'customers' ⇒ 选「供应商」导入时返回 200/imported:1
+      // 却全写进 customers 表，连权限校验与实时通知都走错模块（静默数据错表）。
+      // 缺省仍按客户导入（兼容不带 table 的旧客户端），只有显式非法值才拒绝。
+      const table = normalizePartyTable(url.searchParams.get('table') || (b && b.table) || 'customers');
+      if (!table) return fail('导入类型不合法', 400);
       const perm = table === 'suppliers' ? 'purchase' : 'sales';
       if (!(await may(perm, 'create'))) return fail('no_permission', 403);
-      const b = await body(request);
-      const r = await bulkImportParties(db, wsid, table, b.rows || []);
+      const r = await bulkImportParties(db, wsid, table, (b && b.rows) || []);
       if (r.error) return fail(r.error, 400);
       notify(env, wsid, table === 'suppliers' ? 'suppliers' : 'customers');
       return json(r);

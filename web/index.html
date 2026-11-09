@@ -6453,7 +6453,7 @@ async function doPartiesBulkImport(){
   const tierSel=$('#impPartyTier');
   const tier_id=tierSel&&tierSel.value?Number(tierSel.value):null;
   try{
-    const res=await post('/api/parties/bulk',{table:partiesBulkType,rows:tier_id?rows.map(r=>({...r,tier_id})):rows});
+    const res=await post('/api/parties/bulk?table='+(partiesBulkType==='supplier'?'suppliers':'customers'),{table:partiesBulkType,rows:tier_id?rows.map(r=>({...r,tier_id})):rows});
     closeModal();
     const ok=res.imported||0,fail=res.failed||0;
     let msg=`✅ 成功导入 ${ok} 个${partiesBulkType==='customer'?'客户':'供应商'}`;

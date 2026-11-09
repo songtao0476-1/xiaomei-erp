@@ -8139,8 +8139,18 @@ export async function bulkImportProducts(db, owner, rows) {
   return { ok: true, imported, failed: errors.length, errors };
 }
 // 客户/供应商批量导入：rows=[{name,contact,phone,note,address,tier_id}]
+// v3.86 往来单位导入类型归一（单一真相源）。
+// 前端 UI/模板用单数 customer/supplier，物理表与后端历史校验用复数
+// customers/suppliers；两侧错配时旧实现会静默把供应商写进 customers 表。
+export function normalizePartyTable(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  if (s === 'customer' || s === 'customers') return 'customers';
+  if (s === 'supplier' || s === 'suppliers') return 'suppliers';
+  return null;
+}
 export async function bulkImportParties(db, owner, table, rows) {
-  if (table !== 'customers' && table !== 'suppliers') return { error: 'table_invalid' };
+  const t = normalizePartyTable(table);
+  if (!t) return { error: 'table_invalid' };
   if (!Array.isArray(rows) || !rows.length) return { error: 'rows_empty' };
   let imported = 0;
   const errors = [];
@@ -8148,7 +8158,7 @@ export async function bulkImportParties(db, owner, table, rows) {
     const row = rows[i] || {};
     if (!String(row.name || '').trim()) { errors.push({ row: i + 2, msg: '缺少名称' }); continue; }
     try {
-      const id = await createParty(db, table, owner, {
+      const id = await createParty(db, t, owner, {
         name: String(row.name).trim(), contact: row.contact, phone: row.phone, note: row.note, address: row.address, tier_id: row.tier_id,
       });
       if (id && typeof id === 'object' && id.error) { errors.push({ row: i + 2, msg: id.error }); continue; }
