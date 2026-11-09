@@ -214,6 +214,15 @@ const SVC_ERR = {
   over_settle: '核销金额超过未核销余额', has_settlement: '该发票已有核销记录，请先反核销再作废',
   payment_not_found: '关联的收付款单不存在', payment_voided: '关联的收付款单已作废',
   payment_dir_mismatch: '收付款单方向与发票不符（销项配收款 / 进项配付款）', bad_direction: '发票方向参数不合法',
+  // v3.85 写操作业务失败统一 4xx：后端直接给中文，三端不必各维护一份映射
+  target_not_found: '目标不存在或已被删除', machine_no_required: '请填写机号',
+  bad_ref_type: '该单据类型不支持审批', already_pending: '该单据已提交审批，请勿重复提交',
+  not_pending: '该审批已处理，请勿重复操作', name_required: '请填写模板名称',
+  customer_required: '请选择客户', invalid_alias: '别名不合法',
+  alias_store_unavailable: '别名存储暂不可用', not_saved: '别名未保存',
+  invalid: '别名内容不合法', alias_too_short: '别名太短', invalid_scope: '别名作用域不合法',
+  ref_not_found: '关联的商品或往来单位不存在', same_as_name: '别名与名称相同，无需保存',
+  name_conflict: '别名与其它名称冲突',
 };
 function svcErrMsg(r) {
   const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
@@ -225,6 +234,21 @@ function svcErrMsg(r) {
   if (r && r.error === 'unsettled_first' && r.due !== undefined) return `工单尚欠 ${r.due}，先核销收款再完工`;
   if (r && r.error === 'unsettled' && r.due !== undefined) return `工单尚欠 ${r.due}`;
   return base;
+}
+
+// v3.85 写操作结果统一出口。🔴 小程序 / 安卓客户端只看 HTTP status：
+// 200 + {error} 或 200 + {ok:false} 会被当成成功 ⇒ 界面显示「已保存」但库里没写，
+// 且不报错、日志无异常。所有写路由直接返回 store 结果时必须走 wr()，
+// 业务失败一律 400 并复用 SVC_ERR 给中文；成功原样返回。
+function wr(r) {
+  if (r && typeof r === 'object' && (r.error || r.skipped || r.ok === false || r.ok === 0 || r.success === false)) {
+    const code = r.error || r.skipped || 'target_not_found';
+    // SVC_ERR.not_found 是工单模块的「工单不存在」；审批/模板/关怀等非工单写操作
+    // 借这个码会显示错对象，统一换成通用文案（工单路由自有 svcErrMsg 不受影响）。
+    const msg = code === 'not_found' ? SVC_ERR.target_not_found : svcErrMsg({ ...r, error: code });
+    return fail(msg, 400, r.skipped ? { skipped: r.skipped } : {});
+  }
+  return json(r);
 }
 
 function openStream(request, env, owner) {
@@ -2749,8 +2773,7 @@ export default {
       if (!(await may(isParty ? 'parties' : 'products', 'create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
       const r = await learnAlias(db, wsid, b.scope, b.ref_id, b.alias, b.raw || '');
-      if (!r.ok) return json({ ok: false, skipped: r.skipped || 'not_saved' });
-      return json(r);
+      return wr(r);
     }
     // v3.43 别名台账：列出（可按 scope 过滤）/ 忘记
     if (p === '/api/ai/aliases' && method === 'GET') {
@@ -2762,7 +2785,7 @@ export default {
       const isParty = b.scope === 'customer' || b.scope === 'supplier';
       if (!(await may(isParty ? 'parties' : 'products', 'create'))) return fail('no_permission', 403);
       if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
-      return json(await clearAlias(db, wsid, b.scope, b.ref_id, b.alias || ''));
+      return wr(await clearAlias(db, wsid, b.scope, b.ref_id, b.alias || ''));
     }
     if (p === '/api/logs/stock' && method === 'GET') {
       const r = await listStockLogs(db, wsid, {
@@ -2836,13 +2859,13 @@ export default {
       const sp = await getSysParams(db, wsid);
       if (!sp.approval_enabled) return fail('approval_disabled', 403, '审批总开关已关闭');
       const b = await body(request);
-      return json(await submitApproval(db, wsid, { ...b, operator_id: wsid, operator_name: (url.searchParams.get('op') || '') }));
+      return wr(await submitApproval(db, wsid, { ...b, operator_id: wsid, operator_name: (url.searchParams.get('op') || '') }));
     }
     if (p === '/api/approvals/review' && method === 'POST') {
       // v3.76 审批权限：管理员/店长（owner / admin / editor）可审，普通成员不可审
       if (wsGate.role !== 'owner' && wsGate.role !== 'admin' && wsGate.role !== 'editor') return fail('no_permission', 403);
       const b = await body(request);
-      return json(await reviewApproval(db, wsid, Number(b.id || 0), { approve: !!b.approve, note: b.note || '', operator_id: wsid, operator_name: b.operator_name || '' }));
+      return wr(await reviewApproval(db, wsid, Number(b.id || 0), { approve: !!b.approve, note: b.note || '', operator_id: wsid, operator_name: b.operator_name || '' }));
     }
     if (p === '/api/approvals/logs' && method === 'GET') {
       return json({ rows: await listApprovalLogs(db, wsid, { ref_type: String(url.searchParams.get('ref_type') || ''), ref_id: Number(url.searchParams.get('ref_id') || 0) }) });
@@ -2872,7 +2895,7 @@ export default {
     if (p === '/api/doc-templates' && method === 'GET') return json({ rows: await listDocTemplates(db, wsid, { ref_type: String(url.searchParams.get('ref_type') || '') }) });
     if (p === '/api/doc-templates' && method === 'POST') {
       const b = await body(request);
-      return json(await saveDocTemplate(db, wsid, b));
+      return wr(await saveDocTemplate(db, wsid, b));
     }
     if (p === '/api/doc-templates/delete' && method === 'POST') {
       const b = await body(request);
@@ -2901,7 +2924,7 @@ export default {
     }
     if (p === '/api/care/records' && method === 'POST') {
       const b = await body(request);
-      return json(await saveCareRecord(db, wsid, { ...b, operator_id: wsid }));
+      return wr(await saveCareRecord(db, wsid, { ...b, operator_id: wsid }));
     }
 
     // ================= 数据回收站（v3.76 / 037）=================
@@ -3175,7 +3198,7 @@ export default {
       if (!(await may('machines','create'))) return fail('no_permission', 403);
       const b = await body(request);
       const r = await createMachine(db, wsid, b);
-      if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
+      if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : svcErrMsg(r), 400);
       notify(env, wsid, 'machines'); return json(r);
     }
     {
@@ -3185,7 +3208,7 @@ export default {
           if (!(await may('machines','edit'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await updateMachine(db, wsid, +m[1], b);
-          if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : r.error, 400);
+          if (r.error) return fail(r.error === 'dup' ? '该机号已存在' : svcErrMsg(r), 400);
           notify(env, wsid, 'machines'); return json({ ok: true });
         }
         if (method === 'DELETE') {
@@ -3651,6 +3674,7 @@ export default {
         // v3.82：store 判的是单数 customer|supplier，路由原先直接传复数 m[1]，
         // 导致「设置供应商额度」写进 customers 表覆盖同 id 客户额度。
         const r = await setPartyCreditLimit(db, wsid, m[1] === 'suppliers' ? 'supplier' : 'customer', +m[2], b.limit);
+        if (!r.ok) return wr(r);
         notify(env, wsid, 'crm'); return json(r);
       }
     }
@@ -3681,6 +3705,7 @@ export default {
       if (m && method === 'DELETE') {
         if (!(await may('finance','delete'))) return fail('no_permission', 403);
         const r = await deleteMonthlyGoal(db, wsid, +m[1]);
+        if (!r.ok) return wr(r);
         notify(env, wsid, 'reports'); return json(r);
       }
     }

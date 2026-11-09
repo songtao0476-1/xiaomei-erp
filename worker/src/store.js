@@ -6053,6 +6053,9 @@ export async function listMachines(db, owner, { q = '', status = '', modelId = '
   return { rows, page, pageSize, total: cntRow ? cntRow.c : 0 };
 }
 export async function createMachine(db, owner, data) {
+  // v3.85：machine_no 是 NOT NULL。缺参此前直接冒泡成 500（真 D1 / 本地都会炸），
+  // 而客户端只看 HTTP status ⇒ 提前返回业务错误，路由已有 r.error → 400。
+  if (!data.machine_no || !String(data.machine_no).trim()) return { error: 'machine_no_required' };
   // v3.28 账套引用校验：机型/客户/仓库须属本账套
   const badRef = await assertOwnedRefs(db, owner, [
     ['machine_models', data.model_id, '机型'],
@@ -6072,6 +6075,8 @@ export async function createMachine(db, owner, data) {
   return { id: lid(r), ok: true };
 }
 export async function updateMachine(db, owner, id, data) {
+  // v3.85：显式把必填机号改成空值会把 NOT NULL 列写成 NULL ⇒ 500，同 createMachine。
+  if ('machine_no' in data && (!data.machine_no || !String(data.machine_no).trim())) return { error: 'machine_no_required' };
   if (data.machine_no) {
     const dup = await first(db, `SELECT id FROM machines WHERE owner=? AND machine_no=? AND id<>?`, [owner, data.machine_no, id]);
     if (dup) return { error: 'dup' };
