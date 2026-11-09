@@ -16041,7 +16041,7 @@ async function openBorrowModal(){
   $('#modalTitle').textContent='新增借入/借出';
   $('#modalBody').innerHTML=`
     <div class="form-grid">
-      <div><label>类型 *</label><select id="b_type" onchange="brEditing.kind=this.value"><option value="in" selected>借入（别人借给我）</option><option value="out">借出（我借给别人）</option></select></div>
+      <div><label>类型 *</label><select id="b_type" onchange="brKindChanged(this.value)"><option value="in" selected>借入（别人借给我）</option><option value="out">借出（我借给别人）</option></select></div>
       <div><label>往来单位 *</label><input id="b_party" placeholder="单位或个人名称"></div>
       <div><label>联系电话</label><input id="b_phone"></div>
       <div><label>仓库</label><select id="b_wh" onchange="brWhChanged(this.value)">${(state.cache.warehouses||[]).map(w=>`<option value="${w.id}" ${w.id===Number(brEditing.warehouse_id)?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
@@ -16053,13 +16053,22 @@ async function openBorrowModal(){
 }
 function brRowHtml(i,it){
   const tracked=Number(it.serial_tracked)===1;
+  const isOut=(brEditing.kind||'in')==='out';
+  // 借出：从本仓在库件里挑（芯片）；借入：件还不存在，只能手输 —— 给「选件」会让人误选成自家已登记的件
+  const cell=tracked?(isOut?`<span id="brsc-${i}">${spChipHtml('borrow',it,i)}</span>`
+    :`<input placeholder="序列号（逗号分隔）" value="${esc((it.serials||[]).join(','))}" style="width:170px;font-size:12px" oninput="brSetSerials(${i},this.value)">`):'';
   return `<div class="br-row" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
     <select style="flex:1" onchange="brPickProduct(${i},this.value)">
       <option value="">选择商品</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" ${Number(it.product_id)===p.id?'selected':''}>${esc(p.name)}（${esc(p.material_code||p.sku||'')}）</option>`).join('')}
     </select>
     <input type="number" min="1" value="${it.qty||1}" style="width:80px" onchange="brSetQty(${i},this.value)" placeholder="数量">
-    ${tracked?`<span id="brsc-${i}">${spChipHtml('borrow',it,i)}</span>`:''}
+    ${cell}
     <button class="btn btn-ghost btn-sm" onclick="brDelRow(${i})">✕</button></div>`;
+}
+// 借入行手输序列号：不重渲染（否则输入框失焦），只更新数据，提交时统一校验
+function brSetSerials(i,v){
+  const it=brEditing.items[i];if(!it)return;
+  it.serials=String(v||'').toUpperCase().split(/[\s,，;；]+/).map(s=>s.trim()).filter(Boolean);
 }
 // 换商品必须清空已选件：型号变了，原来的件必然不属于新商品
 function brPickProduct(i,v){
@@ -16081,6 +16090,12 @@ function brSetQty(i,v){
 // 换仓 = 换一批实物件，已选件必须清空（否则必被 serial_wrong_warehouse 拦）
 function brWhChanged(v){
   brEditing.warehouse_id=Number(v)||0;
+  (brEditing.items||[]).forEach(it=>{it.serials=[];});
+  renderBrRows();
+}
+// 切换借入/借出：录入方式不同（借入手输新件、借出从在库件里挑），已填内容必须清空
+function brKindChanged(v){
+  brEditing.kind=v;
   (brEditing.items||[]).forEach(it=>{it.serials=[];});
   renderBrRows();
 }

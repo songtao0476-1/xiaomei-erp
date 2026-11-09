@@ -71,9 +71,15 @@ async function main() {
     String(invoiceOverdueDays({ ...base, due_date: YESTERDAY })));
   t('② 一周前到期 → 逾期 7 天', invoiceOverdueDays({ ...base, due_date: LAST_WEEK }) === 7,
     String(invoiceOverdueDays({ ...base, due_date: LAST_WEEK })));
+  // 🔴 不能用 now + 1 小时验证「与调用时刻无关」：23:00 之后加 1 小时就跨到明天，
+  //    TODAY 变成「昨天」→ 逾期 1 天，本断言每天 23:00~24:00 必红。
+  //    改成取当天首/末两个极值（都落在同一个本地日内），任何时刻跑都稳定。
+  const todayStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
+  const todayEnd = todayStart + DAY - 1;
   t('③ 今天到期 → 0（当天不算逾期，且与调用时刻无关）',
     invoiceOverdueDays({ ...base, due_date: TODAY }) === 0
-    && invoiceOverdueDays({ ...base, due_date: TODAY }, now + 3600 * 1000) === 0);
+    && invoiceOverdueDays({ ...base, due_date: TODAY }, todayStart + 1) === 0
+    && invoiceOverdueDays({ ...base, due_date: TODAY }, todayEnd) === 0);
   t('④ 明天到期 → 0', invoiceOverdueDays({ ...base, due_date: TOMORROW }) === 0);
   t('⑤ 无到期日 → 0', invoiceOverdueDays({ ...base, due_date: null }) === 0);
   t('⑥ 非法日期串 → 0', invoiceOverdueDays({ ...base, due_date: '2024/01/01' }) === 0);

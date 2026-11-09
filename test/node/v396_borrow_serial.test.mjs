@@ -47,6 +47,8 @@ t('四端字典都有 lent（漏一处界面就少一个状态）',
   && WX_DICT.includes("lent: '借出'") && WEB.includes("lent:'借出'") && ANDROID.includes('"lent",      "借出"'));
 t('Web 借用弹窗接了选件（芯片 + 守卫 + 换仓清空）',
   WEB.includes("spChipHtml('borrow'") && WEB.includes('brSerialGuard') && WEB.includes('brWhChanged'));
+t('借出才给选件、借入只能手输（借入给选件会误选成自家已登记的件）',
+  WEB.includes('brSetSerials') && WEB.includes("==='out'") && WEB.includes('brKindChanged'));
 const mutated = STORE.replace("const pl = await planBorrowSerials(db, owner, { kind, warehouseId: warehouse_id, items });", '');
 t('🔴 变异自测：抽掉「先规划」会被本用例捕获',
   !/const pl = await planBorrowSerials\(db, owner, \{ kind, warehouseId: warehouse_id, items \}\)/.test(mutated));
