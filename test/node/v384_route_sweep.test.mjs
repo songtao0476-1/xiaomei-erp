@@ -205,6 +205,30 @@ t('前端确实调用了这三个曾 500 的接口（修了要有人用）',
   ['/api/brief/daily', '/api/reports/inventory-distribution', '/api/reports/wait-io']
     .every(k => read('web/index.html').includes(k)));
 
+// ============================================================ F 盘点报表：真 D1 参数口径
+console.log('\n--- F) 盘点差异报表：线上 1101 与兼容层严格化 ---');
+// 线上全量体检才抓到：reasons 查询 JOIN 里多一个 st.owner=?，rArgs 只绑 2 个参数。
+// 真 D1 报 1101，而 node:sqlite 把未绑定参数当 NULL ⇒ 本地全绿、线上 500。
+db.prepare('INSERT INTO stock_takes(id,owner,code,warehouse_id,status,created_at) VALUES(?,?,?,?,?,?)')
+  .bind(9001, O, 'PD-V384', wid, 'completed', Date.now()).run();
+db.prepare('INSERT INTO stock_take_items(take_id,product_id,expected_qty,counted_qty,loss_reason) VALUES(?,?,?,?,?)')
+  .bind(9001, p2, 20, 18, '破损').run();
+r = await call('GET', '/api/stocktakes/report');
+t('盘点差异报表 200（真 D1 参数数对齐）', r.status === 200 && !r.data?.error, J(r.data).slice(0, 240));
+t('分组行与合计含盘亏 2 件', (r.data?.rows || []).length > 0 && Number(r.data?.totals?.loss_qty) === 2, J(r.data?.totals));
+t('报损原因分组返回「破损」', (r.data?.reasons || []).some(x => x.reason === '破损' && Number(x.qty) === 2), J(r.data?.reasons));
+// 护栏本身必须真能抓到参数不匹配，否则「本地绿」会再次掩盖线上 500
+let strictThrew = false;
+try { makeD1().prepare('SELECT ? AS a, ? AS b').bind(1).first(); }
+catch (e) { strictThrew = /参数数量不匹配/.test(String(e?.message || e)); }
+t('[变异] 兼容层遇占位符数≠参数数必须抛错（对齐真 D1 1101）', strictThrew);
+const diffFn = fnSlice(STORE, 'stockTakeDiffReport');
+const joinGuard = src => !/JOIN stock_takes st ON st\.id=i\.take_id AND st\.owner=\?/.test(src);
+t('报损原因查询 JOIN 不带重复 owner 占位符', diffFn.length > 0 && joinGuard(diffFn));
+t('[变异] 加回 st.owner=? 必须报红',
+  !joinGuard(diffFn.replace('JOIN stock_takes st ON st.id=i.take_id\n     WHERE ${rCond',
+                            'JOIN stock_takes st ON st.id=i.take_id AND st.owner=?\n     WHERE ${rCond')));
+
 console.log('\n--- 汇总 ---');
 // 汇总格式必须与基线其它用例一致：成功路径下不得出现 ❌（验收脚本按该字符判异常）
 console.log(`===== v3.84 全量 GET 路由体检：${pass} 通过 / ${fail} 失败（共 ${pass + fail}）=====`);

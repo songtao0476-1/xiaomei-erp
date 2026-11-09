@@ -12,18 +12,51 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 
+/**
+ * 统计 SQL 里的 `?` 占位符（跳过字符串字面量与行/块注释）。
+ * v3.84：真 D1 对「占位符数 ≠ 绑定参数数」直接报 1101，而 node:sqlite 兼容层
+ * 会宽松地把未绑定参数当 NULL ⇒ 本地全量体检全绿、线上 500。故此处对齐真 D1 的严格口径。
+ */
+function countPlaceholders(sql) {
+  let n = 0, quote = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (quote) {
+      if (c === quote) {
+        if (quote === "'" && sql[i + 1] === "'") { i++; continue; } // SQL 里 '' 是转义引号
+        quote = null;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+    if (c === '-' && sql[i + 1] === '-') { const e = sql.indexOf('\n', i); i = e < 0 ? sql.length : e; continue; }
+    if (c === '/' && sql[i + 1] === '*') { const e = sql.indexOf('*/', i + 2); i = e < 0 ? sql.length : e + 1; continue; }
+    if (c === '?') n++;
+  }
+  return n;
+}
+
 class D1Statement {
   constructor(raw, sql) { this.raw = raw; this.sql = sql; this.params = []; }
   bind(...params) { this.params = params.map(p => (p === undefined ? null : p)); return this; }
+  _check() {
+    const n = countPlaceholders(this.sql);
+    if (n !== this.params.length) {
+      throw new Error(`D1 参数数量不匹配：SQL 有 ${n} 个占位符，却绑定了 ${this.params.length} 个参数 :: ${this.sql.replace(/\s+/g, ' ').slice(0, 180)}`);
+    }
+  }
   all() {
+    this._check();
     const rows = this.raw.prepare(this.sql).all(...this.params);
     return { results: rows.map(r => ({ ...r })), success: true };
   }
   first() {
+    this._check();
     const r = this.raw.prepare(this.sql).get(...this.params);
     return r ? { ...r } : null;
   }
   run() {
+    this._check();
     const info = this.raw.prepare(this.sql).run(...this.params);
     return { success: true, meta: { lastRowId: Number(info.lastInsertRowid), changes: Number(info.changes) } };
   }

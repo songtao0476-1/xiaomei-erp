@@ -4457,7 +4457,7 @@ export async function stockTakeDiffReport(db, owner, { group = 'warehouse', from
   if (to) { rCond.push('st.created_at<=?'); rArgs.push(Number(to)); }
   const reasons = await all(db,
     `SELECT COALESCE(i.loss_reason,'未填') AS reason, COUNT(*) AS cnt, SUM(i.expected_qty-i.counted_qty) AS qty
-     FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
+     FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id
      WHERE ${rCond.join(' AND ')}
      GROUP BY reason ORDER BY cnt DESC`, rArgs);
   const totals = rows.reduce((s, r) => {
