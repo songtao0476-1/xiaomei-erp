@@ -3,9 +3,10 @@ const { ensureLogin, toast } = require('../../utils/util.js');
 
 // v3.87 现场开单零失误：
 //  ① 扫码带 warehouse_id，后端回 warehouse_qty（本仓可用量），提交前就能看到库存不足；
-//  ② 序列号追踪件需逐件挂 SN，小程序没有该能力 ⇒ 明确拦截，不再等提交后才报 serial_required；
-//  ③ 确认失败时草稿单已经落库，用 /api/drafts/delete 清掉，避免留下一堆看不见的脏草稿；
-//  ④ 错误文案走后端 message（request.js 已统一），不再显示 insufficient 这类原始码。
+//  ② 确认失败时草稿单已经落库，用 /api/drafts/delete 清掉，避免留下一堆看不见的脏草稿；
+//  ③ 错误文案走后端 message（request.js 已统一），不再显示 insufficient 这类原始码。
+// v3.90 序列号选件：序列号追踪件不再一律拦到 Web/安卓 —— 行内「选序列号」按本仓可售件
+//   勾选、数量与件数必须一致，随单提交 serial_nos；confirm 端 checkSaleSerials 逐件校验。
 function confirmBox(title, content) {
   return new Promise((resolve) => {
     wx.showModal({
@@ -29,8 +30,16 @@ Page({
     note: '',
     total: 0,
     stockWarn: 0,   // 本仓库存不足的明细行数
-    trackedCnt: 0,  // 序列号追踪件行数（小程序不能开这类单）
+    trackedCnt: 0,  // 序列号追踪件行数
+    serialPending: 0, // 序列号件未选满的行数
     loading: false,
+    // 选件抽屉
+    showSerials: false,
+    serialLine: -1,
+    serialTarget: null,     // { name, need }
+    serialAvailable: [],
+    serialSelected: [],
+    serialLoading: false,
   },
 
   onLoad() {
@@ -137,6 +146,7 @@ Page({
         sku: p.sku || '',
         wh_qty: hasWh ? Number(p.warehouse_qty) : null,
         tracked: Number(p.serial_tracked || 0) === 1,
+        serials: [],
       });
     }
     this.recalc(lines);
@@ -168,25 +178,85 @@ Page({
   },
 
   recalc(lines) {
-    let total = 0, stockWarn = 0, trackedCnt = 0;
+    let total = 0, stockWarn = 0, trackedCnt = 0, serialPending = 0;
     lines.forEach((l) => {
       total += (Number(l.price) || 0) * (Number(l.qty) || 0);
       l.has_wh = l.wh_qty !== null && l.wh_qty !== undefined;
       l.short = l.has_wh && Number(l.qty) > Number(l.wh_qty);
       if (l.short) stockWarn += 1;
+      l.serials = l.serials || [];
+      l.serial_count = l.serials.length;
+      // 序列号件：件数必须与数量一致（多选=卖错件，少选=confirm 必报 serial_qty_mismatch）
+      l.serial_short = !!l.tracked && l.serial_count !== Number(l.qty);
       if (l.tracked) trackedCnt += 1;
+      if (l.serial_short) serialPending += 1;
     });
-    this.setData({ lines, total, stockWarn, trackedCnt });
+    this.setData({ lines, total, stockWarn, trackedCnt, serialPending });
+  },
+
+  noop() {},
+
+  // ===================== 序列号选件 =====================
+  async openSerials(e) {
+    const i = e.currentTarget.dataset.i;
+    const line = this.data.lines[i];
+    if (!line) return;
+    const wh = this.data.warehouses[this.data.whIndex];
+    const prev = (line.serials || []).slice();
+    this.setData({
+      showSerials: true,
+      serialLine: i,
+      serialTarget: { name: line.name, need: Number(line.qty) || 0 },
+      serialAvailable: [],
+      serialSelected: prev.slice(),
+      serialLoading: true,
+    });
+    try {
+      const whQ = wh ? '&warehouse_id=' + encodeURIComponent(wh.id) : '';
+      const r = await api.get('/api/serials/available?product_id=' + encodeURIComponent(line.product_id) + whQ + '&limit=200');
+      const rows = ((r && r.rows) || []).map((x) => ({ sn: x.sn, warehouse_name: x.warehouse_name || '', on: prev.indexOf(x.sn) >= 0 }));
+      this.setData({ serialAvailable: rows, serialLoading: false });
+    } catch (err) {
+      this.setData({ serialLoading: false });
+      toast(err.message || '加载可售序列号失败');
+    }
+  },
+  closeSerials() { this.setData({ showSerials: false }); },
+  toggleSerial(e) {
+    const sn = e.currentTarget.dataset.sn;
+    const need = Number(this.data.serialTarget && this.data.serialTarget.need) || 0;
+    const avail = this.data.serialAvailable.slice();
+    const hit = avail.find((x) => x.sn === sn);
+    if (!hit) return;
+    const sel = this.data.serialSelected.slice();
+    const at = sel.indexOf(sn);
+    if (at >= 0) { sel.splice(at, 1); hit.on = false; }
+    else {
+      if (need > 0 && sel.length >= need) { toast('只需选 ' + need + ' 件（与数量一致）'); return; }
+      sel.push(sn); hit.on = true;
+    }
+    this.setData({ serialAvailable: avail, serialSelected: sel });
+  },
+  confirmSerials() {
+    const i = this.data.serialLine;
+    const need = Number(this.data.serialTarget && this.data.serialTarget.need) || 0;
+    const sel = this.data.serialAvailable.filter((x) => x.on).map((x) => x.sn);
+    if (need > 0 && sel.length !== need) { toast('需选满 ' + need + ' 件序列号'); return; }
+    const lines = this.data.lines.slice();
+    if (!lines[i]) { this.setData({ showSerials: false }); return; }
+    lines[i].serials = sel;
+    this.setData({ showSerials: false });
+    this.recalc(lines);
   },
 
   async onSubmit() {
     if (this.data.whIndex < 0) { toast('请先选择出库仓库'); return; }
     if (!this.data.lines.length) { toast('请先添加商品'); return; }
     if (this.data.loading) return;
-    if (this.data.trackedCnt > 0) {
+    if (this.data.serialPending > 0) {
       wx.showModal({
-        title: '该单需在电脑或安卓端开',
-        content: '明细含序列号追踪商品，需逐件登记序列号。请在网页端或安卓端完成开单。',
+        title: '序列号件未选满',
+        content: '有 ' + this.data.serialPending + ' 项序列号追踪件未选满（件数需与数量一致）。点明细里的「选序列号」补齐后再提交。',
         showCancel: false,
       });
       return;
@@ -200,9 +270,11 @@ Page({
       const wh = this.data.warehouses[this.data.whIndex];
       const body = {
         warehouse_id: wh.id,
-        items: this.data.lines.map((l) => ({
-          product_id: l.product_id, qty: l.qty, price: l.price,
-        })),
+        items: this.data.lines.map((l) => {
+          const it = { product_id: l.product_id, qty: l.qty, price: l.price };
+          if (l.tracked && (l.serials || []).length) it.serial_nos = l.serials.join(',');
+          return it;
+        }),
       };
       if (this.data.custIndex > 0) {
         body.customer_id = this.data.customers[this.data.custIndex - 1].id;
@@ -224,7 +296,7 @@ Page({
         content: '销售单 #' + sid + ' 已提交并出库',
         showCancel: false,
         success: () => {
-          this.setData({ lines: [], note: '', total: 0, whIndex: -1, custIndex: 0, stockWarn: 0, trackedCnt: 0 });
+          this.setData({ lines: [], note: '', total: 0, whIndex: -1, custIndex: 0, stockWarn: 0, trackedCnt: 0, serialPending: 0 });
           if (getCurrentPages().length > 1) wx.navigateBack();
           else wx.switchTab({ url: '/pages/home/home' });
         },

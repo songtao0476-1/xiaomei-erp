@@ -58,3 +58,24 @@
 .footbar .total .red { font-size: 38rpx; font-weight: 800; }
 .footbar .submit { width: 320rpx; padding: 22rpx 0; }
 .footbar .submit.dis { opacity: 0.45; }
+
+/* 序列号选件 */
+.ser { margin-top: 14rpx; padding: 14rpx 18rpx; border-radius: 12rpx; font-size: 24rpx; font-weight: 600; }
+.ser.ok { color: var(--ok); background: rgba(30, 160, 90, .10); }
+.ser.need { color: var(--red); background: rgba(226, 55, 68, .10); border: 1rpx solid rgba(226, 55, 68, .28); }
+
+.mask { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 60; display: flex; align-items: flex-end; }
+.sheet { width: 100%; max-height: 80vh; background: #fff; border-radius: 28rpx 28rpx 0 0; padding: 32rpx; display: flex; flex-direction: column; }
+.sh { font-size: 30rpx; font-weight: 800; }
+.shsub { font-size: 24rpx; color: var(--txt3); margin-top: 8rpx; }
+.slist { flex: 1; max-height: 52vh; margin-top: 16rpx; }
+.sitem { display: flex; align-items: center; padding: 20rpx 16rpx; border-bottom: 1rpx solid var(--line); font-size: 27rpx; }
+.sitem.on { background: rgba(226, 55, 68, .06); }
+.sitem .sck { width: 48rpx; color: var(--txt3); font-size: 28rpx; }
+.sitem.on .sck { color: var(--red); font-weight: 800; }
+.sitem .snm { flex: 1; color: var(--txt); }
+.sitem .sinfo { color: var(--txt3); font-size: 22rpx; }
+.sbtns { display: flex; gap: 16rpx; margin-top: 18rpx; }
+.sbtn { flex: 1; text-align: center; padding: 22rpx; border-radius: 14rpx; font-size: 29rpx; font-weight: 700; }
+.sbtn.cancel { background: #f2f3f5; color: var(--txt2); }
+.sbtn.ok { background: linear-gradient(120deg, var(--red), var(--red-deep)); color: #fff; }

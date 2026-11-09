@@ -203,18 +203,20 @@ t('读取 warehouse_qty 与 serial_tracked', WORDER.includes('p.warehouse_qty') 
 t('未拿到按仓库存时为 null，不伪造 0', /wh_qty:\s*hasWh\s*\?\s*Number\(p\.warehouse_qty\)\s*:\s*null/.test(WORDER));
 t('切仓会重算每行本仓可用量', WORDER.includes('refreshWhQty()') && WORDER.includes("'/api/products/' + pid + '/stock'"));
 t('查询失败置 null 不假装 0', /map\[pid\] = null/.test(WORDER));
-t('recalc 计算 short / stockWarn / trackedCnt', WORDER.includes('l.short =') && WORDER.includes('stockWarn') && WORDER.includes('trackedCnt'));
-t('提交前拦截序列号追踪件', /if \(this\.data\.trackedCnt > 0\)/.test(WORDER) && WORDER.includes('请在网页端或安卓端完成开单'));
+t('recalc 计算 short / stockWarn / trackedCnt / serialPending', WORDER.includes('l.short =') && WORDER.includes('stockWarn') && WORDER.includes('trackedCnt') && WORDER.includes('serialPending'));
+// v3.90：序列号件由「一律拦到 Web/安卓」升级为「行内选件 + 提交前校满件数」
+t('序列号件行内选件（拉本仓可售件）并提交前校满', WORDER.includes('/api/serials/available') && WORDER.includes('confirmSerials') && /this\.data\.serialPending > 0/.test(WORDER) && !WORDER.includes('请在网页端或安卓端完成开单'));
+t('提交单行携带 serial_nos', /it\.serial_nos = l\.serials\.join/.test(WORDER));
 t('库存不足先确认再提交', /this\.data\.stockWarn > 0/.test(WORDER) && WORDER.includes('confirmBox'));
 t('确认失败清理残留草稿', WORDER.includes("'/api/drafts/delete'") && WORDER.includes("ref_type: 'sale'") && WORDER.includes('ref_id: sid'));
 t('清理失败不覆盖原始业务错误', /catch \(e3\)/.test(WORDER) && /throw e2/.test(WORDER));
 t('成功后无上一页时回 tabBar 首页', WORDER.includes("wx.switchTab({ url: '/pages/home/home' })"));
 t('request.js 优先展示后端 message', WREQ.includes('body && body.message') && WREQ.includes('body.message'));
 t('request.js 仍保留 error 码中文回退（errText 仍被调用）', WREQ.includes('errText(raw)') && WREQ.includes('ERR_TEXT'));
-t('WXML 展示本仓库存/不足/序列号徽标', ['item.has_wh', 'item.short', 'item.tracked', 'trackedCnt || stockWarn'].every(k => WXML.includes(k)));
+t('WXML 展示本仓库存/不足/序列号徽标与选件入口', ['item.has_wh', 'item.short', 'item.tracked', 'item.serial_short', 'serialPending || stockWarn', 'openSerials'].every(k => WXML.includes(k)));
 t('未找到商品提示包含停用/删除原因', WORDER.includes('未找到该商品（可能已停用或删除）'));
 t('变异自测：删掉草稿清理会被检出', (() => { const b = WORDER.split("/api/drafts/delete").join("/api/nope"); return !b.includes("/api/drafts/delete"); })());
-t('变异自测：删掉序列号拦截会被检出', (() => { const b = WORDER.replace('if (this.data.trackedCnt > 0)', 'if (false)'); return !b.includes('if (this.data.trackedCnt > 0)'); })());
+t('变异自测：删掉序列号选满校验会被检出', (() => { const b = WORDER.replace('this.data.serialPending > 0', 'false'); return !b.includes('this.data.serialPending > 0'); })());
 
 console.log('\n--- F) Web 全局命令面板（Ctrl+K）静态护栏 ---');
 const cmdBlock = (HTML.match(/<script id="v387-cmd">[\s\S]*?<\/script>/) || [''])[0];

@@ -43,6 +43,9 @@
         <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
       </view>
     </view>
+    <view class="ser {{item.serial_short ? 'need' : 'ok'}}" wx:if="{{item.tracked}}" bindtap="openSerials" data-i="{{index}}">
+      序列号 {{item.serial_count}}/{{item.qty}}{{item.serial_short ? ' · 点此选件' : ' · 已选满'}}
+    </view>
     <view class="sub">小计 {{f.money(item.price * item.qty)}}</view>
   </view>
 
@@ -53,13 +56,34 @@
     <input class="ni" placeholder="选填：收货信息、约定等" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
   </view>
 
-  <view class="warnbar" wx:if="{{trackedCnt || stockWarn}}">
-    <block wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端开单</block>
-    <block wx:else>⚠ {{stockWarn}} 项本仓可用量不足，提交可能被拒绝（如已开启允许负库存则可正常出库）</block>
+  <view class="warnbar" wx:if="{{serialPending || stockWarn}}">
+    <block wx:if="{{serialPending}}">⚠ {{serialPending}} 项序列号件未选满，点明细「序列号 x/y」补齐（件数需与数量一致）</block>
+    <block wx:if="{{!serialPending && stockWarn}}">⚠ {{stockWarn}} 项本仓可用量不足，提交可能被拒绝（如已开启允许负库存则可正常出库）</block>
   </view>
 </view>
 
 <view class="footbar">
   <view class="total">合计 <text class="red">{{f.money(total)}}</text></view>
   <button class="btn-primary submit {{lines.length && whIndex>=0 ? '' : 'dis'}}" loading="{{loading}}" disabled="{{loading}}" bindtap="onSubmit">提交开单</button>
+</view>
+
+<!-- 序列号选件抽屉 -->
+<view class="mask" wx:if="{{showSerials}}" bindtap="closeSerials">
+  <view class="sheet" catchtap="noop">
+    <view class="sh">选序列号（本仓可售件）</view>
+    <view class="shsub">{{serialTarget.name}} · 需选 {{serialTarget.need}} 件 · 已选 {{serialSelected.length}} 件</view>
+    <scroll-view scroll-y class="slist">
+      <view class="sitem {{item.on ? 'on' : ''}}" wx:for="{{serialAvailable}}" wx:key="sn" bindtap="toggleSerial" data-sn="{{item.sn}}">
+        <text class="sck">{{item.on ? '✓' : '○'}}</text>
+        <text class="snm">{{item.sn}}</text>
+        <text class="sinfo">{{item.warehouse_name}}</text>
+      </view>
+      <view class="empty" wx:if="{{serialLoading}}">加载中…</view>
+      <view class="empty" wx:if="{{!serialLoading && !serialAvailable.length}}">本仓暂无可售序列号（请确认仓库与库存）</view>
+    </scroll-view>
+    <view class="sbtns">
+      <view class="sbtn cancel" bindtap="closeSerials">取消</view>
+      <view class="sbtn ok" bindtap="confirmSerials">确定（{{serialSelected.length}}/{{serialTarget.need}}）</view>
+    </view>
+  </view>
 </view>
