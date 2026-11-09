@@ -90,8 +90,8 @@ Page(Object.assign({}, editor, {
     };
     if (this.data.note.trim()) body.note = this.data.note.trim();
     try {
-      const id = await this.submitPipeline(() => body, '/api/transfers', '/api/transfers/{id}/confirm', 'id');
-      wx.showModal({ title: '调拨成功', content: '调拨单 #' + id + ' 已提交并出库', showCancel: false, success: () => this.exitCreate() });
+      const r = await this.submitPipeline(() => body, '/api/transfers', '/api/transfers/{id}/confirm', 'id');
+      wx.showModal({ title: '调拨成功', content: '调拨单 #' + r.id + ' 已提交并出库', showCancel: false, success: () => this.exitCreate() });
     } catch (e) { toast(e.message || '提交失败'); }
   },
 

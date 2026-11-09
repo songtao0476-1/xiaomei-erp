@@ -1910,7 +1910,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmPurchase(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'purchase', target_id: +m[1], detail: '采购单确认入库' }); notify(env, wsid, 'purchases'); return json({ ok: true, forced: !!r.forced }); }
+      if (m && method === 'POST') { if (!(await may('purchase','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmPurchase(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'purchase', target_id: +m[1], detail: '采购单确认入库' }); notify(env, wsid, 'purchases'); return json({ ok: true, forced: !!r.forced, batches: r.batches || 0, serials: r.serials || null }); }
     }
     {
       const m = p.match(/^\/api\/purchases\/(\d+)\/cancel$/);
@@ -1963,7 +1963,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'sale', target_id: +m[1], detail: '销售单确认出库' + (r.forced ? '（信用超限强制通过）' : '') }); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches, neg: !!r.neg, neg_items: r.negItems || [] }); }
+      if (m && method === 'POST') { if (!(await may('sale','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const b = await body(request); const r = await confirmSale(db, wsid, +m[1], { force: !!(b && b.force) }); if (r.error) return fail(r.error, 400); await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'confirm', target_type: 'sale', target_id: +m[1], detail: '销售单确认出库' + (r.forced ? '（信用超限强制通过）' : '') }); notify(env, wsid, 'sales'); return json({ ok: true, forced: r.forced, batches: r.batches, neg: !!r.neg, neg_items: r.negItems || [], serials: r.serials || null }); }
     }
     {
       const m = p.match(/^\/api\/sales\/(\d+)\/cancel$/);

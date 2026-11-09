@@ -76,6 +76,15 @@
         <view class="sm" bindtap="onInc" data-i="{{index}}">＋</view>
       </view>
     </view>
+    <!-- v3.91 序列号逐件登记（仅追踪件显示）：扫码逐台加，或一次粘贴整批 -->
+    <view wx:if="{{item.tracked}}" class="ser {{item.serialOk ? 'ok' : 'bad'}}">
+      <view class="ser-h">
+        <text class="ser-t">序列号 {{item.serialCnt}}/{{item.qty}}</text>
+        <text class="ser-scan" bindtap="scanSerial" data-i="{{index}}">📷 扫码添加</text>
+      </view>
+      <textarea class="ser-i" placeholder="逐行录入或粘贴，逗号/空格/换行分隔" placeholder-class="ph" value="{{item.serialText}}" data-i="{{index}}" bindinput="onSerial" auto-height maxlength="-1" />
+      <view class="ser-w" wx:if="{{!item.serialOk}}">需登记 {{item.qty}} 件，当前 {{item.serialCnt}} 件</view>
+    </view>
     <view class="sub">小计 {{f.money(item.price * item.qty)}}</view>
   </view>
   <view class="empty" wx:if="{{!lines.length}}">扫码或输入编码，添加要入库的货品</view>
@@ -85,8 +94,8 @@
     <input class="ni" placeholder="选填" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
   </view>
 
-  <view class="warnbar" wx:if="{{trackedCnt || stockWarn}}">
-    <block wx:if="{{trackedCnt}}">⚠ {{trackedCnt}} 项为序列号追踪件，需逐件登记序列号，请在网页端或安卓端入库</block>
+  <view class="warnbar" wx:if="{{serialShort || stockWarn}}">
+    <block wx:if="{{serialShort}}">⚠ {{serialShort}} 项追踪件序列号未配平：登记件数须与数量一致才能提交</block>
     <block wx:else>ℹ 有 {{stockWarn}} 项本仓可用量不足，入库会增加库存，可正常提交</block>
   </view>
 </view>

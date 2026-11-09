@@ -1,4 +1,4 @@
-// v3.82 只读列表 + v3.88 移动端开单：采购入库（现场收货也能手机开）
+// v3.82 只读列表 + v3.88 移动端开单 + v3.91 序列号逐件登记（现场收货连 SN 一起录）
 const api = require('../../utils/request.js');
 const { ensureLogin, toast, money } = require('../../utils/util.js');
 const { editor } = require('../../utils/tradeCreate.js');
@@ -21,7 +21,7 @@ Page(Object.assign({}, editor, {
     // 开单区
     warehouses: [], whNames: ['请选择入库仓库'], whIndex: -1,
     suppliers: [], supNames: ['不指定供应商'], supIndex: 0,
-    lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0, creating: false,
+    lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0, serialShort: 0, creating: false,
   },
 
   onShow() { if (ensureLogin()) { if (this.data.mode === 'list') this.load(); } },
@@ -55,7 +55,7 @@ Page(Object.assign({}, editor, {
   // ---- 开单 ----
   async enterCreate() {
     if (!ensureLogin()) return;
-    this.setData({ mode: 'create', whIndex: -1, supIndex: 0, lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0 });
+    this.setData({ mode: 'create', whIndex: -1, supIndex: 0, lines: [], code: '', note: '', total: 0, stockWarn: 0, trackedCnt: 0, serialShort: 0 });
     this.loadMeta();
   },
   exitCreate() { this.setData({ mode: 'list' }); this.load(); },
@@ -85,8 +85,14 @@ Page(Object.assign({}, editor, {
     if (this.data.mode !== 'create') return;
     if (this.data.whIndex < 0) { toast('请先选择入库仓库'); return; }
     if (!this.data.lines.length) { toast('请先添加商品'); return; }
-    if (this.data.trackedCnt > 0) {
-      wx.showModal({ title: '该单需在电脑或安卓端开', content: '明细含序列号追踪商品，需逐件登记序列号。请在网页端或安卓端完成入库。', showCancel: false });
+    // v3.91：序列号追踪件改为「逐件登记」，不再甩给网页/安卓端。
+    // 登记件数必须与数量配平 —— 少登记会让库存有货却查无此件，多登记会注册出无货件。
+    if (this.data.serialShort > 0) {
+      wx.showModal({
+        title: '序列号未配平',
+        content: '有 ' + this.data.serialShort + ' 项追踪件的序列号件数与数量不一致，请逐件录入或扫码补齐。',
+        showCancel: false,
+      });
       return;
     }
     if (this.data.stockWarn > 0) {
@@ -96,13 +102,23 @@ Page(Object.assign({}, editor, {
     const wh = this.data.warehouses[this.data.whIndex];
     const body = {
       warehouse_id: wh.id,
-      items: this.data.lines.map((l) => ({ product_id: l.product_id, qty: l.qty, price: l.price })),
+      items: this.data.lines.map((l) => {
+        const it = { product_id: l.product_id, qty: l.qty, price: l.price };
+        // 后端 confirmPurchase → applyPurchaseSerials 按行登记为「在库」，并记 in_ref=单号
+        if (l.tracked && (l.serials || []).length) it.serial_nos = l.serials;
+        return it;
+      }),
     };
     if (this.data.supIndex > 0) body.supplier_id = this.data.suppliers[this.data.supIndex - 1].id;
     if (this.data.note.trim()) body.note = this.data.note.trim();
     try {
-      const id = await this.submitPipeline(() => body, '/api/purchases', '/api/purchases/{id}/confirm', 'id');
-      wx.showModal({ title: '入库成功', content: '采购单 #' + id + ' 已提交并入库', showCancel: false, success: () => this.exitCreate() });
+      const r = await this.submitPipeline(() => body, '/api/purchases', '/api/purchases/{id}/confirm', 'id');
+      const ser = (r && r.confirm && r.confirm.serials) || null;
+      const tip = ser && Number(ser.registered) > 0
+        ? '采购单 #' + r.id + ' 已入库，登记序列号 ' + ser.registered + ' 件'
+          + (ser.skipped && ser.skipped.length ? '（跳过已存在 ' + ser.skipped.length + ' 件）' : '')
+        : '采购单 #' + r.id + ' 已提交并入库';
+      wx.showModal({ title: '入库成功', content: tip, showCancel: false, success: () => this.exitCreate() });
     } catch (e) { toast(e.message || '提交失败'); }
   },
 

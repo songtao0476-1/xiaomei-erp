@@ -113,8 +113,8 @@ Page(Object.assign({}, editor, {
     const confirmPath = sale ? '/api/returns/{id}/confirm' : '/api/purchase-returns/{id}/confirm';
     const label = sale ? '销售退货' : '采购退货';
     try {
-      const id = await this.submitPipeline(() => base, createPath, confirmPath, 'id');
-      wx.showModal({ title: '退货成功', content: label + '单 #' + id + ' 已提交', showCancel: false, success: () => this.exitCreate() });
+      const r = await this.submitPipeline(() => base, createPath, confirmPath, 'id');
+      wx.showModal({ title: '退货成功', content: label + '单 #' + r.id + ' 已提交', showCancel: false, success: () => this.exitCreate() });
     } catch (e) { toast(e.message || '提交失败'); }
   },
 
