@@ -1752,8 +1752,12 @@ export async function confirmTransfer(db, owner, tid) {
   }
   stmts.push(db.prepare(`UPDATE transfers SET status='confirmed' WHERE id=?`).bind(tid));
   await db.batch(stmts);
+  // v3.92 序列号随货换仓：追踪件的 warehouse_id 必须跟着单据走 ——
+  //   否则目标仓扫码查不到件、源仓还能"捞出"已经搬走的货（账实不符，且销售出库会被串仓拦截）。
+  const ser = await moveSerialsForTransfer(db, owner, o, items, '');
+  if (ser.warnings && ser.warnings.length) batchWarn.push(...ser.warnings);
   await bumpRevision(db, owner);
-  return { ok: true, warnings: batchWarn.length ? batchWarn : undefined };
+  return { ok: true, warnings: batchWarn.length ? batchWarn : undefined, serials: ser };
 }
 
 // 多单位换算（v2.7）：若明细行 unit === 商品大单位名且 big_ratio>0，把 qty(用户录入数) 换算为基准数量写回 it.qty；
@@ -7819,6 +7823,62 @@ export async function commitSaleSerials(db, owner, order, plan, actor = '') {
   }
   if (sns.length) await bumpRevision(db, owner);
   return { shipped, sns, failed };
+}
+
+/**
+ * 调拨换仓：把在库序列号的归属仓从 from_wh 迁到 to_wh。
+ * 🔴 不能复用 serialTransit —— 它按 SERIAL_FLOWS 校验状态跃迁，instock→instock 会被判非法；
+ *    而调拨本质是「货换仓」，状态不变、只改 warehouse_id 并记一条 transfer 流水。
+ * 缺口容忍：源仓登记件数 < 调拨数量时，迁多少算多少并回 shortage（单据不阻断——货已实际搬走，
+ *    拦下只会让账实差异更大；缺口必须回给调用方提示补登记）。
+ */
+export async function moveSerialsWarehouse(db, owner, { productId, fromWh, toWh, qty, ref, actor = '', note = '' }) {
+  const pid = Number(productId) || 0;
+  const need = Number(qty) || 0;
+  if (!pid || need <= 0 || !fromWh || !toWh) return { moved: 0, sns: [], shortage: 0 };
+  let rows = await all(db,
+    `SELECT id, sn FROM product_serials
+      WHERE owner=? AND product_id=? AND status='instock' AND warehouse_id=?
+      ORDER BY in_at ASC, id ASC LIMIT ?`, [owner, pid, fromWh, need]);
+  // 老数据兜底：早期登记的件 warehouse_id 为空（未绑仓），按无仓件补齐缺口
+  if (rows.length < need) {
+    const orphans = await all(db,
+      `SELECT id, sn FROM product_serials
+        WHERE owner=? AND product_id=? AND status='instock' AND warehouse_id IS NULL
+        ORDER BY in_at ASC, id ASC LIMIT ?`, [owner, pid, need - rows.length]);
+    rows = rows.concat(orphans);
+  }
+  let moved = 0; const sns = [];
+  for (const r of rows) {
+    await run(db, `UPDATE product_serials SET warehouse_id=?, updated_at=? WHERE owner=? AND id=?`,
+      [Number(toWh), Date.now(), owner, r.id]);
+    await logSerialEvent(db, owner, {
+      serialId: r.id, sn: r.sn, etype: 'transfer', ref: String(ref || ''),
+      from: 'instock', to: 'instock', warehouseId: Number(toWh), actor,
+      note: note || '调拨换仓',
+    });
+    moved++; sns.push(r.sn);
+  }
+  return { moved, sns, shortage: Math.max(0, need - moved) };
+}
+
+/** 调拨确认后：逐行把追踪件的仓跟着单据迁走（未启用序列号的商品零影响） */
+export async function moveSerialsForTransfer(db, owner, order, items, actor = '') {
+  const code = String(order.code || `TR${order.id}`);
+  let moved = 0, shortage = 0; const sns = []; const warnings = [];
+  for (const it of items || []) {
+    const pid = Number(it.product_id) || 0;
+    if (!pid) continue;
+    const p = await first(db, `SELECT serial_tracked FROM products WHERE id=? AND owner=?`, [pid, owner]);
+    if (!p || Number(p.serial_tracked) !== 1) continue;
+    const r = await moveSerialsWarehouse(db, owner, {
+      productId: pid, fromWh: order.from_wh, toWh: order.to_wh,
+      qty: Number(it.qty) || 0, ref: code, actor, note: `调拨 ${code}`,
+    });
+    moved += r.moved; shortage += r.shortage; sns.push(...r.sns);
+    if (r.shortage > 0) warnings.push(`商品#${pid} 有 ${r.shortage} 件未登记序列号，未随货迁仓`);
+  }
+  return { moved, sns, shortage, warnings: warnings.length ? warnings : undefined };
 }
 
 /** 采购确认后：按行上 SN 批量入库登记（幂等，重复 SN 跳过不报错）。带进价与质保月数。 */

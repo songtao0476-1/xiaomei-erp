@@ -2273,7 +2273,7 @@ export default {
     }
     {
       const m = p.match(/^\/api\/transfers\/(\d+)\/confirm$/);
-      if (m && method === 'POST') { if (!(await may('inventory','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true }); }
+      if (m && method === 'POST') { if (!(await may('inventory','audit'))) return fail('no_permission', 403); if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400); const r = await confirmTransfer(db, wsid, +m[1]); if (r.error) return fail(r.error, 400); notify(env, wsid, 'transfers'); return json({ ok: true, warnings: r.warnings || null, serials: r.serials || null }); }
     }
     {
       const m = p.match(/^\/api\/transfers\/(\d+)\/cancel$/);

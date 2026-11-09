@@ -91,7 +91,13 @@ Page(Object.assign({}, editor, {
     if (this.data.note.trim()) body.note = this.data.note.trim();
     try {
       const r = await this.submitPipeline(() => body, '/api/transfers', '/api/transfers/{id}/confirm', 'id');
-      wx.showModal({ title: '调拨成功', content: '调拨单 #' + r.id + ' 已提交并出库', showCancel: false, success: () => this.exitCreate() });
+      // v3.92 回执带序列号随货迁移结果与告警（缺口不阻断单据，但必须让用户看见）
+      const ser = (r && r.confirm && r.confirm.serials) || null;
+      const warn = (r && r.confirm && r.confirm.warnings) || [];
+      let tip = '调拨单 #' + r.id + ' 已提交并出库';
+      if (ser && Number(ser.moved) > 0) tip += '，序列号随货迁仓 ' + ser.moved + ' 件';
+      if (warn.length) tip += '\n⚠ ' + warn.join('；');
+      wx.showModal({ title: warn.length ? '调拨完成（有待核对）' : '调拨成功', content: tip, showCancel: false, success: () => this.exitCreate() });
     } catch (e) { toast(e.message || '提交失败'); }
   },
 
