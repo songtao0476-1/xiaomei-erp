@@ -41,7 +41,7 @@ t('迁移 041 与 schema.sql 同步（新增列不能只写一处）',
   MIG.includes('borrow_items ADD COLUMN serial_nos') && /serial_nos TEXT DEFAULT ''/.test(SCHEMA));
 t('状态机新增 lent，且只允许回在库/退回/报废',
   STORE.includes("lent:      '借出'") && /lent:\s*\['instock', 'returned', 'scrap'\]/.test(STORE)
-  && /instock:\s*\[[^\]]*'lent'\]/.test(STORE));
+  && /instock:\s*\[[^\]]*'lent'/.test(STORE));
 t('四端字典都有 lent（漏一处界面就少一个状态）',
   STORE.includes("lent:      '借出'") && WX_SERIAL.includes("lent: '借出'")
   && WX_DICT.includes("lent: '借出'") && WEB.includes("lent:'借出'") && ANDROID.includes('"lent",      "借出"'));

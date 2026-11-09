@@ -41,6 +41,7 @@ public class ScreenSerial {
         {"installed", "已装机"},
         {"service",   "售后中"},
         {"returned",  "已退回"},
+        {"lost",      "盘亏"},
         {"scrap",     "已报废"},
     };
 
@@ -52,12 +53,13 @@ public class ScreenSerial {
     private static String[] allowedNext(String from) {
         switch (from == null ? "" : from) {
             case "":          return new String[]{"instock"};
-            case "instock":   return new String[]{"sold", "installed", "service", "scrap", "returned", "lent"};
+            case "instock":   return new String[]{"sold", "installed", "service", "scrap", "returned", "lent", "lost"};
             case "lent":      return new String[]{"instock", "returned", "scrap"};
             case "sold":      return new String[]{"instock", "returned", "installed", "service", "scrap"};
             case "installed": return new String[]{"service", "scrap"};
             case "service":   return new String[]{"instock", "installed", "scrap"};
             case "returned":  return new String[]{"instock", "scrap"};
+            case "lost":      return new String[]{"instock", "scrap"};   // 盘点找回 → 在库；确认没了 → 报废
             case "scrap":     return new String[0];   // 报废为终态
             default:          return new String[0];
         }
@@ -235,9 +237,9 @@ public class ScreenSerial {
         addKpi(card, new String[]{"在库", "借出", "已售", "已装机"},
             new String[]{String.valueOf(distInt(dist, "instock")), String.valueOf(distInt(dist, "lent")),
                 String.valueOf(distInt(dist, "sold")), String.valueOf(distInt(dist, "installed"))});
-        addKpi(card, new String[]{"售后中", "已退回", "已报废"},
+        addKpi(card, new String[]{"售后中", "已退回", "盘亏", "已报废"},
             new String[]{String.valueOf(distInt(dist, "service")), String.valueOf(distInt(dist, "returned")),
-                String.valueOf(distInt(dist, "scrap"))});
+                String.valueOf(distInt(dist, "lost")), String.valueOf(distInt(dist, "scrap"))});
         LinearLayout r = k.row(); r.setPadding(0, k.dp(8), 0, 0);
         r.addView(kpiCell("质保临期", String.valueOf(st.optInt("warrantyDue")), th.WARN), weight());
         r.addView(kpiCell("质保过期", String.valueOf(st.optInt("warrantyExpired")), th.DANGER), weight());

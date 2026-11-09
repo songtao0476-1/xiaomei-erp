@@ -428,6 +428,7 @@ CREATE TABLE IF NOT EXISTS stock_take_items (
   counted_qty REAL DEFAULT NULL,     -- 实盘数量（NULL=未盘）
   loss_reason TEXT,                  -- 盘亏报损原因（破损/丢失/过期/录入错等）
   rack_code TEXT,                    -- 该货品库位编码（展示用）
+  serial_nos TEXT,                   -- v3.97 差额涉及的整机件（逗号分隔）：盘亏=丢的件(→lost) / 盘盈=找回的件(→instock)
   FOREIGN KEY(take_id) REFERENCES stock_takes(id),
   FOREIGN KEY(product_id) REFERENCES products(id)
 );

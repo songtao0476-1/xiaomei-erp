@@ -4268,18 +4268,24 @@ export const getStockTake = (db, id, owner) =>
   first(db, `SELECT st.*, w.name AS warehouse_name FROM stock_takes st LEFT JOIN warehouses w ON w.id=st.warehouse_id WHERE st.id=? AND st.owner=?`, [id, owner]);
 
 export async function getStockTakeItems(db, id, owner) {
-  return all(db,
-    `SELECT i.*, p.name AS product_name, p.unit, p.sku, p.cost_price, p.category_id, c.name AS category_name
+  const rows = await all(db,
+    `SELECT i.*, p.name AS product_name, p.unit, p.sku, p.cost_price, p.category_id,
+            p.serial_tracked, c.name AS category_name
      FROM stock_take_items i
      JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
      LEFT JOIN products p ON p.id=i.product_id
      LEFT JOIN categories c ON c.id=p.category_id
      WHERE i.take_id=?
      ORDER BY i.id`, [owner, id]);
+  // v3.97：明细上挂的整机件（盘亏=丢的件 / 盘盈=找回的件）以数组回给前端，免得各处再 parse。
+  // 落库是逗号分隔（与 sales/purchase/borrow 明细同口径），**不是 JSON** ——
+  //   存 JSON 再喂 normSerialList 会被切出 '["V397-01"' 这种带括号的假 SN。
+  for (const r of rows) r.serial_nos = normSerialList(r.serial_nos);
+  return rows;
 }
 
-// 录入实盘数 / 盘亏报损原因 / 库位（仅 counting 状态可改；reviewing 后锁定）
-export async function setStockTakeItemCount(db, owner, itemId, { counted, loss_reason } = {}) {
+// 录入实盘数 / 盘亏报损原因 / 库位 / 整机件（仅 counting 状态可改；reviewing 后锁定）
+export async function setStockTakeItemCount(db, owner, itemId, { counted, loss_reason, serial_nos } = {}) {
   const it = await first(db,
     `SELECT i.id, i.take_id, t.status, t.owner FROM stock_take_items i
      JOIN stock_takes t ON t.id=i.take_id AND t.owner=? WHERE i.id=?`, [owner, itemId]);
@@ -4292,6 +4298,14 @@ export async function setStockTakeItemCount(db, owner, itemId, { counted, loss_r
     sets.push('counted_qty=?'); args.push(c);
   }
   if (loss_reason !== undefined) { sets.push('loss_reason=?'); args.push(loss_reason === '' ? null : String(loss_reason).slice(0, 100)); }
+  if (serial_nos !== undefined) {
+    // v3.97：只存「选了哪几件」，合法性（是否在库/是否同商品同仓/数量对不对）到过账前统一校验 ——
+    //   因为实盘数与选件常常先后来回改，此处硬拦反而挡住正常录入。
+    const list = normSerialList(serial_nos);
+    const uniq = [...new Set(list)];
+    if (uniq.length !== list.length) return { error: 'serial_duplicate', sns: list };
+    sets.push('serial_nos=?'); args.push(uniq.length ? uniq.join(',') : null);
+  }
   if (!sets.length) return { error: 'nothing' };
   args.push(itemId);
   await run(db, `UPDATE stock_take_items SET ${sets.join(',')} WHERE id=?`, args);
@@ -4330,6 +4344,9 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
   if (t.status === 'completed') return { error: 'already' };
   if (t.status === 'cancelled') return { error: 'cancelled' };
   if (t.status !== 'reviewing') return { error: 'not_reviewed' }; // 必须先提交复核才能过账
+  // v3.97：序列号校验**前置**（库存一改就无法干净回滚），执行放到过账之后
+  const sp = await planStockTakeSerials(db, owner, t);
+  if (sp.error) return sp;
   const items = await all(db,
     `SELECT i.*, p.cost_price FROM stock_take_items i JOIN stock_takes st ON st.id=i.take_id AND st.owner=?
      LEFT JOIN products p ON p.id=i.product_id WHERE i.take_id=?`,
@@ -4379,9 +4396,18 @@ export async function completeStockTake(db, owner, id, { reviewer, loss_note } =
     totalItems, adjusted, gain, loss, gainAmount, lossAmount, lossByReason, reviewer: reviewer || t.reviewer || null,
   }));
   if (stmts.length) await db.batch(stmts);
+  // v3.97：库存已按实盘调完 → 再把选定的整机件跟着跃迁（盘亏置 lost / 盘盈回收 instock）
+  const sc = await commitStockTakeSerials(db, owner, t, sp.plan, reviewer || t.reviewer || '');
   await bumpRevision(db, owner);
   const r = { ok: true, adjusted_items: adjusted, gain: +gain.toFixed(2), loss: +loss.toFixed(2), gain_amount: +gainAmount.toFixed(2), loss_amount: +lossAmount.toFixed(2), batch_items: batchProducts.size };
-  if (warnings.length) r.warnings = warnings;
+  r.serials = {
+    lost: (sp.plan || []).filter(x => x.to === 'lost').length,
+    restored: (sp.plan || []).filter(x => x.to === 'instock').length,
+    done: sc.done, sns: sc.sns,
+  };
+  if (sc.failed.length) { r.serials.failed = sc.failed; warnings.push(`有 ${sc.failed.length} 件序列号状态未能回写`); }
+  const allWarn = warnings.concat(sp.warnings || []);
+  if (allWarn.length) r.warnings = allWarn;
   return r;
 }
 
@@ -7433,6 +7459,9 @@ export const SERIAL_STATUS = {
   installed: '已装机',
   service:   '售后中',
   returned:  '已退回',
+  // v3.97：盘亏（账上有、实物找不到）。**不复用 scrap** —— 否则报废统计被盘亏污染、
+  //   而且报废是「彻底处置」，盘亏是「暂时不见」，两者可逆性完全不同（lost ↔ instock）。
+  lost:      '盘亏',
   scrap:     '已报废',
 };
 /** 允许的状态跃迁（from → 可去往的 to 列表）。空数组 = 终态不可再变。 */
@@ -7440,7 +7469,7 @@ const SERIAL_FLOWS = {
   '':            ['instock'],
   // v3.49 单据作废回退需要两条新跃迁：
   //   sold→instock 销售作废（货回自己仓，可再售）；instock→returned 采购作废（货退供应商）
-  instock:       ['sold', 'installed', 'service', 'scrap', 'returned', 'lent'],
+  instock:       ['sold', 'installed', 'service', 'scrap', 'returned', 'lent', 'lost'],
   sold:          ['instock', 'returned', 'installed', 'service', 'scrap'],
   installed:     ['service', 'scrap'],
   service:       ['instock', 'installed', 'scrap'],
@@ -7448,13 +7477,16 @@ const SERIAL_FLOWS = {
   //   绝不能直接卖 —— checkSaleSerials 只认 instock，所以借出件天然卖不出去
   lent:          ['instock', 'returned', 'scrap'],
   returned:      ['instock', 'scrap'],
+  // v3.97 盘亏：盘点多出来的差额挂这儿（不可销售 —— checkSaleSerials 只认 instock）；
+  //   下次盘点找到了就回在库（盘盈找回），确认彻底没了再报废。
+  lost:          ['instock', 'scrap'],
   scrap:         [],
 };
 /** 流水事件类型 → 中文 */
 export const SERIAL_ETYPE = {
   register: '登记', inbound: '入库', outbound: '出库', install: '装机',
   uninstall: '拆机', service: '售后', return: '退回', scrap: '报废',
-  transfer: '调拨', note: '备注',
+  transfer: '调拨', lost: '盘亏', note: '备注',
 };
 
 /** 序列号规范化：去所有空白 + 转大写（扫码枪与手工录入口径统一） */
@@ -7973,6 +8005,86 @@ export async function moveSerialsWarehouse(db, owner, { productId, fromWh, toWh,
   return { moved, sns, shortage: Math.max(0, need - moved) };
 }
 
+/**
+ * 盘点序列号「先规划、后提交」（v3.97）。
+ * 盘亏：在库件 → lost；盘盈：lost 件 → instock（找回）。执行点在 completeStockTake 过账之后，
+ * 但**校验必须先做**（与销售/退货同一纪律：库存已按实盘改完才发现 SN 非法，回滚成本远高于前置拦截）。
+ * 未指定 SN 时：候选件数**恰好等于**差额才自动认领（无歧义），否则不回写并告警 ——
+ *    猜错一件（把 A 件记成盘亏、B 件仍是账面）比不做更糟，宁可让用户补录。
+ */
+export async function planStockTakeSerials(db, owner, take) {
+  const items = await all(db,
+    `SELECT i.*, p.serial_tracked FROM stock_take_items i
+     LEFT JOIN products p ON p.id=i.product_id AND p.owner=?
+     WHERE i.take_id=?`, [owner, take.id]);
+  const plan = []; const warnings = []; let unlinked = 0;
+  for (const it of items) {
+    if (it.counted_qty === null || it.counted_qty === undefined) continue;  // 未盘 → 账面不变
+    if (Number(it.serial_tracked) !== 1) continue;                          // 非追踪件 → 零影响
+    const delta = +(Number(it.counted_qty || 0) - Number(it.expected_qty || 0)).toFixed(4);
+    if (Math.abs(delta) < 0.0001) continue;
+    const need = Math.abs(delta);
+    // 追踪件的数量必须是整数件；出现小数说明单位/录入有问题，不动序列号，交人工核对
+    if (Math.abs(need - Math.round(need)) > 0.0001) {
+      warnings.push(`商品#${it.product_id} 差额 ${need} 不是整数件，序列号未回写，请人工核对`);
+      continue;
+    }
+    const want = Math.round(need);
+    const isLoss = delta < 0;
+    const from = isLoss ? 'instock' : 'lost';
+    const to = isLoss ? 'lost' : 'instock';
+    const list = normSerialList(it.serial_nos);
+    if (!list.length) {
+      const cands = await all(db,
+        `SELECT id, sn, status FROM product_serials
+          WHERE owner=? AND product_id=? AND status=? AND warehouse_id=?
+          ORDER BY in_at ASC, id ASC`, [owner, it.product_id, from, take.warehouse_id]);
+      if (cands.length && cands.length === want) {
+        for (const c of cands) plan.push({ id: c.id, sn: c.sn, productId: Number(it.product_id), from: c.status, to, itemId: it.id });
+      } else {
+        unlinked += want;
+        warnings.push(`商品#${it.product_id} ${isLoss ? '盘亏' : '盘盈'} ${want} 件未指定序列号（候选 ${cands.length} 件无法唯一认定），件状态未回写`);
+      }
+      continue;
+    }
+    if (list.length !== want) return { error: 'serial_qty_mismatch', product_id: Number(it.product_id), qty: want, got: list.length };
+    const seen = new Set();
+    for (const sn of list) {
+      if (seen.has(sn)) return { error: 'serial_duplicate', product_id: Number(it.product_id), sns: list };
+      seen.add(sn);
+      const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+      if (!row) return { error: 'serial_not_found', product_id: Number(it.product_id), sn };
+      if (Number(row.product_id) !== Number(it.product_id)) return { error: 'serial_wrong_product', product_id: Number(it.product_id), sn };
+      if (row.status !== from) {
+        return { error: isLoss ? 'serial_not_instock' : 'serial_not_lost', product_id: Number(it.product_id), sn, status: row.status };
+      }
+      // 串仓拦截：件有仓且与盘点仓不同 → 不认（先归位再盘）
+      if (row.warehouse_id && Number(row.warehouse_id) !== Number(take.warehouse_id)) {
+        return { error: 'serial_wrong_warehouse', product_id: Number(it.product_id), sn, warehouse_id: row.warehouse_id };
+      }
+      plan.push({ id: row.id, sn, productId: Number(it.product_id), from: row.status, to, itemId: it.id });
+    }
+  }
+  return { plan, warnings, unlinked };
+}
+
+/** 执行阶段：逐件跃迁（写流水 + 改状态）。仅在库存按实盘过账之后调用。 */
+export async function commitStockTakeSerials(db, owner, take, plan, actor = '') {
+  const code = String(take.code || `PD${take.id}`);
+  let done = 0; const sns = []; const failed = [];
+  for (const s of plan || []) {
+    const r = await serialTransit(db, owner, {
+      sn: s.sn, to: s.to,
+      etype: s.to === 'lost' ? 'lost' : 'inbound',
+      ref: code, warehouseId: take.warehouse_id ? Number(take.warehouse_id) : undefined,
+      actor, note: s.to === 'lost' ? `盘点盘亏 ${code}` : `盘点盘盈找回 ${code}`,
+    });
+    if (r && r.error) failed.push({ sn: s.sn, msg: r.error });
+    else { done++; sns.push(s.sn); }
+  }
+  return { done, sns, failed };
+}
+
 /** 调拨确认后：逐行把追踪件的仓跟着单据迁走（未启用序列号的商品零影响） */
 export async function moveSerialsForTransfer(db, owner, order, items, actor = '') {
   const code = String(order.code || `TR${order.id}`);
@@ -8049,10 +8161,11 @@ export async function rollbackSerialsByRef(db, owner, { table, code, partyId = n
   return { ok: 1, reverted, failed };
 }
 
-/** 开单选件：某商品在某仓的在库件（供销售开单勾选 / 扫码选件） */
-export async function listAvailableSerials(db, owner, { productId, warehouseId, q = '', limit = 200 } = {}) {
-  const w = ['s.owner=?', "s.status='instock'"];
-  const p = [owner];
+/** 开单选件：某商品在某仓的件（默认在库；盘点盘亏/找回可选 instock|lost） */
+export async function listAvailableSerials(db, owner, { productId, warehouseId, q = '', limit = 200, status = 'instock' } = {}) {
+  const st = SERIAL_STATUS[status] ? String(status) : 'instock';
+  const w = ['s.owner=?', 's.status=?'];
+  const p = [owner, st];
   if (productId) { w.push('s.product_id=?'); p.push(Number(productId)); }
   // 无仓的在库件同样可选（历史数据/未归位件），故用 OR IS NULL
   if (warehouseId) { w.push('(s.warehouse_id=? OR s.warehouse_id IS NULL)'); p.push(Number(warehouseId)); }

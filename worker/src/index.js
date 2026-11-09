@@ -2414,6 +2414,7 @@ export default {
         warehouseId: url.searchParams.get('warehouse_id'),
         q: url.searchParams.get('q') || '',
         limit: Number(url.searchParams.get('limit') || 200),
+        status: url.searchParams.get('status') || 'instock',
       }));
     }
     if (p === '/api/serials/stats' && method === 'GET') {
@@ -2581,8 +2582,8 @@ export default {
       if (m && method === 'PUT') {
         if (!(await may('inventory','edit'))) return fail('no_permission', 403);
         const b = await body(request);
-        const r = await setStockTakeItemCount(db, wsid, +m[2], { counted: b.counted, loss_reason: b.loss_reason });
-        if (r.error) return fail(r.error === 'locked' ? '盘点单已锁定' : (r.error === 'bad_value' ? '实盘数无效' : 'not found'), 400);
+        const r = await setStockTakeItemCount(db, wsid, +m[2], { counted: b.counted, loss_reason: b.loss_reason, serial_nos: b.serial_nos });
+        if (r.error) return fail(r.error === 'locked' ? '盘点单已锁定' : (r.error === 'bad_value' ? '实盘数无效' : (r.error === 'serial_duplicate' ? '序列号重复' : 'not found')), 400);
         notify(env, wsid, 'stocktakes');
         return json({ ok: true });
       }
@@ -2617,7 +2618,19 @@ export default {
         if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
         const b = await body(request);
         const r = await completeStockTake(db, wsid, +m[1], { reviewer: b.reviewer, loss_note: b.loss_note });
-        if (r.error) return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : (r.error === 'not_reviewed' ? '请先提交复核' : 'not found')), 400);
+        if (r.error) {
+          const stkMsg = {
+            serial_qty_mismatch: `选件数量与差额不符（应选 ${r.qty} 件，实际 ${r.got} 件）`,
+            serial_duplicate: '序列号重复',
+            serial_not_found: `序列号未登记：${r.sn || ''}`,
+            serial_wrong_product: `序列号不属于该商品：${r.sn || ''}`,
+            serial_not_instock: `该件不在库，无法置盘亏：${r.sn || ''}`,
+            serial_not_lost: `该件不是盘亏状态，无法找回：${r.sn || ''}`,
+            serial_wrong_warehouse: `该件在别的仓库，请先归位：${r.sn || ''}`,
+          }[r.error];
+          if (stkMsg) return fail(stkMsg, 400);
+          return fail(r.error === 'already' ? '盘点单已完成' : (r.error === 'cancelled' ? '盘点单已撤销' : (r.error === 'not_reviewed' ? '请先提交复核' : 'not found')), 400);
+        }
         notify(env, wsid, 'stocktakes');
         return json(r);
       }
