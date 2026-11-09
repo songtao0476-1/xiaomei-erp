@@ -8541,7 +8541,12 @@ export async function createPosSale(db, owner, {
   // 确认扣库存（负库存策略跟随账套设置，不强制放行）
   const cf = await confirmSale(db, owner, saleId, { force: false });
   if (cf && cf.error) {
-    await cancelSale(db, owner, saleId);
+    // v3.95：确认失败时单据**仍是 draft**，cancelSale 只收 confirmed（返回 not_confirmed）
+    // ⇒ 每失败一次就在销售列表留一张草稿脏单（收银台反复卖追踪件会堆一片）。
+    // 草稿只能 deleteDraft 真删；已确认的（下面支付失败分支）才走 cancelSale 留痕。
+    const cur = await first(db, `SELECT status FROM sales_orders WHERE id=? AND owner=?`, [saleId, owner]);
+    if (cur && cur.status === 'draft') await deleteDraft(db, owner, { ref_type: 'sale', ref_id: saleId });
+    else await cancelSale(db, owner, saleId);
     return cf;
   }
   // v3.82：POS 零售当场交货，确认扣库存后即标记已出库；否则 shipped_at 恒 NULL，
