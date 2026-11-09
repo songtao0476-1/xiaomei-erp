@@ -486,6 +486,24 @@ tbody tr:last-child td{border-bottom:none}
 .modal-x:hover{color:var(--danger)}
 .modal-body{padding:20px 22px}
 .modal-foot{display:flex;justify-content:flex-end;gap:10px;padding:16px 22px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
+/* ===== v3.94 序列号选件浮层（叠在退货/开单模态之上，z-index 必须高于 .modal-mask 的 100） ===== */
+.sp-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(2px);display:none;align-items:center;justify-content:center;z-index:200;padding:16px}
+.sp-mask.open{display:flex;animation:fadeIn .18s}
+.sp-box{background:var(--panel);border:1px solid var(--line2);border-radius:16px;width:100%;max-width:460px;max-height:82vh;display:flex;flex-direction:column;box-shadow:var(--shadow);animation:slideUp .22s}
+.sp-head{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line)}
+.sp-body{overflow-y:auto;padding:8px 10px;flex:1}
+.sp-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;cursor:pointer;font-size:13px;border:1px solid transparent}
+.sp-row:hover{background:var(--hover)}
+.sp-row.on{background:rgba(64,196,124,.14);border-color:rgba(64,196,124,.45)}
+.sp-sn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;letter-spacing:.3px}
+.sp-meta{font-size:11px;color:var(--txt3);margin-top:2px}
+.sp-chk{margin-left:auto;width:19px;height:19px;border-radius:5px;border:1.5px solid var(--line2);display:flex;align-items:center;justify-content:center;font-size:12px;color:transparent;flex:0 0 auto}
+.sp-row.on .sp-chk{background:#40c47c;border-color:#40c47c;color:#fff}
+.sp-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;border-top:1px solid var(--line)}
+.sp-chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--line2);color:var(--txt2);cursor:pointer}
+.sp-chip:hover{border-color:var(--accent,#4a8cff);color:var(--txt)}
+.sp-chip.ok{background:rgba(64,196,124,.15);border-color:rgba(64,196,124,.45);color:#3fbf7b}
+.sp-chip.miss{background:rgba(230,120,0,.14);border-color:rgba(230,120,0,.45);color:#e08a2e}
 /* ===== 物料卡（v3.36 精修 · 主题自适应 + 响应式） =====
    设计要点：全部走语义变量（--red/--red-soft/--red-line/--panel2/--line/--inset），
    因此 8 套主题（含默认 dark 红黑、ocean 蓝白）自动换色，不再硬编码蓝色。 */
@@ -970,6 +988,7 @@ tbody tr:last-child td{border-bottom:none}
 </div>
 
 <div class="modal-mask" id="modalMask" onclick="if(event.target===this)closeModal()" data-page-node-id="0GArvyc0dvQUTNHFsreeBm"><div class="modal" id="modalBox" data-page-node-id="Q2huBYFzIbPkJfHkgMQ8OR"></div></div>
+<div class="sp-mask" id="spMask" onclick="if(event.target===this)spClose()"><div class="sp-box" id="spBox"></div></div>
 <div class="drawer-mask" id="drawerMask" onclick="closeDrawer()" data-page-node-id="CqvmgKpnwHfGXf56bhFpnG"></div>
 <div class="drawer" id="drawer" data-page-node-id="HanuQe9Ih3Szrs0irhhFAH"><div id="drawerBox" data-page-node-id="EyDkg3lmo6hWgOHdrR4A6K"></div></div>
 <div class="toast-wrap" id="toastWrap" data-page-node-id="JtLZkrv3xeqnieH7nuLtpf"></div>
@@ -1101,7 +1120,7 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改'};
+const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改',serial_required:'该商品为序列号追踪件，需逐件指定序列号',serial_duplicate:'序列号重复，请检查',serial_qty_mismatch:'序列号件数与数量不一致',serial_not_found:'序列号不存在（尚未登记）',serial_wrong_product:'该序列号不属于这个商品',serial_not_instock:'该序列号不在库（已售/已退/已报废）',serial_bad_status:'该序列号当前状态不可退货',serial_wrong_warehouse:'该序列号不在所选仓库'};
 function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
@@ -5158,6 +5177,121 @@ async function cancelOrder(type,id){
   catch(e){toastErr(e)}
 }
 
+/* ---------- v3.94 退货选件浮层（销售退货 / 进货退货共用） ----------
+   选件是「哪个实物件要退回」的唯一真相：不指定时后端只有候选件恰好等于退货数才自动回写，
+   有歧义就只动库存不动件（客户手里仍算已售 / 退厂的件仍算在库）。所以这里必须能精确选。 */
+let spState=null; // {kind:'sale'|'purchase', i, need, rows:[{sn,meta,on}], loading}
+function spKindLines(kind){return kind==='sale'?returnLines:purLines;}
+function spChipHtml(kind,it,i){
+  if(!it.serial_tracked)return '<span style="color:var(--txt3);font-size:11px">—</span>';
+  const n=(it.serials||[]).length,q=Number(it.qty)||0;
+  const cls=n&&n===q?'ok':(n?'miss':'');
+  return `<span class="sp-chip ${cls}" onclick="spOpen('${kind}',${i})">${n?'✓':'＋'} 序列号 ${n}/${q}</span>`;
+}
+function rtRefreshChip(kind,i){
+  const lines=spKindLines(kind),it=lines[i];if(!it)return;
+  const sel=kind==='sale'?`#rtsc-${i}`:`#prtsc-${i}`;
+  const el=$(sel);if(el)el.innerHTML=spChipHtml(kind,it,i);
+}
+async function spOpen(kind,i){
+  const lines=spKindLines(kind),it=lines[i];
+  if(!it)return;
+  const need=Number(it.qty)||0;
+  if(need<=0)return toast('请先填写退货数量，再选件','err');
+  const kept=(it.serials||[]).slice();
+  spState={kind,i,need,rows:kept.map(sn=>({sn,meta:'已选',on:true})),loading:true,title:it.product_name||('#'+it.product_id)};
+  $('#spMask').classList.add('open');
+  spRender();
+  try{
+    let q='/api/serials?page_size=200&product_id='+encodeURIComponent(it.product_id);
+    if(kind==='sale'){
+      const cid=Number(window.__rtCustId||0);
+      q+='&status=sold'+(cid?('&party_id='+cid):'');
+    }else{
+      const wh=Number($('#prt_wh')?$('#prt_wh').value:0);
+      q+='&status=instock'+(wh?('&warehouse_id='+wh):'');
+    }
+    const r=await get(q);
+    const rows=((r&&r.rows)||[]).map(x=>({
+      sn:x.sn,on:kept.includes(x.sn),
+      meta:[x.warehouse_name||'',x.status==='sold'?(x.party_name?('客户：'+x.party_name):'已售'):'',x.out_ref||x.in_ref||''].filter(Boolean).join(' · '),
+    }));
+    if(!spState)return;                       // 期间被关掉
+    rows.forEach(rr=>{if(!spState.rows.some(a=>a.sn===rr.sn))spState.rows.push(rr);});
+    spState.rows=spState.rows.map(a=>rows.find(b=>b.sn===a.sn)||a);
+    spState.loading=false;spRender();
+  }catch(e){ if(!spState)return; spState.loading=false;spRender();toastErr(e); }
+}
+function spRender(){
+  const st=spState;if(!st)return;
+  const sel=st.rows.filter(r=>r.on).length;
+  const ok=sel===st.need;
+  $('#spBox').innerHTML=`
+    <div class="sp-head">
+      <div><div class="modal-title">🎯 选择退回的序列号</div>
+        <div class="sp-meta" style="margin-top:3px">${esc(st.title||'')} · 需选 <b style="color:var(--txt)">${st.need}</b> 件（与退货数量一致）</div></div>
+      <div class="modal-x" onclick="spClose()">×</div>
+    </div>
+    <div class="sp-body">
+      <div style="display:flex;gap:6px;padding:4px 4px 10px">
+        <input id="spManual" placeholder="件不在列表里？手输/粘贴序列号（逗号或空格分隔）" style="flex:1;font-size:12px;padding:7px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg2,transparent);color:var(--txt)" onkeydown="if(event.key==='Enter')spAddManual()">
+        <button class="btn btn-ghost btn-sm" onclick="spAddManual()">加入</button>
+      </div>
+      ${st.loading?'<div class="empty" style="padding:26px 0"><div class="e-s">加载可退件…</div></div>'
+        : st.rows.length?st.rows.map((r,ix)=>`
+          <div class="sp-row ${r.on?'on':''}" onclick="spToggle(${ix})">
+            <div style="min-width:0"><div class="sp-sn">${esc(r.sn)}</div>${r.meta?`<div class="sp-meta">${esc(r.meta)}</div>`:''}</div>
+            <div class="sp-chk">✓</div>
+          </div>`).join('')
+        : '<div class="empty" style="padding:26px 0"><div class="e-t" style="font-size:13px">没有可选件</div><div class="e-s">可手输序列号补录；或直接提交让系统按无歧义规则回写</div></div>'}
+    </div>
+    <div class="sp-foot">
+      <div style="font-size:12px;color:var(--txt2)">已选 <b style="color:${ok?'#3fbf7b':'var(--red-hi)'}">${sel}</b> / ${st.need} 件</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost btn-sm" onclick="spClear()">清空</button>
+        <button class="btn btn-primary btn-sm" onclick="spOk()" ${st.loading?'disabled':''}>确定</button>
+      </div>
+    </div>`;
+}
+function spToggle(ix){
+  const st=spState;if(!st)return;
+  const r=st.rows[ix];if(!r)return;
+  if(!r.on&&st.rows.filter(x=>x.on).length>=st.need)return toast('只需选 '+st.need+' 件（与退货数量一致）','err');
+  r.on=!r.on;spRender();
+}
+function spClear(){if(!spState)return;spState.rows.forEach(r=>r.on=false);spRender();}
+function spAddManual(){
+  const st=spState,el=$('#spManual');if(!st||!el)return;
+  const raw=String(el.value||'').toUpperCase().split(/[\s,，;；]+/).filter(Boolean);
+  if(!raw.length)return;
+  raw.forEach(sn=>{
+    const ex=st.rows.find(r=>r.sn===sn);
+    if(ex){ex.on=true;return;}
+    st.rows.unshift({sn,meta:'手动录入（提交时校验）',on:true});
+  });
+  el.value='';spRender();
+}
+function spOk(){
+  const st=spState;if(!st)return;
+  const sel=st.rows.filter(r=>r.on).map(r=>r.sn);
+  if(sel.length!==st.need)return toast('需选满 '+st.need+' 件序列号','err');
+  const it=spKindLines(st.kind)[st.i];
+  if(it){it.serials=sel;rtRefreshChip(st.kind,st.i);}
+  spClose();
+}
+function spClose(){spState=null;$('#spMask').classList.remove('open');$('#spBox').innerHTML='';}
+// 提交前统一校验：件数必须与退货数量严格一致；完全没选则告警（走系统无歧义自动认定）
+function returnSerialGuard(lines,label){
+  const bad=[],miss=[];
+  lines.filter(it=>it.qty>0&&it.serial_tracked).forEach(it=>{
+    const n=(it.serials||[]).length;
+    if(n&&n!==Number(it.qty))bad.push(`${it.product_name||('#'+it.product_id)} 退${it.qty}件却选了${n}个件`);
+    if(!n)miss.push(it.product_name||('#'+it.product_id));
+  });
+  if(bad.length){toast('序列号件数与退货数量不一致：'+bad.join('；'),'err');return false;}
+  if(miss.length&&!confirm(`有 ${miss.length} 项追踪件未指定序列号：${miss.join('、')}\n\n未指定时，只有「该商品的候选件恰好等于退货数」才会回写件状态；有歧义则只回补库存、件状态不动（客户手里仍算已售 / 退厂的件仍算在库）。\n\n建议点「序列号」逐个选定。仍要提交吗？`))return false;
+  return true;
+}
 /* ---------- 销售退货（原单红冲 v1.5） ---------- */
 const RETURN_REASONS=['质量/破损','客户拒收','多发/错发','客户退换','未按期交付','其他'];
 let returnLines=[]; // 待提交退货明细 [{src_item_id,product_id,product_name,unit,qty(退),price,cost,sold_qty,returnable}]
@@ -5168,12 +5302,13 @@ async function openSaleReturn(saleId){
     if(r.error){toast(r.error==='not_confirmed'?'仅已出库销售单可退货':'无法退货','err');return;}
     const avail=r.items.filter(x=>x.returnable>0);
     if(!avail.length){toast('该单全部商品均已退完或不可退','err');return;}
-    returnLines=avail.map(x=>({src_item_id:x.src_item_id,product_id:x.product_id,product_name:x.product_name,unit:x.unit,qty:x.returnable,price:x.price,cost:x.cost,sold_qty:x.sold_qty,returnable:x.returnable}));
+    returnLines=avail.map(x=>({src_item_id:x.src_item_id,product_id:x.product_id,product_name:x.product_name,unit:x.unit,qty:x.returnable,price:x.price,cost:x.cost,sold_qty:x.sold_qty,returnable:x.returnable,serial_tracked:Number(x.serial_tracked)===1?1:0,serials:[]}));
     renderReturnModal(r);
   }catch(e){toastErr(e)}
 }
 function renderReturnModal(r){
   const sale=r.sale;
+  window.__rtCustId=Number(sale.customer_id)||0;   // 选件时按客户过滤已售件
   const whOpts=state.cache.warehouses.map(w=>`<option value="${w.id}"${Number(w.id)===(Number(sale.warehouse_id)||Number(window.__sysDefWh||0))?' selected':''}>${esc(w.name)}</option>`).join('');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">↩️ 销售退货 · ${esc(sale.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
@@ -5184,13 +5319,14 @@ function renderReturnModal(r){
       <div><label>退货原因</label><select id="rt_reason">${RETURN_REASONS.map(x=>`<option>${x}</option>`).join('')}<option>其他</option></select></div>
     </div>
     <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:560px">
-      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原售</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
+      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原售</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:center;width:140px">序列号</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
       <tbody>${returnLines.map((it,i)=>`
         <tr>
           <td>${esc(it.product_name||('#'+it.product_id))}</td>
           <td class="num" style="text-align:right;color:var(--txt3)">${num(it.sold_qty)}${it.unit?' '+esc(it.unit):''}</td>
           <td class="num" style="text-align:right;color:var(--txt3)">${num(it.sold_qty-it.returnable)}${it.unit?' '+esc(it.unit):''}</td>
           <td style="text-align:right"><input type="number" min="0" step="any" value="${it.returnable}" max="${it.returnable}" data-i="${i}" class="rt-qty" style="width:74px;text-align:right" onchange="rtUpdate(${i},this.value)"></td>
+          <td style="text-align:center"><span id="rtsc-${i}">${spChipHtml('sale',it,i)}</span></td>
           <td class="money" style="text-align:right">${money(it.price)}</td>
           <td class="money rt-sub" data-i="${i}" style="text-align:right;font-weight:700">${money(it.qty*it.price)}</td>
         </tr>`).join('')}
@@ -5205,18 +5341,25 @@ function renderReturnModal(r){
     <button class="btn btn-primary" onclick="submitReturn('${sale.id}')">确认退货（回补库存·冲减应收）</button></div>`;
   openModal();rtRecalc();
 }
-function rtUpdate(i,v){const it=returnLines[i];const max=it.returnable;let n=Math.max(0,Math.min(Number(v)||0,max));it.qty=n;const el=$(`input.rt-qty[data-i="${i}"]`);if(el&&Number(el.value)!==n)el.value=n;rtRecalc();}
+function rtUpdate(i,v){const it=returnLines[i];const max=it.returnable;let n=Math.max(0,Math.min(Number(v)||0,max));it.qty=n;const el=$(`input.rt-qty[data-i="${i}"]`);if(el&&Number(el.value)!==n)el.value=n;if(it.serials&&it.serials.length>n)it.serials=it.serials.slice(0,n);rtRefreshChip('sale',i);rtRecalc();}
 function rtRecalc(){let cnt=0,total=0;returnLines.forEach((it,i)=>{const amt=it.qty*it.price;total+=amt;cnt+=it.qty;const s=$(`.rt-sub[data-i="${i}"]`);if(s)s.textContent=money(amt);});const c=$('#rtCnt'),t=$('#rtTotal');if(c)c.textContent=num(cnt);if(t)t.textContent=money(total);}
 async function submitReturn(saleId){
   const items=returnLines.filter(it=>it.qty>0).map(it=>({src_item_id:it.src_item_id,product_id:it.product_id,qty:it.qty,price:it.price}));
   if(!items.length)return toast('请先填写退货数量','err');
+  if(!returnSerialGuard(returnLines,'销售退货'))return;
+  // 回填件：只有选了才传，未选留给后端「无歧义才自动认定」的规则（绝不猜件）
+  items.forEach(x=>{const it=returnLines.find(a=>a.src_item_id===x.src_item_id);if(it&&it.serial_tracked&&(it.serials||[]).length)x.serial_nos=it.serials.join(',');});
   const wh=Number($('#rt_wh').value),reason=$('#rt_reason').value;
   if(!confirm('确认退货并回补库存？\n商品将退回仓库，应收/毛利同步冲减，操作可追溯。'))return;
   try{
     const r=await post('/api/returns',{source_sale_id:saleId,warehouse_id:wh,reason,items});
     // 确认（若接口默认建为草稿，则立即确认过账）
-    await post('/api/returns/'+r.id+'/confirm');
-    toast('✅ 退货成功：'+r.code+' 库存已回补、应收已冲减');closeModal();
+    const cf=await post('/api/returns/'+r.id+'/confirm');
+    const ser=(cf&&cf.serials)||null;
+    let extra='';
+    if(ser&&ser.reverted!==undefined)extra='；件已收回在库 '+ser.reverted+' 件';
+    if(ser&&ser.warnings&&ser.warnings.length)extra+='；⚠ '+ser.warnings[0];
+    toast('✅ 退货成功：'+r.code+' 库存已回补、应收已冲减'+extra);closeModal();
     await renderSale();dirty();
   }catch(e){toastErr(e)}
 }
@@ -5288,7 +5431,7 @@ async function openPurchaseReturn(purchaseId){
     if(r.error){toast(r.error==='not_confirmed'?'仅已入库采购单可退货':'无法退货','err');return;}
     const avail=r.items.filter(x=>x.returnable>0);
     if(!avail.length){toast('该单商品均已退完或不可退','err');return;}
-    purLines=avail.map(x=>({src_item_id:x.src_item_id,product_id:x.product_id,product_name:x.product_name,unit:x.unit,qty:x.returnable,price:x.price,bought_qty:x.bought_qty,returnable:x.returnable}));
+    purLines=avail.map(x=>({src_item_id:x.src_item_id,product_id:x.product_id,product_name:x.product_name,unit:x.unit,qty:x.returnable,price:x.price,bought_qty:x.bought_qty,returnable:x.returnable,serial_tracked:Number(x.serial_tracked)===1?1:0,serials:[]}));
     renderPurReturnModal(r);
   }catch(e){toastErr(e)}
 }
@@ -5300,17 +5443,18 @@ function renderPurReturnModal(r){
   <div class="modal-body">
     <div style="font-size:12px;color:var(--txt2);margin-bottom:10px">供应商：<b style="color:var(--txt)">${esc(po.supplier_name||'—')}</b>　共 <b>${r.items.length}</b> 项商品，可退金额 <b style="color:var(--red-hi)">${money(r.returnable_total)}</b>（退多少由下方数量决定）</div>
     <div class="form-grid" style="margin-bottom:12px">
-      <div><label>退货出库仓</label><select id="prt_wh">${whOpts}</select></div>
+      <div><label>退货出库仓</label><select id="prt_wh" onchange="purWhChanged()">${whOpts}</select></div>
       <div><label>退货原因</label><select id="prt_reason">${RETURN_REASONS.map(x=>`<option>${x}</option>`).join('')}<option>其他</option></select></div>
     </div>
-    <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:560px">
-      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原购</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
+    <div class="table-wrap" style="max-height:46vh;overflow:auto"><table style="min-width:620px">
+      <thead><tr><th>商品名称</th><th style="text-align:right;width:60px">原购</th><th style="text-align:right;width:60px">已退</th><th style="text-align:right;width:90px">退数量</th><th style="text-align:center;width:140px">序列号</th><th style="text-align:right;width:90px">单价</th><th style="text-align:right;width:100px">小计</th></tr></thead>
       <tbody>${purLines.map((it,i)=>`
         <tr>
           <td>${esc(it.product_name||('#'+it.product_id))}</td>
           <td class="num" style="text-align:right;color:var(--txt3)">${num(it.bought_qty)}${it.unit?' '+esc(it.unit):''}</td>
           <td class="num" style="text-align:right;color:var(--txt3)">${num(it.bought_qty-it.returnable)}${it.unit?' '+esc(it.unit):''}</td>
           <td style="text-align:right"><input type="number" min="0" step="any" value="${it.returnable}" max="${it.returnable}" data-i="${i}" class="prt-qty" style="width:74px;text-align:right" onchange="purUpdate(${i},this.value)"></td>
+          <td style="text-align:center"><span id="prtsc-${i}">${spChipHtml('purchase',it,i)}</span></td>
           <td class="money" style="text-align:right">${money(it.price)}</td>
           <td class="money prt-sub" data-i="${i}" style="text-align:right;font-weight:700">${money(it.qty*it.price)}</td>
         </tr>`).join('')}
@@ -5325,17 +5469,29 @@ function renderPurReturnModal(r){
     <button class="btn btn-primary" onclick="submitPurchaseReturn('${po.id}')">确认退货（出库扣减库存·冲减应付）</button></div>`;
   openModal();purRecalc();
 }
-function purUpdate(i,v){const it=purLines[i];const max=it.returnable;let n=Math.max(0,Math.min(Number(v)||0,max));it.qty=n;const el=$(`input.prt-qty[data-i="${i}"]`);if(el&&Number(el.value)!==n)el.value=n;purRecalc();}
+function purUpdate(i,v){const it=purLines[i];const max=it.returnable;let n=Math.max(0,Math.min(Number(v)||0,max));it.qty=n;const el=$(`input.prt-qty[data-i="${i}"]`);if(el&&Number(el.value)!==n)el.value=n;if(it.serials&&it.serials.length>n)it.serials=it.serials.slice(0,n);rtRefreshChip('purchase',i);purRecalc();}
+// 换退货仓 = 换一批实物件：原选件必然不属于新仓，清空并提示重选（留着只会被后端 400 拦）
+function purWhChanged(){
+  const had=purLines.some(it=>(it.serials||[]).length);
+  purLines.forEach((it,i)=>{it.serials=[];rtRefreshChip('purchase',i);});
+  if(had)toast('已切换退货仓，序列号需重新选择');
+}
 function purRecalc(){let cnt=0,total=0;purLines.forEach((it,i)=>{const amt=it.qty*it.price;total+=amt;cnt+=it.qty;const s=$(`.prt-sub[data-i="${i}"]`);if(s)s.textContent=money(amt);});const c=$('#prtCnt'),t=$('#prtTotal');if(c)c.textContent=num(cnt);if(t)t.textContent=money(total);}
 async function submitPurchaseReturn(purchaseId){
   const items=purLines.filter(it=>it.qty>0).map(it=>({src_item_id:it.src_item_id,product_id:it.product_id,qty:it.qty,price:it.price}));
   if(!items.length)return toast('请先填写退货数量','err');
+  if(!returnSerialGuard(purLines,'进货退货'))return;
+  items.forEach(x=>{const it=purLines.find(a=>a.src_item_id===x.src_item_id);if(it&&it.serial_tracked&&(it.serials||[]).length)x.serial_nos=it.serials.join(',');});
   const wh=Number($('#prt_wh').value),reason=$('#prt_reason').value;
   if(!confirm('确认将以上商品退回供应商并出库？\n库存将扣减、应付货款同步冲减，操作可追溯。'))return;
   try{
     const r=await post('/api/purchase-returns',{source_purchase_id:purchaseId,warehouse_id:wh,reason,items});
-    await post('/api/purchase-returns/'+r.id+'/confirm');
-    toast('✅ 进货退货成功：'+r.code+' 库存已扣减、应付已冲减');closeModal();
+    const cf=await post('/api/purchase-returns/'+r.id+'/confirm');
+    const ser=(cf&&cf.serials)||null;
+    let extra='';
+    if(ser&&ser.reverted!==undefined)extra='；件已退回供应商 '+ser.reverted+' 件';
+    if(ser&&ser.warnings&&ser.warnings.length)extra+='；⚠ '+ser.warnings[0];
+    toast('✅ 进货退货成功：'+r.code+' 库存已扣减、应付已冲减'+extra);closeModal();
     await renderPurchase();dirty();
   }catch(e){toastErr(e)}
 }

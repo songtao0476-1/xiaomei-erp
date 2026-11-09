@@ -4820,7 +4820,7 @@ export async function returnableOfSale(db, owner, saleId) {
   if (o.status !== 'confirmed') return { error: 'not_confirmed' };
   const items = await all(db,
     `SELECT si.id AS src_item_id, si.product_id, si.qty AS sold_qty, si.price, si.cost,
-            p.name AS product_name, p.unit,
+            p.name AS product_name, p.unit, p.serial_tracked,
             (SELECT COALESCE(SUM(sri.qty),0) FROM sales_return_items sri
                JOIN sales_returns sr ON sr.id=sri.return_id
                WHERE sri.src_item_id=si.id AND sr.owner=? AND sr.status='confirmed') AS returned_qty
@@ -4831,7 +4831,8 @@ export async function returnableOfSale(db, owner, saleId) {
     const returnable = Math.max(0, +(sold - ret).toFixed(3));
     return { src_item_id: it.src_item_id, product_id: it.product_id, product_name: it.product_name || '',
              unit: it.unit || '', sold_qty: sold, returned_qty: ret, returnable,
-             price: Number(it.price), cost: Number(it.cost) };
+             price: Number(it.price), cost: Number(it.cost),
+             serial_tracked: Number(it.serial_tracked) === 1 ? 1 : 0 };
   });
   return { sale: { id: o.id, code: o.code, customer_id: o.customer_id, customer_name: o.customer_name || '',
                     warehouse_id: o.warehouse_id, warehouse_name: o.warehouse_name || '', total: Number(o.total) },
@@ -5014,7 +5015,7 @@ export async function returnableOfPurchase(db, owner, purchaseId) {
   if (o.status !== 'confirmed') return { error: 'not_confirmed' };
   const items = await all(db,
     `SELECT pi.id AS src_item_id, pi.product_id, pi.qty AS bought_qty, pi.price,
-            p.name AS product_name, p.unit,
+            p.name AS product_name, p.unit, p.serial_tracked,
             (SELECT COALESCE(SUM(pri.qty),0) FROM purchase_return_items pri
                JOIN purchase_returns pr ON pr.id=pri.return_id
                WHERE pri.src_item_id=pi.id AND pr.owner=? AND pr.status='confirmed') AS returned_qty
@@ -5025,7 +5026,8 @@ export async function returnableOfPurchase(db, owner, purchaseId) {
     const returnable = Math.max(0, +(bought - ret).toFixed(3));
     return { src_item_id: it.src_item_id, product_id: it.product_id, product_name: it.product_name || '',
              unit: it.unit || '', bought_qty: bought, returned_qty: ret, returnable,
-             price: Number(it.price) };
+             price: Number(it.price),
+             serial_tracked: Number(it.serial_tracked) === 1 ? 1 : 0 };
   });
   return { purchase: { id: o.id, code: o.code, supplier_id: o.supplier_id,
                     warehouse_id: o.warehouse_id, total: Number(o.total) },
