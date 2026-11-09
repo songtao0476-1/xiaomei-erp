@@ -9064,10 +9064,19 @@ export async function listPickings(db, owner, { status = '', page = 1, pageSize 
 export async function createPicking(db, owner, { warehouse_id = null, sale_ids = [], note = '' } = {}) {
   const ids = (sale_ids || []).map(Number).filter(Boolean);
   if (!ids.length) return { error: '请选择至少一张待出库销售单' };
+  // v3.83：同一张销售单不能被多张「未完结」配货单同时占用，否则两张配货单
+  // 先后确认时后一张会把 UPDATE 匹配 0 行当成「已出库 N 张」假绿（且审计重复）。
   const orders = await all(db,
-    `SELECT id, code, warehouse_id FROM sales_orders WHERE owner=? AND status='confirmed' AND shipped_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`,
+    `SELECT so.id, so.code, so.warehouse_id FROM sales_orders so
+     WHERE so.owner=? AND so.status='confirmed' AND so.shipped_at IS NULL
+       AND so.id IN (${ids.map(() => '?').join(',')})
+       AND NOT EXISTS (
+         SELECT 1 FROM picking_order_sales pos
+         JOIN picking_orders po ON po.id=pos.picking_id AND po.owner=so.owner
+         WHERE pos.sale_id=so.id AND po.status IN ('draft','picked')
+       )`,
     [owner, ...ids]);
-  if (!orders.length) return { error: '所选单据不可配货（需为已确认且未出库）' };
+  if (!orders.length) return { error: '所选单据不可配货（需为已确认、未出库且未被其它配货单占用）' };
   const wid = warehouse_id ? Number(warehouse_id) : Number(orders[0].warehouse_id || 0);
   const code = await nextCode(db, owner, 'picking_orders', 'PK');
   const now = Date.now();
@@ -9101,7 +9110,14 @@ export async function confirmPicking(db, owner, pickingId, operator = {}) {
   if (!p) return { error: 'not_found' };
   if (p.status === 'shipped') return { error: 'already' };
   if (p.status === 'cancelled') return { error: 'cancelled' };
-  const sales = await all(db, `SELECT sale_id, sale_code FROM picking_order_sales WHERE picking_id=?`, [pickingId]);
+  // v3.83：只对本账套仍「已确认且未出库」的单据出库，并回读确认真实出库张数；
+  // 旧实现无条件 UPDATE 后直接返回 shipping 关联数，遇到被别的配货单抢先出库会报假绿。
+  const sales = await all(db,
+    `SELECT pos.sale_id, pos.sale_code FROM picking_order_sales pos
+     JOIN sales_orders so ON so.id=pos.sale_id AND so.owner=?
+     WHERE pos.picking_id=? AND so.status='confirmed' AND so.shipped_at IS NULL`,
+    [owner, pickingId]);
+  if (!sales.length) return { error: '所选销售单均已出库，无可配货单据' };
   const stmts = [];
   const now = Date.now();
   for (const s of sales) {
@@ -9109,9 +9125,13 @@ export async function confirmPicking(db, owner, pickingId, operator = {}) {
   }
   stmts.push(db.prepare(`UPDATE picking_orders SET status='shipped', confirmed_at=? WHERE id=?`).bind(now, pickingId));
   await db.batch(stmts);
-  await logAudit(db, owner, { operator_id: operator.id || null, operator_name: operator.name || '', action: 'batch_out', target_type: 'picking', target_id: pickingId, target_code: p.code, detail: `配货单 ${p.code} 批量出库（${sales.length} 张销售单）` });
+  const shipped = Number((await first(db,
+    `SELECT COUNT(*) AS c FROM sales_orders WHERE owner=? AND shipped_at=? AND id IN (${sales.map(() => '?').join(',')})`,
+    [owner, now, ...sales.map(s => s.sale_id)]))?.c || 0);
+  if (!shipped) return { error: '批量出库未生效，请重试' };
+  await logAudit(db, owner, { operator_id: operator.id || null, operator_name: operator.name || '', action: 'batch_out', target_type: 'picking', target_id: pickingId, target_code: p.code, detail: `配货单 ${p.code} 批量出库（${shipped} 张销售单）` });
   await bumpRevision(db, owner);
-  return { ok: true, shipped: sales.length };
+  return { ok: true, shipped };
 }
 export async function cancelPicking(db, owner, pickingId, operator = {}) {
   const p = await first(db, `SELECT * FROM picking_orders WHERE id=? AND owner=?`, [pickingId, owner]);
@@ -10022,9 +10042,13 @@ export async function quoteCompareForProduct(db, owner, product_id) {
   const rows = await all(db, `SELECT sq.id, sq.supplier_id, s.name AS supplier_name, sq.price, sq.valid_from, sq.valid_until, sq.note
     FROM supplier_quotes sq LEFT JOIN suppliers s ON s.id=sq.supplier_id
     WHERE sq.owner=? AND sq.product_id=? ORDER BY sq.price ASC, sq.valid_until DESC`, [owner, product_id]);
-  const valid = rows.filter(r => (!r.valid_until || Number(r.valid_until) >= now) && (!r.valid_from || Number(r.valid_from) <= now));
+  // v3.83：有效期为空 = 长期有效（与 bestQuoteMap 的 `IS NULL OR ...` 同口径）。
+  // 旧判定把 Number(null)=0 拿去和 now 比 ⇒ 长期有效报价被标「已过期」、且永远拿不到最低价高亮，
+  // 比价页显示的最低价与 best-map 返回的最低报价互相矛盾。
+  const isValid = r => (!r.valid_from || Number(r.valid_from) <= now) && (!r.valid_until || Number(r.valid_until) >= now);
+  const valid = rows.filter(isValid);
   const minPrice = valid.length ? Math.min(...valid.map(r => Number(r.price))) : 0;
-  return rows.map(r => ({ ...r, expired: !(Number(r.valid_until) >= now && (r.valid_from ? Number(r.valid_from) <= now : true)), is_min: !!(valid.length && Number(r.price) === minPrice && Number(r.valid_until) >= now) }));
+  return rows.map(r => ({ ...r, expired: !isValid(r), is_min: !!(valid.length && isValid(r) && Number(r.price) === minPrice) }));
 }
 
 // ---- 2) 经营驾驶舱辅助：仓库库存价值占比（只读，无新表） ----
@@ -10150,9 +10174,16 @@ export async function goalStaffProgress(db, owner, ym) {
       WHERE so.owner=? AND so.status='confirmed' AND so.deleted_at IS NULL AND so.created_at>=? AND so.created_at<?
       GROUP BY emp_id, emp_name ORDER BY revenue DESC`, [owner, from, to]),
   ]);
-  const salesMap = new Map(sales.map(s => [String(s.emp_id), s]));
+  // v3.83：旧实现用 `String(a.emp_id || 0)` 查以 emp_id 为键的 Map，
+  // 所有「只填姓名未绑定员工」的分配行都会命中 emp_id=0 的「未署名」汇总，
+  // 导致每个人完成额都等于同一笔总额（假数据）；且按姓名回退查的是数字键 Map，恒不命中。
+  const byEmp = new Map(sales.filter(s => Number(s.emp_id) > 0).map(s => [String(s.emp_id), s]));
+  const byName = new Map(sales.filter(s => s.emp_name).map(s => [String(s.emp_name), s]));
   return assign.map(a => {
-    const s = salesMap.get(String(a.emp_id || 0)) || salesMap.get(String(a.emp_name)) || { orders: 0, revenue: 0, emp_name: a.emp_name };
+    const eid = Number(a.emp_id || 0);
+    const s = (eid > 0 ? byEmp.get(String(eid)) : null)
+      || (a.emp_name ? byName.get(String(a.emp_name)) : null)
+      || { orders: 0, revenue: 0, emp_name: a.emp_name };
     const revenue = Number(s.revenue || 0);
     return { emp_id: a.emp_id, emp_name: a.emp_name || s.emp_name || '未署名', target: Number(a.amount || 0), revenue, orders: Number(s.orders || 0), pct: Number(a.amount) > 0 ? +(revenue / Number(a.amount) * 100).toFixed(1) : 0 };
   });

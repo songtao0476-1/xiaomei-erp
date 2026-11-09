@@ -3611,7 +3611,7 @@ export default {
         if (!(await may('inventory','audit'))) return fail('no_permission', 403);
         const r = await confirmPicking(db, wsid, +m[1], { id: uid, name: auth.user.name || auth.user.biz_name || '' });
         if (r.error) return fail(r.error, 400);
-        await logAudit(db, wsid, { operator_id: uid, operator_name: auth.user.name || auth.user.biz_name || '', action: 'batch_out', target_type: 'picking', target_id: +m[1], detail: `配货单批量出库（${r.shipped} 张销售单）` });
+        // v3.83：审计统一由 confirmPicking 内部写一条（带 target_code），此处不再重复落库
         notify(env, wsid, 'sales'); notify(env, wsid, 'inventory'); return json(r);
       }
     }

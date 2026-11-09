@@ -7119,6 +7119,7 @@ function goalPctCell(pct){
   const color=v>=100?'var(--green,#22c55e)':(v>=80?'var(--orange,#ff9500)':'var(--txt3)');
   return `<span style="color:${color};font-weight:${v>=80?700:400}">${v}%${v>=100?' ✓':''}</span>`;
 }
+let goalSplitWeeks=[],goalSplitAssign=[],goalSplitStaff=[],goalEmpOptions=[];
 async function renderGoals(){
   const year=Number(goalMonth.slice(0,4));
   let list=[];
@@ -7127,10 +7128,36 @@ async function renderGoals(){
   const pros={};
   await Promise.all(list.map(async g=>{try{pros[g.ym]=await get('/api/goals/progress?ym='+g.ym);}catch(e){}}));
   const sorted=[...list].sort((a,b)=>b.ym.localeCompare(a.ym));
+  // v3.83：039 的 5 个目标拆解路由后端齐全、前端曾零调用（PAGES 描述却已承诺「按周拆解·按人分配」）
+  const [split,staff,emps]=await Promise.all([
+    get('/api/goals/split?ym='+encodeURIComponent(goalMonth)).catch(()=>({weeks:[],assign:[]})),
+    get('/api/goals/staff-progress?ym='+encodeURIComponent(goalMonth)).catch(()=>({rows:[]})),
+    get('/api/hr/employees?status=active&pageSize=200').catch(()=>({rows:[]})),
+  ]);
+  goalSplitWeeks=split.weeks||[];goalSplitAssign=split.assign||[];goalSplitStaff=staff.rows||[];
+  goalEmpOptions=(emps&&emps.rows)||[];
+  const cur=list.find(g=>g.ym===goalMonth)||{};
+  const goalAmt=Number(cur.sale_goal||0);
+  const wSum=+goalSplitWeeks.reduce((s,w)=>s+Number(w.weight||0),0).toFixed(1);
+  const aSum=goalSplitAssign.reduce((s,a)=>s+Number(a.amount||0),0);
+  const weekRows=[1,2,3,4,5].map(n=>{
+    const w=goalSplitWeeks.find(x=>Number(x.week_no)===n)||{};
+    return `<tr><td>第 ${n} 周</td>
+      <td><input id="gw_${n}" type="number" min="0" max="100" step="0.1" value="${Number(w.weight||0)}" style="width:90px" oninput="goalSplitWeekSum()"></td>
+      <td class="money">${money(goalAmt>0?goalAmt*Number(w.weight||0)/100:Number(w.amount||0))}</td>
+      <td><input id="gwn_${n}" value="${esc(w.note||'')}" placeholder="备注" style="width:100%"></td></tr>`;
+  }).join('');
+  const assignRows=goalSplitAssign.length?goalSplitAssign.map((a,i)=>{
+    const st=goalSplitStaff.find(s=>String(s.emp_id||'')===String(a.emp_id||'')&&String(s.emp_name||'')===String(a.emp_name||''))||{};
+    return `<tr><td><b>${esc(a.emp_name||'未署名')}</b></td>
+      <td class="money">${money(a.amount)}</td><td class="money">${money(st.revenue||0)}</td>
+      <td>${goalPctCell(st.pct||0)}</td>
+      <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="delGoalSplitAssign(${i})">移除</button></td></tr>`;
+  }).join(''):'<tr><td colspan="5" class="empty">本月尚未按人分配目标</td></tr>';
   $('#content').innerHTML=`
     <div class="toolbar"><div class="toolbar-left">
       <input type="month" id="goalMonth" value="${goalMonth}" onchange="goalMonth=this.value;renderGoals()" style="min-width:150px">
-      <span class="hint" style="margin-left:8px">按月度设置销售 / 毛利 / 回款目标</span></div>
+      <span class="hint" style="margin-left:8px">按月度设置销售 / 毛利 / 回款目标，并按周、按人拆解</span></div>
       <div class="toolbar-right"><button class="btn btn-primary" onclick="openGoalModal()">＋ 设置目标</button></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">${year} 年经营目标 · 实际 vs 目标</div></div>
     ${sorted.length?`<div class="table-wrap"><table><thead><tr>
@@ -7145,7 +7172,27 @@ async function renderGoals(){
       <td class="money">${money(g.collection_goal)}</td><td class="money">${money(p.collection||0)}</td><td>${goalPctCell(p.collection_pct)}</td>
       <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openGoalModal('${g.ym}')">编辑</button>
       <button class="btn btn-danger btn-sm" onclick="delGoal(${g.id})">删</button></td></tr>`;}).join('')}</tbody></table></div>`
-    :`<div class="empty"><div class="e-ico">🎯</div><div class="e-t">${year} 年暂无目标，点击右上角设置</div></div>`}</div>`;
+    :`<div class="empty"><div class="e-ico">🎯</div><div class="e-t">${year} 年暂无目标，点击右上角设置</div></div>`}</div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">🧩 ${goalMonth} 目标拆解 · 按周 / 按人</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost btn-sm" onclick="suggestGoalSplit()">按历史建议周权重</button>
+        <button class="btn btn-primary btn-sm" onclick="openGoalSplitAssignModal()">＋ 分配员工</button></div></div>
+      <div class="panel-body">
+        <div class="hint" style="margin-bottom:10px">当月销售目标 <b>${money(goalAmt)}</b> ·
+          周权重合计 <b id="gwSum">${wSum}%</b> <span id="gwWarn"></span> ·
+          已分配 <b>${money(aSum)}</b>${goalAmt>0&&aSum>goalAmt?'<span style="color:var(--warn)">（已超过月目标，请核对）</span>':''}
+          <br>说明：周目标金额 = 月销售目标 × 权重；改动后需点「保存周拆解」。按人完成度按当月已确认销售单归属统计，未绑定员工的分配行按姓名匹配。</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+          <div><div class="panel-title" style="font-size:13px;margin-bottom:6px">按周拆解</div>
+            <div class="table-wrap"><table><thead><tr><th>周次</th><th>权重%</th><th>目标金额</th><th>备注</th></tr></thead>
+              <tbody>${weekRows}</tbody></table></div>
+            <div style="margin-top:8px"><button class="btn btn-primary btn-sm" onclick="saveGoalSplitWeeks()">保存周拆解</button></div></div>
+          <div><div class="panel-title" style="font-size:13px;margin-bottom:6px">按人分配 · 完成度</div>
+            <div class="table-wrap"><table><thead><tr><th>员工</th><th>目标</th><th>实际</th><th>完成率</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>${assignRows}</tbody></table></div></div>
+        </div>
+      </div></div>`;
+  goalSplitWeekSum();
 }
 function openGoalModal(ym){
   ym=ym||goalMonth;
@@ -7174,6 +7221,78 @@ async function saveGoalModal(e,ym){
 async function delGoal(id){
   if(!confirm('确定删除该月目标？'))return;
   try{await del('/api/goals/'+id);toast('已删除');await renderGoals();dirty();}catch(e){toastErr(e)}
+}
+
+/* —— v3.83 039 经营目标拆解：周权重 + 按人分配（此前后端 5 个路由前端零调用） —— */
+function goalSplitWeekSum(){
+  let s=0;for(let i=1;i<=5;i++)s+=Number((document.getElementById('gw_'+i)||{}).value||0);
+  s=Math.round(s*10)/10;
+  const el=document.getElementById('gwSum');if(el)el.textContent=s+'%';
+  const w=document.getElementById('gwWarn');
+  if(w)w.innerHTML=Math.abs(s-100)>0.05?'<span style="color:var(--warn)">（合计应为 100%，否则周目标合计会偏离月目标）</span>':'';
+}
+async function suggestGoalSplit(){
+  try{
+    const r=await get('/api/goals/split/suggest?ym='+encodeURIComponent(goalMonth));
+    const ws=(r&&r.weeks)||[];
+    if(!ws.length){toast('暂无可用历史数据');return;}
+    for(const w of ws){const el=document.getElementById('gw_'+w.week_no);if(el)el.value=w.weight;}
+    goalSplitWeekSum();toast('已按近 12 个月历史填入权重，请确认后保存');
+  }catch(e){toastErr(e);}
+}
+async function saveGoalSplitWeeks(){
+  const rows=[];
+  for(let i=1;i<=5;i++){
+    const weight=Number((document.getElementById('gw_'+i)||{}).value||0);
+    if(!(weight>=0&&weight<=100)){toast('周权重需在 0~100 之间');return;}
+    rows.push({week_no:i,weight,note:String((document.getElementById('gwn_'+i)||{}).value||'')});
+  }
+  try{const r=await post('/api/goals/split/weeks',{ym:goalMonth,rows});
+    if(r&&r.error){toast(r.error);return;}
+    toast('周拆解已保存');await renderGoals();dirty();
+  }catch(e){toastErr(e);}
+}
+function goalAssignRows(){return goalSplitAssign.map(a=>({emp_id:a.emp_id||null,emp_name:a.emp_name||'',amount:Number(a.amount||0),note:a.note||''}));}
+async function saveGoalAssignRows(rows){
+  const r=await post('/api/goals/split/assign',{ym:goalMonth,rows});
+  if(r&&r.error)throw new Error(r.error);
+  return r;
+}
+async function openGoalSplitAssignModal(){
+  const opts=goalEmpOptions.map(e=>`<option value="${e.id}">${esc(e.name||'')}</option>`).join('');
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">分配目标 · ${goalMonth}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <form onsubmit="saveGoalSplitAssign(event)"><div class="modal-body" style="min-width:360px">
+      <div style="display:grid;gap:10px">
+        <label class="fld"><span>员工</span><select id="gsaEmp"><option value="">不绑定员工（仅填姓名）</option>${opts}</select></label>
+        <label class="fld"><span>姓名</span><input id="gsaName" placeholder="选择员工后自动填入，也可手填"></label>
+        <label class="fld"><span>目标金额（元）</span><input id="gsaAmt" type="number" min="0.01" step="0.01" required></label>
+        <label class="fld"><span>备注</span><input id="gsaNote"></label>
+      </div></div>
+      <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary">保存分配</button></div></form>`;
+  const sel=document.getElementById('gsaEmp');
+  if(sel)sel.onchange=()=>{const o=goalEmpOptions.find(x=>String(x.id)===String(sel.value));
+    const n=document.getElementById('gsaName');if(n&&o)n.value=o.name||'';};
+  openModal();
+}
+async function saveGoalSplitAssign(e){
+  if(e)e.preventDefault();
+  const empId=Number((document.getElementById('gsaEmp')||{}).value||0);
+  const name=String((document.getElementById('gsaName')||{}).value||'').trim();
+  const amount=Number((document.getElementById('gsaAmt')||{}).value||0);
+  const note=String((document.getElementById('gsaNote')||{}).value||'');
+  if(!(amount>0)){toast('目标金额需大于 0');return;}
+  if(!empId&&!name){toast('请选择员工或填写姓名');return;}
+  const emp=goalEmpOptions.find(x=>String(x.id)===String(empId));
+  const rows=[...goalAssignRows(),{emp_id:empId||null,emp_name:name||(emp&&emp.name)||'',amount,note}];
+  try{await saveGoalAssignRows(rows);closeModal();await renderGoals();toast('目标已分配');dirty();}
+  catch(err){toastErr(err);}
+}
+async function delGoalSplitAssign(i){
+  if(!confirm('移除该员工的目标分配？'))return;
+  const rows=goalAssignRows().filter((_,k)=>k!==i);
+  try{await saveGoalAssignRows(rows);await renderGoals();toast('已移除');dirty();}catch(e){toastErr(e);}
 }
 
 /* ---------- v3.74 应收应付到期提醒 + 催收 ---------- */
@@ -7640,9 +7759,10 @@ async function renderQuotes(){
   const supOpt=supRows.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
   $('#content').innerHTML=`
   <div class="panel"><div class="panel-head"><div class="panel-title">🤝 供应商报价管理</div>
-    <button class="btn btn-primary btn-sm" onclick="openQuoteModal()">＋ 新增报价</button></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" onclick="openQuoteCompare()">⚖️ 按商品比价</button>
+    <button class="btn btn-primary btn-sm" onclick="openQuoteModal()">＋ 新增报价</button></div></div>
     <div class="panel-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <select id="qSupFilter" onchange="renderQuotes()" style="min-width:160px"><option value="">全部供应商</option>${supOpt}</select>
+      <select id="qSupFilter" onchange="filterQuoteTable()" style="min-width:160px"><option value="">全部供应商</option>${supOpt}</select>
       <input id="qProdFilter" placeholder="按商品搜索" style="flex:1;min-width:200px" oninput="filterQuoteTable()">
     </div>
     <div class="table-wrap"><table><thead><tr><th>供应商</th><th>商品名称</th><th style="text-align:right">报价</th><th>有效期</th><th>状态</th><th>备注</th><th style="width:120px">操作</th></tr></thead>
@@ -7651,11 +7771,13 @@ async function renderQuotes(){
 }
 function quoteRowHTML(q,now){
   const expired=!!(q.valid_until&&Number(q.valid_until)<now);
+  const future=!!(q.valid_from&&Number(q.valid_from)>now);
+  const qStatus=expired?'<span class="tag">已过期</span>':(future?'<span class="tag">未生效</span>':'<span class="tag tag-ok">有效</span>');
   return `<tr class="${expired?'q-exp':''}" data-name="${esc((q.product_name||'')+' '+(q.supplier_name||''))}">
     <td><b>${esc(q.supplier_name||'—')}</b></td><td>${esc(q.product_name||'—')}<span style="color:var(--txt3);font-size:11px">${q.product_sku?(' · '+esc(q.product_sku)):''}</span></td>
     <td class="money" style="text-align:right"><b>${money(q.price)}</b></td>
     <td style="font-size:12px">${q.valid_from?day(q.valid_from):'—'} ~ ${q.valid_until?day(q.valid_until):'长期'}</td>
-    <td>${expired?'<span class="tag">已过期</span>':'<span class="tag tag-ok">有效</span>'}</td>
+    <td>${qStatus}</td>
     <td style="font-size:12px;color:var(--txt3)">${esc(q.note||'—')}</td>
     <td><button class="btn btn-ghost btn-sm" onclick="openQuoteModal(${q.id})">编辑</button>
       <button class="btn btn-danger btn-sm" onclick="delQuote(${q.id})">删除</button></td></tr>`;
@@ -7685,8 +7807,9 @@ async function openQuoteModal(id,pid){
     <div class="full"><label>供应商 *</label><select id="qSup" required>${supOpt}</select></div>
     <div class="full"><label>商品 *</label><select id="qProd" required>${prodOpt}</select></div>
     <div><label>报价（元）*</label><input id="qPrice" type="number" step="0.01" min="0.01" value="${q.price??''}" required></div>
+    <div><label>生效日期</label><input id="qFrom" type="date" value="${q.valid_from?new Date(q.valid_from).toISOString().slice(0,10):''}"></div>
     <div><label>有效期至</label><input id="qUntil" type="date" value="${q.valid_until?new Date(q.valid_until).toISOString().slice(0,10):''}"></div>
-    <div class="full"><label>备注</label><input id="qNote" value="${esc(q.note||'')}"></div>
+    <div><label>备注</label><input id="qNote" value="${esc(q.note||'')}"></div>
   </div></div>
   <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary">保存</button></div></form>`;
   openModal();
@@ -7696,10 +7819,12 @@ async function saveQuote(e,id){
   const supplier_id=Number(document.getElementById('qSup').value);
   const product_id=Number(document.getElementById('qProd').value);
   const price=Number(document.getElementById('qPrice').value);
+  const valid_from=(document.getElementById('qFrom').value||'')?new Date(document.getElementById('qFrom').value+'T00:00:00').getTime():null;
   const valid_until=(document.getElementById('qUntil').value||'')?new Date(document.getElementById('qUntil').value+'T23:59:59').getTime():null;
   if(!supplier_id||!product_id||!(price>0)){toast('供应商、商品与报价必填');return;}
+  if(valid_from&&valid_until&&valid_until<=valid_from){toast('失效日期需晚于生效日期');return;}
   try{
-    const r=await post('/api/supplier-quotes',{id,supplier_id,product_id,price,valid_until,note:document.getElementById('qNote').value});
+    const r=await post('/api/supplier-quotes',{id,supplier_id,product_id,price,valid_from,valid_until,note:document.getElementById('qNote').value});
     if(r&&r.error){toast(r.error);return;}
     toast('报价已保存');closeModal();renderQuotes();
   }catch(e){toastErr(e);}
@@ -7707,6 +7832,40 @@ async function saveQuote(e,id){
 async function delQuote(id){
   if(!confirm('确定删除该报价？'))return;
   try{await del('/api/supplier-quotes?id='+id);toast('已删除');renderQuotes();}catch(e){toastErr(e);}
+}
+
+/* —— v3.83 按商品比价：接 039 的 mode=compare（长期有效报价不再被误标过期） —— */
+async function openQuoteCompare(){
+  await ensureBase();
+  const prods=state.cache.products||[];
+  const opts=prods.map(p=>`<option value="${p.id}">${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+  $('#modalBox').innerHTML=`
+    <div class="modal-head"><div class="modal-title">⚖️ 按商品比价</div><div class="modal-x" onclick="closeModal()">×</div></div>
+    <div class="modal-body" style="min-width:520px">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+        <span>商品</span><select id="qcProd" onchange="loadQuoteCompare()" style="flex:1;min-width:220px">${opts||'<option value="">暂无商品</option>'}</select></div>
+      <div id="qcBody" class="hint">正在加载…</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button></div>`;
+  openModal();
+  await loadQuoteCompare();
+}
+async function loadQuoteCompare(){
+  const pid=Number((document.getElementById('qcProd')||{}).value||0);
+  const box=document.getElementById('qcBody');if(!box)return;
+  if(!pid){box.innerHTML='请先选择商品';return;}
+  try{
+    const r=await get('/api/supplier-quotes?mode=compare&product_id='+pid);
+    const rows=(r&&r.rows)||[];
+    if(!rows.length){box.innerHTML='<div class="empty">该商品暂无供应商报价</div>';return;}
+    box.innerHTML=`<div class="table-wrap"><table><thead><tr><th>供应商</th><th>报价</th><th>有效期</th><th>状态</th><th>备注</th></tr></thead>
+      <tbody>${rows.map(x=>`<tr><td><b>${esc(x.supplier_name||'—')}</b>${x.is_min?' <span class="tag tag-ok">最低价</span>':''}</td>
+        <td class="money"><b>${money(x.price)}</b></td>
+        <td style="font-size:12px">${x.valid_from?day(x.valid_from):'—'} ~ ${x.valid_until?day(x.valid_until):'长期'}</td>
+        <td>${x.expired?(x.valid_from&&Number(x.valid_from)>Date.now()?'<span class="tag">未生效</span>':'<span class="tag">已过期</span>'):'<span class="tag tag-ok">有效</span>'}</td>
+        <td style="font-size:12px">${esc(x.note||'—')}</td></tr>`).join('')}</tbody></table></div>
+      <div class="hint" style="margin-top:8px">最低价只在同一商品「当前有效」的报价中比较；已过期与未生效报价不参与。</div>`;
+  }catch(e){box.innerHTML='<div class="empty">比价加载失败，请稍后重试</div>';}
 }
 
 /* —— 039 高价值4：打印模板自定义（落库） —— */
