@@ -7,8 +7,8 @@ android {
         applicationId "com.xiaomei.erp"
         minSdk 26
         targetSdk 34
-        versionCode 35
-        versionName "1.22.0"
+        versionCode 36
+        versionName "1.23.0"
         // 启动器名称随版本号自动同步为「小莓ERP v1.17.0」（不再手改 strings.xml，避免发版遗漏）
         resValue "string", "app_name", "小莓ERP v" + versionName
         // 小莓进销存云端 API 基址（Cloudflare Worker custom domain）

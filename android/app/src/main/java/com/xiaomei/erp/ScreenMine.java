@@ -71,6 +71,7 @@ public class ScreenMine {
         // —— 人员管理 ——
         {"hr",  "service",   "service",   Ico.JOB,       "售后工单", "进厂维修 · 保养 · 领料出库",          1, ""},
         {"hr",  "machines",  "machines",  Ico.TAG,       "整机档案", "机号状态 · 去向追踪 · 服务历史",      2, ""},
+        {"hr",  "employees", "commission",Ico.CHART,     "业绩提成", "按业务员汇总 · 提成额 · 单据明细",    3, ""},
         // —— 报表管理 ——
         {"rpt", "reports",   "reports",   Ico.CHART,     "报表分析", "销售趋势 · 排行 · 毛利 · 网点",       1, ""},
         // —— 系统管理 ——

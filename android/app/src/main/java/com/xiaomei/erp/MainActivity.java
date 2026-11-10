@@ -621,6 +621,7 @@ public class MainActivity extends AppCompatActivity {
             case "members": return ScreenMembers.build(this, arg);
             case "promotions": return ScreenPromotions.build(this, arg);
             case "approvals": return ScreenApprovals.build(this, arg);
+            case "commission": return ScreenCommission.build(this, arg);
             case "inventory": return ScreenInventory.build(this, arg);
             case "purchase": return ScreenPurchase.build(this, arg);
             case "reorder": return ScreenReorder.build(this, arg);
@@ -842,6 +843,7 @@ public class MainActivity extends AppCompatActivity {
             case "members": return "会员营销";
             case "promotions": return "促销活动";
             case "approvals": return "单据审批";
+            case "commission": return "业绩提成";
             case "order": return "开单";
             case "aiorder": return "AI 一句话开单";
             case "service": return "工单";
