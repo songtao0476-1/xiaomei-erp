@@ -618,6 +618,7 @@ public class MainActivity extends AppCompatActivity {
             case "reg":  return ScreenAuth.reg(this);
             case "setup": return ScreenSetup.build(this);
             case "products": return ScreenProducts.build(this, arg);
+            case "members": return ScreenMembers.build(this, arg);
             case "inventory": return ScreenInventory.build(this, arg);
             case "purchase": return ScreenPurchase.build(this, arg);
             case "reorder": return ScreenReorder.build(this, arg);
@@ -836,6 +837,7 @@ public class MainActivity extends AppCompatActivity {
             case "fpq": return "在线收款";
             case "invoice": return "发票核销";
             case "products": return "货品";
+            case "members": return "会员营销";
             case "order": return "开单";
             case "aiorder": return "AI 一句话开单";
             case "service": return "工单";
