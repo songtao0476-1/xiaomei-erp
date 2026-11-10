@@ -17391,11 +17391,17 @@ async function renderCostingExport(){
    v3.87 全局命令面板（Ctrl+K / Cmd+K）——「最好用的 ERP」效率层
    单一真相源：PAGES + NAV_GROUPS + PINNED_PAGES；权限与 showPage 同口径。
    纯前端零 DDL、零新增接口；不改动既有函数体，只包装 window.showPage 记录最近访问。
+   v3.103：商品结果升为渲染模型的一等公民（prodRows/prodState + build/render 统一出口），
+   ↑↓/Enter/点击均可达，重绘不丢、过期响应不回填；点商品直达物料卡，泛化搜索另列一项。
    ============================================================ */
 (function () {
   var CSS = ".cmd-mask{position:fixed;inset:0;z-index:10080;background:rgba(0,0,0,.55);backdrop-filter:blur(4px);display:none;align-items:flex-start;justify-content:center;padding-top:11vh}\n.cmd-mask.on{display:flex}\n.cmd-box{width:min(680px,92vw);background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;max-height:76vh}\n.cmd-head{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}\n.cmd-head .cmd-ico{font-size:22px;color:var(--red)}\n.cmd-head input{flex:1;background:transparent;border:0;outline:0;color:var(--txt);font-size:16px;min-width:0}\n.cmd-head input::placeholder{color:var(--txt3)}\n.cmd-head kbd{font-size:11px;color:var(--txt3);border:1px solid var(--line2);border-radius:6px;padding:3px 7px;background:var(--inset)}\n.cmd-list{overflow:auto;padding:8px}\n.cmd-group{font-size:11px;color:var(--txt3);padding:12px 12px 6px;letter-spacing:.06em}\n.cmd-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer}\n.cmd-item:hover,.cmd-item.on{background:var(--red-soft)}\n.cmd-item .cmd-ico2{width:28px;text-align:center;font-size:17px;flex:none}\n.cmd-item .cmd-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}\n.cmd-item .cmd-txt b{font-size:14px;color:var(--txt);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-txt small{font-size:11px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-dom{font-size:11px;color:var(--txt2);flex:none;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cmd-item .cmd-key{font-size:12px;color:var(--txt3);flex:none}\n.cmd-empty{padding:28px 14px;text-align:center;color:var(--txt3);font-size:13px}\n.cmd-foot{padding:10px 16px;border-top:1px solid var(--line);font-size:11px;color:var(--txt3);display:flex;gap:14px;flex-wrap:wrap}\n.cmd-trigger{display:flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--line2);border-radius:9px;background:var(--inset);color:var(--txt2);font-size:12px;cursor:pointer;white-space:nowrap}\n.cmd-trigger:hover{border-color:var(--red);color:var(--txt)}\n.cmd-trigger kbd{font-size:10px;color:var(--txt3);border:1px solid var(--line2);border-radius:4px;padding:1px 5px}\n@media(max-width:720px){.cmd-trigger .cmd-trigger-txt{display:none}}";
   var RECENT_KEY = 'erpCmdRecent', MAX_RECENT = 8;
+  // v3.103：商品结果也是「一等公民」——与功能项同走 build()/render()，不再异步 append DOM。
+  // 旧实现把商品直接 appendChild 到 list 却只 push 进 items：按 ↑↓ 触发 render() 重建
+  // innerHTML 时商品行全部消失、items 被重置，键盘永远选不中，点击也只剩泛化搜索。
   var mask, input, list, items = [], sel = 0, seq = 0, timer = null, lastQ = '';
+  var prodRows = [], prodState = 'idle', prodQ = '';
 
   function recent() {
     try { var a = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(a) ? a : []; }
@@ -17433,6 +17439,17 @@ async function renderCostingExport(){
     var p = PAGES[id];
     return { type: 'page', id: id, title: p.title || id, sub: p.sub || '', dom: domainOf(id), icon: p.icon || '•' };
   }
+  // v3.103 商品专属渲染：编码 / 规格 / 库存 / 售价 / 分类，而不是和页面项共用一行通用文案
+  function productItem(p) {
+    var code = p.material_code || p.sku || '';
+    var spec = p.spec || p.model || '';
+    var stock = (typeof num === 'function') ? num(p.total_qty || 0) : String(p.total_qty || 0);
+    var price = (typeof money === 'function') ? money(p.sale_price || 0) : String(p.sale_price || 0);
+    var sub = [code ? '🔖 ' + code : '', spec, '库存 ' + stock, '售价 ' + price].filter(Boolean).join(' · ');
+    var cat = (typeof catName === 'function' && p.category_id != null) ? catName(p.category_id) : '';
+    return { type: 'product', id: p.id, title: p.name || '未命名商品', sub: sub,
+      dom: (cat && cat !== '—') ? cat : '', icon: '📦', key: '查看' };
+  }
   function hay(it, q) {
     return ((it.title || '') + ' ' + (it.sub || '') + ' ' + (it.dom || '') + ' ' + (it.id || '')).toLowerCase();
   }
@@ -17456,8 +17473,21 @@ async function renderCostingExport(){
       hit.sort(function (a, b) { return (PAGES[b.id].pin ? 1 : 0) - (PAGES[a.id].pin ? 1 : 0); });
       out.push({ group: '功能 · ' + hit.length + ' 项' });
       hit.forEach(function (x) { out.push(x); });
-      out.push({ group: '商品', key: 'products' });
-      out.push({ type: 'hint', key: 'products', title: q.length >= 2 ? '搜索中…' : '再输入 ' + (2 - q.length) + ' 个字以搜索商品' });
+      out.push({ group: '商品' + (prodState === 'done' ? ' · ' + prodRows.length + ' 项' : '') });
+      if (q.length < 2) {
+        out.push({ type: 'hint', key: 'products', title: '再输入 ' + (2 - q.length) + ' 个字以搜索商品' });
+      } else if (prodState === 'loading') {
+        out.push({ type: 'hint', key: 'products', title: '搜索中…' });
+      } else if (prodState === 'error') {
+        out.push({ type: 'hint', key: 'products', title: '商品搜索暂不可用' });
+      } else if (!prodRows.length) {
+        out.push({ type: 'hint', key: 'products', title: '没有匹配的商品' });
+      } else {
+        prodRows.forEach(function (p) { out.push(productItem(p)); });
+        // 保留原来的「泛化搜索结果页」能力，但作为明确的一项而不是默默取代商品直达
+        out.push({ type: 'searchAll', id: '__all__', title: '查看「' + q + '」的全部搜索结果',
+          sub: '在表格中查看更多商品', icon: '🔍', dom: '', key: '↵' });
+      }
     }
     return out;
   }
@@ -17475,61 +17505,62 @@ async function renderCostingExport(){
         + '<span class="cmd-ico2">' + esc(g.icon || '•') + '</span>'
         + '<span class="cmd-txt"><b>' + esc(g.title) + '</b><small>' + esc(g.sub || '') + '</small></span>'
         + '<span class="cmd-dom">' + esc(g.dom || '') + '</span>'
-        + '<span class="cmd-key">' + (g.type === 'product' ? '搜索' : '↵') + '</span></div>';
+        + '<span class="cmd-key">' + esc(g.key || '↵') + '</span></div>';
     });
-    if (!items.length) html += '<div class="cmd-empty">没有匹配的功能，换个关键词试试</div>';
+    if (!items.length && prodState !== 'loading') html += '<div class="cmd-empty">没有匹配的功能或商品，换个关键词试试</div>';
     list.innerHTML = html;
     var on = list.querySelector('.cmd-item.on');
     if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
   }
 
   function open() {
-    mask.classList.add('on'); input.value = ''; sel = 0; lastQ = ''; render();
+    mask.classList.add('on'); input.value = ''; sel = 0; lastQ = '';
+    // v3.103：重开面板必须清掉上一轮商品，否则旧关键词的结果会闪一帧
+    seq++; clearTimeout(timer); prodRows = []; prodState = 'idle'; prodQ = '';
+    render();
     setTimeout(function () { input.focus(); }, 0);
   }
   function close() { mask.classList.remove('on'); input.blur(); }
   function exec(i) {
     var it = items[i]; if (!it) return;
     close();
+    var q = lastQ || input.value.trim();
     if (it.type === 'product') {
-      // 复用既有全局搜索渲染，不另造一套结果页
-      var q = lastQ || input.value.trim();
+      // v3.103：直达该商品的只读物料卡；旧实现点任何商品都只是换成一页泛化搜索结果
+      if (typeof openMaterialCard === 'function') {
+        try { var pr = openMaterialCard(it.id); if (pr && pr.catch) pr.catch(function (e) { toastErr(e); }); }
+        catch (e) { toastErr(e); }
+      } else showPage('products');
+    } else if (it.type === 'searchAll') {
+      // 原来的泛化搜索结果页保留为明确的一项，不再偷偷取代「打开这个商品」
       if (typeof renderSearch === 'function') {
-        try { var pr = renderSearch(q); if (pr && pr.catch) pr.catch(function (e) { toastErr(e); }); }
+        try { var sr = renderSearch(q); if (sr && sr.catch) sr.catch(function (e) { toastErr(e); }); }
         catch (e) { toastErr(e); }
       } else showPage('products');
     } else showPage(it.id);
   }
 
+  // v3.103：只更新状态再 render()，绝不直接改 DOM；seq + 输入框双校验丢弃过期响应
   function searchProducts(q) {
     var my = ++seq;
+    prodState = 'loading'; prodQ = q; prodRows = []; render();
     get('/api/products?q=' + encodeURIComponent(q) + '&pageSize=5').then(function (d) {
       if (my !== seq || input.value.trim() !== q) return;
-      var rows = (d && (d.rows || d.results)) || [];
-      var hint = list.querySelector('[data-hint="products"]');
-      if (hint) hint.remove();
-      var box = document.createElement('div');
-      if (!rows.length) { box.innerHTML = '<div style="padding:8px 12px;font-size:12px;color:var(--txt3)">没有匹配的商品</div>'; }
-      else {
-        box.innerHTML = rows.map(function (p, k) {
-          return '<div class="cmd-item" data-pi="' + (items.length + k) + '">'
-            + '<span class="cmd-ico2">📦</span>'
-            + '<span class="cmd-txt"><b>' + esc(p.name || '未命名商品') + '</b><small>' + esc(p.material_code || p.sku || '') + ' · 库存 ' + esc(String(p.total_qty || 0)) + '</small></span>'
-            + '<span class="cmd-key">查看</span></div>';
-        }).join('');
-        rows.forEach(function (p, k) { items.push({ type: 'product', id: p.id, title: p.name }); });
-      }
-      list.appendChild(box);
+      prodRows = (d && (d.rows || d.results)) || [];
+      prodState = 'done';
+      render();
     }).catch(function () {
-      var hint = list.querySelector('[data-hint="products"]');
-      if (hint) hint.textContent = '商品搜索暂不可用';
+      if (my !== seq || input.value.trim() !== q) return;
+      prodRows = []; prodState = 'error'; render();
     });
   }
   function onInput() {
-    var q = input.value.trim(); lastQ = q; sel = 0; render();
-    clearTimeout(timer);
+    var q = input.value.trim(); lastQ = q; sel = 0;
+    seq++; clearTimeout(timer);                 // 让在飞的响应立即作废
+    prodRows = []; prodQ = q;
+    prodState = q.length >= 2 ? 'loading' : 'idle';
+    render();
     if (q.length >= 2) timer = setTimeout(function () { searchProducts(q); }, 260);
-    else seq++;
   }
 
   function init() {
@@ -17553,7 +17584,10 @@ async function renderCostingExport(){
     list.addEventListener('click', function (e) {
       var n = e.target.closest && e.target.closest('.cmd-item');
       if (!n) return;
-      exec(Number(n.getAttribute('data-i') !== null ? n.getAttribute('data-i') : n.getAttribute('data-pi')));
+      // v3.103：商品与功能统一走 data-i，不再有 appendChild 出来的 data-pi 旁路
+      var di = n.getAttribute('data-i');
+      if (di === null) return;
+      exec(Number(di));
     });
     mask.addEventListener('click', function (e) { if (e.target === mask) close(); });
     document.addEventListener('keydown', function (e) {
