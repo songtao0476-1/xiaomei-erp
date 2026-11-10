@@ -274,6 +274,27 @@ public class ScreenPurchase {
                 // v3.99：采购确认回执带 serials（登记/跳过件数，作废带件退回），不能整包丢掉
                 final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/purchases/" + id + "/" + a));
                 h.ui(() -> { if (warn != null) h.toast(warn); else h.toast(ok); reload(); renderKpi(); });
+            } catch (Api.ApiException e) {
+                // v3.104：采购入库撞供应商信用额度时，弹窗展示明细并提供强制通过（与销售一致）
+                if ("confirm".equals(a) && Api.isCreditExceeded(e)) {
+                    final JSONObject body = e.body;
+                    final long fid = id;
+                    h.ui(() -> h.showCreditExceeded(body, () -> forceConfirmPurchase(fid)));
+                    return;
+                }
+                h.ui(() -> h.toastErr(e));
+            } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
+        });
+    }
+
+    /** v3.104 信用超限后强制通过：带 force=true 重确认，成功回到原提示与列表刷新 */
+    private void forceConfirmPurchase(final long id) {
+        h.bg(() -> {
+            try {
+                JSONObject b = new JSONObject();
+                b.put("force", true);
+                final String warn = Api.receiptWarn(Api.post(h, "/api/purchases/" + id + "/confirm", b));
+                h.ui(() -> { if (warn != null) h.toast(warn); else h.toast("已确认入库，库存与成本已更新"); reload(); renderKpi(); });
             } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
         });
     }

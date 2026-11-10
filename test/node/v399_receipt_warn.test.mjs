@@ -52,8 +52,8 @@ t('Web 进货退货确认带 receiptWarn', /const r=await post\('\/api\/purchase
 t('Web 销售/采购确认带 receiptWarn', /const cw=receiptWarn\(r\)/.test(WEB));
 t('小程序销售页读 confirm 回执并提示', /let cf = null;[\s\S]{0,900}?receiptWarn\(cf\)/.test(WX_ORDER));
 t('小程序采购页把告警拼进成功提示', /const warn = receiptWarn\(r && r\.confirm\)/.test(WX_PUR));
-t('安卓销售开单：回执告警进成功弹层', /Api\.receiptWarn\(Api\.postNoBody\(h, "\/api\/sales\/" \+ sid \+ "\/confirm"\)\)/.test(A_ORDER)
-  && /showSubmitSuccess\(sid, warn\)/.test(A_ORDER) && /final String warn\)/.test(A_ORDER));
+t('安卓销售开单：回执告警进成功弹层', /Api\.receiptWarn\(rr\)/.test(A_ORDER)
+  && /showSubmitSuccess\(sid, warn\)/.test(A_ORDER) && /final String warn = Api\.receiptWarn/.test(A_ORDER));
 t('安卓采购确认带 receiptWarn', /Api\.receiptWarn\(Api\.postNoBody\(h, "\/api\/purchases\/" \+ id \+ "\/" \+ a\)\)/.test(A_PUR));
 t('安卓退货确认带 receiptWarn', /Api\.receiptWarn\(Api\.postNoBody\(h, url\)\)/.test(A_RET));
 t('安卓调拨确认带 receiptWarn', /Api\.receiptWarn\(Api\.postNoBody\(h, "\/api\/transfers\/" \+ id \+ "\/" \+ act\)\)/.test(A_INV));

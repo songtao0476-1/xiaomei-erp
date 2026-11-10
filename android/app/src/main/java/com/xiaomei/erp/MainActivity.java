@@ -982,6 +982,35 @@ public class MainActivity extends AppCompatActivity {
         showSheet(title, subtitle, content, null);
     }
 
+    /**
+     * v3.104 信用额度超限弹窗（销售出库 / 采购入库撞额度时）。
+     * 后端 confirm 返回 {error:'credit_exceeded', party_name, limit, due, order_total, after}，
+     * onForce 由调用方提供（带 force=true 重确认，后端记审计）。取消则关闭浮层、不动单据。
+     */
+    public void showCreditExceeded(JSONObject body, Runnable onForce) {
+        if (body == null) body = new JSONObject();
+        double limit = body.optDouble("limit", 0);
+        double due = body.optDouble("due", 0);
+        double orderTotal = body.optDouble("order_total", 0);
+        double after = body.optDouble("after", 0);
+        double over = Math.max(0, after - limit);
+        String name = body.optString("party_name", "");
+        LinearLayout c = k.col();
+        LinearLayout card = k.card();
+        card.setBackground(k.round(Kit.R_CARD, XTheme.alpha(th.DANGER, th.light ? 0.12f : 0.20f)));
+        card.setPadding(k.dp(14), k.dp(12), k.dp(14), k.dp(12));
+        card.addView(k.txt((name.isEmpty() ? "往来单位" : name) + " 信用额度 ¥" + k.money(limit), Kit.T_BODY, th.TXT));
+        card.addView(k.gap(6));
+        card.addView(k.txt("已占用（未结）¥" + k.money(due) + " ＋ 本单 ¥" + k.money(orderTotal), Kit.T_SM, th.SUB));
+        card.addView(k.gap(6));
+        card.addView(k.txt("超限合计 ¥" + k.money(after) + "（超出 ¥" + k.money(over) + "）", Kit.T_BODY, th.DANGER));
+        c.addView(card, k.full(12));
+        c.addView(k.txt("强制通过将在操作日志中记录「信用超限强制通过」审计标记，便于后续对账核查。", Kit.T_MICRO, th.DIM), k.full(10));
+        c.addView(k.primaryBtn("强制通过（记录审计）", () -> { hideSheet(); if (onForce != null) onForce.run(); }), k.fullTop(8));
+        c.addView(k.textBtn("取消", th.DIM, this::hideSheet), k.fullTop(8));
+        showSheet("信用额度超限", null, c);
+    }
+
     public void showSheet(String title, String subtitle, View content, Consumer<String> onScan) {
         sheetOpen = true;
         sheetScanConsumer = onScan;   // 可能为 null → 浮层内不接管，硬件键回退到页面级 scanConsumer

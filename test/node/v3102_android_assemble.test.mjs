@@ -62,8 +62,8 @@ t('模块门禁 todoAllowed 归到 inventory',
 t('模块关闭提示 labelOfModule 登记 assemble', /case "assemble": return "组装拆卸";/.test(MAIN));
 t('功能菜单 ScreenMine.PAGES 登记（isc 域 / inventory 模块）',
   /\{"isc", "inventory", "assemble",\s*Ico\.LAYERS,\s*"组装拆卸"/.test(MINE));
-t('版本号已升（新增屏 + 修编译错误）',
-  /versionCode 31/.test(BUILD) && /versionName "1\.18\.0"/.test(BUILD));
+t('版本号已升（v3.104 安卓接入信用额度拦截）',
+  /versionCode 32/.test(BUILD) && /versionName "1\.19\.0"/.test(BUILD));
 
 console.log('\n--- 2) 方向语义：四端同一张表，真执行 Java/小程序源码 ---');
 const jSn = extract(JAVA, /    static String snMode\(String type, boolean isParent\) \{[\s\S]*?\n    \}/);

@@ -1183,13 +1183,27 @@ public class ScreenOrder {
                 JSONObject r = Api.post(h, "/api/sales", body);
                 long sid = r.optLong("id");
                 if (sid == 0) throw new Api.ApiException("开单失败，请重试");
-                // v3.99：出库回执里的 serials 告警（件未回写等）要带进成功弹层，不能只显示「已确认出库」
-                final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/sales/" + sid + "/confirm"));
-                h.ui(() -> {
-                    h.draft.clear();
-                    h.render();
-                    showSubmitSuccess(sid, warn);
-                });
+                // v3.104：信用额度拦截 —— 后端超额时回 credit_exceeded（带额度/未结/超限合计），
+                // 安卓此前把它当普通异常吞掉、既无明细也无强制通过入口；这里拦截后弹窗，与 Web 一致。
+                try {
+                    JSONObject cf = new JSONObject();
+                    cf.put("force", false);
+                    final JSONObject rr = Api.post(h, "/api/sales/" + sid + "/confirm", cf);
+                    final String warn = Api.receiptWarn(rr);
+                    h.ui(() -> {
+                        h.draft.clear();
+                        h.render();
+                        showSubmitSuccess(sid, warn);
+                    });
+                } catch (Api.ApiException ce) {
+                    if (Api.isCreditExceeded(ce)) {
+                        final JSONObject cb = ce.body;
+                        final long csid = sid;
+                        h.ui(() -> h.showCreditExceeded(cb, () -> confirmSaleForce(csid)));
+                        return; // 不走外层的 toastErr / 离线兜底
+                    }
+                    throw ce; // 信用外的业务错误（库存不足等）交外层 catch → toastErr
+                }
             } catch (Api.ApiException | Api.AuthException e) {
                 // 业务/鉴权失败：后端明确拒绝，不入离线队列（避免把无效单存进本地）
                 h.ui(() -> h.toastErr(e));
@@ -1224,6 +1238,25 @@ public class ScreenOrder {
                 } catch (Exception saveErr) {
                     h.ui(() -> h.toastErr(saveErr));
                 }
+            }
+        });
+    }
+
+    /** v3.104 信用超限后强制通过：带 force=true 重确认，成功走与原确认相同的开单完成面板 */
+    private void confirmSaleForce(final long sid) {
+        h.bg(() -> {
+            try {
+                JSONObject cf = new JSONObject();
+                cf.put("force", true);
+                final JSONObject rr = Api.post(h, "/api/sales/" + sid + "/confirm", cf);
+                final String warn = Api.receiptWarn(rr);
+                h.ui(() -> {
+                    h.draft.clear();
+                    h.render();
+                    showSubmitSuccess(sid, warn);
+                });
+            } catch (Exception e) {
+                h.ui(() -> h.toastErr(e));
             }
         });
     }

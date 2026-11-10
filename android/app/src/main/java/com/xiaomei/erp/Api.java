@@ -139,7 +139,9 @@ public class Api {
         }
         if (code >= 400) {
             String msg = o.optString("error", "请求失败(" + code + ")");
-            throw new ApiException(msg);
+            // v3.104：把整份错误对象（含 credit_exceeded 的额度/未结/超限合计）一并带出，
+            // 否则 ScreenOrder/ScreenPurchase 只能看到「credit_exceeded」六个字，既无法展示明细也无法强制通过。
+            throw new ApiException(msg, o);
         }
         denull(o);
         return o;
@@ -248,9 +250,23 @@ public class Api {
     }
 
     public static class ApiException extends Exception {
+        /** v3.104：携带后端返回的错误详情对象（如信用超限的 party_name/limit/due/after），供 UI 展示与强制通过 */
+        public JSONObject body;
         public ApiException(String m) { super(m); }
+        public ApiException(String m, JSONObject body) { super(m); this.body = body; }
     }
     public static class AuthException extends Exception {
         public AuthException(String m) { super(m); }
+    }
+
+    /**
+     * v3.104：判断异常是否为「信用额度超限」业务拦截。
+     * 后端 confirm 在超额且未强制时返回 HTTP 400 + {error:'credit_exceeded', party_name, limit, due, order_total, after}。
+     * 此前安卓既不会展示明细、也没有强制通过入口，等于在手机端把这套风控彻底绕过 —— 与 Web 行为不一致。
+     */
+    public static boolean isCreditExceeded(Exception e) {
+        if (!(e instanceof ApiException)) return false;
+        JSONObject b = ((ApiException) e).body;
+        return b != null && "credit_exceeded".equals(b.optString("error"));
     }
 }
