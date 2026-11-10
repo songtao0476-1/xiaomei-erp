@@ -1,0 +1,146 @@
+<wxs src="../../utils/format.wxs" module="f" />
+
+<!-- 列表 -->
+<view wx:if="{{mode==='list'}}" class="pg">
+  <view class="topbar">
+    <view class="title">组装 / 拆卸</view>
+    <view class="nb" bindtap="enterCreate">＋ 新建</view>
+  </view>
+
+  <view class="filters">
+    <view class="fb {{typeFilter===''?'on':''}}" bindtap="onTypeFilter" data-v="">全部</view>
+    <view class="fb {{typeFilter==='assemble'?'on':''}}" bindtap="onTypeFilter" data-v="assemble">组装</view>
+    <view class="fb {{typeFilter==='disassemble'?'on':''}}" bindtap="onTypeFilter" data-v="disassemble">拆卸</view>
+  </view>
+  <view class="filters">
+    <view class="fb {{filter===''?'on':''}}" bindtap="onFilter" data-v="">全部状态</view>
+    <view class="fb {{filter==='draft'?'on':''}}" bindtap="onFilter" data-v="draft">草稿</view>
+    <view class="fb {{filter==='confirmed'?'on':''}}" bindtap="onFilter" data-v="confirmed">已确认</view>
+  </view>
+
+  <view class="row card" wx:for="{{list}}" wx:key="id" bindtap="onDetail" data-i="{{index}}">
+    <view class="r1"><text class="code">{{item.code}}</text><text class="st st-{{item.status}}">{{item.statusLabel}}</text></view>
+    <view class="r2">{{item.typeLabel}} · {{item.parent}} × {{f.num(item.qty)}} {{item.unit}}<text class="wh">{{item.wh}}</text></view>
+    <view class="r3"><text class="tm">{{item.time}}</text><text class="nt" wx:if="{{item.note}}">📝 {{item.note}}</text></view>
+  </view>
+  <view class="empty" wx:if="{{!list.length && !loading}}">暂无组装/拆卸单</view>
+</view>
+
+<!-- 详情：父件 / 子件 / 各自整机件都露出来，确认回执的告警也在这里给 -->
+<view wx:if="{{detail}}" class="mask" bindtap="closeDetail">
+  <view class="sheet" catchtap="noop">
+    <view class="sh-t">{{detail.code}} · {{detail.typeLabel}} · {{detail.statusLabel}}</view>
+    <view class="sh-l">仓库：{{detail.wh}} · {{detail.time}}</view>
+    <view class="sh-l">父件：{{detail.parent}} × {{f.num(detail.parentQty)}} {{detail.unit}}</view>
+    <view class="sh-sn" wx:if="{{detail.parentTracked}}">父件整机件（{{detail.parentSnLabel}}）：{{detail.parentSnText}}</view>
+    <view class="sh-sub" wx:if="{{detail.items.length}}">子件明细</view>
+    <view class="sh-it" wx:for="{{detail.items}}" wx:key="idx">
+      <view>{{item.name}} × {{f.num(item.qty)}} {{item.unit}}</view>
+      <view class="sh-sn" wx:if="{{item.tracked}}">整机件（{{item.snLabel}}）：{{item.snText}}</view>
+    </view>
+    <view class="sh-l" wx:if="{{detail.note}}">备注：{{detail.note}}</view>
+    <view class="sh-warn" wx:if="{{detail.status==='draft'}}">⚠️ 确认后按 BOM 调整库存并回写整机件状态，不可撤销</view>
+    <view class="sh-btns" wx:if="{{detail.status==='draft'}}">
+      <view class="sh-b del" bindtap="deleteOrder">删除草稿</view>
+      <view class="sh-b ok" bindtap="confirmOrder">确认过账</view>
+    </view>
+    <button class="sh-close" bindtap="closeDetail">关闭</button>
+  </view>
+</view>
+
+<!-- 新建 -->
+<view wx:if="{{mode==='create'}}" class="pg">
+  <view class="topbar">
+    <view class="back" bindtap="exitCreate">← 返回</view>
+    <view class="title">新建{{type==='assemble'?'组装':'拆卸'}}单</view>
+  </view>
+
+  <view class="seg">
+    <view class="sg {{type==='assemble'?'on':''}}" bindtap="onTypeChange" data-v="assemble">组装（子件 → 父件）</view>
+    <view class="sg {{type==='disassemble'?'on':''}}" bindtap="onTypeChange" data-v="disassemble">拆卸（父件 → 子件）</view>
+  </view>
+
+  <view class="card pick">
+    <view class="pl">仓库<text class="req">*</text></view>
+    <picker mode="selector" range="{{whNames}}" value="{{whIndex}}" bindchange="onWhChange">
+      <view class="pv {{whIndex<0?'ph':''}}">{{whNames[whIndex<0?0:whIndex]}}</view>
+    </picker>
+  </view>
+  <view class="card pick">
+    <view class="pl">父件<text class="req">*</text></view>
+    <picker mode="selector" range="{{prodNames}}" value="{{parentIndex}}" bindchange="onParentChange">
+      <view class="pv {{parentIndex<=0?'ph':''}}">{{prodNames[parentIndex]}}</view>
+    </picker>
+  </view>
+  <view class="card pick">
+    <view class="pl">父件数量<text class="req">*</text></view>
+    <input class="pv" type="digit" placeholder="如 1" placeholder-class="ph" value="{{parentQty}}" bindinput="onParentQty" />
+  </view>
+  <view class="card pick">
+    <view class="pl">备注</view>
+    <input class="pv" placeholder="选填" placeholder-class="ph" value="{{note}}" bindinput="onNote" />
+  </view>
+
+  <view class="section-title">子件明细（{{lines.length}} 行）</view>
+  <view class="line card" wx:for="{{lines}}" wx:key="k">
+    <view class="ln">
+      <picker mode="selector" range="{{prodNames}}" value="{{item.pi}}" data-i="{{index}}" bindchange="onLineProd">
+        <view class="nm {{item.pi<=0?'ph':''}}">{{prodNames[item.pi]}}</view>
+      </picker>
+      <view class="rm" bindtap="delLine" data-i="{{index}}">✕</view>
+    </view>
+    <view class="ctrl">
+      <view class="qty"><text class="pl">数量</text><input class="pi" type="digit" placeholder="0" placeholder-class="ph" value="{{item.qty}}" data-i="{{index}}" bindinput="onLineQty" /></view>
+      <view class="badge" wx:if="{{item.tracked}}">序列号件</view>
+    </view>
+  </view>
+  <view class="addline" bindtap="addLine">＋ 添加子件行</view>
+
+  <!-- 整机件：仅追踪件出现；方向语义随类型切换，且与后端 planAssembleSerials 一致 -->
+  <view class="snbox" wx:if="{{hasTracked}}">
+    <view class="sn-h">🔩 整机件（确认过账时回写状态）</view>
+    <view class="sn-tip">{{snTip}}</view>
+    <view class="snrow" wx:if="{{parentShowSn}}">
+      <view class="sn-l">父件 · {{type==='assemble'?'产出新件':'耗用旧件'}} · 需 {{parentQty}} 件</view>
+      <view class="sn-r {{parentSerialOk?'ok':'bad'}}">已选 {{parentSerialCount}}</view>
+      <view class="sn-b" bindtap="openSn" data-key="parent">{{type==='assemble'?'录入新件 SN':'从在库件选'}}</view>
+    </view>
+    <block wx:for="{{lines}}" wx:key="k" wx:for-item="l" wx:for-index="li">
+      <view class="snrow" wx:if="{{l.showSn}}">
+        <view class="sn-l">子件行 {{li+1}} · {{type==='assemble'?'耗用旧件':'产出新件'}} · 需 {{l.qty}} 件</view>
+        <view class="sn-r {{l.serialOk?'ok':'bad'}}">已选 {{l.serialCount}}</view>
+        <view class="sn-b" bindtap="openSn" data-key="{{li}}">{{type==='assemble'?'从在库件选':'录入新件 SN'}}</view>
+      </view>
+    </block>
+  </view>
+
+  <view class="warnbar" wx:if="{{serialShort}}">⚠ {{serialShort}} 项追踪件整机件未配平：件数须与数量一致才能提交（不替你猜件）</view>
+</view>
+
+<view wx:if="{{mode==='create'}}" class="footbar">
+  <view class="total">组装/拆卸单<text class="sub">先存草稿，过账在详情里确认</text></view>
+  <button class="btn-primary submit {{creating?'dis':''}}" loading="{{creating}}" disabled="{{creating}}" bindtap="onSubmit">保存草稿</button>
+</view>
+
+<!-- 整机件弹层：consume=勾选在库件 / produce=手输新 SN，两种模式不混用 -->
+<view class="mask" wx:if="{{snShow}}" bindtap="closeSn">
+  <view class="sheet" catchtap="noop">
+    <view class="sh">{{snTitle}} · {{snMode==='produce'?'录入产出新件序列号':'勾选被耗用的在库件'}}</view>
+    <view class="shsub">需 {{snNeed}} 件 · 已{{snMode==='produce'?'录':'选'}} {{snCount}} / {{snNeed}}</view>
+    <view class="sn-scan" bindtap="scanSn">📷 扫码添加</view>
+    <textarea wx:if="{{snMode==='produce'}}" class="sn-text" placeholder="逐行录入或粘贴，逗号/空格/换行分隔" placeholder-class="ph" value="{{snText}}" bindinput="onSnText" auto-height maxlength="-1" />
+    <scroll-view wx:else scroll-y class="slist">
+      <view class="sitem {{item.on?'on':''}}" wx:for="{{snAvailable}}" wx:key="sn" bindtap="toggleSn" data-sn="{{item.sn}}">
+        <text class="sck">{{item.on?'✓':'○'}}</text>
+        <text class="snm">{{item.sn}}</text>
+        <text class="sinfo">{{item.info}}</text>
+      </view>
+      <view class="empty" wx:if="{{snLoading}}">加载中…</view>
+      <view class="empty" wx:if="{{!snLoading && !snAvailable.length}}">本仓暂无在库整机件（请确认仓库与库存）</view>
+    </scroll-view>
+    <view class="sbtns">
+      <view class="sbtn cancel" bindtap="closeSn">取消</view>
+      <view class="sbtn ok" bindtap="confirmSn">确定（选满 {{snNeed}} 件）</view>
+    </view>
+  </view>
+</view>

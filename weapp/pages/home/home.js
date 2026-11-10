@@ -85,4 +85,6 @@ Page({
   goReturns() { wx.navigateTo({ url: '/pages/returns/returns' }); },
   goTransfers() { wx.navigateTo({ url: '/pages/transfers/transfers' }); },
   goServices() { wx.navigateTo({ url: '/pages/services/services' }); },
+  // v3.101 组装/拆卸单（含整机件逐件选件），非 tabBar 页
+  goAssemble() { wx.navigateTo({ url: '/pages/assemble/assemble' }); },
 });

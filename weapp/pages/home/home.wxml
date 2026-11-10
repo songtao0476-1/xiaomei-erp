@@ -92,5 +92,10 @@
       <view class="t">售后工单</view>
       <view class="d">维修进度跟踪</view>
     </view>
+    <view class="tile" bindtap="goAssemble">
+      <view class="ico" style="background:#eef3ff">🔩</view>
+      <view class="t">组装拆卸</view>
+      <view class="d">BOM 与整机件</view>
+    </view>
   </view>
 </view>

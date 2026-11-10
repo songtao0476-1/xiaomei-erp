@@ -15,7 +15,8 @@
     "pages/purchase/purchase",
     "pages/returns/returns",
     "pages/transfers/transfers",
-    "pages/services/services"
+    "pages/services/services",
+    "pages/assemble/assemble"
   ],
   "window": {
     "navigationBarBackgroundColor": "#1f1f1f",

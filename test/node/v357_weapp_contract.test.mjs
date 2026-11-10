@@ -23,11 +23,14 @@ const backendRoutes = [];
 const backendPrefixes = new Set();
 function pushRoute(path) {
   let p = String(path).replace(/^\^/, '').replace(/\$$/, '');
-  p = p.replace(/\\d\+/g, '[^/]+').replace(/\(\?:?[^)]*\)/g, '[^/]+').replace(/\\\?/g, '');
+  // v3.101：动态段先换成**不含斜杠**的占位符再 split。
+  // 老写法直接替换成 '[^/]+'，其中的 '/' 会被 split 当成路径分隔符，
+  // 把 /api/assemble-orders/(\d+) 拆成两段 → 小程序调用 /api/assemble-orders/{} 假红。
+  p = p.replace(/\\d\+|\(\?:?[^)]*\)/g, '__DYN__').replace(/\\\?/g, '');
   if (!p.startsWith('/api/')) return;
   const segs = p.split('/').filter((s) => s !== '');
   const parts = segs.map((s) => {
-    if (s.startsWith(':') || s.includes('[^/]')) return '[^/]+';
+    if (s.startsWith(':') || s.includes('__DYN__') || s.includes('[^/]')) return '[^/]+';
     // 未识别的正则片段（残留括号/量词等）一律按动态段处理，避免生成非法正则
     return /[()[\]{}?*+|\\^$.]/.test(s) ? '[^/]+' : s;
   });
@@ -56,6 +59,16 @@ for (const m of workerSrc.matchAll(/`([^`]*\/api\/[^`]*)`/g)) {
   combos.forEach(pushRoute);
 }
 t('已解析后端路由集合', backendRoutes.length >= 50, `实际 ${backendRoutes.length}`);
+t('🔴 :id 型动态路由只算一段（后端 p.match 写法也能被解析）',
+  backendRoutes.some((r) => r.test('/api/assemble-orders/1'))
+  && backendRoutes.some((r) => r.test('/api/assemble-orders/1/confirm')),
+  JSON.stringify(backendRoutes.filter((r) => String(r).includes('assemble')).map(String)));
+t('变异自测：老写法会把 [^/]+ 里的斜杠当路径分隔符', (() => {
+  // 老写法 p.replace(/\\d\+/g,'[^/]+') 作用在 (\d+) 上的结果就是下面这个串
+  const legacy = '/api/assemble-orders/([^/]+';
+  const segs = legacy.split('/').filter(Boolean);
+  return segs.length === 4 && segs[2] === '([^' && segs[3] === ']+';
+})());
 
 const pages = readdirSync(join(WEAPP, 'pages')).filter((d) => statSync(join(WEAPP, 'pages', d)).isDirectory());
 const calls = [];
