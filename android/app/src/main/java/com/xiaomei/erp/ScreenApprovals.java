@@ -31,7 +31,10 @@ import java.util.function.Consumer;
  *   ref_type：sale 销售单 / purchase 采购单 / transfer 调拨单 / stocktake 盘点单
  *   status  ：pending 待审批 / approved 已通过 / rejected 已驳回
  *
- * 审批权限（与后端一致）：仅 owner / admin / editor（所有者 / 管理员 / 店长）可审；
+ * 审批权限（与后端一致）：仅 owner / admin 可审。
+ * 🔴 后端三处门禁写的是 `role !== 'owner' && !== 'admin' && !== 'editor'`，但 schema 里成员角色
+ * 只有 owner|admin|operator|viewer —— `editor` 这个键根本不存在，是死条件，实际等价于「仅前两者」。
+ * 端上判断与后端逐字保持一致（含无效的 editor），行为完全对齐；文案只说真实能力，不写「店长」。
  * 其余角色只能查看列表与记录，界面上不出现通过 / 驳回按钮（后端也会 403 兜底）。
  *
  * 范围切割：本屏只做「列表 + 审 / 驳 + 记录」这条高频链路；提交审批发生在开单页，
@@ -172,7 +175,7 @@ public class ScreenApprovals {
         // 无审批权限时明确说明，避免「看不到按钮以为坏了」
         if (!canReview() && "pending".equals(statusFilter)) {
             listBox.addView(k.txt("当前角色（" + MainActivity.roleLabel(h.activeRole)
-                    + "）无审批权限，仅所有者 / 管理员 / 店长可审批。",
+                    + "）无审批权限，仅所有者 / 管理员可审批。",
                 Kit.T_MICRO, th.DIM), k.fullTop(2));
         }
         for (int i = 0; i < items.size(); i++) {
@@ -392,7 +395,7 @@ public class ScreenApprovals {
 
     // ============ 口径与工具 ============
 
-    /** 与后端 / Web 的审批权限一致：所有者 / 管理员 / 店长可审 */
+    /** 与后端 / Web 的审批权限逐字一致：所有者 / 管理员可审（后端还带一个永不成立的 editor 条件） */
     private boolean canReview() {
         String r = h.activeRole;
         return "owner".equals(r) || "admin".equals(r) || "editor".equals(r);
