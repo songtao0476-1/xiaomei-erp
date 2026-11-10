@@ -56,6 +56,7 @@ public class ScreenMine {
         {"isc", "sale",      "returns",   Ico.RETURN,    "退货办理", "销售退货 · 退回供应商 · 确认才动库存", 3, ""},
         {"isc", "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     2, ""},
         {"isc", "sale",      "members",   Ico.USERS,     "会员营销", "会员档案 · 积分储值 · 消费记录",     2, ""},
+        {"isc", "sale",      "promotions",Ico.TAG,       "促销活动", "满减 · 折扣 · 赠品 · 启停",         3, ""},
         {"isc", "purchase",  "purchase",  Ico.TRUCK,     "采购进货", "采购单 · 确认入库 · 应付未付",        3, ""},
         {"isc", "purchase",  "reorder",   Ico.SPARKLES,  "智能补货", "建议补货 · 勾选即生成采购草稿",        4, ""},
         {"isc", "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   4, ""},
