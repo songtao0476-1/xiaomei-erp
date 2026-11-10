@@ -51,6 +51,7 @@ import {
   createPayment, voidPayment, listPayments, partyBalance, agingReport,
   listSerials, serialStats, registerSerials, traceSerial, serialTransit, serialWarranty, SERIAL_STATUS,
   listAvailableSerials,
+  planAdjustSerials, commitAdjustSerials,
   crmOverview, crmCustomerList, crmCustomerDetail, crmUpdateCustomer,
   addCustomerActivity, listCustomerActivities, deleteCustomerActivity,
   listLeads, createLead, updateLead, deleteLead, convertLeadToCustomer,
@@ -1417,8 +1418,45 @@ export default {
       if (!b.product_id || !b.warehouse_id || b.delta === undefined) return fail('参数缺失');
       const isOpening = b.initial === true || b.initial === 1; // 期初建账专用通道（未开账也可录期初库存）
       if (!wsOpened && !isOpening) return json({ error: 'workspace_not_opened', need_setup: true, msg: '账套尚未开账，请先完成期初建账并开账' }, 400);
-      await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
-      notify(env, wsid, 'inventory'); return json({ ok: true });
+      // v3.98：整机件联动。校验必须在改库存之前（改了再回滚回不干净），
+      // 不合法直接 400，库存与件一分不动 —— 与销售/退货/盘点同纪律。
+      const sp = await planAdjustSerials(db, wsid, {
+        productId: +b.product_id, warehouseId: +b.warehouse_id, delta: Number(b.delta),
+        serialNos: b.serial_nos, to: b.serial_to, from: b.serial_from,
+      });
+      if (sp.error) {
+        const msg = {
+          bad_args: '参数缺失',
+          product_not_found: '商品不存在',
+          bad_to_status: '调减的目标状态不合法（只能是 lost / scrap / returned）',
+          bad_from_status: '调增的来源状态不合法（只能是 lost / returned）',
+          serial_not_tracked: '该商品未启用序列号管理，无需指定整机件',
+          serial_qty_mismatch: `选件数量与变动量不符（应选 ${sp.qty} 件，实际 ${sp.got} 件）`,
+          serial_duplicate: '序列号重复',
+          serial_not_found: `序列号未登记：${sp.sn || ''}`,
+          serial_wrong_product: `序列号不属于该商品：${sp.sn || ''}`,
+          serial_not_instock: `该件不在库，无法调减：${sp.sn || ''}`,
+          serial_not_source: `该件当前不是「${SERIAL_STATUS[sp.from] || sp.from || '盘亏'}」，无法调增找回：${sp.sn || ''}`,
+          serial_wrong_warehouse: `该件在别的仓库，请先归位：${sp.sn || ''}`,
+        }[sp.error];
+        return fail(msg || sp.error, 400);
+      }
+      const adj = await adjustInventory(db, wsid, +b.product_id, +b.warehouse_id, Number(b.delta), b.note || '');
+      const warnings = [...(sp.warnings || [])];
+      if (adj && adj.warning) warnings.push(adj.warning);
+      let serials = null;
+      if (sp.plan && sp.plan.length) {
+        const ref = 'ADJ' + new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(2, 16).replace(/[-T:]/g, '');
+        serials = await commitAdjustSerials(db, wsid, sp.plan, { warehouseId: +b.warehouse_id, ref, actor: '' });
+        if (serials.failed && serials.failed.length) {
+          warnings.push(`有 ${serials.failed.length} 件状态未回写：${serials.failed.map(f => f.sn).join('、')}`);
+        }
+      }
+      notify(env, wsid, 'inventory');
+      const out = { ok: true };
+      if (serials) out.serials = serials;
+      if (warnings.length) out.warnings = warnings;
+      return json(out);
     }
     // ---- 组装拆卸（v3.70）----
     if (p === '/api/assemble-orders' && method === 'GET') {

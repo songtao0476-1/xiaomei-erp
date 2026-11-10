@@ -414,8 +414,15 @@ public class ScreenInventory {
             h.hideSheet();
             h.bg(() -> {
                 try {
-                    Api.post(h, "/api/inventory/adjust", b);
-                    h.ui(() -> { h.toast("库存已调整"); reload(); });
+                    final JSONObject r = Api.post(h, "/api/inventory/adjust", b);
+                    // v3.98：整机件未回写时后端会回 warnings —— 手机端也要看得见，
+                    // 否则用户以为「丢的机器已经处理了」，实际件还挂在库可售
+                    h.ui(() -> {
+                        JSONArray ws = r == null ? null : r.optJSONArray("warnings");
+                        if (ws != null && ws.length() > 0) h.toast(ws.optString(0));
+                        else h.toast("库存已调整");
+                        reload();
+                    });
                 } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
             });
         }), k.fullTop(6));

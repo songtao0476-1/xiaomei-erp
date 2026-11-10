@@ -4091,25 +4091,139 @@ async function loadLedger(){
       </tbody></table></div>`:'<div class="empty"><div class="e-ico">📜</div><div class="e-t">该条件下暂无流水</div><div class="e-s">采购入库/销售出库/调拨/盘点/退货会自动记录于此</div></div>';
   }catch(e){box.innerHTML='<div class="empty"><div class="e-t">加载失败</div><div class="e-s">'+esc(e.message||e)+'</div></div>'}
 }
+/* v3.98 库存调整的整机件联动：调减可指定「盘亏/报废/退供应商」的件，调增可指定「找回」的件。
+   与盘点不同，这里**不自动认领** —— 一次手滑的 -1 会把真在库的机器置成盘亏，必须人选。
+   状态声明必须在 openAdjustModal 之前（函数体内赋值，晚于此声明会撞 TDZ）。 */
+let _adjSn=null; // {cands:[], sel:Set, dir:±1}
 function openAdjustModal(pid){
   const inputSel=id=>state.cache.products.map(p=>`<option value="${p.id}"${String(p.id)===String(pid)?' selected':''}>${esc(p.name)}</option>`).join('');
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">库存调整（期初 / 盘盈盘亏）</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body"><div class="form-grid">
-    <div><label>商品</label><select id="a_prod"><option value="">选择商品…</option>${inputSel()}</select></div>
-    <div><label>仓库</label><select id="a_wh">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
-    <div class="full"><label>变动数量（正数=入库/盘盈，负数=出库/盘亏）</label><input id="a_qty" type="number" step="1" placeholder="如 100 或 -20"></div>
+    <div><label>商品</label><select id="a_prod" onchange="adjSnSync()"><option value="">选择商品…</option>${inputSel()}</select></div>
+    <div><label>仓库</label><select id="a_wh" onchange="adjSnSync()">${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+    <div class="full"><label>变动数量（正数=入库/盘盈，负数=出库/盘亏）</label><input id="a_qty" type="number" step="1" placeholder="如 100 或 -20" oninput="adjSnSync()"></div>
+    <div class="full" id="a_sn_box" style="display:none">
+      <label>整机件（可选）</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="a_sn_mode" style="width:auto" onchange="adjSnModeChange()"></select>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="adjSnOpen()">选择整机件</button>
+        <span id="a_sn_tip" style="font-size:12px;color:var(--txt3)"></span>
+      </div>
+      <div id="a_sn_chips" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"></div>
+      <div style="margin-top:6px;font-size:11.5px;color:var(--txt3)">不选件＝只调账，件状态不动（后端会提醒）；选了件则按所选项逐件跃迁并留流水。</div>
+    </div>
     <div class="full"><label>备注</label><input id="a_note" placeholder="如：期初建账"></div>
   </div></div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveAdjust()">确认调整</button></div>`;
+  _adjSn=null;
   openModal();
+  adjSnSync();
+}
+/* v3.98 库存调整的整机件联动：调减可指定「盘亏/报废/退供应商」的件，调增可指定「找回」的件。
+   与盘点不同，这里**不自动认领** —— 一次手滑的 -1 会把真在库的机器置成盘亏，必须人选。 */
+function adjProd(){const pid=Number($('#a_prod').value);return (state.cache.products||[]).find(p=>Number(p.id)===pid)||null}
+function adjTracked(){const p=adjProd();return !!(p&&Number(p.serial_tracked)===1)}
+function adjDir(){return Number($('#a_qty').value||0)<0?-1:1}
+function adjSnModeVal(){return $('#a_sn_mode')?$('#a_sn_mode').value:'lost'}
+function adjSnSync(){
+  const box=$('#a_sn_box');if(!box)return;
+  if(!adjTracked()){box.style.display='none';_adjSn=null;return}
+  box.style.display='';
+  const dir=adjDir(),sel=$('#a_sn_mode');
+  const opts=dir<0
+    ?[['lost','盘亏（丢失 / 暂时不见）'],['scrap','报废（彻底处置）'],['returned','退回供应商']]
+    :[['lost','从「盘亏」找回'],['returned','从「已退回」找回']];
+  const cur=sel.value;
+  sel.innerHTML=opts.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('');
+  if(opts.some(o=>o[0]===cur))sel.value=cur;
+  // 方向变了 → 原来选的件多半不再合法，清掉重选（别拿旧件去凑新方向）
+  if(_adjSn&&_adjSn.dir!==dir)_adjSn=null;
+  const need=Math.abs(Number($('#a_qty').value||0));
+  const n=_adjSn?_adjSn.sel.size:0;
+  $('#a_sn_tip').textContent=!need?'先填变动数量':(n?`已选 ${n}/${need} 件`:`可从${dir<0?'本仓在库件':'盘亏/退回件'}中选 ${need} 件`);
+  adjSnChips();
+}
+function adjSnModeChange(){if(_adjSn){_adjSn.sel.clear();}adjSnSync();}
+function adjSnChips(){
+  const box=$('#a_sn_chips');if(!box)return;
+  const sel=_adjSn?[..._adjSn.sel]:[];
+  box.innerHTML=sel.map(sn=>`<span style="display:inline-flex;align-items:center;gap:5px;background:var(--bg2);border:1px solid var(--line);border-radius:7px;padding:2px 7px;font-size:11.5px;font-family:ui-monospace,Menlo,monospace">${esc(sn)}<span style="cursor:pointer;color:var(--txt3)" onclick="adjSnDel('${esc(sn)}')">×</span></span>`).join('');
+}
+function adjSnDel(sn){if(!_adjSn)return;_adjSn.sel.delete(sn);adjSnSync();}
+async function adjSnOpen(){
+  const pid=Number($('#a_prod').value),wh=Number($('#a_wh').value);
+  const need=Math.abs(Number($('#a_qty').value||0));
+  if(!pid||!wh)return toast('请先选商品与仓库','warn');
+  if(!need)return toast('请先填变动数量','warn');
+  const dir=adjDir();
+  const status=dir<0?'instock':adjSnModeVal();
+  _adjSn={cands:[],sel:new Set(_adjSn?_adjSn.sel:[]),dir,loading:true,status};
+  adjSnRender();
+  try{
+    const d=await get('/api/serials/available?product_id='+encodeURIComponent(pid)
+      +'&warehouse_id='+encodeURIComponent(wh)+'&status='+encodeURIComponent(status)+'&limit=200');
+    _adjSn.cands=d.rows||[];
+  }catch(e){toastErr(e);_adjSn.cands=[];}
+  _adjSn.loading=false;adjSnRender();
+}
+function adjSnToggle(sn,on){if(!_adjSn)return;if(on)_adjSn.sel.add(sn);else _adjSn.sel.delete(sn);adjSnRender();}
+function adjSnClose(){const b=document.getElementById('adjSnMask');if(b)b.remove();}
+function adjSnConfirm(){
+  if(!_adjSn)return;
+  const need=Math.abs(Number($('#a_qty').value||0));
+  if(_adjSn.sel.size!==need)return toast(`请选满 ${need} 件（当前 ${_adjSn.sel.size} 件）`,'warn');
+  adjSnClose();adjSnSync();
+}
+function adjSnRender(){
+  const s=_adjSn;if(!s)return;
+  let box=document.getElementById('adjSnMask');
+  if(!box){
+    box=document.createElement('div');box.id='adjSnMask';
+    // 层级必须高于 .modal-mask(100)，否则被压在下面点不动（v3.94 #spMask、v3.97 #stSnMask 同坑）
+    box.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px';
+    document.body.appendChild(box);
+  }
+  const need=Math.abs(Number($('#a_qty').value||0));
+  const body=s.loading?'<div class="empty" style="padding:30px">加载中…</div>'
+    :(s.cands.length?s.cands.map(c=>{
+        const on=s.sel.has(c.sn);
+        return `<label style="display:flex;gap:9px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);cursor:pointer">
+          <input type="checkbox" ${on?'checked':''} onchange="adjSnToggle('${esc(c.sn)}',this.checked)">
+          <span style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">${esc(c.sn)}</span>
+          <span style="color:var(--txt3);font-size:11.5px;margin-left:auto">${esc(c.in_ref||'')}${c.warranty_until?' · 保至 '+esc(c.warranty_until):''}</span>
+        </label>`;
+      }).join('')
+      :`<div class="empty" style="padding:30px">该商品在本仓没有${s.dir<0?'在库':'可用于调增'}的件</div>`);
+  box.innerHTML=`<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:560px;width:100%;max-height:80vh;display:flex;flex-direction:column;overflow:hidden">
+    <div style="padding:14px 16px;border-bottom:1px solid var(--line);font-weight:700;font-size:14px">
+      ${s.dir<0?'选要调减的件':'选要找回的件'}
+      <span style="font-weight:400;color:var(--txt3);font-size:12px;margin-left:6px">需选 ${need} 件</span>
+    </div>
+    <div style="overflow:auto;flex:1">${body}</div>
+    <div style="padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:12.5px;color:${s.sel.size===need?'var(--ok)':'var(--txt2)'}">已选 ${s.sel.size}/${need}</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="adjSnClose()">取消</button>
+        <button class="btn btn-primary" onclick="adjSnConfirm()">确定</button>
+      </div>
+    </div>
+  </div>`;
 }
 async function saveAdjust(){
   const pid=Number($('#a_prod').value),wh=Number($('#a_wh').value),q=Number($('#a_qty').value);
   if(!pid||!wh||!q)return toast('请完整填写','err');
+  const body={product_id:pid,warehouse_id:wh,delta:q,note:$('#a_note').value};
+  if(_adjSn&&_adjSn.sel.size){
+    if(_adjSn.sel.size!==Math.abs(q))return toast(`已选 ${_adjSn.sel.size} 件，与变动量 ${Math.abs(q)} 件不符`,'err');
+    body.serial_nos=[..._adjSn.sel];
+    if(q<0)body.serial_to=adjSnModeVal();else body.serial_from=adjSnModeVal();
+  }
   try{
-    const r=await post('/api/inventory/adjust',{product_id:pid,warehouse_id:wh,delta:q,note:$('#a_note').value});
-    if(r&&r.warning)toast('已调整，注意：'+r.warning,'warn');else toast('已调整');
+    const r=await post('/api/inventory/adjust',body);
+    const ws=(r&&r.warnings)||[];
+    if(ws.length)toast(ws[0],'warn');else toast(r&&r.serials?`已调整，${r.serials.done} 件已回写状态`:'已调整');
+    _adjSn=null;
     closeModal();await renderInventory();dirty();
   }catch(e){toastErr(e)}
 }

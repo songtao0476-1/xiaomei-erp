@@ -8012,6 +8012,94 @@ export async function moveSerialsWarehouse(db, owner, { productId, fromWh, toWh,
  * 未指定 SN 时：候选件数**恰好等于**差额才自动认领（无歧义），否则不回写并告警 ——
  *    猜错一件（把 A 件记成盘亏、B 件仍是账面）比不做更糟，宁可让用户补录。
  */
+/* --------------------------------------------------------------------------
+ * 库存调整的整机件联动（v3.98）
+ * --------------------------------------------------------------------------
+ * 与盘点是同一个病：adjustInventory 只改 inventory.qty，product_serials 一行不动。
+ * 区别在语义上更宽 —— 库存调整是「账错了」或「货真没了」两种场景混在一起：
+ *   调减：可能只是账错（件其实还在，不该动），也可能是真丢/真报废 → 交给用户显式选件
+ *   调增：可能是期初建账（新件，需另走登记），也可能是找回盘亏件 → 只有显式选件才动
+ * 所以这里**不自动认领**（盘点那套「候选数恰好相等就认领」在调整场景太危险：
+ * 一次手滑的 -1 就会把某台真在库的机器置成盘亏）。没选件只返回提示，不动件。
+ * ------------------------------------------------------------------------ */
+const ADJ_OUT_STATUS = ['lost', 'scrap', 'returned'];   // 调减时件可去的状态（默认 lost）
+const ADJ_IN_FROM = ['lost', 'returned'];               // 调增时件可从哪来（scrap 不可逆，不列）
+
+/** 调整前纯读校验：不合法一律返回结构化 error，调用方据此 400，库存与件都不动 */
+export async function planAdjustSerials(db, owner, { productId, warehouseId, delta, serialNos, to, from } = {}) {
+  const pid = Number(productId) || 0, wid = Number(warehouseId) || 0;
+  const d = Number(delta || 0);
+  if (!pid || !wid || !d) return { error: 'bad_args' };
+  const p = await first(db, `SELECT id, name, serial_tracked FROM products WHERE id=? AND owner=?`, [pid, owner]);
+  if (!p) return { error: 'product_not_found' };
+  const tracked = Number(p.serial_tracked) === 1;
+  const list = normSerialList(serialNos);
+  const isLoss = d < 0;
+  const want = Math.abs(d);
+  // 调减去哪 / 调增从哪来（状态机里两侧各只认几个合法值）
+  const toStatus = isLoss ? (String(to || 'lost')) : 'instock';
+  const fromStatus = isLoss ? 'instock' : (String(from || 'lost'));
+  if (isLoss && !ADJ_OUT_STATUS.includes(toStatus)) return { error: 'bad_to_status', to: toStatus };
+  if (!isLoss && !ADJ_IN_FROM.includes(fromStatus)) return { error: 'bad_from_status', from: fromStatus };
+
+  if (!tracked) {
+    // 非追踪件还传了件 → 明确报错，别让用户以为选件生效了（沉默忽略最坑）
+    if (list.length) return { error: 'serial_not_tracked', product_id: pid };
+    return { plan: [], warnings: [], tracked: false, want };
+  }
+  if (Math.abs(want - Math.round(want)) > 0.0001) {
+    return { plan: [], warnings: [`商品#${pid} 变动量 ${want} 不是整数件，序列号未回写，请人工核对`], tracked: true, want };
+  }
+  const n = Math.round(want);
+  const warnings = [];
+  if (!list.length) {
+    const cnt = await first(db,
+      `SELECT COUNT(*) AS n FROM product_serials WHERE owner=? AND product_id=? AND status=? AND warehouse_id=?`,
+      [owner, pid, fromStatus, wid]);
+    const have = Number(cnt?.n || 0);
+    warnings.push(isLoss
+      ? `未指定序列号：账已减 ${n} 件，但${have ? `该仓仍有 ${have} 件挂「${SERIAL_STATUS.instock}」` : '件状态未回写'}，这些件仍可被销售选中`
+      : `未指定序列号：账已加 ${n} 件，但件状态未回写（新进的整机请走「序列号登记」或选「${SERIAL_STATUS[fromStatus]}」件找回）`);
+    return { plan: [], warnings, tracked: true, want: n, candidates: have };
+  }
+  if (list.length !== n) return { error: 'serial_qty_mismatch', qty: n, got: list.length };
+  const plan = []; const seen = new Set();
+  for (const sn of list) {
+    if (seen.has(sn)) return { error: 'serial_duplicate', sns: list };
+    seen.add(sn);
+    const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+    if (!row) return { error: 'serial_not_found', sn };
+    if (Number(row.product_id) !== pid) return { error: 'serial_wrong_product', sn };
+    if (row.status !== fromStatus) {
+      return { error: isLoss ? 'serial_not_instock' : 'serial_not_source', sn, status: row.status, from: fromStatus };
+    }
+    // 串仓拦截：件有仓且与调整仓不同 → 不认（先归位再调）
+    if (row.warehouse_id && Number(row.warehouse_id) !== wid) {
+      return { error: 'serial_wrong_warehouse', sn, warehouse_id: row.warehouse_id };
+    }
+    plan.push({ id: row.id, sn, from: row.status, to: toStatus, productId: pid });
+  }
+  return { plan, warnings, tracked: true, want: n };
+}
+
+/** 执行阶段：逐件跃迁并写流水、打单号。仅在 adjustInventory 已改完库存之后调用。 */
+export async function commitAdjustSerials(db, owner, plan, { warehouseId, ref = '', actor = '' } = {}) {
+  let done = 0; const sns = []; const failed = [];
+  const etypeOf = s => s.to === 'lost' ? 'lost' : s.to === 'scrap' ? 'scrap' : s.to === 'returned' ? 'return' : 'inbound';
+  for (const s of plan || []) {
+    const r = await serialTransit(db, owner, {
+      sn: s.sn, to: s.to, etype: etypeOf(s),
+      ref: String(ref || ''), warehouseId: Number(warehouseId) || undefined, actor,
+      note: s.to === 'lost' ? `库存调整调减 ${ref || ''}`.trim()
+        : s.to === 'instock' ? `库存调整找回 ${ref || ''}`.trim()
+        : `库存调整 ${ref || ''}`.trim(),
+    });
+    if (r && r.error) failed.push({ sn: s.sn, msg: r.error });
+    else { done++; sns.push(s.sn); }
+  }
+  return { done, sns, failed };
+}
+
 export async function planStockTakeSerials(db, owner, take) {
   const items = await all(db,
     `SELECT i.*, p.serial_tracked FROM stock_take_items i
