@@ -96,8 +96,20 @@ t('MainActivity.titleOf 注册 members 标题「会员营销」',
   /case "members": return "会员营销";/.test(MAIN));
 t('ScreenMine.PAGES 登记 members（域 isc / 模块 sale / 图标 USERS）',
   /\{\s*"isc",\s*"sale",\s*"members",\s*Ico\.USERS/.test(MINE));
-t('build.gradle 版本号已升到 versionCode 33 / versionName 1.20.0',
-  /versionCode 33/.test(GRADLE) && /versionName "1\.20\.0"/.test(GRADLE));
+// 历史功能测试的版本号用「不低于基线」：精确版本由当版测试负责 ——
+// 否则每次升版都会把这些功能测试打成假红（假红和假绿一样会掩盖真问题）。
+const verAtLeast = (s, base) => {
+  const a = String(s).split('.').map(Number), b = String(base).split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+};
+const VC = Number((/versionCode (\d+)/.exec(GRADLE) || [])[1] || 0);
+const VN = (/versionName "([\d.]+)"/.exec(GRADLE) || [])[1] || '0';
+t('build.gradle 版本号不低于基线 versionCode 33 / versionName 1.20.0',
+  VC >= 33 && verAtLeast(VN, '1.20.0'));
 
 console.log('\n--- 4) Web 交叉一致：PAGES.members 模块开关与安卓同源（feature sale） ---');
 t('Web PAGES.members 用 feature:\'sale\' 作模块开关（与安卓 ScreenMine 的 "sale" 同源）',
