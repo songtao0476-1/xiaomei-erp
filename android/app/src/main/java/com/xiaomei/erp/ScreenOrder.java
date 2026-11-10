@@ -1183,11 +1183,12 @@ public class ScreenOrder {
                 JSONObject r = Api.post(h, "/api/sales", body);
                 long sid = r.optLong("id");
                 if (sid == 0) throw new Api.ApiException("开单失败，请重试");
-                Api.postNoBody(h, "/api/sales/" + sid + "/confirm");
+                // v3.99：出库回执里的 serials 告警（件未回写等）要带进成功弹层，不能只显示「已确认出库」
+                final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/sales/" + sid + "/confirm"));
                 h.ui(() -> {
                     h.draft.clear();
                     h.render();
-                    showSubmitSuccess(sid);
+                    showSubmitSuccess(sid, warn);
                 });
             } catch (Api.ApiException | Api.AuthException e) {
                 // 业务/鉴权失败：后端明确拒绝，不入离线队列（避免把无效单存进本地）
@@ -1228,10 +1229,13 @@ public class ScreenOrder {
     }
 
     /** 开单成功后的动作面板：可继续开单，或一键对该单发起退货（深链接到退货屏，按原单退） */
-    private void showSubmitSuccess(final long sid) {
+    private void showSubmitSuccess(final long sid, final String warn) {
         LinearLayout c = k.col();
         c.addView(k.strong("✓ 开单成功", Kit.T_H3, th.OK));
         c.addView(k.txt("单号 #" + sid + " 已确认出库", Kit.T_SM, th.SUB), k.fullTop(4));
+        if (warn != null && !warn.isEmpty()) {
+            c.addView(k.txt("⚠ " + warn, Kit.T_SM, th.WARN), k.fullTop(6));
+        }
         c.addView(k.primaryBtn("退货此单", () -> {
             h.hideSheet();
             h.push("returns", String.valueOf(sid));

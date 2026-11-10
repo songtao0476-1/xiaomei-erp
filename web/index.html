@@ -1122,6 +1122,31 @@ function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
 const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改',serial_required:'该商品为序列号追踪件，需逐件指定序列号',serial_duplicate:'序列号重复，请检查',serial_qty_mismatch:'序列号件数与数量不一致',serial_not_found:'序列号不存在（尚未登记）',serial_wrong_product:'该序列号不属于这个商品',serial_not_instock:'该序列号不在库（已售/已退/已报废）',serial_bad_status:'该序列号当前状态不可退货',serial_wrong_warehouse:'该序列号不在所选仓库'};
 function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
+/* v3.99 确认类接口的「回执体检」：后端把「件未回写 / 未随货迁仓 / 库存缺口」这类
+   不阻断单据但必须让人知道的情况放在 warnings[] 或 serials.warnings[] 里。
+   过去多数确认按钮只 post 一下就 toast「已完成」，回执整包丢掉 —— 用户以为件都处理好了，
+   实际整机还挂「在库」、能被再卖一次。返回可拼接的一句话；无告警返回 null。 */
+function receiptWarn(r){
+  if(!r)return null;
+  const out=[];
+  const push=arr=>{ if(!Array.isArray(arr))return;
+    arr.forEach(w=>{
+      if(typeof w==='string'){ if(w)out.push(w); return; }
+      if(!w||!w.code)return;
+      const n=Number(w.count||0);
+      const map={serial_auto_picked:'已按下单顺序代选 '+n+' 件，请核对实物',serial_shortage:'有 '+n+' 件未登记序列号',
+        serial_exists:'有 '+n+' 件序列号已存在，已跳过',serial_unverified:'有 '+n+' 件状态未能核对'};
+      out.push(map[w.code]||(w.code+(n>0?'（'+n+' 件）':'')));
+    }); };
+  push(r.warnings);
+  const ser=r.serials;
+  if(ser){ push(ser.warnings);
+    if(Number(ser.shortage)>0)out.push('有 '+Number(ser.shortage)+' 件未登记序列号（未随货 / 未回写）');
+    if(Number(ser.unverified)>0)out.push('有 '+Number(ser.unverified)+' 件状态未能核对');
+  }
+  if(!out.length)return null;
+  return out.slice(0,2).join('；')+(out.length>2?' 等 '+out.length+' 项提示':'');
+}
 function debounce(fn,ms=300){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms)}}
 
 /* ================= API 封装 ================= */
@@ -5245,7 +5270,9 @@ async function confirmOrder(type,id,force,fromModal){
     const r=await post(`/api/${ep}/${id}/confirm`,{force:!!force});
     // v3.50：放行负库存后给出明确回执 —— 「已出库」和「已出库，但欠了 3 个商品的货」不是同一件事
     const ni=(r&&r.neg_items)||[];
+    const cw=receiptWarn(r);   // v3.99：件未回写 / 库存缺口也一并告知
     if(ni.length)toast('已出库 · '+ni.length+' 个商品库存转为负数，请尽快补货','warn');
+    else if(cw)toast('已'+(type==='purchase'?'入库':'出库')+' ⚠ '+cw,'warn');
     else toast('已'+(type==='purchase'?'入库':'出库')+'，凭证已自动生成');
     closeDrawer();closeModal();
     await (type==='purchase'?renderPurchase():renderSale());dirty();
@@ -5541,7 +5568,7 @@ async function openReturnDetail(id){
 }
 async function confirmReturnRow(id){
   if(!confirm('确认退货并回补库存？\n库存将增加、应收与毛利同步冲减，可追溯。'))return;
-  try{await post('/api/returns/'+id+'/confirm');toast('✅ 已确认退货，库存回补');openReturnsDrawer();renderSale&&dirty();}
+  try{const r=await post('/api/returns/'+id+'/confirm');const w=receiptWarn(r);if(w)toast('✅ 已确认退货 ⚠ '+w,'warn');else toast('✅ 已确认退货，库存回补');openReturnsDrawer();renderSale&&dirty();}
   catch(e){toastErr(e)}
 }
 async function cancelReturnRow(id){
@@ -5673,7 +5700,7 @@ async function openPurReturnDetail(id){
 }
 async function confirmPurReturnRow(id){
   if(!confirm('确认退货并出库？\n库存将扣减、应付货款同步冲减，可追溯。'))return;
-  try{await post('/api/purchase-returns/'+id+'/confirm');toast('✅ 已确认进货退货，库存扣减');openPurReturnsDrawer();renderPurchase&&dirty();}
+  try{const r=await post('/api/purchase-returns/'+id+'/confirm');const w=receiptWarn(r);if(w)toast('✅ 已确认进货退货 ⚠ '+w,'warn');else toast('✅ 已确认进货退货，库存扣减');openPurReturnsDrawer();renderPurchase&&dirty();}
   catch(e){toastErr(e)}
 }
 async function cancelPurReturnRow(id){
@@ -5976,7 +6003,7 @@ async function saveTransfer(){
 }
 async function confirmTransfer(id){
   if(!confirm('确认执行该调拨？'))return;
-  try{await post('/api/transfers/'+id+'/confirm');toast('调拨完成');await renderTransfer();dirty()}
+  try{const r=await post('/api/transfers/'+id+'/confirm');const w=receiptWarn(r);if(w)toast('调拨完成 ⚠ '+w,'warn');else toast('调拨完成');await renderTransfer();dirty()}
   catch(e){toastErr(e)}
 }
 

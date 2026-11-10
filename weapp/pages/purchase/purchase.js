@@ -1,6 +1,6 @@
 // v3.82 只读列表 + v3.88 移动端开单 + v3.91 序列号逐件登记（现场收货连 SN 一起录）
 const api = require('../../utils/request.js');
-const { ensureLogin, toast, money } = require('../../utils/util.js');
+const { ensureLogin, toast, money, receiptWarn } = require('../../utils/util.js');
 const { editor } = require('../../utils/tradeCreate.js');
 
 function fmtTime(ts) {
@@ -114,10 +114,13 @@ Page(Object.assign({}, editor, {
     try {
       const r = await this.submitPipeline(() => body, '/api/purchases', '/api/purchases/{id}/confirm', 'id');
       const ser = (r && r.confirm && r.confirm.serials) || null;
-      const tip = ser && Number(ser.registered) > 0
+      let tip = ser && Number(ser.registered) > 0
         ? '采购单 #' + r.id + ' 已入库，登记序列号 ' + ser.registered + ' 件'
           + (ser.skipped && ser.skipped.length ? '（跳过已存在 ' + ser.skipped.length + ' 件）' : '')
         : '采购单 #' + r.id + ' 已提交并入库';
+      // v3.99：回执里的件告警同样要露出来，别让「已入库」盖掉「有 N 件没回写」
+      const warn = receiptWarn(r && r.confirm);
+      if (warn) tip += '\n\n⚠ ' + warn;
       wx.showModal({ title: '入库成功', content: tip, showCancel: false, success: () => this.exitCreate() });
     } catch (e) { toast(e.message || '提交失败'); }
   },

@@ -88,7 +88,8 @@ const home = read('weapp/pages/home/home.js');
 t('⑩ weapp utils 暴露 todayQS / withToday（用手机本地日期，服务端仍兜底站点时区）',
   /function todayQS\(\) \{[\s\S]{0,200}d\.getFullYear\(\)/.test(util)
   && /function withToday\(url\) \{[\s\S]{0,120}indexOf\('\?'\)/.test(util)
-  && /module\.exports = \{ money, num, toast, ensureLogin, todayQS, withToday \};/.test(util));
+  // v3.99：别再写死整行 exports 字面量（新增一个导出就假红）→ 断言「点名包含」
+  && /module\.exports = \{[^}]*\btodayQS\b[^}]*\bwithToday\b/.test(util));
 t('⑪ 发票页三处读接口（看板/列表/详情）与首页待核销卡片均带 today',
   (iv.match(/withToday\(/g) || []).length === 3 && /withToday\('\/api\/invoices\/summary'\)/.test(iv)
   && /withToday\('\/api\/invoices\?' \+ q\.join\('&'\)\)/.test(iv)

@@ -483,8 +483,14 @@ public class ScreenInventory {
         h.hideSheet();
         h.bg(() -> {
             try {
-                Api.postNoBody(h, "/api/transfers/" + id + "/" + act);
-                h.ui(() -> { h.toast("confirm".equals(act) ? "调拨已确认，库存已移库" : "调拨单已取消"); reload(); });
+                // v3.99：确认调拨的「件未随货迁仓」在回执 warnings / serials.shortage 里，
+                // 以前 postNoBody 直接丢回执 ⇒ 界面只说「已确认」，件其实留在源仓
+                final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/transfers/" + id + "/" + act));
+                h.ui(() -> {
+                    if (warn != null) h.toast(warn);
+                    else h.toast("confirm".equals(act) ? "调拨已确认，库存已移库" : "调拨单已取消");
+                    reload();
+                });
             } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
         });
     }
@@ -680,8 +686,9 @@ public class ScreenInventory {
                 try {
                     JSONObject b = new JSONObject();
                     b.put("reviewer", h.userEmail);
-                    Api.post(h, "/api/stocktakes/" + id + "/" + act, b);
-                    h.ui(() -> { h.toast(okMsg); reload(); });
+                    // v3.99：过账回执里的「件未回写」告警必须让人看见（v3.97 起后端会回）
+                    final String warn = Api.receiptWarn(Api.post(h, "/api/stocktakes/" + id + "/" + act, b));
+                    h.ui(() -> { if (warn != null) h.toast(warn); else h.toast(okMsg); reload(); });
                 } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
             });
             return;
@@ -689,8 +696,8 @@ public class ScreenInventory {
         h.hideSheet();
         h.bg(() -> {
             try {
-                Api.postNoBody(h, "/api/stocktakes/" + id + "/" + act);
-                h.ui(() -> { h.toast(okMsg); reload(); });
+                final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/stocktakes/" + id + "/" + act));
+                h.ui(() -> { if (warn != null) h.toast(warn); else h.toast(okMsg); reload(); });
             } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
         });
     }

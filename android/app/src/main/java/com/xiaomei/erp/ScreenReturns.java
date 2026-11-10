@@ -391,8 +391,10 @@ public class ScreenReturns {
         final String url = KIND_LIST[kind] + "/" + id + "/" + a;
         h.bg(() -> {
             try {
-                Api.postNoBody(h, url);
-                h.ui(() -> { h.toast(ok); reload(); renderKpi(); });
+                // v3.99：退货确认回执的 serials.warnings 是「件状态未能核对 / 未回写」的唯一出口，
+                // 以前 postNoBody 丢掉 ⇒ 退货件仍挂「已售」或「在库」，还能被再卖一次
+                final String warn = Api.receiptWarn(Api.postNoBody(h, url));
+                h.ui(() -> { if (warn != null) h.toast(warn); else h.toast(ok); reload(); renderKpi(); });
             } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
         });
     }

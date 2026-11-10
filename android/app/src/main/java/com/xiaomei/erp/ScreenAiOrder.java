@@ -726,11 +726,14 @@ public class ScreenAiOrder {
     private void confirmOrder(final long id, final boolean pur) {
         h.bg(() -> {
             try {
-                if (pur) Api.postNoBody(h, "/api/purchases/" + id + "/confirm");
-                else Api.postNoBody(h, "/api/sales/" + id + "/confirm");
+                // v3.99：AI 开单确认同样要读回执告警（件未回写等），否则用户以为整单已彻底结清
+                final String warn = Api.receiptWarn(pur
+                    ? Api.postNoBody(h, "/api/purchases/" + id + "/confirm")
+                    : Api.postNoBody(h, "/api/sales/" + id + "/confirm"));
                 h.ui(() -> {
                     parsed = false; lines.clear(); renderResult();
-                    h.toast(pur ? "✓ 已确认入库" : "✓ 已确认出库");
+                    if (warn != null) h.toast(warn);
+                    else h.toast(pur ? "✓ 已确认入库" : "✓ 已确认出库");
                 });
             } catch (Exception e) {
                 h.ui(() -> h.toast(pur

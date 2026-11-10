@@ -271,8 +271,9 @@ public class ScreenPurchase {
         h.hideSheet();
         h.bg(() -> {
             try {
-                Api.postNoBody(h, "/api/purchases/" + id + "/" + a);
-                h.ui(() -> { h.toast(ok); reload(); renderKpi(); });
+                // v3.99：采购确认回执带 serials（登记/跳过件数，作废带件退回），不能整包丢掉
+                final String warn = Api.receiptWarn(Api.postNoBody(h, "/api/purchases/" + id + "/" + a));
+                h.ui(() -> { if (warn != null) h.toast(warn); else h.toast(ok); reload(); renderKpi(); });
             } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
         });
     }

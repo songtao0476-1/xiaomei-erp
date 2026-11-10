@@ -13,6 +13,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 /** 小莓ERP系统 —— 云端 API 客户端（HttpURLConnection，零第三方依赖，后台线程调用） */
@@ -188,6 +190,62 @@ public class Api {
     /** 解析任意 JSONObject 里的 id 字段 */
     public static long id(JSONObject o) { return o.optLong("id", o.optLong("tokenId", 0)); }
     public static JSONArray arr(JSONObject o) { return o.optJSONArray("rows"); }
+
+    /**
+     * v3.99 确认类接口的「回执体检」。
+     *
+     * 后端把「件未回写 / 未随货迁仓 / 库存缺口」这类**不阻断单据但必须让人知道**的情况放在
+     * warnings[] 或 serials.warnings[] 里。安卓过去一律 postNoBody 把回执丢掉，界面只显示
+     * 「已确认」—— 用户以为整机件都处理好了，实际它们还挂在「在库」、能被再卖一次。
+     *
+     * 返回可直接 toast 的一句话（最多拼两条，其余给总数）；无告警返回 null。
+     */
+    public static String receiptWarn(JSONObject r) {
+        if (r == null) return null;
+        List<String> out = new ArrayList<>();
+        collectWarn(r.optJSONArray("warnings"), out);
+        JSONObject ser = r.optJSONObject("serials");
+        if (ser != null) {
+            collectWarn(ser.optJSONArray("warnings"), out);
+            int shortage = ser.optInt("shortage", 0);
+            if (shortage > 0) out.add("有 " + shortage + " 件未登记序列号（未随货 / 未回写）");
+            int unverified = ser.optInt("unverified", 0);
+            if (unverified > 0) out.add("有 " + unverified + " 件状态未能核对");
+        }
+        if (out.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < out.size() && i < 2; i++) {
+            if (i > 0) sb.append("；");
+            sb.append(out.get(i));
+        }
+        if (out.size() > 2) sb.append(" 等 ").append(out.size()).append(" 项提示");
+        return sb.toString();
+    }
+
+    /** warnings 既可能是纯字符串，也可能是 {code,count} 结构化告警（借出/归还用结构化码） */
+    private static void collectWarn(JSONArray arr, List<String> out) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            Object o = arr.opt(i);
+            if (o instanceof String) {
+                String s = (String) o;
+                if (!s.isEmpty()) out.add(s);
+            } else if (o instanceof JSONObject) {
+                JSONObject j = (JSONObject) o;
+                String code = j.optString("code", "");
+                int n = j.optInt("count", 0);
+                String txt;
+                switch (code) {
+                    case "serial_auto_picked": txt = "已按下单顺序代选 " + n + " 件，请核对实物"; break;
+                    case "serial_shortage":    txt = "有 " + n + " 件未登记序列号"; break;
+                    case "serial_exists":      txt = "有 " + n + " 件序列号已存在，已跳过"; break;
+                    case "serial_unverified":  txt = "有 " + n + " 件状态未能核对"; break;
+                    default:                   txt = code.isEmpty() ? "" : (code + (n > 0 ? "（" + n + " 件）" : ""));
+                }
+                if (!txt.isEmpty()) out.add(txt);
+            }
+        }
+    }
 
     public static class ApiException extends Exception {
         public ApiException(String m) { super(m); }

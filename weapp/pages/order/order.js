@@ -1,5 +1,5 @@
 const api = require('../../utils/request.js');
-const { ensureLogin, toast } = require('../../utils/util.js');
+const { ensureLogin, toast, receiptWarn } = require('../../utils/util.js');
 
 // v3.87 现场开单零失误：
 //  ① 扫码带 warehouse_id，后端回 warehouse_qty（本仓可用量），提交前就能看到库存不足；
@@ -284,16 +284,19 @@ Page({
       const r = await api.post('/api/sales', body);
       const sid = r.id;
       if (!sid) throw new Error('开单失败，请重试');
+      let cf = null;
       try {
-        await api.post('/api/sales/' + sid + '/confirm', {});
+        cf = await api.post('/api/sales/' + sid + '/confirm', {});
       } catch (e2) {
         // 草稿已落库但未确认：立即清理，避免留下看不见的脏草稿（仅能删 draft，已确认单不受影响）
         try { await api.post('/api/drafts/delete', { ref_type: 'sale', ref_id: sid }); } catch (e3) { /* 清理失败不覆盖原始错误 */ }
         throw e2;
       }
+      // v3.99：出库回执里的件告警不能丢（件未回写 ⇒ 那台机器还能被再卖一次）
+      const warn = receiptWarn(cf);
       wx.showModal({
         title: '开单成功',
-        content: '销售单 #' + sid + ' 已提交并出库',
+        content: '销售单 #' + sid + ' 已提交并出库' + (warn ? '\n\n⚠ ' + warn : ''),
         showCancel: false,
         success: () => {
           this.setData({ lines: [], note: '', total: 0, whIndex: -1, custIndex: 0, stockWarn: 0, trackedCnt: 0, serialPending: 0 });
