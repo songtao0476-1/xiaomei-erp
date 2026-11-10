@@ -633,6 +633,7 @@ public class MainActivity extends AppCompatActivity {
             case "scanner": return ScreenScanner.build(this);
             case "serial": return ScreenSerial.build(this, arg);
             case "returns": return ScreenReturns.build(this, arg);
+            case "assemble": return ScreenAssemble.build(this, arg);
             case "sign": return ScreenSignature.build(this);
             case "offline": return ScreenOffline.build(this);
             case "invoice": return ScreenInvoice.build(this, arg);
@@ -839,6 +840,11 @@ public class MainActivity extends AppCompatActivity {
             case "aiorder": return "AI 一句话开单";
             case "service": return "工单";
             case "mine": return "我的";
+            // v3.102：三处老屏漏登记 titleOf，顶栏一直显示「工作台」（不报错、但导航语义是错的）
+            case "scanner": return "EDA51 扫码设置";
+            case "serial": return "序列号追溯";
+            case "returns": return "退货办理";
+            case "assemble": return "组装拆卸";
             case "setup": return "开账引导";
             case "sign": return "手写签字";
             case "offline": return "离线单据";
@@ -1308,6 +1314,7 @@ public class MainActivity extends AppCompatActivity {
             case "purchase": push("purchase", null); break;
             case "reorder": push("reorder", null); break;
             case "returns": push("returns", null); break;
+            case "assemble": push("assemble", null); break;
             case "crm": push("crm", null); break;
             case "machines": push("machines", null); break;
             case "reports": push("reports", null); break;
@@ -1323,6 +1330,7 @@ public class MainActivity extends AppCompatActivity {
         if (page == null) return true;
         switch (page) {
             case "batches": case "stocktakes": case "transfer": case "inventory":
+            case "assemble":
                 return moduleOn("inventory");
             case "purchase": return moduleOn("purchase");
             case "reorder": return moduleOn("purchase");
@@ -1417,6 +1425,7 @@ public class MainActivity extends AppCompatActivity {
             case "invoice": return "发票核销";
             case "service": return "售后工单";
             case "returns": return "退货办理";
+            case "assemble": return "组装拆卸";
             default: return "该";
         }
     }

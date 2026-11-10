@@ -26,6 +26,7 @@ const STORE = read('../../worker/src/store.js');
 const IDX = read('../../worker/src/index.js');
 const WEB = read('../../web/index.html');
 const ANDROID_INV = read('../../android/app/src/main/java/com/xiaomei/erp/ScreenInventory.java');
+const ANDROID_API = read('../../android/app/src/main/java/com/xiaomei/erp/Api.java');
 
 console.log('\n--- 1) 静态契约：先校验 → 再改库存 → 再跃迁 ---');
 const planIdx = IDX.indexOf('const sp = await planAdjustSerials(db, wsid, {');
@@ -48,7 +49,12 @@ t('Web 有整机件区块 + 选件弹层 + 层级 200',
 t('Web 选满才允许确定 + 保存前校验件数与变动量一致',
   /_adjSn\.sel\.size!==need/.test(WEB) && /与变动量 \$\{Math\.abs\(q\)\} 件不符/.test(WEB));
 t('安卓端读 warnings 并提示（不吞「件未回写」）',
-  /optJSONArray\("warnings"\)/.test(ANDROID_INV) && /ws\.optString\(0\)/.test(ANDROID_INV));
+  // v3.102：原写法只读 warnings[0]，忽略 serials.warnings 与结构化码；统一改走 Api.receiptWarn。
+  // 断言按「行为」写，不按旧实现的字面写，避免版本升级又变假红。
+  /Api\.receiptWarn\(resp\)/.test(ANDROID_INV)
+  && /h\.toast\(warn != null \? warn : "库存已调整"\)/.test(ANDROID_INV)
+  && /public static String receiptWarn\(JSONObject r\)/.test(ANDROID_API)
+  && /collectWarn\(r\.optJSONArray\("warnings"\)/.test(ANDROID_API));
 
 console.log('\n--- 2) 真实接口：调减 / 调增 / 拒绝 ---');
 const O = 98, db = makeD1(); applyFullSchema(db);

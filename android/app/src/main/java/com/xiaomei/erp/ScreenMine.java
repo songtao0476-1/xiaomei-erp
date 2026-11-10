@@ -59,6 +59,7 @@ public class ScreenMine {
         {"isc", "purchase",  "reorder",   Ico.SPARKLES,  "智能补货", "建议补货 · 勾选即生成采购草稿",        4, ""},
         {"isc", "inventory", "inventory", Ico.WAREHOUSE, "库存管理", "实时库存 · 调拨 · 盘点 · 批次效期",   4, ""},
         {"isc", "inventory", "serial",    Ico.TAG,      "序列号追溯", "一物一码 · 全链路 · 质保",             5, ""},
+        {"isc", "inventory", "assemble",  Ico.LAYERS,   "组装拆卸", "BOM 形态转换 · 整机件随单回写",       6, ""},
         {"isc", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     5, ""},
         // —— 财务管理 ——
         {"fin", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1, ""},

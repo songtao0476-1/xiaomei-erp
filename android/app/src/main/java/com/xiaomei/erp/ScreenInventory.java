@@ -414,13 +414,13 @@ public class ScreenInventory {
             h.hideSheet();
             h.bg(() -> {
                 try {
-                    final JSONObject r = Api.post(h, "/api/inventory/adjust", b);
-                    // v3.98：整机件未回写时后端会回 warnings —— 手机端也要看得见，
-                    // 否则用户以为「丢的机器已经处理了」，实际件还挂在库可售
+                    // 🔴 变量名不能叫 r：外层商品行参数已叫 r，lambda 内不可重复声明（真编译错误，v3.102 抓获）
+                    final JSONObject resp = Api.post(h, "/api/inventory/adjust", b);
+                    // v3.99 统一回执体检：warnings / serials.warnings / 结构化码都要露出来。
+                    // 旧写法只读 warnings[0] 且忽略了 serials.warnings —— 整机件未回写时用户看到的是「库存已调整」。
                     h.ui(() -> {
-                        JSONArray ws = r == null ? null : r.optJSONArray("warnings");
-                        if (ws != null && ws.length() > 0) h.toast(ws.optString(0));
-                        else h.toast("库存已调整");
+                        final String warn = Api.receiptWarn(resp);
+                        h.toast(warn != null ? warn : "库存已调整");
                         reload();
                     });
                 } catch (Exception e) { h.ui(() -> h.toastErr(e)); }
