@@ -1215,7 +1215,8 @@ CREATE TABLE IF NOT EXISTS assemble_orders (
   note TEXT DEFAULT '',
   created_by INTEGER,
   created_at INTEGER NOT NULL,
-  confirmed_at INTEGER
+  confirmed_at INTEGER,
+  parent_serial_nos TEXT                -- v3.100 父件整机件（逗号分隔）：组装=产出的新件 / 拆卸=被耗用的旧件
 );
 CREATE INDEX IF NOT EXISTS idx_asm_owner ON assemble_orders(owner);
 CREATE INDEX IF NOT EXISTS idx_asm_owner_status ON assemble_orders(owner, status);
@@ -1226,7 +1227,8 @@ CREATE TABLE IF NOT EXISTS assemble_items (
   owner INTEGER NOT NULL,
   product_id INTEGER NOT NULL,           -- 子件商品
   qty REAL NOT NULL,                     -- 组装消耗 / 拆卸产出数量
-  cost_price REAL NOT NULL DEFAULT 0     -- 确认时的移动加权成本快照
+  cost_price REAL NOT NULL DEFAULT 0,    -- 确认时的移动加权成本快照
+  serial_nos TEXT                        -- v3.100 子件整机件（逗号分隔）：组装=被耗用的旧件 / 拆卸=拆出的新件
 );
 CREATE INDEX IF NOT EXISTS idx_asm_items_order ON assemble_items(order_id);
 

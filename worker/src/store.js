@@ -7462,6 +7462,9 @@ export const SERIAL_STATUS = {
   // v3.97：盘亏（账上有、实物找不到）。**不复用 scrap** —— 否则报废统计被盘亏污染、
   //   而且报废是「彻底处置」，盘亏是「暂时不见」，两者可逆性完全不同（lost ↔ instock）。
   lost:      '盘亏',
+  // v3.100：组装耗用子件 / 拆卸拆解父件 —— 件还在实物链条里，但已不是独立可售的整机。
+  //   **不复用 installed**（那是装到客户现场）也不复用 scrap（终态、污染报废统计）。
+  consumed:  '已耗用',
   scrap:     '已报废',
 };
 /** 允许的状态跃迁（from → 可去往的 to 列表）。空数组 = 终态不可再变。 */
@@ -7469,7 +7472,7 @@ const SERIAL_FLOWS = {
   '':            ['instock'],
   // v3.49 单据作废回退需要两条新跃迁：
   //   sold→instock 销售作废（货回自己仓，可再售）；instock→returned 采购作废（货退供应商）
-  instock:       ['sold', 'installed', 'service', 'scrap', 'returned', 'lent', 'lost'],
+  instock:       ['sold', 'installed', 'service', 'scrap', 'returned', 'lent', 'lost', 'consumed'],
   sold:          ['instock', 'returned', 'installed', 'service', 'scrap'],
   installed:     ['service', 'scrap'],
   service:       ['instock', 'installed', 'scrap'],
@@ -7480,13 +7483,16 @@ const SERIAL_FLOWS = {
   // v3.97 盘亏：盘点多出来的差额挂这儿（不可销售 —— checkSaleSerials 只认 instock）；
   //   下次盘点找到了就回在库（盘盈找回），确认彻底没了再报废。
   lost:          ['instock', 'scrap'],
+  // v3.100：耗用是「形态转换」，不是「去向变化」——允许改回在库（BOM 录错时纠正），
+  //   但**不允许直接售卖**；checkSaleSerials 只认 instock，所以耗用件天然卖不掉。
+  consumed:      ['instock', 'scrap'],
   scrap:         [],
 };
 /** 流水事件类型 → 中文 */
 export const SERIAL_ETYPE = {
   register: '登记', inbound: '入库', outbound: '出库', install: '装机',
   uninstall: '拆机', service: '售后', return: '退回', scrap: '报废',
-  transfer: '调拨', lost: '盘亏', note: '备注',
+  transfer: '调拨', lost: '盘亏', consume: '耗用', note: '备注',
 };
 
 /** 序列号规范化：去所有空白 + 转大写（扫码枪与手工录入口径统一） */
@@ -8303,16 +8309,19 @@ export async function createAssembleOrder(db, owner, d) {
   const wh = Number(d.warehouse_id || 0);
   if (!wh) return { error: 'warehouse_required' };
   const code = await nextCode(db, owner, 'assemble_orders', d.type === 'assemble' ? 'AS' : 'DS');
+  // v3.100：选件随草稿落库（确认时才真正生效）。逗号分隔，与 sales/purchase/borrow 明细同口径
+  const parentSns = normSerialList(d.parent_serial_nos).join(',');
   const r = await run(db,
-    `INSERT INTO assemble_orders(owner,code,type,warehouse_id,parent_product_id,parent_qty,note,status,created_by,created_at)
-     VALUES(?,?,?,?,?,?,?,'draft',?,?)`,
+    `INSERT INTO assemble_orders(owner,code,type,warehouse_id,parent_product_id,parent_qty,note,status,created_by,created_at,parent_serial_nos)
+     VALUES(?,?,?,?,?,?,?,'draft',?,?,?)`,
     [owner, code, d.type, wh, Number(d.parent_product_id), Number(d.parent_qty), String(d.note || '').slice(0, 500),
-     d.created_by || null, Date.now()]);
+     d.created_by || null, Date.now(), parentSns || null]);
   const oid = lid(r);
   const stmts = [];
   for (const it of d.items) {
-    stmts.push(db.prepare(`INSERT INTO assemble_items(owner,order_id,product_id,qty,cost_price) VALUES(?,?,?,?,0)`)
-      .bind(owner, oid, Number(it.product_id), Number(it.qty)));
+    const sns = normSerialList(it.serial_nos).join(',');
+    stmts.push(db.prepare(`INSERT INTO assemble_items(owner,order_id,product_id,qty,cost_price,serial_nos) VALUES(?,?,?,?,0,?)`)
+      .bind(owner, oid, Number(it.product_id), Number(it.qty), sns || null));
   }
   await db.batch(stmts);
   await bumpRevision(db, owner);
@@ -8340,14 +8349,18 @@ export async function listAssembleOrders(db, owner, f = {}) {
 }
 
 export async function getAssembleOrder(db, owner, id) {
-  const o = await first(db, `SELECT o.*, pp.name AS parent_name, pp.sku AS parent_sku, pp.unit AS parent_unit, pp.cost_price AS parent_cost, wh.name AS warehouse_name
+  const o = await first(db, `SELECT o.*, pp.name AS parent_name, pp.sku AS parent_sku, pp.unit AS parent_unit, pp.cost_price AS parent_cost,
+       pp.serial_tracked AS parent_serial_tracked, wh.name AS warehouse_name
     FROM assemble_orders o
     LEFT JOIN products pp ON pp.id=o.parent_product_id
     LEFT JOIN warehouses wh ON wh.id=o.warehouse_id
     WHERE o.id=? AND o.owner=?`, [id, owner]);
   if (!o) return null;
-  o.items = await all(db, `SELECT i.*, p.name, p.sku, p.unit, p.cost_price
+  // v3.100：回读统一走 normSerialList（列里存的是逗号分隔，不是 JSON），并透出 serial_tracked 给前端决定要不要显示选件入口
+  o.parent_serial_nos = normSerialList(o.parent_serial_nos);
+  o.items = await all(db, `SELECT i.*, p.name, p.sku, p.unit, p.cost_price, p.serial_tracked
     FROM assemble_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.order_id=? AND i.owner=?`, [id, owner]);
+  for (const it of o.items) it.serial_nos = normSerialList(it.serial_nos);
   return o;
 }
 
@@ -8363,6 +8376,100 @@ export async function deleteAssembleOrder(db, owner, id) {
   return { ok: true };
 }
 
+/* ================= v3.100 组装/拆卸的整机件联动 =================
+   BOM 形态转换此前完全不碰 product_serials：组装把子件扣掉库存、产出父件，
+   但被耗用的子件还挂「在库」能被再卖一次，新产出的父件账上有 N 台却一件都选不出来；
+   拆卸同理（父件被拆了，它的 SN 还挂在库）。
+
+   方向决定每一列的含义（同一列、方向相反）：
+     assemble    父件=产出的新件(登记 instock) / 子件=被耗用的旧件(instock→consumed)
+     disassemble 父件=被耗用的旧件(instock→consumed) / 子件=拆出的新件(登记 instock)
+
+   🔴 纪律与 v3.98 库存调整一致：**一律不自动认领**。BOM 只说明「用了几台」，
+   不说明「用了哪几台」，替人选件会把真在库的机器误置为已耗用。
+   ================================================================ */
+/** 纯读校验：必须在改库存之前调用；不合法一律返回结构化 error，调用方据此 400 */
+export async function planAssembleSerials(db, owner, o) {
+  const isA = o.type === 'assemble';
+  const wh = Number(o.warehouse_id);
+  const rows = [
+    { key: 'parent', productId: Number(o.parent_product_id), qty: Number(o.parent_qty),
+      serialNos: o.parent_serial_nos, mode: isA ? 'produce' : 'consume' },
+    ...(o.items || []).map(it => ({
+      key: 'item:' + it.id, productId: Number(it.product_id), qty: Number(it.qty),
+      serialNos: it.serial_nos, mode: isA ? 'consume' : 'produce',
+    })),
+  ];
+  const consume = [], produce = [], warnings = [];
+  const seen = new Set();
+  for (const r of rows) {
+    const p = await first(db, `SELECT id,name,serial_tracked FROM products WHERE id=? AND owner=?`, [r.productId, owner]);
+    const tracked = Number(p?.serial_tracked) === 1;
+    const list = normSerialList(r.serialNos);
+    if (!tracked) {
+      // 非追踪件却传了件 → 明确报错，别让用户以为选件生效了（沉默忽略最坑）
+      if (list.length) return { error: 'serial_not_tracked', product_id: r.productId };
+      continue;
+    }
+    const n = Math.round(r.qty);
+    if (Math.abs(r.qty - n) > 0.0001) {
+      warnings.push(`${p.name || ('商品#' + r.productId)} 数量 ${r.qty} 不是整数件，整机件未回写，请人工核对`);
+      continue;
+    }
+    if (!list.length) {
+      const cnt = await first(db,
+        `SELECT COUNT(*) AS n FROM product_serials WHERE owner=? AND product_id=? AND warehouse_id=? AND status='instock'`,
+        [owner, r.productId, wh]);
+      const have = Number(cnt?.n || 0);
+      warnings.push(r.mode === 'consume'
+        ? `未指定序列号：${p.name || ('商品#' + r.productId)} 已耗用 ${n} 件，但${have ? `该仓仍有 ${have} 件挂「在库」` : '件状态未回写'}，这些件仍可被销售选中`
+        : `未指定序列号：${p.name || ('商品#' + r.productId)} 已产出 ${n} 件，但未登记整机序列号，后续开单选不出件`);
+      continue;
+    }
+    if (list.length !== n) return { error: 'serial_qty_mismatch', key: r.key, qty: n, got: list.length };
+    for (const sn of list) {
+      if (seen.has(sn)) return { error: 'serial_duplicate', sn };
+      seen.add(sn);
+      const row = await first(db, `SELECT * FROM product_serials WHERE owner=? AND sn=?`, [owner, sn]);
+      if (r.mode === 'consume') {
+        if (!row) return { error: 'serial_not_found', sn };
+        if (Number(row.product_id) !== r.productId) return { error: 'serial_wrong_product', sn };
+        if (row.status !== 'instock') return { error: 'serial_not_instock', sn, status: row.status };
+        if (row.warehouse_id && Number(row.warehouse_id) !== wh) {
+          return { error: 'serial_wrong_warehouse', sn, warehouse_id: row.warehouse_id };
+        }
+        consume.push({ sn, productId: r.productId });
+      } else {
+        if (row) return { error: 'serial_exists', sn };  // 产出的新件不能与已有 SN 撞号
+        produce.push({ sn, productId: r.productId });
+      }
+    }
+  }
+  return { consume, produce, warnings, trackedRows: consume.length + produce.length };
+}
+
+/** 执行阶段：仅在库存批次已提交之后调用；耗用件走 serialTransit，产出件走 registerSerials */
+export async function commitAssembleSerials(db, owner, plan, { warehouseId, ref = '', actor = '' } = {}) {
+  let consumed = 0, registered = 0; const failed = [];
+  for (const s of plan?.consume || []) {
+    const r = await serialTransit(db, owner, {
+      sn: s.sn, to: 'consumed', etype: 'consume', ref: String(ref || ''),
+      warehouseId: Number(warehouseId) || undefined, actor,
+      note: `组装/拆卸耗用 ${ref || ''}`.trim(),
+    });
+    if (r && r.error) failed.push({ sn: s.sn, msg: r.error }); else consumed++;
+  }
+  for (const s of plan?.produce || []) {
+    const r = await registerSerials(db, owner, {
+      productId: s.productId, warehouseId, snList: [s.sn], inRef: String(ref || ''),
+      note: `组装/拆卸产出 ${ref || ''}`.trim(),
+    }, actor);
+    if (r && r.error) failed.push({ sn: s.sn, msg: r.error });
+    else registered += Number(r.created || 0);
+  }
+  return { consumed, registered, failed };
+}
+
 // 组装/拆卸确认：按移动加权更新父子件库存，写入 stock_logs（type=assemble/disassemble）
 export async function confirmAssembleOrder(db, owner, id) {
   const o = await getAssembleOrder(db, owner, id);
@@ -8370,6 +8477,9 @@ export async function confirmAssembleOrder(db, owner, id) {
   if (o.status !== 'draft') return { error: 'already_confirmed' };
   const wh = Number(o.warehouse_id);
   const now = Date.now();
+  // v3.100：纯读规划必须在任何库存写入之前 —— 库存一改就回滚不干净
+  const splan = await planAssembleSerials(db, owner, o);
+  if (splan.error) return splan;
   const stmts = [];
   let childCost = 0; // 组装：子件合计出库成本 = 父件入库成本
   if (o.type === 'assemble') {
@@ -8419,8 +8529,16 @@ export async function confirmAssembleOrder(db, owner, id) {
   }
   stmts.push(db.prepare(`UPDATE assemble_orders SET status='confirmed', confirmed_at=? WHERE id=? AND owner=?`).bind(now, id, owner));
   await db.batch(stmts);
+  // v3.100：库存落定之后才动整机件（耗用 → consumed，产出 → 登记 instock）
+  const sres = await commitAssembleSerials(db, owner, splan, { warehouseId: wh, ref: o.code || String(id) });
   await bumpRevision(db, owner);
-  return { ok: true };
+  const warnings = [...(splan.warnings || [])];
+  if (sres.failed.length) warnings.push(`${sres.failed.length} 件整机状态回写失败，请到序列号档案人工核对`);
+  return {
+    ok: true,
+    serials: { consumed: sres.consumed, registered: sres.registered, failed: sres.failed.length },
+    warnings: warnings.length ? warnings : undefined,
+  };
 }
 
 // ================= 日常收支（v3.70） =================

@@ -30,13 +30,14 @@ const ANDROID = read('../../android/app/src/main/java/com/xiaomei/erp/ScreenSeri
 
 console.log('\n--- 1) 状态机 / 迁移 / 四端镜像 ---');
 t('后端新增 lost=盘亏 且不复用 scrap', /lost:\s*'盘亏'/.test(STORE));
-t('instock 允许 → lost', /instock:\s*\[[^\]]*'lost'\]/.test(STORE));
+// 🔴 只断言「包含 lost」，别要求它是数组末项 —— v3.100 新增 consumed 后这个位置会变（第四次同坑）
+t('instock 允许 → lost', /instock:\s*\[[^\]]*'lost'/.test(STORE));
 t('lost 允许回到 instock（找回）', /lost:\s*\['instock',\s*'scrap'\]/.test(STORE));
 t('流水事件类型加 lost', /lost:\s*'盘亏'/.test(STORE) && /transfer:\s*'调拨',\s*lost:\s*'盘亏'/.test(STORE));
 t('迁移给盘点明细加 serial_nos', /ALTER TABLE stock_take_items ADD COLUMN serial_nos/.test(MIG));
 t('schema.sql 同步新列', /serial_nos TEXT,\s+--\s*v3\.97/.test(SCHEMA));
-t('小程序字典镜像 lost', /lost:\s*'盘亏'/.test(WX_DICT) && /'lost',\s*'scrap'\]/.test(WX_DICT));
-t('小程序跃迁表镜像 lost', /lost:\s*\['instock',\s*'scrap'\]/.test(WX_SER) && /instock:\s*\[[^\]]*'lost'\]/.test(WX_SER));
+t('小程序字典镜像 lost', /lost:\s*'盘亏'/.test(WX_DICT) && /SERIAL_STATUS_ORDER = \[[^\]]*'lost'/.test(WX_DICT));
+t('小程序跃迁表镜像 lost', /lost:\s*\['instock',\s*'scrap'\]/.test(WX_SER) && /instock:\s*\[[^\]]*'lost'/.test(WX_SER));
 t('安卓状态表镜像 lost', /\{"lost",\s*"盘亏"\}/.test(ANDROID)
   && /case "lost":\s+return new String\[\]\{"instock", "scrap"\}/.test(ANDROID));
 

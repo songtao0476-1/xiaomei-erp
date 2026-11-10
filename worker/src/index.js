@@ -232,6 +232,15 @@ const SVC_ERR = {
   machine_unavailable: '所选机号已不在库/已售/不在该仓，请重新选择',
   not_draft: '仅草稿单可编辑', cancelled: '该单据已作废',
   owner_locked: '老板（超管）权限不可修改',
+  // v3.100 组装/拆卸整机件联动：后端一次给中文，三端不再各维护一份映射
+  serial_not_tracked: '该商品未启用序列号追踪，不应传序列号',
+  serial_not_found: '序列号不存在，请先登记',
+  serial_wrong_product: '序列号不属于该商品',
+  serial_not_instock: '该序列号不是在库状态，不能耗用',
+  serial_wrong_warehouse: '序列号不在本单仓库，请先调拨归位',
+  serial_duplicate: '同一张单里序列号重复',
+  serial_exists: '产出的序列号已存在，不能重复登记',
+  already_confirmed: '该单据已确认，请勿重复操作',
 };
 function svcErrMsg(r) {
   const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
@@ -1499,7 +1508,8 @@ export default {
         const r = await confirmAssembleOrder(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
         notify(env, wsid, 'assemble-orders'); notify(env, wsid, 'inventory'); notify(env, wsid, 'products');
-        return json({ ok: true });
+        // v3.100：原样透出 serials/warnings —— 写成 {ok:true} 白名单会把算好的告警整包丢掉
+        return json(r);
       }
     }
     // ---- 日常收支（v3.70）：收入登记 / 转账登记 ----

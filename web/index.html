@@ -5512,8 +5512,11 @@ async function submitReturn(saleId){
     const ser=(cf&&cf.serials)||null;
     let extra='';
     if(ser&&ser.reverted!==undefined)extra='；件已收回在库 '+ser.reverted+' 件';
-    if(ser&&ser.warnings&&ser.warnings.length)extra+='；⚠ '+ser.warnings[0];
-    toast('✅ 退货成功：'+r.code+' 库存已回补、应收已冲减'+extra);closeModal();
+    // v3.100：自建拼接只吃 ser.warnings[0]，顶层 warnings[] 与结构化告警码会被吞
+    const w=receiptWarn(cf);
+    const msg='✅ 退货成功：'+r.code+' 库存已回补、应收已冲减'+extra;
+    if(w)toast(msg+' ⚠ '+w,'warn');else toast(msg);
+    closeModal();
     await renderSale();dirty();
   }catch(e){toastErr(e)}
 }
@@ -5644,8 +5647,10 @@ async function submitPurchaseReturn(purchaseId){
     const ser=(cf&&cf.serials)||null;
     let extra='';
     if(ser&&ser.reverted!==undefined)extra='；件已退回供应商 '+ser.reverted+' 件';
-    if(ser&&ser.warnings&&ser.warnings.length)extra+='；⚠ '+ser.warnings[0];
-    toast('✅ 进货退货成功：'+r.code+' 库存已扣减、应付已冲减'+extra);closeModal();
+    const w=receiptWarn(cf);   // v3.100：同退货，别只拼 ser.warnings[0]
+    const msg='✅ 进货退货成功：'+r.code+' 库存已扣减、应付已冲减'+extra;
+    if(w)toast(msg+' ⚠ '+w,'warn');else toast(msg);
+    closeModal();
     await renderPurchase();dirty();
   }catch(e){toastErr(e)}
 }
@@ -6067,12 +6072,25 @@ async function renderAssemble(){
     <div class="toolbar-right"><button class="btn btn-ghost" onclick="asmSet('type','assemble');asmSet('status','')">🧱 组装</button><button class="btn btn-ghost" onclick="asmSet('type','disassemble');asmSet('status','')">✂️ 拆卸</button><button class="btn btn-primary" onclick="openAssembleModal('assemble')">＋ 新增组装</button><button class="btn btn-primary" style="margin-left:6px" onclick="openAssembleModal('disassemble')">＋ 新增拆卸</button></div></div>
   ${body}`;
 }
-/* 组装/拆卸行编辑：asmLines 独立于 orderItems，避免与开单编辑器互相污染 */
+/* v3.100 组装/拆卸的整机件联动：方向决定每一列是「耗用旧件」还是「产出新件」。
+   耗用 → 从该仓在库件里选（不能手输，否则会挑到不在库/串仓的件）；
+   产出 → 手输新 SN（不能从在库选，已存在的件登记会撞号）。
+   与 v3.98 库存调整同纪律：一律不自动认领，BOM 只说明用了几台、不说明用了哪几台。 */
 let asmLines=[{product_id:'',qty:''}];
+let asmParentSns=[];          // 父件 SN 列表
+let _asmSn=null;              // 选件弹层状态 {key,mode,pid,need,cands,sel,text}
+function asmProd(id){return (state.cache.products||[]).find(p=>String(p.id)===String(id))||null}
+function asmTracked(id){const p=asmProd(id);return !!(p&&Number(p.serial_tracked)===1)}
+function asmSnsOf(key){return key==='parent'?asmParentSns:(asmLines[Number(key)]&&asmLines[Number(key)].sns)||[]}
+function asmSetSns(key,arr){
+  if(key==='parent')asmParentSns=arr;
+  else if(asmLines[Number(key)])asmLines[Number(key)].sns=arr;
+  renderAsmSerialBox();
+}
 function openAssembleModal(type){
   if(!can('inventory','edit')){toast('需要「库存管理 · 编辑」权限','err');return}
   asmType=type==='disassemble'?'disassemble':'assemble';
-  asmLines=[{product_id:'',qty:''}];
+  asmLines=[{product_id:'',qty:''}];asmParentSns=[];_asmSn=null;
   const isA=asmType==='assemble';
   const whs=state.cache.warehouses;
   const prodOpt=p=>`<option value="${p.id}" ${p.name?`data-name="${esc(p.name)}"`:''}>${esc(p.name||('#'+p.id))}${p.sku?' ['+esc(p.sku)+']':''}</option>`;
@@ -6093,11 +6111,15 @@ function openAssembleModal(type){
       <div style="font-size:13px;font-weight:700">${isA?'子件明细（耗用）':'子件明细（产出）'}</div>
       <button class="btn btn-ghost btn-sm" onclick="asmAddLine()">＋ 添加明细行</button></div>
     <div id="asmLinesBox"></div>
+    <div id="asmSerialBox" style="margin-top:12px"></div>
   </div>
   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveAssemble()">保存${isA?'组装':'拆卸'}单</button></div>`;
   openModal();renderAsmLines();
 }
-function asmParentSel(sel){ const o=sel.options[sel.selectedIndex]; asmParentName=o?o.getAttribute('data-name')||'':''; }
+function asmParentSel(sel){
+  const o=sel.options[sel.selectedIndex]; asmParentName=o?o.getAttribute('data-name')||'':'';
+  asmParentSns=[];renderAsmSerialBox();   // 换父件必须清空旧选件（拿旧件的 SN 去凑新商品必被后端拦）
+}
 let asmParentName='';
 function renderAsmLines(){
   $('#asmLinesBox').innerHTML=asmLines.map((it,i)=>`
@@ -6105,19 +6127,139 @@ function renderAsmLines(){
       <select onchange="asmLineSet(${i},'product_id',this.value)"><option value="">请选择商品</option>${(state.cache.products||[]).map(p=>`<option value="${p.id}" ${String(it.product_id)===String(p.id)?'selected':''}>${esc(p.name||('#'+p.id))}${p.sku?' ['+esc(p.sku)+']':''}</option>`).join('')}</select>
       <input type="number" min="1" step="1" placeholder="数量" value="${esc(it.qty||'')}" oninput="asmLineSet(${i},'qty',this.value)">
       <button class="btn btn-ghost btn-sm" onclick="asmDelLine(${i})">×</button></div>`).join('');
+  renderAsmSerialBox();
 }
-function asmLineSet(i,k,v){ if(!asmLines[i])return; asmLines[i][k]=v; }
+function asmLineSet(i,k,v){
+  if(!asmLines[i])return;
+  if(k==='product_id'&&String(asmLines[i].product_id)!==String(v))asmLines[i].sns=[]; // 换商品清空旧选件
+  asmLines[i][k]=v;renderAsmSerialBox();
+}
 function asmAddLine(){ asmLines.push({product_id:'',qty:''}); renderAsmLines(); }
 function asmDelLine(i){ asmLines.splice(i,1); renderAsmLines(); }
+/* 只重绘「整机件」这一个容器：整表重绘会把下一个输入框的焦点冲掉（v3.97 盘点同坑） */
+function asmSerialRows(){
+  const isA=asmType==='assemble';
+  const rows=[{key:'parent',label:isA?'组装产出（父件）':'拆卸对象（父件）',
+    pid:Number(($('#asm_parent')||{}).value||0),qty:Number(($('#asm_parent_qty')||{}).value||0),
+    mode:isA?'produce':'consume'}];
+  asmLines.forEach((it,i)=>{
+    if(!it.product_id)return;
+    const p=asmProd(it.product_id);
+    rows.push({key:String(i),label:'子件行 '+(i+1)+' · '+((p&&p.name)||('#'+it.product_id)),
+      pid:Number(it.product_id),qty:Number(it.qty||0),mode:isA?'consume':'produce'});
+  });
+  return rows;
+}
+function renderAsmSerialBox(){
+  const box=document.getElementById('asmSerialBox');if(!box)return;
+  const rows=asmSerialRows().filter(r=>r.pid&&asmTracked(r.pid)&&r.qty>0);
+  if(!rows.length){box.innerHTML='';return}
+  box.innerHTML=`<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg2)">
+    <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">🔩 整机件（序列号追踪商品，确认时回写状态）</div>
+    <div style="font-size:11.5px;color:var(--txt3);margin-bottom:8px">${asmType==='assemble'
+      ?'父件为新产出的整机，请录入新序列号；子件为被耗用的在库整机，请逐件勾选。'
+      :'父件为被拆解的在库整机，请逐件勾选；子件为拆出的整机，请录入新序列号。'}</div>
+    ${rows.map(r=>{
+      const sns=asmSnsOf(r.key), need=Math.round(r.qty);
+      return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px">
+        <span style="flex:1">${esc(r.label)} <span style="color:var(--txt3)">· 需 ${need} 件</span></span>
+        <span style="color:${sns.length===need?'var(--ok)':'var(--warn)'};white-space:nowrap">已选 ${sns.length}/${need}</span>
+        <button class="btn btn-ghost btn-sm" onclick="asmSnOpen('${r.key}')">${r.mode==='consume'?'从在库件选':'录入新件 SN'}</button>
+        ${sns.length?`<button class="btn btn-ghost btn-sm" onclick="asmSnClear('${r.key}')">清空</button>`:''}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+function asmSnClear(key){asmSetSns(key,[])}
+async function asmSnOpen(key){
+  const r=asmSerialRows().find(x=>x.key===key);if(!r)return;
+  const need=Math.round(r.qty);if(!(need>0))return toast('请先填写数量','warn');
+  const wh=Number(($('#asm_wh')||{}).value||0);
+  const s={key,mode:r.mode,pid:r.pid,need,wh,cands:[],sel:new Set(asmSnsOf(key)),text:asmSnsOf(key).join('\n'),loading:false};
+  _asmSn=s;
+  if(r.mode==='consume'){
+    s.loading=true;asmSnRender();
+    try{
+      const d=await get('/api/serials/available?product_id='+encodeURIComponent(r.pid)
+        +(wh?'&warehouse_id='+encodeURIComponent(wh):'')+'&limit=500');
+      s.cands=(d&&d.rows)||[];
+    }catch(e){toast('读取在库件失败：'+(e&&e.error||e),'err');s.cands=[]}
+    s.loading=false;
+  }
+  asmSnRender();
+}
+function asmSnToggle(sn,on){if(!_asmSn)return;if(on)_asmSn.sel.add(sn);else _asmSn.sel.delete(sn);asmSnRender()}
+function asmSnClose(){const b=document.getElementById('asmSnMask');if(b)b.remove();_asmSn=null}
+function asmSnConfirm(){
+  const s=_asmSn;if(!s)return;
+  let arr;
+  if(s.mode==='consume')arr=[...s.sel];
+  else{
+    const ta=document.getElementById('asmSnText');
+    arr=String((ta&&ta.value)||'').split(/[,，;；\s]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);
+    if(new Set(arr).size!==arr.length)return toast('录入的序列号有重复','err');
+  }
+  if(arr.length!==s.need)return toast(`请${s.mode==='consume'?'选满':'录满'} ${s.need} 件（当前 ${arr.length} 件）`,'warn');
+  const key=s.key;asmSnClose();asmSetSns(key,arr);
+}
+function asmSnRender(){
+  const s=_asmSn;if(!s)return;
+  let box=document.getElementById('asmSnMask');
+  if(!box){
+    box=document.createElement('div');box.id='asmSnMask';
+    // 层级必须高于 .modal-mask(100)，否则被压在下面点不动（v3.94/v3.97/v3.98 已三次同坑）
+    box.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px';
+    document.body.appendChild(box);
+  }
+  const body=s.mode==='produce'
+    ? `<div style="padding:14px 16px;font-size:12.5px;color:var(--txt3);line-height:1.7">
+         每行一个或用逗号分隔，共需 ${s.need} 件。确认组装/拆卸时这些新件会登记为「在库」。<br>
+         🔴 不要填已经登记过的旧序列号（会撞号被拦）。</div>
+       <div style="padding:0 16px 14px"><textarea id="asmSnText" rows="8" style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12.5px" placeholder="如：ASM-0001&#10;ASM-0002">${esc(s.text)}</textarea></div>`
+    : (s.loading?'<div class="empty" style="padding:30px">加载中…</div>'
+      :(s.cands.length?s.cands.map(c=>{
+          const on=s.sel.has(c.sn);
+          return `<label style="display:flex;gap:9px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);cursor:pointer">
+            <input type="checkbox" ${on?'checked':''} onchange="asmSnToggle('${esc(c.sn)}',this.checked)">
+            <span style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px">${esc(c.sn)}</span>
+            <span style="color:var(--txt3);font-size:11.5px;margin-left:auto">${esc(c.in_ref||'')}${c.warranty_until?' · 保至 '+esc(c.warranty_until):''}</span>
+          </label>`;
+        }).join('')
+        :'<div class="empty" style="padding:30px">该商品在本仓没有在库整机件</div>'));
+  box.innerHTML=`<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:560px;width:100%;max-height:80vh;display:flex;flex-direction:column;overflow:hidden">
+    <div style="padding:14px 16px;border-bottom:1px solid var(--line);font-weight:700;font-size:14px">
+      ${s.mode==='consume'?'选要耗用的在库件':'录入产出的新件序列号'}
+      <span style="font-weight:400;color:var(--txt3);font-size:12px;margin-left:6px">需 ${s.need} 件</span>
+    </div>
+    <div style="overflow:auto;flex:1">${body}</div>
+    <div style="padding:12px 16px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between">
+      <span style="font-size:12.5px;color:var(--txt2)">${s.mode==='consume'?`已选 ${s.sel.size}/${s.need}`:'确认时统一登记'}</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="asmSnClose()">取消</button>
+        <button class="btn btn-primary" onclick="asmSnConfirm()">确定</button>
+      </div>
+    </div>
+  </div>`;
+}
 async function saveAssemble(){
   const parent=Number($('#asm_parent').value||0), pq=Number($('#asm_parent_qty').value||0), wh=Number($('#asm_wh').value||0);
-  const items=asmLines.filter(it=>it.product_id&&Number(it.qty)>0).map(it=>({product_id:Number(it.product_id),qty:Number(it.qty)}));
+  const items=asmLines.filter(it=>it.product_id&&Number(it.qty)>0).map((it,i)=>{
+    const o={product_id:Number(it.product_id),qty:Number(it.qty)};
+    const line=asmLines.findIndex(x=>x===it);
+    if(line>=0&&asmTracked(it.product_id)&&(asmLines[line].sns||[]).length)o.serial_nos=asmLines[line].sns.join(',');
+    return o;
+  });
   if(!parent)return toast('请选择父件商品','err');
   if(!(pq>0))return toast('父件数量必须大于 0','err');
   if(!wh)return toast('请选择仓库','err');
   if(!items.length)return toast('请至少添加一条明细','err');
+  // v3.100：追踪件必须选满（后端为兼容 API 直调只告警，但界面不能让人漏掉 —— 漏了就是账实分家）
+  const bad=asmSerialRows().filter(r=>r.pid&&asmTracked(r.pid)&&r.qty>0&&asmSnsOf(r.key).length!==Math.round(r.qty));
+  if(bad.length)return toast(`${bad.length} 项序列号追踪商品尚未选满整机件（${bad[0].label} 需 ${Math.round(bad[0].qty)} 件）`,'err');
+  const body={type:asmType,parent_product_id:parent,parent_qty:pq,warehouse_id:wh,note:$('#asm_note').value,items};
+  if(asmTracked(parent)&&asmParentSns.length)body.parent_serial_nos=asmParentSns.join(',');
   try{
-    await post('/api/assemble-orders',{type:asmType,parent_product_id:parent,parent_qty:pq,warehouse_id:wh,note:$('#asm_note').value,items});
+    await post('/api/assemble-orders',body);
     toast('已创建'+(asmType==='assemble'?'组装':'拆卸')+'单（草稿）');
     closeModal();await renderAssemble();dirty();
   }catch(e){toastErr(e)}
@@ -6135,10 +6277,12 @@ async function openAssembleDetail(id){
         <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">${isA?'产出父件':'拆卸父件'}<b style="display:block;font-size:15px;margin-top:2px">${esc(d.parent_name||prodName(d.parent_product_id))}</b></div>
         <div style="background:var(--bg2);border-radius:8px;padding:10px;text-align:center">数量<b style="display:block;font-size:15px;margin-top:2px">${num(d.parent_qty||0)} ${esc(d.parent_unit||'')}</b></div></div>
       <div class="panel"><div class="table-wrap"><table>
-        <thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th></tr></thead>
+        <thead><tr><th>商品名称</th><th style="text-align:right">数量</th><th style="text-align:right">成本</th><th>整机件（v3.100）</th></tr></thead>
         <tbody>${(d.items||[]).map(it=>`<tr><td><b>${esc(it.name||prodName(it.product_id))}</b>${it.sku?`<div style="font-size:11px;color:var(--txt3)">${esc(it.sku)}</div>`:''}</td>
           <td class="num" style="text-align:right">${num(it.qty||0)}</td>
-          <td class="num" style="text-align:right">${money(it.cost_price||0)}</td></tr>`).join('')}</tbody></table></div></div>
+          <td class="num" style="text-align:right">${money(it.cost_price||0)}</td>
+          <td style="font-size:11.5px;color:var(--txt3);max-width:220px;word-break:break-all">${esc((it.serial_nos||[]).join('、')||'—')}</td></tr>`).join('')}</tbody></table></div></div>
+      ${Number(d.parent_serial_tracked)===1?`<div style="font-size:12px;color:var(--txt3);margin-top:8px">父件整机件（${isA?'产出新件':'被耗用旧件'}）：${esc((d.parent_serial_nos||[]).join('、')||'未指定')}</div>`:''}
       ${d.note?`<div style="font-size:12.5px;color:var(--txt3);margin-top:10px">备注：${esc(d.note)}</div>`:''}
       ${d.status==='draft'?`<div style="margin-top:16px;display:flex;gap:10px">
         <button class="btn btn-primary" onclick="closeDrawer();openConfirmAssembleModal(${id})">${isA?'确认组装':'确认拆卸'}</button>
@@ -6163,6 +6307,17 @@ async function openConfirmAssembleModal(id){
       <div style="font-size:12.5px;color:var(--txt3);line-height:1.6;background:rgba(224,120,0,.08);border-radius:8px;padding:10px 12px">
         ⚠️ ${isA?'确认后将扣减子件库存、按移动加权增加父件库存与成本；':'确认后将扣减父件库存、子件按移动加权回库；'}操作不可撤销。
       </div>
+      ${(()=>{
+        const rows=[{label:'父件',tracked:Number(d.parent_serial_tracked)===1,qty:Number(d.parent_qty||0),sns:d.parent_serial_nos||[]},
+          ...(d.items||[]).map((it,i)=>({label:'子件行 '+(i+1),tracked:Number(it.serial_tracked)===1,qty:Number(it.qty||0),sns:it.serial_nos||[]}))]
+          .filter(r=>r.tracked&&r.qty>0);
+        if(!rows.length)return '';
+        const miss=rows.filter(r=>r.sns.length!==Math.round(r.qty));
+        return `<div style="font-size:12px;line-height:1.8;margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:9px 12px">
+          🔩 整机件核对：${rows.map(r=>`${esc(r.label)} ${r.sns.length}/${Math.round(r.qty)}`).join(' · ')}
+          ${miss.length?`<div style="color:var(--warn)">⚠ ${miss.length} 项未选满，确认后账会变但件状态不会全部回写（不会自动猜件）。</div>`:''}
+        </div>`;
+      })()}
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
@@ -6176,7 +6331,8 @@ async function doConfirmAssemble(id){
   try{
     const r=await post(`/api/assemble-orders/${id}/confirm`);
     if(r&&r.error){toast(r.error,'err');if(btn){btn.disabled=false;btn.textContent='确认'};return}
-    toast('已确认，库存已按移动加权更新');
+    const w=receiptWarn(r);   // v3.100：件未耗用 / 未登记 / 状态回写失败不能吞
+    if(w)toast('已确认，库存已更新 ⚠ '+w,'warn');else toast('已确认，库存已按移动加权更新');
     closeModal();await renderAssemble();dirty();
   }catch(e){ if(btn){btn.disabled=false;btn.innerHTML='确认'} toastErr(e); }
 }
@@ -16386,11 +16542,10 @@ async function saveBorrow(){
     let extra='';
     if(ser.lent>0)extra+=`；件已置「借出」${ser.lent} 台`;
     if(ser.registered>0)extra+=`；已登记件 ${ser.registered} 台`;
-    const auto=(r&&r.warnings||[]).find(w=>w.code==='serial_auto_picked');
-    if(auto)extra+=`（其中 ${auto.count} 行由系统代选，请核对实物）`;
-    const short=(r&&r.warnings||[]).find(w=>w.code==='serial_shortage');
-    if(short)extra+=`；⚠ 有 ${short.count} 件未登记到实物，件状态未变`;
-    toast('已创建 '+((r&&r.id)?('#B'+r.id):'')+(kind==='in'?'（借入入库已生效，归还时自动回写）':'（借出已扣减库存，归还时自动回写）')+extra);
+    // v3.100：告警统一交给 receiptWarn（原来自建只找两个码，ser.warnings[]/shortage 会被吞）
+    const w=receiptWarn(r);
+    const msg='已创建 '+((r&&r.id)?('#B'+r.id):'')+(kind==='in'?'（借入入库已生效，归还时自动回写）':'（借出已扣减库存，归还时自动回写）')+extra;
+    if(w)toast(msg+' ⚠ '+w,'warn');else toast(msg);
     closeModal();renderBorrows();
   }catch(e){toastErr(e)}
 }
@@ -16416,8 +16571,11 @@ async function returnBorrow(id){
     const ser=(r&&r.serials)||{};
     let extra='';
     if(ser.released>0)extra+=`；件已回写 ${ser.released} 台`;
-    if(ser.unverified>0)extra+=`；⚠ ${ser.unverified} 件状态对不上未回写`;
-    toast('已登记归还，库存已回写'+extra);closeDrawer();renderBorrows();
+    // v3.100：unverified 由 receiptWarn（吃 warnings[] 结构化码 + ser.unverified）统一提示
+    const w=receiptWarn(r);
+    const msg='已登记归还，库存已回写'+extra;
+    if(w)toast(msg+' ⚠ '+w,'warn');else toast(msg);
+    closeDrawer();renderBorrows();
   }catch(e){toastErr(e)}
 }
 async function delBorrow(id){

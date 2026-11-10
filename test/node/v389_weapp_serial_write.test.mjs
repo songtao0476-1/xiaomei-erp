@@ -33,10 +33,11 @@ t('serials.wxml 所有事件处理器在 js 已定义', missing.length === 0, JS
 
 // SERIAL_FLOWS 镜像后端（后端 SERIAL_FLOWS 未导出，按 store.js 真相硬编码 + 变异自测）
 const EXPECT_FLOWS = {
-  '': ['instock'], instock: ['sold', 'installed', 'service', 'scrap', 'returned', 'lent', 'lost'],
+  '': ['instock'], instock: ['sold', 'installed', 'service', 'scrap', 'returned', 'lent', 'lost', 'consumed'],
   sold: ['instock', 'returned', 'installed', 'service', 'scrap'], installed: ['service', 'scrap'],
   service: ['instock', 'installed', 'scrap'], lent: ['instock', 'returned', 'scrap'],
-  returned: ['instock', 'scrap'], lost: ['instock', 'scrap'], scrap: [],
+  returned: ['instock', 'scrap'], lost: ['instock', 'scrap'],
+  consumed: ['instock', 'scrap'], scrap: [],
 };
 function parseFlows(src) {
   const i = src.indexOf('const SERIAL_FLOWS');
@@ -54,7 +55,8 @@ for (const k of Object.keys(EXPECT_FLOWS)) {
 }
 t('serials.js SERIAL_FLOWS 与后端允许跃迁完全一致', flowsOk, JSON.stringify(pageFlows));
 // 变异自测：若后端某跃迁被改，页面必须跟着改，否则此断言应失败
-const mutated = SERIAL_JS.replace("instock: ['sold','installed','service','scrap','returned','lent','lost']", "instock: ['sold','installed','service','scrap','returned','lent']");
+// 🔴 变异串必须包含最新项，否则 replace 匹配不到 = 空操作 = 假绿（v3.97 踩过一次）
+const mutated = SERIAL_JS.replace("instock: ['sold','installed','service','scrap','returned','lent','lost','consumed']", "instock: ['sold','installed','service','scrap','returned','lent','lost']");
 const mutatedFlows = parseFlows(mutated);
 let mutOk = true;
 for (const k of Object.keys(EXPECT_FLOWS)) {
