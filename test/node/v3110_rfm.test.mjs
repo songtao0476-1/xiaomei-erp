@@ -100,8 +100,20 @@ t('ScreenMine.PAGES 注册（域 isc / 模块 crm / 图标 CHART）',
   /"isc",\s*"crm",\s*"rfm",\s*Ico\.CHART/.test(MINE));
 t('菜单副标题覆盖四档与重算',
   /高价值 · 潜力 · 普通 · 流失风险 · 重算/.test(MINE));
-t('build.gradle 精确升到 versionCode 38 / versionName 1.25.0（当版精确断言）',
-  /versionCode 38/.test(GRADLE) && /versionName "1\.25\.0"/.test(GRADLE));
+// 历史功能测试的版本号用「不低于基线」：精确版本由当版测试负责 ——
+// 否则每次升版都会把这些功能测试打成假红（假红和假绿一样会掩盖真问题）。
+const verAtLeast = (s, base) => {
+  const a = String(s).split('.').map(Number), b = String(base).split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+};
+const VC = Number((/versionCode (\d+)/.exec(GRADLE) || [])[1] || 0);
+const VN = (/versionName "([\d.]+)"/.exec(GRADLE) || [])[1] || '0';
+t('build.gradle 版本号不低于基线 versionCode 38 / versionName 1.25.0',
+  VC >= 38 && verAtLeast(VN, '1.25.0'));
 
 console.log('\n--- 4) Web 交叉一致：同口径、同标签 ---');
 t('Web 四档标签与顺序一致',

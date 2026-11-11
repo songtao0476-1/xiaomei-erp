@@ -5,6 +5,8 @@
 .pick .req { color: var(--red); margin-left: 6rpx; }
 .pick .pv { flex: 1; font-size: 28rpx; color: var(--txt); }
 .pick .ph { color: #b6bac0; }
+/* v3.111 客户价目自动带价提示 */
+.phint { font-size: 22rpx; color: var(--txt3); margin: -6rpx 0 16rpx 8rpx; }
 
 .add { display: flex; align-items: center; padding: 10rpx 14rpx 10rpx 20rpx; margin-bottom: 16rpx; }
 .add .ai { flex: 1; font-size: 28rpx; }
@@ -36,6 +38,10 @@
 .line .pi {
   background: #f2f3f5; border-radius: 10rpx; padding: 12rpx 16rpx;
   width: 180rpx; font-size: 28rpx;
+}
+.line .price .badge {
+  margin-left: 10rpx; color: #a86b00; background: rgba(240, 160, 32, .14);
+  border-radius: 6rpx; padding: 2rpx 8rpx; font-size: 20rpx;
 }
 .stepper { display: flex; align-items: center; }
 .stepper .sm {

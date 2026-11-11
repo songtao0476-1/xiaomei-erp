@@ -30,7 +30,10 @@ import org.json.JSONObject;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -74,11 +77,21 @@ public class MainActivity extends AppCompatActivity {
         public String note = "";
         public String signPath = "";   // v1.15.0 签字 PNG 私有路径
         public String signB64 = "";    // v1.15.0 签字 base64（附单据）
+        /**
+         * v3.111 当前客户的开单价目（key=product_id）：客户档案档价 + 客户专属价覆盖。
+         * 后端 createSale 不会自动套客户价，端上不带价就会按默认售价开出错价单。
+         * 与 Web onPartyChange 同源；custPriceFor 记录这份价目属于哪个客户，0=散客/未加载。
+         */
+        public final Map<Long, Double> custPrice = new HashMap<>();
+        public long custPriceFor = 0;
         public final List<JSONObject> lines = new ArrayList<>();
-        public void clear() { whId = 0; whName = ""; custId = 0; custName = ""; note = ""; signPath = ""; signB64 = ""; lines.clear(); }
+        public void clear() { whId = 0; whName = ""; custId = 0; custName = ""; note = ""; signPath = ""; signB64 = "";
+            custPrice.clear(); custPriceFor = 0; lines.clear(); }
         public boolean isEmpty() { return lines.isEmpty(); }
     }
     public final OrderDraft draft = new OrderDraft();
+    /** v3.111 客户价目请求序号：快速连切客户时用于丢弃过期异步回包 */
+    private long priceSeq = 0;
 
     // ==================== 视图骨架 ====================
     private FrameLayout root, overlayHost;
@@ -1117,8 +1130,75 @@ public class MainActivity extends AppCompatActivity {
     public void showCustomerPicker() {
         pickEntity("选择客户", "/api/customers", "name", "phone",
             draft.custId, true, "散客 / 不记名", (id, name) -> {
-                draft.custId = id; draft.custName = name; render();
+                draft.custId = id; draft.custName = name; loadCustomerPrices(id);
             });
+    }
+
+    /**
+     * v3.111 选客户 → 拉「客户档案档价 + 客户专属价」→ 只对仍是自动价的行回填。
+     * 顺序与 Web onPartyChange 一致：档价先入 map，专属价后写覆盖；后端 createSale 不套客户价，
+     * 端上不带价就会按默认售价开出错价单。任一请求失败都不阻断开单（回落默认售价）。
+     * 切回散客/换客户先把自动价行恢复默认售价，绝不把上一个客户的价带进下一单。
+     */
+    private void loadCustomerPrices(final long cid) {
+        final long seq = ++priceSeq;
+        draft.custPrice.clear();
+        draft.custPriceFor = 0;
+        applyCustomerPriceMap();
+        render();
+        if (cid <= 0) return;
+        bg(() -> {
+            final Map<Long, Double> m = new HashMap<>();
+            try {
+                JSONObject c = Api.get(MainActivity.this, "/api/customers/" + cid);
+                JSONObject pm = c == null ? null : c.optJSONObject("prices");
+                JSONObject mp = pm == null ? null : pm.optJSONObject("map");
+                if (mp != null) {
+                    Iterator<String> it = mp.keys();
+                    while (it.hasNext()) {
+                        String key = it.next();
+                        try { m.put(Long.valueOf(key), mp.optDouble(key)); }
+                        catch (NumberFormatException ignore) { }
+                    }
+                }
+            } catch (Exception ignore) { /* 档价失败不阻断专属价 */ }
+            try {
+                JSONObject cp = Api.get(MainActivity.this, "/api/customer-prices/by-customer?customer_id=" + cid);
+                JSONArray rows = cp == null ? null : cp.optJSONArray("rows");
+                for (int i = 0; rows != null && i < rows.length(); i++) {
+                    JSONObject o = rows.optJSONObject(i);
+                    if (o != null) m.put(o.optLong("product_id"), o.optDouble("price"));
+                }
+            } catch (Exception ignore) { /* 专属价失败保留档价；两者皆失败则回落默认售价 */ }
+            ui(() -> {
+                if (seq != priceSeq || draft.custId != cid) return; // 客户已再次切换，丢弃过期回包
+                draft.custPrice.clear();
+                draft.custPrice.putAll(m);
+                draft.custPriceFor = cid;
+                applyCustomerPriceMap();
+                render();
+                if (!m.isEmpty()) toast("已按客户价目带出 " + m.size() + " 项价格");
+            });
+        });
+    }
+
+    /**
+     * 把当前价目套到明细：只动「自动带出价」的行（auto_price != false），手动改价一律保留
+     * —— 与 Web「仅替换价格仍等于默认售价的行」同义。def_price 是商品默认售价，切回散客据此恢复。
+     */
+    public void applyCustomerPriceMap() {
+        for (JSONObject ln : draft.lines) {
+            if (!ln.optBoolean("auto_price", true)) continue;
+            final double def = ln.optDouble("def_price", ln.optDouble("price", 0));
+            final Double cp = draft.custPrice.get(ln.optLong("id"));
+            final boolean has = cp != null && cp > 0;
+            double p = def;
+            if (has) p = cp;
+            try {
+                ln.put("price", p);
+                ln.put("cprice", has);
+            } catch (Exception ignore) { }
+        }
     }
 
     /**

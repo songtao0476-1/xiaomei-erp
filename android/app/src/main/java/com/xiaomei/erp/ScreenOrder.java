@@ -99,8 +99,11 @@ public class ScreenOrder {
         head.addView(pickRow(Ico.WAREHOUSE, "仓库 / 网点", h.draft.whId == 0 ? "必选，出库仓库" : h.draft.whName,
             h.draft.whId == 0, h::showWarehousePicker));
         head.addView(k.divider());
-        head.addView(pickRow(Ico.USER, "客户", h.draft.custId == 0 ? "散客 / 不记名（可不填）" : h.draft.custName,
-            false, h::showCustomerPicker));
+        // v3.111 价目已套用时在单头明示，避免用户以为开单价是随手填的
+        final boolean hasCp = h.draft.custPriceFor == h.draft.custId && !h.draft.custPrice.isEmpty();
+        final String custSub = h.draft.custId == 0 ? "散客 / 不记名（可不填）"
+            : h.draft.custName + (hasCp ? " · 客户价 " + h.draft.custPrice.size() + " 项" : "");
+        head.addView(pickRow(Ico.USER, "客户", custSub, false, h::showCustomerPicker));
         head.addView(k.divider());
         head.addView(pickRow(Ico.EDIT, "备注", h.draft.note.isEmpty() ? "选填：收货信息、约定等" : h.draft.note,
             false, this::editNote));
@@ -411,6 +414,16 @@ public class ScreenOrder {
         updateFoot();
     }
 
+    /** 行内金额文案只有一个出口：整卡 / 加减数量 / 重复扫码三处必须同源，
+     *  否则会出现「底栏合计变了、行内却写着旧价」的自相矛盾界面。
+     *  v3.111 起客户价目自动带出的行加「客户价」标记，手动改价后标记消失。 */
+    private String lineMeta(JSONObject ln) {
+        final double price = ln.optDouble("price", 0);
+        final int qty = ln.optInt("qty", 1);
+        return k.money(price) + " × " + qty + "　= " + k.money(price * qty)
+            + (ln.optBoolean("cprice", false) ? "　· 客户价" : "");
+    }
+
     private View lineCard(final JSONObject ln, final int idx) {
         final boolean machine = ln.optInt("mm", 0) == 1;
         final double price = ln.optDouble("price", 0);
@@ -426,7 +439,7 @@ public class ScreenOrder {
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         left.addView(nm);
-        TextView meta = k.txt(k.money(price) + " × " + qty + "　= " + k.money(sub), Kit.T_MICRO, th.DIM);
+        TextView meta = k.txt(lineMeta(ln), Kit.T_MICRO, th.DIM);
         meta.setPadding(0, k.dp(4), 0, 0);
         left.addView(meta);
         // 必须登记：加减数量（bump）与重复扫码（addLine 命中已有行）都靠这两张表就地刷新。
@@ -496,7 +509,7 @@ public class ScreenOrder {
         TextView qv = qtyViews.get(ln);
         if (qv != null) qv.setText(String.valueOf(q));
         TextView mv = metaViews.get(ln);
-        if (mv != null) mv.setText(k.money(ln.optDouble("price", 0)) + " × " + q + "　= " + k.money(ln.optDouble("price", 0) * q));
+        if (mv != null) mv.setText(lineMeta(ln));
         updateFoot();
     }
 
@@ -534,6 +547,9 @@ public class ScreenOrder {
                     ln.put("qty", q);
                 }
                 ln.put("price", p);
+                // v3.111 手动改价后不再被「换客户自动回填」覆盖，客户价标记同步撤掉
+                ln.put("auto_price", false);
+                ln.put("cprice", false);
             } catch (Exception ignore) { }
             h.hideSheet();
             renderLines();
@@ -650,7 +666,11 @@ public class ScreenOrder {
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mid.addView(nm);
         int col = qty <= 0 ? th.DANGER : (qty <= safety ? th.WARN : th.OK);
-        mid.addView(k.txt("库存 " + qty + " · " + k.money(price), Kit.T_MICRO, col), k.fullTop(3));
+        // v3.111 列表仍显示默认售价（也是 addLine 的 def_price 入参，不能改），
+        // 但把该客户的价目一并列出，避免「列表 ¥10、加入后 ¥8」的困惑。
+        final Double cpShow = h.draft.custPrice.get(pid);
+        final String cpTag = (cpShow != null && cpShow > 0) ? "　· 客户价 " + k.money(cpShow.doubleValue()) : "";
+        mid.addView(k.txt("库存 " + qty + " · " + k.money(price) + cpTag, Kit.T_MICRO, col), k.fullTop(3));
         r.addView(mid, mp);
 
         final boolean tracked = p.optInt("serial_tracked", 0) == 1;
@@ -691,22 +711,30 @@ public class ScreenOrder {
                 final int q = ln.optInt("qty", 1) + 1;
                 try { ln.put("qty", q); } catch (Exception ignore) { }
                 // 命中已有行：只刷数量文本、金额行与底部合计，不整屏重绘
-                final double rowPrice = ln.optDouble("price", price);
                 TextView qv3 = qtyViews.get(ln);
                 if (qv3 != null) qv3.setText(String.valueOf(q));
                 TextView mv3 = metaViews.get(ln);
-                if (mv3 != null) mv3.setText(k.money(rowPrice) + " × " + q + "　= " + k.money(rowPrice * q));
+                if (mv3 != null) mv3.setText(lineMeta(ln));
                 updateFoot();
                 highlightCard(ln);
                 h.toast("已增加数量：" + name);
                 return;
             }
         }
+        // v3.111 客户价目自动带价：price 是商品默认售价，留档为 def_price；
+        // 当前客户有价目则按价目带出。auto_price 标记这行仍是「自动价」，换客户才允许被
+        // 重新回填（用户在行内手改过价就再也不动）—— 与 Web 口径一致。
+        final Double cp = h.draft.custPrice.get(pid);
+        final boolean hasCp = cp != null && cp > 0;
+        final double usePrice = hasCp ? cp.doubleValue() : price;
         JSONObject ln = new JSONObject();
         try {
             ln.put("id", pid);
             ln.put("name", name);
-            ln.put("price", price);
+            ln.put("price", usePrice);
+            ln.put("def_price", price);
+            ln.put("auto_price", true);
+            ln.put("cprice", hasCp);
             // 序列号追踪件：初始 0 件（挂几件就是几件）；普通件按 1 件起
             ln.put("qty", serialTracked ? 0 : 1);
             ln.put("mm", mm);
@@ -839,10 +867,17 @@ public class ScreenOrder {
     private void swapLine(final JSONObject ln, final JSONObject a) {
         final long newPid = a.optLong("id", 0);
         if (newPid == 0) return;
+        // v3.111 换成另一件商品＝重新按默认售价 + 当前客户价目带价（行不再是手改价）
+        final double def = a.optDouble("sale_price", a.optDouble("price", 0));
+        final Double cp = h.draft.custPrice.get(newPid);
+        final boolean hasCp = cp != null && cp > 0;
         try {
             ln.put("id", newPid);
             ln.put("name", a.optString("name"));
-            ln.put("price", a.optDouble("sale_price", a.optDouble("price", 0)));
+            ln.put("price", hasCp ? cp.doubleValue() : def);
+            ln.put("def_price", def);
+            ln.put("auto_price", true);
+            ln.put("cprice", hasCp);
             ln.put("mm", a.optInt("machine_model_id", 0) > 0 ? 1 : 0);
             ln.put("stock", a.optInt("total_qty", 0));
             ln.remove("alts"); // 旧替代数据作废，等待重新拉取

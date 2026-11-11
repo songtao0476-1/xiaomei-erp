@@ -62,8 +62,20 @@ t('模块门禁 todoAllowed 归到 inventory',
 t('模块关闭提示 labelOfModule 登记 assemble', /case "assemble": return "组装拆卸";/.test(MAIN));
 t('功能菜单 ScreenMine.PAGES 登记（isc 域 / inventory 模块）',
   /\{"isc", "inventory", "assemble",\s*Ico\.LAYERS,\s*"组装拆卸"/.test(MINE));
-t('版本号已升（v3.104 安卓接入信用额度拦截）',
-  /versionCode 32/.test(BUILD) && /versionName "1\.19\.0"/.test(BUILD));
+// 历史功能测试的版本号用「不低于基线」：精确版本由当版测试负责。
+// v3.111 首次全量连跑 90 份才暴露这处长期假红（此前只连跑当版 7 份，一直没跑到它）。
+const verAtLeast = (s, base) => {
+  const a = String(s).split('.').map(Number), b = String(base).split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+};
+const VC = Number((/versionCode (\d+)/.exec(BUILD) || [])[1] || 0);
+const VN = (/versionName "([\d.]+)"/.exec(BUILD) || [])[1] || '0';
+t('build.gradle 版本号不低于基线 versionCode 32 / versionName 1.19.0',
+  VC >= 32 && verAtLeast(VN, '1.19.0'));
 
 console.log('\n--- 2) 方向语义：四端同一张表，真执行 Java/小程序源码 ---');
 const jSn = extract(JAVA, /    static String snMode\(String type, boolean isParent\) \{[\s\S]*?\n    \}/);

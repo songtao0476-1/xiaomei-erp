@@ -13,6 +13,7 @@
       <view class="pv">{{custNames[custIndex]}}</view>
     </picker>
   </view>
+  <view class="phint" wx:if="{{priceHint}}">{{priceHint}} · 手动改价不会被覆盖</view>
 
   <view class="card add">
     <input class="ai" placeholder="扫描或输入商品编码 / 条码" placeholder-class="ph" value="{{code}}" bindinput="onCode" confirm-type="done" bindconfirm="onAddCode" />
@@ -36,6 +37,7 @@
       <view class="price">
         <text class="pl">单价</text>
         <input class="pi" type="digit" value="{{item.price}}" data-i="{{index}}" bindinput="onPrice" />
+        <text wx:if="{{item.price_applied}}" class="badge">客户价</text>
       </view>
       <view class="stepper">
         <view class="sm" bindtap="onDec" data-i="{{index}}">−</view>

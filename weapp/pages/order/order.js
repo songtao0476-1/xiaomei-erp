@@ -25,6 +25,11 @@ Page({
     custNames: ['散客（不记名）'],
     whIndex: -1,
     custIndex: 0,
+    // v3.111 客户价目自动带价：map 的 key=product_id，来源＝客户档案档价 + 专属价覆盖
+    // （与 Web onPartyChange 同一口径）。seq 用于丢弃「客户已再次切换」的过期异步回包。
+    priceMap: {},
+    priceSeq: 0,
+    priceHint: '',
     code: '',
     lines: [],
     note: '',
@@ -71,7 +76,46 @@ Page({
     this.setData({ whIndex: Number(e.detail.value) });
     this.refreshWhQty();
   },
-  onCustChange(e) { this.setData({ custIndex: Number(e.detail.value) }); },
+  // v3.111 客户价目自动带价：后端 createSale 不会自己套客户价，端上不带价就会按默认售价
+  // 开出错价单。与 Web onPartyChange 同源：客户档案档价 → 客户专属价覆盖 → 仅回填「自动
+  // 带出价」的行（手动改价一律保留）。切回散客/换客户时先恢复默认价，绝不把上个客户的价
+  // 带进下一单。任一请求失败静默回落默认售价，不阻断开单。
+  async onCustChange(e) {
+    const idx = Number(e.detail.value);
+    const seq = this.data.priceSeq + 1;
+    const cid = idx > 0 ? Number((this.data.customers[idx - 1] || {}).id || 0) : 0;
+    const reset = this.data.lines.map((l) => (
+      l.auto_price === false ? l : { ...l, price: Number(l.def_price || 0), price_applied: false }
+    ));
+    this.setData({ custIndex: idx, priceMap: {}, priceSeq: seq, priceHint: '' });
+    this.recalc(reset);
+    if (!cid) return;
+    const map = {};
+    try {
+      const c = await api.get('/api/customers/' + cid);
+      const pm = c && c.prices && c.prices.map;
+      if (pm) Object.keys(pm).forEach((k) => { map[Number(k)] = Number(pm[k]); });
+    } catch (err) { /* 档价失败不阻断专属价 */ }
+    // 专属价优先于档价：后写覆盖先写（后端 getCustomerPriceMap 同口径）
+    try {
+      const cp = await api.get('/api/customer-prices/by-customer?customer_id=' + cid);
+      ((cp && cp.rows) || []).forEach((x) => { map[Number(x.product_id)] = Number(x.price); });
+    } catch (err) { /* 专属价失败保留档价；两者皆失败则回落默认售价 */ }
+    if (this.data.priceSeq !== seq) return; // 客户已再次切换，丢弃过期回包
+    let hit = 0;
+    const lines = this.data.lines.map((l) => {
+      if (l.auto_price === false) return l;
+      const p = map[Number(l.product_id)];
+      if (p === undefined || p === null || !(Number(p) > 0)) return l;
+      hit += 1;
+      return { ...l, price: Number(p), price_applied: true };
+    });
+    this.setData({
+      priceMap: map,
+      priceHint: Object.keys(map).length ? ('已按客户价目带出 ' + hit + ' 项价格') : '',
+    });
+    this.recalc(lines);
+  },
   onCode(e) { this.setData({ code: e.detail.value }); },
   onNote(e) { this.setData({ note: e.detail.value }); },
 
@@ -135,10 +179,18 @@ Page({
       lines[idx].qty += 1;
     } else {
       const hasWh = p.warehouse_qty !== undefined && p.warehouse_qty !== null && p.warehouse_qty !== '';
+      // v3.111：默认售价留档，当前客户有价目则按价目带出；auto_price 标记这行仍是「自动价」，
+      // 之后换客户才允许被重新回填（用户手改过就再也不动）。
+      const defPrice = Number(p.sale_price || p.price || 0);
+      const cp = this.data.priceMap[Number(p.id)];
+      const hasCp = cp !== undefined && cp !== null && Number(cp) > 0;
       lines.push({
         product_id: p.id,
         name: p.name || '未命名商品',
-        price: Number(p.sale_price || p.price || 0),
+        price: hasCp ? Number(cp) : defPrice,
+        def_price: defPrice,
+        auto_price: true,
+        price_applied: hasCp,
         qty: 1,
         unit: p.unit || '',
         stock: Number(p.total_qty || 0),
@@ -168,6 +220,9 @@ Page({
     const i = e.currentTarget.dataset.i;
     const lines = this.data.lines.slice();
     lines[i].price = Number(e.detail.value) || 0;
+    // 手动改价后不再被「换客户自动回填」覆盖（与 Web「仅替换默认售价行」同义）
+    lines[i].auto_price = false;
+    lines[i].price_applied = false;
     this.recalc(lines);
   },
   onDel(e) {
@@ -299,7 +354,9 @@ Page({
         content: '销售单 #' + sid + ' 已提交并出库' + (warn ? '\n\n⚠ ' + warn : ''),
         showCancel: false,
         success: () => {
-          this.setData({ lines: [], note: '', total: 0, whIndex: -1, custIndex: 0, stockWarn: 0, trackedCnt: 0, serialPending: 0 });
+          this.setData({ lines: [], note: '', total: 0, whIndex: -1, custIndex: 0,
+            priceMap: {}, priceSeq: this.data.priceSeq + 1, priceHint: '',
+            stockWarn: 0, trackedCnt: 0, serialPending: 0 });
           if (getCurrentPages().length > 1) wx.navigateBack();
           else wx.switchTab({ url: '/pages/home/home' });
         },
