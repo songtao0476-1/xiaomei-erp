@@ -65,6 +65,7 @@ public class ScreenMine {
         {"isc", "inventory", "assemble",  Ico.LAYERS,   "组装拆卸", "BOM 形态转换 · 整机件随单回写",       6, ""},
         {"isc", "crm",       "crm",       Ico.USERS,     "客户关系", "客户 360 · 跟进 · 线索池 · 商机",     5, ""},
         {"isc", "crm",       "customerprices",Ico.TAG,   "客户专属价", "选客户 · 专属价 · 对比默认售价",     6, ""},
+        {"isc", "crm",       "rfm",        Ico.CHART,     "RFM 客户分层", "高价值 · 潜力 · 普通 · 流失风险 · 重算", 7, ""},
         // —— 财务管理 ——
         {"fin", "finance",   "finance",   Ico.WALLET,    "财务管理", "资金流水 · 损益 · 费用 · 账龄",       1, ""},
         {"fin", "finance",   "fpq",       Ico.RECEIPT,   "在线收款", "富掌柜扫码支付 · 主扫 / 被扫",        2, ""},
