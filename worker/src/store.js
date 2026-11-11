@@ -454,7 +454,9 @@ export async function getPartyProfile(db, table, owner, id) {
   if (table === 'customers') {
     const row = await first(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.id=? AND c.owner=?`, [id, owner]);
     if (!row) return null;
-    const pm = await customerPriceMap(db, owner, id);
+    // v3.112：prices.map 由「纯档价」升级为「该客户生效价」（专属价覆盖档价）。
+    // 字段名不变 ⇒ Web / 小程序 / 安卓三端零改动自动受益；tier_map/custom_map/sources 供审计。
+    const pm = await customerEffectivePriceMap(db, owner, id);
     return { ...row, prices: pm };
   }
   return first(db, `SELECT * FROM ${table} WHERE id=? AND owner=?`, [id, owner]);
@@ -9610,6 +9612,38 @@ export async function getCustomerPriceMap(db, owner, customerId) {
   const map = {};
   for (const r of rows) map[Number(r.product_id)] = Number(r.price);
   return { rows, map };
+}
+
+// ---------- v3.112 客户生效价：开单取价的唯一真相源 ----------
+/**
+ * 优先级只在这里定义一次：客户专属价 > 客户档价 > 商品默认售价。
+ * 历史真错：Web/小程序/安卓各拼一份「档价 → 专属价覆盖」，AI 一句话开单却只读档价，
+ * 于是同一客户同一商品在 AI 开单里会开出另一个价；各端规则漂移是开错价的根因。
+ *   map        生效价（档价已 COALESCE 回落默认售价，再被专属价覆盖）
+ *   tier_map   纯档价快照；custom_map 专属价覆盖项；sources 每项来源（行内展示/审计）
+ * 专属价表查询异常一律回落档价：客户档案是通用 GET，不能因价目表异常整接口 500。
+ */
+export async function customerEffectivePriceMap(db, owner, customerId) {
+  const tier = await customerPriceMap(db, owner, customerId);
+  const tierMap = { ...(tier.map || {}) };
+  const map = { ...tierMap };
+  const sources = {};
+  for (const pid of Object.keys(map)) sources[pid] = 'tier_price';
+  let customMap = {};
+  try { customMap = (await getCustomerPriceMap(db, owner, customerId)).map || {}; }
+  catch (_) { customMap = {}; }
+  for (const [pid, raw] of Object.entries(customMap)) {
+    const v = Number(raw);
+    if (!(v > 0)) continue;   // 专属价须 >0（与维护页校验一致），0/负/NaN 不覆盖档价
+    map[pid] = v;
+    sources[pid] = 'customer_price';
+  }
+  return {
+    customer_id: customerId,
+    customer_name: tier.customer_name || '',
+    tier_id: tier.tier_id ?? null,
+    map, tier_map: tierMap, custom_map: customMap, sources,
+  };
 }
 
 // ---------- 2) RFM 客户分层 ----------

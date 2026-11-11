@@ -51,8 +51,8 @@ t('getCustomerPriceMap 返回 { rows, map } 且 map 以 product_id 为键',
   /export async function getCustomerPriceMap[\s\S]{0,700}for \(const r of rows\) map\[Number\(r\.product_id\)\] = Number\(r\.price\)[\s\S]{0,80}return \{ rows, map \}/.test(STORE));
 t('getCustomerPriceMap 带 product_name / product_code（专属价屏对比默认售价用）',
   /COALESCE\(p\.name,''\) AS product_name/.test(STORE) && /COALESCE\(p\.sku,''\) AS product_code/.test(STORE));
-t('GET /api/customers/:id 走 getPartyProfile，返回 prices: pm',
-  /const pm = await customerPriceMap\(db, owner, id\);[\s\S]{0,80}return \{ \.\.\.row, prices: pm \}/.test(STORE));
+t('GET /api/customers/:id 走 getPartyProfile，返回 prices: pm（v3.112 起 pm=客户生效价）',
+  /const pm = await customerEffectivePriceMap\(db, owner, id\);[\s\S]{0,80}return \{ \.\.\.row, prices: pm \}/.test(STORE));
 t('customerPriceMap 的档价用 COALESCE(档价, sale_price) 回落默认售价',
   /COALESCE\(\(SELECT pp\.price FROM product_prices pp WHERE pp\.product_id=p\.id AND pp\.tier_id=\?\) , p\.sale_price\) AS tier_price/.test(STORE));
 t('customerPriceMap 无 tier 时返回空 map（不是报错）',
@@ -63,18 +63,21 @@ t('🔴 createSale 不应用客户价：priceFor 在 index.js 只出现在 impor
 t('客户列表 /api/customers 与 /api/suppliers 由 for(const t) 动态生成',
   /for \(const t of \['suppliers', 'customers'\]\)/.test(IDX) && /p === `\/api\/\$\{t\}`/.test(IDX));
 
-console.log('\n--- 2) Web 真相源：档价 → 专属价覆盖 → 仅回填默认价行 ---');
+console.log('\n--- 2) Web 真相源：档价 → 专属价覆盖 → auto_price 标记（v3.112 更新） ---');
 t('Web 维护 orderPriceMap（null = 散客/默认价）',
   /let orderPriceMap=null;/.test(WEB));
-t('Web 选客户先拉 /api/customers/:id 的 prices.map 作档价',
-  /get\('\/api\/customers\/'\+v\)[\s\S]{0,160}c\.prices&&c\.prices\.map[\s\S]{0,60}orderPriceMap=c\.prices\.map/.test(WEB));
+t('Web 选客户拉 /api/customers/:id 的 prices.map 与 prices.sources（v3.112 后端已含专属价）',
+  /get\('\/api\/customers\/'\+v\)[\s\S]{0,220}orderPriceMap=c\.prices\.map[\s\S]{0,140}orderPriceSources=c\.prices\.sources/.test(WEB));
 t('Web 再拉 by-customer 专属价，用 {...档价, ...专属价} 覆盖',
   /get\('\/api\/customer-prices\/by-customer\?customer_id='\+v\)/.test(WEB) &&
   /orderPriceMap=orderPriceMap\?\{\.\.\.orderPriceMap,\.\.\.m\}:m/.test(WEB));
-t('Web 换客户先置 null，失败回落默认价（catch 不抛）',
-  /const v=Number\(sel\.value\);orderPriceMap=null;/.test(WEB) && /catch\(e\)\{orderPriceMap=null;/.test(WEB));
-t('Web 仅回填「价 == 默认售价」的行，手动改价保留',
-  /if\(\(!cur\|\|Math\.abs\(cur-def\)<0\.001\)&&orderPriceMap\[it\.product_id\]!=null\)/.test(WEB));
+t('Web 换客户先清 map+sources 并恢复自动价行，请求失败不抛',
+  /orderPriceMap=null;orderPriceSources=null;[\s\S]{0,280}resetAutoPrices\(\);renderOrderItems\(\);/.test(WEB) &&
+  /catch\(e\)\{\}/.test(WEB));
+t('v3.112 Web 改用 auto_price 标记：仅自动价行被回填，手动改价行永不动',
+  /function applyPriceMapToItems\(\)[\s\S]{0,240}it\.auto_price===false\)return it/.test(WEB) &&
+  /function resetAutoPrices\(\)[\s\S]{0,180}it\.auto_price===false\?it/.test(WEB) &&
+  /function resetAutoPrices\(\)[\s\S]{0,180}oiDefaultPrice\(it\)/.test(WEB));
 t('Web 三处加行（下拉选择 / 扫码 / 套餐展开）都用 orderPriceMap',
   (WEB.match(/orderPriceMap&&orderPriceMap\[/g) || []).length >= 2 &&
   /const _pm=_isP\?\(curOrderExtras\.purPriceMap\|\|null\):orderPriceMap/.test(WEB));

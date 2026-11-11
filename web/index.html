@@ -4260,33 +4260,61 @@ state.lowOnly=false;state.curWh='';state.invF=null;state.trF=null;
    视图渲染层 2：采购 / 销售 / 调拨 / 往来单位
    ============================================================ */
 let supList=[],cusList=[],orderItems=[];
-let orderPriceMap=null; // 当前销售单客户的价格带 map {product_id: tier_price}（null=未选客户/默认价）
-// 销售开单选中客户 → 拉取其价格带 map 并应用到已加明细（仅当明细价仍是默认自动价时替换）
+let orderPriceMap=null; // 当前销售单客户的「生效价」map {product_id: price}（null=未选客户/默认价）
+let orderPriceSources=null; // v3.112：后端 prices.sources，{product_id:'customer_price'|'tier_price'}
+let partySeq=0;             // 快速连切客户时丢弃过期异步回包
+/* v3.112 开单价标记模型（与小程序/安卓同源）：
+   auto_price!==false 的行是「自动带出价」，切客户时先恢复商品默认售价再套新 map；
+   手动改价 / 档位切换 / 上次成交价 / 复制单据的行标 false，永不被静默覆盖。
+   旧 bug：只按「当前价==默认售价」判定，带出过专属价后该条件恒不成立 ⇒
+   A客户→B客户 旧价残留；切回散客也完全不恢复。 */
+function oiDefaultPrice(it){
+  const p=(state.cache.products||[]).find(x=>Number(x.id)===Number(it.product_id));
+  return Number((p&&p.sale_price)||0);
+}
+function oiPriceSourceLabel(it){
+  if(it.auto_price===false)return '手动改价';
+  if(orderPriceMap&&orderPriceMap[it.product_id]!=null)
+    return (orderPriceSources&&orderPriceSources[it.product_id]==='customer_price')?'客户专属价':'客户档价';
+  return '默认售价';
+}
+function resetAutoPrices(){
+  orderItems=orderItems.map(it=>it.auto_price===false?it:{...it,price:oiDefaultPrice(it)});
+}
+function applyPriceMapToItems(){
+  orderItems=orderItems.map(it=>{
+    if(!it.product_id||it.auto_price===false)return it;
+    const v=orderPriceMap&&orderPriceMap[it.product_id];
+    if(v==null||!(Number(v)>0))return it;
+    return {...it,price:Number(v)};
+  });
+}
+// 销售开单选中客户 → 拉客户生效价（后端已含专属价）并应用到自动价明细
 async function onPartyChange(sel){
-  const v=Number(sel.value);orderPriceMap=null;
+  const v=Number(sel.value);
+  const seq=++partySeq;
+  orderPriceMap=null;orderPriceSources=null;
   state.custReorder=null;state.custRecommend=null;renderRoBar();
+  // 🔴 无论切到谁、还是切回散客，先把上一个客户带出的价清干净，界面立刻刷新
+  resetAutoPrices();renderOrderItems();
   if(v){
     // v3.52：档价与「出库记忆」互不依赖，并行拉；记忆慢一点不能拖住档价回填
     loadCustReorder(v);
-    try{const c=await get('/api/customers/'+v);if(c&&c.prices&&c.prices.map&&Object.keys(c.prices.map).length)orderPriceMap=c.prices.map;}
-    catch(e){orderPriceMap=null;}
-    // v3.73 客户专属价目表：独立三级维护，优先覆盖客户档案档价
+    try{
+      const c=await get('/api/customers/'+v);
+      if(c&&c.prices){
+        if(c.prices.map&&Object.keys(c.prices.map).length)orderPriceMap=c.prices.map;
+        if(c.prices.sources)orderPriceSources=c.prices.sources;
+      }
+    }catch(e){}
+    if(seq!==partySeq)return;  // 客户已再次切换，丢弃过期回包
+    // v3.73 客户专属价目表：独立三级维护，覆盖档价；后端 prices.map 已含同名覆盖，此处幂等兜底
     try{const cp=await get('/api/customer-prices/by-customer?customer_id='+v);if(cp&&cp.rows&&cp.rows.length){const m={};(cp.rows||[]).forEach(x=>m[x.product_id]=Number(x.price));orderPriceMap=orderPriceMap?{...orderPriceMap,...m}:m;}}
     catch(e){}
-    schedulePromoMatch();
+    if(seq!==partySeq)return;
   }
-  // 对已存在明细重算价：价 == 默认售价(即自动带出)的行替换为档价
-  if(orderPriceMap&&orderItems.length){
-    orderItems=orderItems.map(it=>{
-      if(!it.product_id)return it;
-      const def=Number((state.cache.products.find(p=>Number(p.id)===Number(it.product_id))||{}).sale_price||0);
-      const cur=Number(it.price||0);
-      // 当前价是空/默认售价 → 应用档价；否则保留手动价
-      if((!cur||Math.abs(cur-def)<0.001)&&orderPriceMap[it.product_id]!=null){return {...it,price:orderPriceMap[it.product_id]};}
-      return it;
-    });
-    renderOrderItems();
-  }
+  applyPriceMapToItems();renderOrderItems();
+  schedulePromoMatch();       // 切回散客也要重算（散客不命中客户促销）
 }
 /* ================= v3.52 客户出库记忆：选客户即带出「上次买了什么」=================
    与采购侧 v3.31（选供应商带出历史采购价）对称 —— 采购关心「进价多少」，
@@ -4355,9 +4383,9 @@ function roApplyLast(){
   if(!items.length)return toast('上次单据里的商品在账套里已不存在，无法套用','err');
   const filled=orderItems.filter(x=>x.product_id||x.qty||x.price).length;
   if(filled&&!confirm('当前明细已有 '+filled+' 行内容，套用上次出库会覆盖这些行。\n\n继续套用？'))return;
-  orderItems=items.map(x=>({product_id:x.product_id,qty:x.qty,price:x.price,unit:roUnitFor(x)}));
+  orderItems=items.map(x=>({product_id:x.product_id,qty:x.qty,price:x.price,unit:roUnitFor(x),auto_price:false}));
   if(!orderItems.length)orderItems=[{product_id:'',qty:'',price:'',unit:''}];
-  orderPriceMap=null;              // 套用的是「上次成交价」，不要再被档价改写
+  orderPriceMap=null;orderPriceSources=null;partySeq++;  // 套用的是「上次成交价」，不要再被档价改写
   renderOrderItems();
   toast('已套用 '+items.length+' 行 · 价格沿用上次成交价，可再改');
 }
@@ -4369,7 +4397,7 @@ function roAddFreq(pid){
   const hit=orderItems.filter(x=>String(x.product_id)===String(pid))[0];
   if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(f.qty)||1); }
   else{
-    const row={product_id:f.product_id,qty:f.qty||1,price:f.price||0,unit:roUnitFor(f)};
+    const row={product_id:f.product_id,qty:f.qty||1,price:f.price||0,unit:roUnitFor(f),auto_price:false};
     const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0];
     if(blank)Object.assign(blank,row); else orderItems.push(row);
   }
@@ -4384,7 +4412,7 @@ function roAddRec(pid){
   const hit=orderItems.filter(x=>String(x.product_id)===String(pid))[0];
   if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(f.qty)||1); }
   else{
-    const row={product_id:f.id,qty:Number(f.qty||1)||1,price:Number(f.last_price||0)||0,unit:''};
+    const row={product_id:f.id,qty:Number(f.qty||1)||1,price:Number(f.last_price||0)||0,unit:'',auto_price:false};
     const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0];
     if(blank)Object.assign(blank,row); else orderItems.push(row);
   }
@@ -4515,7 +4543,8 @@ async function renderOrderItems(){
       ${machSel}</div>
       <div><input type="number" step="any" min="0" class="oi-qty" value="${it.qty??''}" oninput="oiChange(${i})" placeholder="数量">
       ${bu?`<div style="display:flex;gap:4px;align-items:center;margin-top:2px">${unitSel}${convTip}</div>`:''}</div>
-      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i})" placeholder="单价">
+      <div><input type="number" step="any" min="0" class="oi-price" value="${it.price??''}" oninput="oiChange(${i},'price')" placeholder="单价">
+      ${curOrderType==='sale'?`<div class="oi-price-src" style="font-size:10px;color:var(--txt3);margin-top:2px">${it.product_id?oiPriceSourceLabel(it):''}</div>`:''}
       ${curOrderType==='sale'?`<select class="oi-tier" onchange="oiTierChange(${i},this.value)" title="切换价格档位" style="font-size:11px;margin-top:3px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--txt2);padding:2px 4px;max-width:100%"><option value="default" ${(it._tier||'default')==='default'?'selected':''}>默认价</option><option value="retail" ${it._tier==='retail'?'selected':''}>零售价</option><option value="wholesale" ${it._tier==='wholesale'?'selected':''}>批发价</option></select>`:''}${purHint}</div>
       <div class="line-total" style="color:var(--txt2)">${sub?money(sub):''}</div>
       <div class="del-line" onclick="oiDel(${i})">🗑</div>
@@ -4708,7 +4737,7 @@ function oiRow(i){
 /* v3.31 采购开单进阶：点击行内「上次¥/均价」提示，把最近采购价回填到该行 */
 function usePurPrice(i,price){
   if(!orderItems[i]) return;
-  orderItems[i]={...(orderItems[i]||{}),price:Number(price||0)};
+  orderItems[i]={...(orderItems[i]||{}),price:Number(price||0),auto_price:false};
   renderOrderItems();
 }
 function oiUnitChange(i){
@@ -4717,7 +4746,7 @@ function oiUnitChange(i){
   orderItems[i]={...(orderItems[i]||{}),unit:u};
   renderOrderItems();
 }
-function oiChange(i){
+function oiChange(i,from){
   const box=oiRow(i);if(!box)return;
   const sel0=box.querySelector('.oi-prod');
   const prod=Number(sel0.value);
@@ -4725,7 +4754,11 @@ function oiChange(i){
   const prev=orderItems[i]||{};
   const keepMach=prev&&Number(prev.product_id)===Number(prod);
   const tier=keepMach?(prev._tier||'default'):'default';
-  let price=Number(box.querySelector('.oi-price').value||0);
+  const priceInput=box.querySelector('.oi-price');
+  let price=Number(priceInput.value||0);
+  // v3.112：只有用户在单价框输入非空值才算手动改价；清空/换商品都回到自动带价
+  const manualPrice=(from==='price'&&String(priceInput.value).trim()!=='');
+  const autoPrice=manualPrice?false:(keepMach?(prev.auto_price!==false):true);
   if(prod&&!price&&sel){
     // 多价格体系（v3.47）：客户价格带 > 当前档位价(零售/批发) > 默认售价/成本
     const purM=(curOrderType==='purchase'&&curOrderExtras&&curOrderExtras.purPriceMap)?curOrderExtras.purPriceMap:null;
@@ -4733,7 +4766,7 @@ function oiChange(i){
                     : tier==='wholesale'?(Number(sel.dataset.wholesale)||Number(sel.dataset.price))
                     : 0;
     price=(purM&&purM[prod]!=null)?Number(purM[prod].last)
-         :((orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod])
+         :((curOrderType==='sale'&&orderPriceMap&&orderPriceMap[prod]!=null)?Number(orderPriceMap[prod])
          :(tierPrice||Number(sel.dataset.price||sel.dataset.cost||0)));
   }
   // 商品变更时重置录入单位，否则保留当前选择（多单位 v2.7）
@@ -4741,7 +4774,7 @@ function oiChange(i){
   if(orderItems[i]&&Number(orderItems[i].product_id)!==prod)unit='';
   // 商品变更时重置整机机号选择；未变更则保留（v3.3）
   const machId=keepMach?(prev.machine_id||null):null;
-  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,_tier:tier,
+  orderItems[i]={product_id:prod,qty:Number(box.querySelector('.oi-qty').value||0),price,unit,_tier:tier,auto_price:autoPrice,
     batch_no:prev.batch_no||'',produced_at:prev.produced_at||'',expire_at:prev.expire_at||'',machine_id:machId};
   box.querySelector('.oi-price').value=price||'';
   renderOrderItems();
@@ -4757,7 +4790,7 @@ function oiTierChange(i,tier){
   const v = tier==='retail'?(Number(sel.dataset.retail)||Number(sel.dataset.price))
           : tier==='wholesale'?(Number(sel.dataset.wholesale)||Number(sel.dataset.price))
           : (Number(sel.dataset.price)||Number(sel.dataset.cost)||0);
-  orderItems[i]={...(orderItems[i]||{}),_tier:tier,price:v};
+  orderItems[i]={...(orderItems[i]||{}),_tier:tier,price:v,auto_price:false};
   renderOrderItems();
 }
 /* 重算合计但不重建下拉（避免失焦）*/
@@ -4839,7 +4872,7 @@ async function openOrderModal(type,orderId){orderPromo=null;orderPromoHits=[];
   $('#modalBox').classList.add('order-modal'); // v3.74 移动端开单弹窗全屏化
   const editing=!!curEditOrderId;
   orderItems=[{product_id:'',qty:'',price:''}];
-  orderPriceMap=null;
+  orderPriceMap=null;orderPriceSources=null;partySeq++;
   curOrderExtras = { machine_model_id:'', machine_no:'', receiver_emp_id:'', receiver_name:'', maker_emp_id:'', maker_name:'', maker_user_id:(state&&state.user&&state.user.id)||'' };
   const isP=type==='purchase';
   const partyOpts=(isP?supList:cusList).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
@@ -4920,10 +4953,10 @@ async function loadOrderIntoForm(type,id){
   }
   // 明细回填：销售保留整机 machine_id（这是草稿再编辑的关键）；采购保留批次字段
   orderItems=((d.items)||[]).map(it=>isP
-    ?{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||''}
-    :{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',machine_id:it.machine_id||null});
+    ?{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',batch_no:it.batch_no||'',produced_at:it.produced_at||'',expire_at:it.expire_at||'',auto_price:false}
+    :{product_id:it.product_id,qty:it.qty,price:it.price,unit:it.unit||it.base_unit||'',machine_id:it.machine_id||null,auto_price:false});
   if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:'',unit:''}];
-  orderPriceMap=null;
+  orderPriceMap=null;orderPriceSources=null;partySeq++;
   renderOrderItems();
 }
 // v3.19：头部机型变更后，把现有物料行限定为该机型的商品；保留已选的整机行
@@ -4955,7 +4988,7 @@ async function oiScanInput(scanCode){
     let row=orderItems.findIndex(it=>!it.product_id);
     if(row<0){orderItems.push({product_id:'',qty:'',price:''});row=orderItems.length-1;}
     const _isP=isPurchaseType(curOrderType);const _pm=_isP?(curOrderExtras.purPriceMap||null):orderPriceMap;const tp=(_pm&&_pm[p.id]!=null)?Number(_pm[p.id]):(_isP?Number(p.cost_price||0):Number(p.sale_price||p.cost_price||0));
-    orderItems[row]={product_id:p.id,qty:1,price:tp};
+    orderItems[row]={product_id:p.id,qty:1,price:tp,auto_price:true};
     $('#scanCode').value='';$('#scanHint').textContent='已添加 '+p.name;
     renderOrderItems();
     // 聚焦该行数量便于直接输入/连续扫码
@@ -5799,9 +5832,9 @@ async function copyOpenOrder(type,id){
     const ro = poR && poR.selectedOptions && poR.selectedOptions[0];
     curOrderExtras.receiver_name = ro ? (ro.getAttribute('data-name')||'') : ''; }
   // —— 明细：复制商品行（qty/price/unit），剥离已售/已入库整机的 machine_id ——
-  orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'' }));
+  orderItems = ((d.items)||[]).map(it=>({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit||it.base_unit||'', auto_price:false }));
   if(!orderItems.length) orderItems=[{product_id:'',qty:'',price:''}];
-  orderPriceMap = null;
+  orderPriceMap = null;orderPriceSources=null;partySeq++;
   // v3.31 采购开单进阶：复制采购单同步该供应商历史价映射，空价行兜底用最近采购价
   if(type==='purchase' && party){
     try{
@@ -5985,6 +6018,7 @@ function openTransferModal(){
   curOrderType='transfer'; // 调拨单据固定基准单位，不启用多单位换算（v2.7）
   if(state.cache.warehouses.length<2)return toast('需要至少两个仓库才能调拨','err');
   orderItems=[{product_id:'',qty:'',price:'',unit:''}];
+  orderPriceMap=null;orderPriceSources=null;partySeq++;
   const whs=state.cache.warehouses;
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">新增调拨单</div><div class="modal-x" onclick="closeModal()">×</div></div>
@@ -7364,7 +7398,7 @@ async function applyComboToOrder(id){
     if(orderPriceMap&&orderPriceMap[p.id]!=null)price=Number(orderPriceMap[p.id]);
     const hit=orderItems.filter(x=>Number(x.product_id)===Number(p.id))[0];
     if(hit){ hit.qty=(Number(hit.qty)||0)+(Number(it.qty)||1); }
-    else{ const row={product_id:p.id,qty:Number(it.qty)||1,price:price,unit:''}; const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0]; if(blank)Object.assign(blank,row); else orderItems.push(row); }
+    else{ const row={product_id:p.id,qty:Number(it.qty)||1,price:price,unit:'',auto_price:true}; const blank=orderItems.filter(x=>!x.product_id&&!x.qty&&!x.price)[0]; if(blank)Object.assign(blank,row); else orderItems.push(row); }
   }
   renderOrderItems();
   toast('已展开套餐「'+(c.name||'')+'」共 '+items.length+' 行明细');
@@ -8746,7 +8780,7 @@ function aiOrderRenderDraft(){
   const d=state.aiDraft,box=$('#aiOrBox');if(!d||!box)return;
   const isPur=d.type==='purchase',bar=isPur?'采购入库':'销售出库',pName=isPur?'供应商':'客户';
   const partyOpts=(d.party_candidates||[]).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',cost_price:'进货价',last_shipment:'上次成交'};
+  const srcName={user:'手填',sale_price:'商品售价',tier_price:'客户档价',customer_price:'客户专属价',cost_price:'进货价',last_shipment:'上次成交'};
   const rows=d.items.map((it,i)=>{
     let nameCell;
     if(state.aiNewRow===i){
@@ -16787,7 +16821,7 @@ async function applyTemplateToOrder(t){
     const partySel=$('#o_party');if(partySel&&t.customer_id)partySel.value=t.customer_id;
     if($('#o_disc_type'))$('#o_disc_type').value=t.discount_type||'';
     if($('#o_disc_val'))$('#o_disc_val').value=t.discount_value||0;
-    window.orderItems=(items&&items.length)?items.map(i=>({product_id:Number(i.product_id),qty:Number(i.qty||0),price:Number(i.price||0),unit:i.unit||'',machine_id:i.machine_id||null})):[{product_id:'',qty:'',price:''}];
+    window.orderItems=(items&&items.length)?items.map(i=>({product_id:Number(i.product_id),qty:Number(i.qty||0),price:Number(i.price||0),unit:i.unit||'',machine_id:i.machine_id||null,auto_price:false})):[{product_id:'',qty:'',price:''}];
     if(window.renderOrderItems)renderOrderItems();
     if(window.updateOrderTotal)updateOrderTotal();
     toast('已套用模板「'+esc(t.name)+'」');

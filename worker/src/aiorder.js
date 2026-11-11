@@ -9,7 +9,7 @@
 //          避免每句话都烧一次模型推理；AI 失败时静默回落规则结果，绝不因模型不可用而阻断开单。
 // ============================================================================
 import {
-  listProducts, listParties, listWarehouses, customerPriceMap,
+  listProducts, listParties, listWarehouses, customerEffectivePriceMap,
   createSale, createPurchase, getProduct,
   loadAliases, normAlias, setAlias, createProduct, createParty,
 } from './store.js';
@@ -282,10 +282,15 @@ export async function matchEntities(db, owner, parsed) {
   for (const w of whs) if (rawText.includes(String(w.name))) { warehouse = w; break; }
   if (!warehouse) warehouse = whs.find((w) => w.kind === 'hub') || whs[0] || null;
 
-  // 客户端价（销售单按客户价格档）
-  let priceMap = {};
+  // v3.112 客户生效价（专属价 > 档价 > 默认售价）：统一走 customerEffectivePriceMap。
+  // 原先这里只读 customerPriceMap 的纯档价，设了专属价的客户会在 AI 开单里开出错价单。
+  let priceMap = {}, priceSources = {};
   if (parsed.type === 'sale' && party) {
-    try { priceMap = (await customerPriceMap(db, owner, party.id)).map || {}; } catch (_) { priceMap = {}; }
+    try {
+      const eff = await customerEffectivePriceMap(db, owner, party.id);
+      priceMap = eff.map || {};
+      priceSources = eff.sources || {};
+    } catch (_) { priceMap = {}; priceSources = {}; }
   }
 
   const items = [], unresolved = [];
@@ -302,7 +307,10 @@ export async function matchEntities(db, owner, parsed) {
     if (price == null) {
       if (parsed.type === 'sale') {
         const tier = priceMap[best.id];
-        if (tier != null && Number(tier) > 0) { price = Number(tier); priceSource = 'tier_price'; }
+        if (tier != null && Number(tier) > 0) {
+          price = Number(tier);
+          priceSource = priceSources[best.id] === 'customer_price' ? 'customer_price' : 'tier_price';
+        }
         else { price = Number(best.sale_price || 0); priceSource = 'sale_price'; }
       } else {
         price = Number(best.cost_price || 0);
