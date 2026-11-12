@@ -52,6 +52,7 @@ public class ScreenMine {
     private static final Object[][] PAGES = {
         // —— 进销存管理 ——
         {"isc", "sale",      "order",     Ico.CART,      "销售开单", "开单 · 出库 · 收款",                 1, "快速开单"},
+        {"isc", "sale",      "salesquote",Ico.RECEIPT,   "销售报价", "报价 · 有效期 · 一键转销售单",       1.5, ""},
         {"isc", "sale",      "aiorder",   Ico.SPARKLES,  "AI 一句话开单", "说一句人话 · 自动配货带价成草稿",    2, ""},
         {"isc", "sale",      "returns",   Ico.RETURN,    "退货办理", "销售退货 · 退回供应商 · 确认才动库存", 3, ""},
         {"isc", "products",  "products",  Ico.BOX,       "货品档案", "档案 · 编码条码 · 价格 · 低库存",     2, ""},
