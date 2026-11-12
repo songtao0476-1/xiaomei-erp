@@ -1440,7 +1440,12 @@ export async function createSale(db, owner, data, items) {
      Date.now()]);
   const orderId = lid(r);
   await normalizeItemsUnit(db, owner, items);
-  await writeSaleItems(db, owner, orderId, items);
+  const priceCtx = data.customer_id ? await customerEffectivePriceMap(db, owner, data.customer_id) : null;
+  await writeSaleItems(db, owner, orderId, items, {
+    customerId: data.customer_id || 0,
+    priceMap: priceCtx ? priceCtx.map : {},
+    sources: priceCtx ? priceCtx.sources : {},
+  });
   await recomputeSale(db, orderId);
   await bumpRevision(db, owner);
   return orderId;
@@ -1480,21 +1485,40 @@ export async function updateSale(db, owner, orderId, data, items) {
      promo_id, promo_name, promo_discount, orderId, owner]);
   await run(db, `DELETE FROM sales_items WHERE order_id=?`, [orderId]);
   await normalizeItemsUnit(db, owner, items);
-  await writeSaleItems(db, owner, orderId, items);
+  const priceCtx = data.customer_id ? await customerEffectivePriceMap(db, owner, data.customer_id) : null;
+  await writeSaleItems(db, owner, orderId, items, {
+    customerId: data.customer_id || 0,
+    priceMap: priceCtx ? priceCtx.map : {},
+    sources: priceCtx ? priceCtx.sources : {},
+  });
   await recomputeSale(db, orderId);
   await bumpRevision(db, owner);
   return { ok: true, id: orderId, code: o.code };
 }
-async function writeSaleItems(db, owner, orderId, items) {
+async function writeSaleItems(db, owner, orderId, items, opts = {}) {
+  const customerId = Number(opts.customerId) || 0;
+  const priceMap = opts.priceMap || {};
+  const sources = opts.sources || {};
   for (const it of items) {
     const p = await first(db, `SELECT cost_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
     const cost = p ? Number(p.cost_price) : 0;
+    const price = Number(it.price);
+    // v3.114 价格来源溯源：优先用三端显式传入的 price_source；否则按客户价目派生标签。
+    // 关键：只标注来源、绝不改动 price 数值（避免覆盖前端手填价，且无人配价时仅新增标签，行为不变）。
+    let source = it.price_source || '';
+    if (!source) {
+      if (customerId && sources[it.product_id] && Math.abs(price - (priceMap[it.product_id] || 0)) < 1e-6) {
+        source = sources[it.product_id]; // 'customer_price' 或 'tier_price'
+      } else {
+        source = 'sale_price';
+      }
+    }
     await run(db,
-      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit,machine_id,serial_nos) VALUES(?,?,?,?,?,?,?,?)`,
-      [orderId, it.product_id, it.qty, it.price, cost, it.unit || '',
+      `INSERT INTO sales_items(order_id,product_id,qty,price,cost,unit,machine_id,serial_nos,price_source) VALUES(?,?,?,?,?,?,?,?,?)`,
+      [orderId, it.product_id, it.qty, price, cost, it.unit || '',
        it.machine_id ? Number(it.machine_id) : null,
        // v3.49 行上锁定的序列号：入库即规范化（去空白+大写），与 product_serials.sn 同口径
-       normSerialList(it.serial_nos).join(',')]);
+       normSerialList(it.serial_nos).join(','), source]);
   }
 }
 // v3.71 修复：v3.47 引入 discount_type/discount_value 后 calcDiscount 一直未定义，

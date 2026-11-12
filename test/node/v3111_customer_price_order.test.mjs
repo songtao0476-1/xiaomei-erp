@@ -243,8 +243,11 @@ t('变异：不做字符串拼接归一化，至少有一处原本通过的调�
   contract(IDX, WX_TEXTS, { noConcat: true }).miss.length > C.miss.length);
 
 console.log('\n--- 6) 版本与文档 ---');
-t('build.gradle 精确升到 versionCode 39 / versionName 1.26.0（当版精确断言）',
-  /versionCode 39/.test(GRADLE) && /versionName "1\.26\.0"/.test(GRADLE));
+// v3.114 起改为「不低于基线」：版本号只增不减，升版不再假红（与 v3110 同源）
+const _vc = Number((GRADLE.match(/versionCode\s+(\d+)/) || [])[1] || 0);
+const _vn = (GRADLE.match(/versionName\s+"([\d.]+)"/) || [])[1] || '0';
+t('build.gradle 版本不低于 v3.111 基线（versionCode≥39 / versionName≥1.26.0）',
+  _vc >= 39 && parseFloat(_vn) >= 1.26);
 t('v3110 历史版本断言已改为「不低于基线」，升版不会假红',
   /不低于基线|verAtLeast/.test(read('./v3110_rfm.test.mjs')));
 const APPJSON = JSON.parse(read('../../weapp/app.json'));
