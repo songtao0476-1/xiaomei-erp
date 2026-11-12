@@ -248,6 +248,46 @@ CREATE TABLE IF NOT EXISTS sales_items (
 );
 CREATE INDEX IF NOT EXISTS idx_si_order ON sales_items(order_id);
 
+-- 销售报价单（v3.113 新增高价值模块：报价 → 有效期 → 转销售单，复用客户价目）
+CREATE TABLE IF NOT EXISTS sales_quotes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  code TEXT NOT NULL,                -- QT-YYYYMMDD-001
+  customer_id INTEGER,               -- -> customers.id（可空=散客/未指定客户）
+  warehouse_id INTEGER NOT NULL,     -- 报价所用仓库（影响可用量展示）
+  status TEXT DEFAULT 'draft',       -- draft | sent | accepted | rejected | converted | expired
+  valid_until INTEGER,               -- 报价有效期（Unix 毫秒，可空=长期有效）
+  discount_type TEXT DEFAULT '',     -- amount=折扣额(元) | percent=折扣率(%)
+  discount_value REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  total REAL DEFAULT 0,
+  created_by INTEGER,                -- -> users.id（制单人）
+  result_sale_id INTEGER,            -- 转销售单后回填（关联溯源，不放 sales_orders 避免改存量表）
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY(customer_id) REFERENCES customers(id),
+  FOREIGN KEY(warehouse_id) REFERENCES warehouses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sq_owner ON sales_quotes(owner);
+CREATE INDEX IF NOT EXISTS idx_sq_customer ON sales_quotes(customer_id);
+
+CREATE TABLE IF NOT EXISTS sales_quote_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner INTEGER NOT NULL,
+  quote_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  qty REAL NOT NULL DEFAULT 1,
+  unit TEXT DEFAULT '',
+  price REAL DEFAULT 0,
+  cost REAL DEFAULT 0,
+  price_source TEXT DEFAULT '',       -- sale_price | tier_price | customer_price | manual（v3.113 客户价闭环溯源）
+  line_total REAL DEFAULT 0,
+  note TEXT DEFAULT '',
+  FOREIGN KEY(quote_id) REFERENCES sales_quotes(id),
+  FOREIGN KEY(product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_sqi_quote ON sales_quote_items(quote_id);
+
 -- 调拨单
 CREATE TABLE IF NOT EXISTS transfers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

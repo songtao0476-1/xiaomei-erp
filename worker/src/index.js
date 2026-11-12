@@ -131,6 +131,8 @@ import {
   listSupplierQuotes, saveSupplierQuote, deleteSupplierQuote, quoteCompareForProduct, bestQuoteMap,
   reportWarehouseValue, salesMonthly, forecastRule,
   getGoalSplit, suggestGoalWeeks, saveGoalWeeks, saveGoalAssignments, goalStaffProgress,
+  // v3.113 销售报价单（新增模块）：建/查/改/删/转单/状态机
+  createSalesQuote, getSalesQuote, listSalesQuotes, updateSalesQuote, deleteSalesQuote, setSalesQuoteStatus, convertSalesQuoteToSale,
 } from './store.js';
 // v3.61「容差 / 日期」单一真源：容差常量只定义在 eps.js，避免 fpq、accounting、前端各写一份；
 // day.js 提供站点时区日期，修掉 Workers(UTC) 运行时「北京 0:00–8:00 逾期少算 1 天」的缺陷。
@@ -2041,6 +2043,71 @@ export default {
         const r = await returnableOfSale(db, wsid, +m[1]);
         if (r.error) return fail(r.error, 400);
         return json(r);
+      }
+    }
+    // ---- v3.113 销售报价单：列表 / 创建 / 详情 / 改 / 删 / 状态 / 转销售单 ----
+    if (p === '/api/sales-quotes' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listSalesQuotes(db, wsid, {
+        status: q.get('status') || '', customer_id: +(q.get('customer_id') || 0),
+        q: q.get('q') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30),
+      }));
+    }
+    if (p === '/api/sales-quotes' && method === 'POST') {
+      if (!(await may('sale','create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+      const id = await createSalesQuote(db, wsid, b, b.items);
+      if (id && id.error) return fail(id.error, 400);
+      notify(env, wsid, 'sales'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/sales-quotes\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') {
+          const o = await getSalesQuote(db, wsid, id);
+          if (!o) return fail('not_found', 404);
+          return json(o);
+        }
+        if (method === 'POST') {
+          if (!(await may('sale','create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updateSalesQuote(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'sales'); return json({ ok: true, id: r.id, code: r.code });
+        }
+        if (method === 'DELETE') {
+          if (!(await may('sale','delete'))) return fail('no_permission', 403);
+          const r = await deleteSalesQuote(db, wsid, id);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'sales'); return json({ ok: true });
+        }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/sales-quotes\/(\d+)\/status$/);
+      if (m && method === 'POST') {
+        if (!(await may('sale','create'))) return fail('no_permission', 403);
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const b = await body(request);
+        const r = await setSalesQuoteStatus(db, wsid, +m[1], b && b.status);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'sales'); return json(r);
+      }
+    }
+    {
+      const m = p.match(/^\/api\/sales-quotes\/(\d+)\/convert$/);
+      if (m && method === 'POST') {
+        if (!(await may('sale','create'))) return fail('no_permission', 403);
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const b = await body(request);
+        const r = await convertSalesQuoteToSale(db, wsid, +m[1], { created_by: uid, note: b && b.note });
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'sales'); return json(r);
       }
     }
     // ---- 销售退货单：列表 / 创建 ----

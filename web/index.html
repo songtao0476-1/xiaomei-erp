@@ -1885,6 +1885,7 @@ const PAGES={
   dash: {top:true, domain:'home', title:'工作台',   sub:'经营概况一览',                     icon:ICONS.dash,   render:'renderDash',    order:1, badge:()=>state.todoBadge||null},
   // —— 进销存管理（15 项）——
   sale:     {domain:'isc', title:'销售开单', sub:'销售单 · 出库',                   icon:ICONS.sale,    render:'renderSale',    order:1, feature:'sale', pin:'快速开单'},
+  salesQuotes:{domain:'isc', title:'销售报价', sub:'客户报价 · 有效期 · 一键转销售单', icon:'📝', render:'renderSalesQuotes', order:1.25, feature:'sale', mod:'sale'},
   // v3.76 审批流 / 开单模板 / 草稿箱（进销存域）
   approvals:{domain:'isc', title:'单据审批', sub:'采购/销售/出入库/盘点单据审批 · 驳回原因 · 审批记录', icon:'✅', render:'renderApprovals', order:1.1, feature:'sale', mod:'sale', badge:()=>state.apprBadge||null},
   templates:{domain:'isc', title:'开单模板', sub:'常用单据模板 · 一键套用填充',           icon:'📋', render:'renderTemplates', order:1.15, feature:'sale', mod:'sale'},
@@ -8333,6 +8334,210 @@ async function delQuote(id){
   if(!confirm('确定删除该报价？'))return;
   try{await del('/api/supplier-quotes?id='+id);toast('已删除');renderQuotes();}catch(e){toastErr(e);}
 }
+
+/* —— v3.113 销售报价单（新增高价值模块）：客户报价 → 有效期 → 一键转销售单 ——
+   复用 v3.112 客户价目：选客户后自动拉取该客户生效价，新增行时未填单价自动套「专属价>档价>默认售价」。 */
+async function renderSalesQuotes(){
+  await ensureBase();
+  const [q, custList, whList]=await Promise.all([
+    get('/api/sales-quotes').catch(()=>({rows:[]})),
+    get('/api/customers').catch(()=>({rows:[]})),
+    get('/api/warehouses').catch(()=>({rows:[]})),
+  ]);
+  const rows=q.rows||[];
+  state.lastSalesQuotes=rows;
+  state.cache.customers=custList.rows||[];
+  state.cache.warehouses=whList.rows||[];
+  const now=Date.now();
+  $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">📝 销售报价</div>
+    <button class="btn btn-primary btn-sm" onclick="openSalesQuoteModal()">＋ 新建报价</button></div>
+    <div class="panel-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <select id="sqStatusFilter" onchange="filterSalesQuoteTable()" style="min-width:130px">
+        <option value="">全部状态</option>
+        <option value="draft">草稿</option><option value="sent">已发送</option>
+        <option value="accepted">已接受</option><option value="rejected">已拒绝</option>
+        <option value="converted">已转单</option><option value="expired">已过期</option>
+      </select>
+      <select id="sqCustFilter" onchange="filterSalesQuoteTable()" style="min-width:150px"><option value="">全部客户</option>${state.cache.customers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <input id="sqSearch" placeholder="单号 / 备注搜索" style="flex:1;min-width:180px" oninput="filterSalesQuoteTable()">
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>单号</th><th>客户</th><th>仓库</th><th style="text-align:right">金额</th><th>状态</th><th>有效期至</th><th>创建时间</th><th style="width:180px">操作</th></tr></thead>
+    <tbody id="sqTbody">${rows.map(r=>salesQuoteRowHTML(r,now)).join('')}</tbody></table></div></div></div>`;
+}
+const SQ_ST={draft:['草稿','tag'],sent:['已发送','tag'],accepted:['已接受','tag tag-ok'],rejected:['已拒绝','tag'],converted:['已转单','tag tag-ok'],expired:['已过期','tag']};
+function salesQuoteRowHTML(r,now){
+  const st=SQ_ST[r.status]||['未知','tag'];
+  const wh=(state.cache.warehouses.find(w=>w.id===r.warehouse_id)||{}).name||'—';
+  const expired=!!(r.valid_until&&Number(r.valid_until)<now)&&r.status!=='converted';
+  const act = r.status==='converted'
+    ? `<span class="tag tag-ok">已转单</span>`
+    : `<button class="btn btn-ghost btn-sm" onclick="openSalesQuoteModal(${r.id})">查看/编辑</button>
+       <button class="btn btn-primary btn-sm" onclick="convertSalesQuote(${r.id})">转销售单</button>
+       <button class="btn btn-danger btn-sm" onclick="delSalesQuote(${r.id})">删除</button>`;
+  return `<tr data-name="${esc((r.code||'')+' '+(r.note||''))}" data-status="${r.status}">
+    <td><b>${esc(r.code||'')}</b></td>
+    <td>${esc(r.customer_name||'散客')}</td>
+    <td>${esc(wh)}</td>
+    <td class="money" style="text-align:right"><b>${money(r.total)}</b></td>
+    <td><span class="${st[1]}">${st[0]}</span>${expired?' <span class="tag">已过期</span>':''}</td>
+    <td style="font-size:12px">${r.valid_until?day(r.valid_until):'长期'}</td>
+    <td style="font-size:12px;color:var(--txt3)">${day(r.created_at)}</td>
+    <td>${act}</td></tr>`;
+}
+function filterSalesQuoteTable(){
+  const st=String((document.getElementById('sqStatusFilter')||{}).value||'');
+  const cid=Number((document.getElementById('sqCustFilter')||{}).value||0);
+  const q=String((document.getElementById('sqSearch')||{}).value||'').trim().toLowerCase();
+  const rows=(state.lastSalesQuotes||[]).filter(r=>{
+    if(st&&r.status!==st)return false;
+    if(cid&&Number(r.customer_id)!==cid)return false;
+    if(q&&!String((r.code||'')+' '+(r.note||'')).toLowerCase().includes(q))return false;
+    return true;
+  });
+  document.getElementById('sqTbody').innerHTML=rows.map(r=>salesQuoteRowHTML(r,Date.now())).join('')||'<tr><td colspan="8" class="empty">无匹配报价</td></tr>';
+}
+async function openSalesQuoteModal(id){
+  await ensureBase();
+  const q=(state.lastSalesQuotes||[]).find(x=>Number(x.id)===Number(id))||null;
+  const custRows=state.cache.customers||[];
+  const whRows=state.cache.warehouses||[];
+  const prods=state.cache.products||[];
+  state.sqPriceMap={};
+  let items=[];
+  if(q){
+    const full=await get('/api/sales-quotes/'+id).catch(()=>null);
+    items=(full&&full.items)?full.items.map(i=>({product_id:i.product_id,qty:i.qty,price:i.price,unit:i.unit,price_source:i.price_source,note:i.note})):[];
+  }
+  const custOpt=`<option value="">散客（不指定客户）</option>`+custRows.map(c=>`<option value="${c.id}" ${q&&Number(q.customer_id)===Number(c.id)?'selected':''}>${esc(c.name)}</option>`).join('');
+  const whOpt=whRows.map(w=>`<option value="${w.id}" ${q&&Number(q.warehouse_id)===Number(w.id)?'selected':''}>${esc(w.name)}</option>`).join('');
+  const prodOpt=prods.map(p=>`<option value="${p.id}">${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+  const readOnly=!!(q&&q.status==='converted');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${q?('报价 '+esc(q.code)):'新建销售报价'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:580px">
+    ${readOnly?'<div class="hint" style="margin-bottom:8px;color:var(--warn)">该报价已转为销售单，仅可查看，不可编辑。</div>':''}
+    <div class="form-grid">
+      <div><label>客户</label><select id="sqCust" onchange="onSqCustomerChange()" ${readOnly?'disabled':''}>${custOpt}</select></div>
+      <div><label>仓库 *</label><select id="sqWh" required ${readOnly?'disabled':''}>${whOpt}</select></div>
+      <div><label>有效期至</label><input id="sqUntil" type="date" value="${q&&q.valid_until?new Date(q.valid_until).toISOString().slice(0,10):''}" ${readOnly?'disabled':''}></div>
+      <div><label>整单折扣</label><select id="sqDiscType" ${readOnly?'disabled':''}><option value="">无</option><option value="amount" ${q&&q.discount_type==='amount'?'selected':''}>金额(元)</option><option value="percent" ${q&&q.discount_type==='percent'?'selected':''}>比例(%)</option></select></div>
+      <div class="full"><label>折扣值</label><input id="sqDiscVal" type="number" step="0.01" min="0" value="${q?(q.discount_value||''):''}" placeholder="配合上方类型" ${readOnly?'disabled':''}></div>
+    </div>
+    <div style="margin:10px 0 6px;font-weight:600">明细</div>
+    <div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr><th style="width:44%">商品</th><th>数量</th><th>单价</th><th>小计</th><th></th></tr></thead>
+      <tbody id="sqItemsBody"></tbody></table></div>
+    ${readOnly?'':`<button class="btn btn-ghost btn-sm" style="margin-top:6px" onclick="sqAddRow()">＋ 添加商品</button>`}
+    <div style="text-align:right;margin-top:8px;font-size:14px">合计：<b id="sqTotal">${money((q&&q.total)||0)}</b></div>
+    <div class="full" style="margin-top:6px"><label>备注</label><input id="sqNote" value="${esc(q&&q.note||'')}" ${readOnly?'disabled':''}></div>
+  </div>
+  <div class="modal-foot">${readOnly?'<button type="button" class="btn btn-ghost" onclick="closeModal()">关闭</button>':`<button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="saveSalesQuote(${q?q.id:0})">保存</button>`}</div>`;
+  openModal();
+  if(items.length) items.forEach(it=>sqAppendRow(it)); else if(!readOnly) sqAddRow();
+  if(q&&q.customer_id) await onSqCustomerChange(true);
+}
+function sqProdOptions(sel){
+  return (state.cache.products||[]).map(p=>`<option value="${p.id}" ${Number(sel)===Number(p.id)?'selected':''}>${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+}
+function sqAppendRow(it){
+  const pid=it&&it.product_id||0;
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><select class="sq-prod" onchange="sqOnProd(this)">${sqProdOptions(pid)}</select></td>
+    <td><input class="sq-qty" type="number" step="0.01" min="0.01" value="${it?it.qty:1}" style="width:72px" oninput="sqRecalc()"></td>
+    <td><input class="sq-price" type="number" step="0.01" min="0" value="${it?it.price:''}" style="width:84px" oninput="sqRecalc()"></td>
+    <td class="sq-line money">${money((it&&it.price||0)*(it&&it.qty||0))}</td>
+    <td><button class="btn btn-danger btn-sm" onclick="this.closest('tr').remove();sqRecalc()">✕</button></td>`;
+  document.getElementById('sqItemsBody').appendChild(tr);
+  sqRecalc();
+}
+function sqAddRow(){ sqAppendRow(null); }
+// 选商品：未填单价时按「客户生效价 → 默认售价」自动带出，并标注来源
+function sqOnProd(sel){
+  const tr=sel.closest('tr');
+  const priceInput=tr.querySelector('.sq-price');
+  if(priceInput.value) { sqRecalc(); return; }
+  const pid=Number(sel.value);
+  const p=(state.cache.products||[]).find(x=>x.id===pid)||{};
+  let v=p.sale_price||0, src='默认售价';
+  if(state.sqPriceMap && state.sqPriceMap[pid]>0){ v=state.sqPriceMap[pid]; src='客户价'; }
+  priceInput.value=v;
+  priceInput.title=src;
+  sqRecalc();
+}
+function sqRecalc(){
+  let total=0;
+  document.querySelectorAll('#sqItemsBody tr').forEach(tr=>{
+    const pid=Number(tr.querySelector('.sq-prod').value);
+    const qty=Number(tr.querySelector('.sq-qty').value||0);
+    const price=Number(tr.querySelector('.sq-price').value||0);
+    tr.querySelector('.sq-line').textContent=money(qty*price);
+    total+=qty*price;
+  });
+  // 折扣
+  const dt=(document.getElementById('sqDiscType')||{}).value||'';
+  const dv=Number((document.getElementById('sqDiscVal')||{}).value||0);
+  if(dt==='amount') total=Math.max(0,total-dv);
+  else if(dt==='percent'&&dv>0) total=+(total*(1-dv/100)).toFixed(2);
+  const el=document.getElementById('sqTotal'); if(el) el.textContent=money(total);
+}
+// 选客户：拉取该客户生效价，回填到「未手填」的行
+async function onSqCustomerChange(silent){
+  const cid=Number((document.getElementById('sqCust')||{}).value||0);
+  state.sqPriceMap={};
+  if(cid){
+    try{ const prof=await get('/api/customers/'+cid); if(prof&&prof.prices&&prof.prices.map) state.sqPriceMap=prof.prices.map; }catch(e){}
+  }
+  if(silent) return;
+  // 仅对空单价行套用客户价
+  document.querySelectorAll('#sqItemsBody tr').forEach(tr=>{
+    const priceInput=tr.querySelector('.sq-price');
+    if(priceInput.value) return;
+    const pid=Number(tr.querySelector('.sq-prod').value);
+    if(state.sqPriceMap[pid]>0){ priceInput.value=state.sqPriceMap[pid]; priceInput.title='客户价'; }
+  });
+  sqRecalc();
+}
+async function saveSalesQuote(id){
+  const wh=Number(document.getElementById('sqWh').value);
+  if(!wh){toast('请选择仓库');return;}
+  const items=[];
+  document.querySelectorAll('#sqItemsBody tr').forEach(tr=>{
+    const pid=Number(tr.querySelector('.sq-prod').value);
+    const qty=Number(tr.querySelector('.sq-qty').value||0);
+    const price=Number(tr.querySelector('.sq-price').value||0);
+    if(pid&&qty>0) items.push({product_id:pid,qty,price,unit:(state.cache.products.find(p=>p.id===pid)||{}).unit||''});
+  });
+  if(!items.length){toast('请至少添加一条明细');return;}
+  const body={
+    warehouse_id:wh,
+    customer_id:Number((document.getElementById('sqCust')||{}).value||0)||null,
+    valid_until:(document.getElementById('sqUntil').value||'')?new Date(document.getElementById('sqUntil').value+'T23:59:59').getTime():null,
+    discount_type:(document.getElementById('sqDiscType')||{}).value||'',
+    discount_value:Number((document.getElementById('sqDiscVal')||{}).value||0),
+    note:document.getElementById('sqNote').value||'',
+    items,
+  };
+  try{
+    let r;
+    if(id) r=await post('/api/sales-quotes/'+id,body);
+    else r=await post('/api/sales-quotes',body);
+    if(r&&r.error){toast(r.error);return;}
+    toast(id?'报价已更新':'报价已创建');closeModal();renderSalesQuotes();
+  }catch(e){toastErr(e);}
+}
+async function convertSalesQuote(id){
+  if(!confirm('确定将选中报价单转为销售单？将生成一张销售草稿，可在销售模块确认出库。'))return;
+  try{
+    const r=await post('/api/sales-quotes/'+id+'/convert',{});
+    if(r&&r.error){toast(r.error);return;}
+    toast('已转为销售单（草稿）');renderSalesQuotes();
+  }catch(e){toastErr(e);}
+}
+async function delSalesQuote(id){
+  if(!confirm('确定删除该报价单？'))return;
+  try{await del('/api/sales-quotes/'+id);toast('已删除');renderSalesQuotes();}catch(e){toastErr(e);}
+}
+
 
 /* —— v3.83 按商品比价：接 039 的 mode=compare（长期有效报价不再被误标过期） —— */
 async function openQuoteCompare(){

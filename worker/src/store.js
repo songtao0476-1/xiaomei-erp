@@ -1517,6 +1517,177 @@ async function recomputeSale(db, orderId) {
   profit = +(profit - disc).toFixed(2);
   await run(db, `UPDATE sales_orders SET total=?, profit=? WHERE id=?`, [total, profit, orderId]);
 }
+
+// ========== v3.113 销售报价单（新增高价值模块）：报价 → 有效期 → 转销售单 ==========
+// 设计要点：
+//  · 未显式给价时按 customerEffectivePriceMap 自动套「客户生效价」（专属价>档价>默认售价），与 v3.112 口径一致；
+//  · 每行落 price_source 溯源（sale_price/tier_price/customer_price/manual）；
+//  · 转销售单只生成 draft 销售单，由用户在销售模块确认出库（报价不直接动库存）；
+//  · 报价单侧持 result_sale_id 做关联，避免 ALTER 存量 sales_orders 表。
+function quoteItemPrice(it, customerId, priceMap, defaultSalePrice) {
+  let price = Number(it.price);
+  let source = it.price_source || '';
+  if (!(price > 0)) {
+    if (customerId && priceMap[it.product_id] > 0) { price = Number(priceMap[it.product_id]); source = 'customer_price'; }
+    else { price = Number(defaultSalePrice || 0); source = 'sale_price'; }
+  } else if (!source) {
+    // 显式价：判定来源标签（用于前端展示「专属价/档价/默认价/手填」）
+    if (customerId && Math.abs(price - (priceMap[it.product_id] || 0)) < 1e-6) source = 'customer_price';
+    else if (Math.abs(price - Number(defaultSalePrice || 0)) < 1e-6) source = 'sale_price';
+    else source = 'manual';
+  }
+  return { price: +price, source };
+}
+
+async function writeQuoteItems(db, owner, qid, items, { customerId, priceMap }) {
+  await run(db, `DELETE FROM sales_quote_items WHERE quote_id=? AND owner=?`, [qid, owner]);
+  let total = 0;
+  for (const it of items) {
+    const p = await first(db, `SELECT cost_price, sale_price FROM products WHERE id=? AND owner=?`, [it.product_id, owner]);
+    const cost = p ? Number(p.cost_price) : 0;
+    const { price, source } = quoteItemPrice(it, customerId, priceMap || {}, p ? p.sale_price : 0);
+    const qty = Number(it.qty || 1);
+    const line = +(qty * price).toFixed(2);
+    total += line;
+    await run(db,
+      `INSERT INTO sales_quote_items(owner,quote_id,product_id,qty,unit,price,cost,price_source,line_total,note)
+       VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      [owner, qid, it.product_id, qty, it.unit || '', price, cost, source, line, it.note || '']);
+  }
+  return total;
+}
+
+export async function createSalesQuote(db, owner, data, items) {
+  // v3.113：空明细防护（路由层已挡，store 层自保护，避免被其它调用方误用）
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  // v3.113：仓库 + 商品引用校验（客户可空=散客报价）
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['customers', data.customer_id, '客户'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  const code = await nextCode(db, owner, 'sales_quotes', 'QT');
+  const customerId = data.customer_id ? Number(data.customer_id) : 0;
+  let priceMap = {};
+  if (customerId) {
+    try { const pm = await customerEffectivePriceMap(db, owner, customerId); priceMap = pm.map || {}; } catch (_) { priceMap = {}; }
+  }
+  const now = Date.now();
+  const r = await run(db,
+    `INSERT INTO sales_quotes(owner,code,customer_id,warehouse_id,status,valid_until,discount_type,discount_value,note,total,created_by,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, customerId || null, data.warehouse_id, 'draft',
+     data.valid_until ? Number(data.valid_until) : null,
+     data.discount_type || '', Number(data.discount_value || 0), data.note || '',
+     0, data.created_by ? Number(data.created_by) : null, now, now]);
+  const qid = lid(r);
+  const raw = await writeQuoteItems(db, owner, qid, items, { customerId, priceMap });
+  const disc = calcDiscount(data.discount_type, data.discount_value, raw);
+  const total = +(raw - disc).toFixed(2);
+  await run(db, `UPDATE sales_quotes SET total=? WHERE id=?`, [total, qid]);
+  await bumpRevision(db, owner);
+  return qid;
+}
+
+export async function listSalesQuotes(db, owner, { status = '', customer_id = 0, q = '', page = 1, pageSize = 30 } = {}) {
+  const where = ['q.owner = ?']; const params = [owner];
+  if (status) { where.push('q.status = ?'); params.push(status); }
+  if (customer_id) { where.push('q.customer_id = ?'); params.push(customer_id); }
+  if (q) { where.push('(q.code LIKE ? OR q.note LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) c FROM sales_quotes q WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT q.*, c.name AS customer_name FROM sales_quotes q
+     LEFT JOIN customers c ON c.id=q.customer_id AND c.owner=q.owner
+     WHERE ${w} ORDER BY q.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { total: Number(total?.c || 0), rows };
+}
+
+export async function getSalesQuote(db, owner, id) {
+  const o = await first(db,
+    `SELECT q.*, c.name AS customer_name FROM sales_quotes q
+     LEFT JOIN customers c ON c.id=q.customer_id AND c.owner=? WHERE q.id=? AND q.owner=?`,
+    [owner, id, owner]);
+  if (!o) return null;
+  o.items = await all(db, `SELECT * FROM sales_quote_items WHERE quote_id=? AND owner=? ORDER BY id`, [id, owner]);
+  return o;
+}
+
+export async function updateSalesQuote(db, owner, id, data, items) {
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const o = await getSalesQuote(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'converted_cannot_edit' };
+  if (o.status === 'expired') return { error: 'expired_cannot_edit' };
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['customers', data.customer_id, '客户'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  const customerId = data.customer_id ? Number(data.customer_id) : 0;
+  let priceMap = {};
+  if (customerId) {
+    try { const pm = await customerEffectivePriceMap(db, owner, customerId); priceMap = pm.map || {}; } catch (_) { priceMap = {}; }
+  }
+  await run(db,
+    `UPDATE sales_quotes SET customer_id=?, warehouse_id=?, valid_until=?, discount_type=?, discount_value=?, note=?, updated_at=?
+     WHERE id=? AND owner=?`,
+    [customerId || null, data.warehouse_id,
+     data.valid_until ? Number(data.valid_until) : null,
+     data.discount_type || '', Number(data.discount_value || 0), data.note || '', Date.now(), id, owner]);
+  const raw = await writeQuoteItems(db, owner, id, items, { customerId, priceMap });
+  const disc = calcDiscount(data.discount_type, data.discount_value, raw);
+  const total = +(raw - disc).toFixed(2);
+  await run(db, `UPDATE sales_quotes SET total=? WHERE id=?`, [total, id]);
+  await bumpRevision(db, owner);
+  return { ok: true, id, code: o.code };
+}
+
+export async function deleteSalesQuote(db, owner, id) {
+  const o = await getSalesQuote(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'converted_cannot_delete' };
+  await run(db, `DELETE FROM sales_quote_items WHERE quote_id=? AND owner=?`, [id, owner]);
+  await run(db, `DELETE FROM sales_quotes WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+
+// v3.113：状态机推进（报价发出/接受/拒绝/过期），已转单不可再改
+export async function setSalesQuoteStatus(db, owner, id, status) {
+  const o = await getSalesQuote(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'converted_locked' };
+  const ALLOW = ['draft', 'sent', 'accepted', 'rejected', 'expired'];
+  if (!ALLOW.includes(status)) return { error: 'bad_status' };
+  await run(db, `UPDATE sales_quotes SET status=?, updated_at=? WHERE id=? AND owner=?`, [status, Date.now(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true, id, status };
+}
+
+// v3.113：报价单 → 销售单（生成 draft，不动库存，由销售模块确认出库）
+export async function convertSalesQuoteToSale(db, owner, quoteId, opts = {}) {
+  const o = await getSalesQuote(db, owner, quoteId);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'already_converted' };
+  if (o.status === 'expired') return { error: 'expired' };
+  if (!o.items || !o.items.length) return { error: 'no_items' };
+  const items = o.items.map(it => ({ product_id: it.product_id, qty: it.qty, price: it.price, unit: it.unit, serial_nos: '' }));
+  const saleId = await createSale(db, owner, {
+    customer_id: o.customer_id, warehouse_id: o.warehouse_id,
+    pay_method: '', note: (o.note ? o.note + '\n' : '') + '来自报价单 ' + o.code,
+    discount_type: o.discount_type, discount_value: o.discount_value,
+    created_by: opts.created_by || o.created_by,
+  }, items);
+  if (saleId && !saleId.error) {
+    await run(db, `UPDATE sales_quotes SET status='converted', result_sale_id=?, updated_at=? WHERE id=? AND owner=?`, [saleId, Date.now(), quoteId, owner]);
+    await bumpRevision(db, owner);
+    return { ok: true, sale_id: saleId, quote_id: quoteId, code: o.code };
+  }
+  return saleId; // 透传 createSale 的错误（如库存/信用拦截——但 draft 不校验，正常不会）
+}
+
 // v3.33 允许负库存出库：opts.force=true 时放行普通/批次商品不足（inventory 扣成负数、批次记 shortage），
 // 整机行仍需在库整机（insufficient_machine / machine_unavailable 不受 force 影响）
 export async function confirmSale(db, owner, orderId, opts = {}) {
@@ -1837,7 +2008,7 @@ async function nextCodeByRule(db, owner, docType, fallbackPrefix, opts = {}) {
 async function nextCode(db, owner, table, prefix) {
   // v3.61：单号里的日期前缀改用站点时区（Workers 是 UTC，原先北京时间 0:00–8:00 建单会写成昨天的日期）
   // v3.77（038）：优先按 doc_number_rules 规则生成；未配置回退旧格式
-  const map = { purchase_orders: 'purchase', sales_orders: 'sale', transfers: 'transfer', stock_takes: 'stocktake', sales_returns: 'stock', purchase_returns: 'stock', service_orders: 'stock', invoices: 'payment' };
+  const map = { purchase_orders: 'purchase', sales_orders: 'sale', transfers: 'transfer', stock_takes: 'stocktake', sales_returns: 'stock', purchase_returns: 'stock', service_orders: 'stock', invoices: 'payment', sales_quotes: 'salesquote' };
   const dt = map[table];
   if (dt) return nextCodeByRule(db, owner, dt, prefix);
   const ymd = ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN);
