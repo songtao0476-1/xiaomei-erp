@@ -181,8 +181,8 @@ public class ScreenPurchaseRequisition {
             TextView edit = k.ghostBtn("编辑", () -> openForm(q));
             btns.addView(edit, new LinearLayout.LayoutParams(0, -2, 1f));
             TextView appr = k.ghostBtn("审批通过", () -> doStatus(id, code, "approved"));
-            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, -2, 1f);
-            ap.leftMargin = k.dp(8); btns.addView(appr, ap);
+            LinearLayout.LayoutParams apl = new LinearLayout.LayoutParams(0, -2, 1f);
+            apl.leftMargin = k.dp(8); btns.addView(appr, apl);
             TextView rej = k.ghostBtn("驳回", () -> doStatus(id, code, "rejected"));
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1f);
             rp.leftMargin = k.dp(8); btns.addView(rej, rp);
