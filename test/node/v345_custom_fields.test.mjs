@@ -1,5 +1,5 @@
 // v3.45 自定义字段（UDF）全链路：定义 CRUD + sort_order + 值校验/落位 + listProducts 注入 + 跨账套隔离
-// 运行：/Users/songtao/.workbuddy/binaries/node/versions/22.22.2-2/bin/node --experimental-sqlite test/node/v345_custom_fields.test.mjs
+// 运行：node --experimental-sqlite test/node/v345_custom_fields.test.mjs
 import { readFileSync, readdirSync } from 'node:fs';
 import { makeD1, applySql } from './d1.mjs';
 import {

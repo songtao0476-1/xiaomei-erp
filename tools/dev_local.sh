@@ -43,15 +43,14 @@ die() { printf '❌ %s\n' "$*" >&2; exit 1; }
 # ---------- 运行时定位（与 tools/web_deploy_guard.sh 同源，保证两台机器行为一致）----------
 NODE_BIN="${NODE_BIN:-}"
 if [ -z "${NODE_BIN}" ]; then
-  for C in "${HOME}"/.workbuddy/binaries/node/versions/*/bin/node /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
+  for C in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
     [ -x "${C}" ] && NODE_BIN="${C}" && break
   done
 fi
 
 WRANGLER_JS="${WRANGLER_JS:-}"
 if [ -z "${WRANGLER_JS}" ]; then
-  for C in "${HOME}/.workbuddy/binaries/node/workspace/node_modules/wrangler/bin/wrangler.js" \
-           "${ROOT}/node_modules/wrangler/bin/wrangler.js" \
+  for C in "${ROOT}/node_modules/wrangler/bin/wrangler.js" \
            "${WORKER}/node_modules/wrangler/bin/wrangler.js"; do
     [ -f "${C}" ] && WRANGLER_JS="${C}" && break
   done
