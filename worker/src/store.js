@@ -424,6 +424,14 @@ export const listParties = (db, table, owner) =>
   table === 'customers'
     ? all(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.owner=? AND c.deleted_at IS NULL ORDER BY c.id`, [owner])   // 037 回收站：过滤已删除
     : all(db, `SELECT * FROM ${table} WHERE owner=? AND deleted_at IS NULL ORDER BY id`, [owner]);
+// 往来单位同名保护：创建/改名时拦截重名，避免同一客户被重复建号，
+// 进而把同一笔业务拆到两个客户 id 上，污染 RFM 分层、应收账龄与客户统计口径。
+// excludeId：编辑自身时排除自己；仅统计未删除记录（回收站内同名不算冲突）。
+export async function findPartyByName(db, table, owner, name, excludeId = 0) {
+  const nm = String(name == null ? '' : name).trim();
+  if (!nm) return null;
+  return first(db, `SELECT id FROM ${table} WHERE owner=? AND name=? AND deleted_at IS NULL AND id<>?`, [owner, nm, Number(excludeId) || 0]);
+}
 export async function createParty(db, table, owner, data) {
   const isCus = table === 'customers';
   const r = await run(db,
@@ -1712,6 +1720,136 @@ export async function convertSalesQuoteToSale(db, owner, quoteId, opts = {}) {
   return saleId; // 透传 createSale 的错误（如库存/信用拦截——但 draft 不校验，正常不会）
 }
 
+// ========== v3.115 采购申请单（新增高价值模块）：申请 → 审批 → 转采购单 ==========
+// 设计要点：
+//  · 草稿单据，列出需求商品/数量/期望到货/优先级/申请人；
+//  · 审批通过(approved)后方可转采购单（与销售报价单「草稿即转」不同，申请单有审批闭环）；
+//  · 转采购单只生成 draft 采购单，由采购模块确认入库（申请单不直接动库存）；
+//  · result_purchase_id 做关联，避免 ALTER 存量 purchase_orders 表。
+function requisitionItemTotal(items) {
+  let total = 0;
+  for (const it of items) total += Number(it.qty || 0) * Number(it.est_price || 0);
+  return +total.toFixed(2);
+}
+export async function listPurchaseRequisitions(db, owner, { status = '', warehouse_id = 0, q = '', page = 1, pageSize = 30 } = {}) {
+  const where = ['r.owner = ?']; const params = [owner];
+  if (status) { where.push('r.status = ?'); params.push(status); }
+  if (warehouse_id) { where.push('r.warehouse_id = ?'); params.push(warehouse_id); }
+  if (q) { where.push('(r.code LIKE ? OR r.note LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
+  const w = where.join(' AND ');
+  const total = await first(db, `SELECT COUNT(*) c FROM purchase_requisitions r WHERE ${w}`, params);
+  const rows = await all(db,
+    `SELECT r.*, w.name AS warehouse_name, e.name AS applicant_name
+     FROM purchase_requisitions r
+     LEFT JOIN warehouses w ON w.id=r.warehouse_id AND w.owner=r.owner
+     LEFT JOIN employees e ON e.id=r.applicant_id AND e.owner=r.owner
+     WHERE ${w} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  return { total: Number(total?.c || 0), rows };
+}
+export async function getPurchaseRequisition(db, owner, id) {
+  const o = await first(db,
+    `SELECT r.*, w.name AS warehouse_name, e.name AS applicant_name
+     FROM purchase_requisitions r
+     LEFT JOIN warehouses w ON w.id=r.warehouse_id AND w.owner=r.owner
+     LEFT JOIN employees e ON e.id=r.applicant_id AND e.owner=r.owner
+     WHERE r.id=? AND r.owner=?`, [id, owner]);
+  if (!o) return null;
+  o.items = await all(db, `SELECT * FROM purchase_requisition_items WHERE req_id=? AND owner=? ORDER BY id`, [id, owner]);
+  return o;
+}
+export async function createPurchaseRequisition(db, owner, data, items) {
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['employees', data.applicant_id, '申请人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  const code = await nextCode(db, owner, 'purchase_requisitions', 'PRQ');
+  const now = Date.now();
+  const r = await run(db,
+    `INSERT INTO purchase_requisitions(owner,code,applicant_id,warehouse_id,needed_by,priority,status,note,total,created_by,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, code, data.applicant_id ? Number(data.applicant_id) : null, data.warehouse_id,
+     data.needed_by ? Number(data.needed_by) : null,
+     data.priority || 'normal', 'draft', data.note || '', 0,
+     data.created_by ? Number(data.created_by) : null, now, now]);
+  const rid = lid(r);
+  await normalizeItemsUnit(db, owner, items);
+  await writeRequisitionItems(db, owner, rid, items);
+  const total = requisitionItemTotal(items);
+  await run(db, `UPDATE purchase_requisitions SET total=? WHERE id=?`, [total, rid]);
+  await bumpRevision(db, owner);
+  return rid;
+}
+export async function updatePurchaseRequisition(db, owner, id, data, items) {
+  if (!Array.isArray(items) || !items.length) return { error: 'items_required' };
+  const o = await getPurchaseRequisition(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'draft') return { error: 'not_draft' };
+  const badRef = await assertOwnedRefs(db, owner, [
+    ['warehouses', data.warehouse_id, '仓库'],
+    ['employees', data.applicant_id, '申请人'],
+  ]) || await assertItemRefs(db, owner, items, [['products', 'product_id', '商品']]);
+  if (badRef) return badRef;
+  await run(db,
+    `UPDATE purchase_requisitions SET applicant_id=?, warehouse_id=?, needed_by=?, priority=?, note=?, updated_at=? WHERE id=? AND owner=?`,
+    [data.applicant_id ? Number(data.applicant_id) : null, data.warehouse_id,
+     data.needed_by ? Number(data.needed_by) : null, data.priority || o.priority,
+     data.note !== undefined ? (data.note || '') : (o.note || ''), Date.now(), id, owner]);
+  await run(db, `DELETE FROM purchase_requisition_items WHERE req_id=?`, [id]);
+  await normalizeItemsUnit(db, owner, items);
+  await writeRequisitionItems(db, owner, id, items);
+  const total = requisitionItemTotal(items);
+  await run(db, `UPDATE purchase_requisitions SET total=? WHERE id=?`, [total, id]);
+  await bumpRevision(db, owner);
+  return { ok: true, id, code: o.code };
+}
+export async function deletePurchaseRequisition(db, owner, id) {
+  const o = await getPurchaseRequisition(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'converted_locked' };
+  await run(db, `DELETE FROM purchase_requisition_items WHERE req_id=? AND owner=?`, [id, owner]);
+  await run(db, `DELETE FROM purchase_requisitions WHERE id=? AND owner=?`, [id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true };
+}
+const PR_TRANS = { draft: ['approved', 'rejected', 'cancelled'], approved: ['cancelled'], converted: [], rejected: [], cancelled: [] };
+export async function setPurchaseRequisitionStatus(db, owner, id, status) {
+  const o = await getPurchaseRequisition(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status === 'converted') return { error: 'converted_locked' };
+  if (!PR_TRANS[o.status] || !PR_TRANS[o.status].includes(status)) return { error: 'bad_transition', from: o.status, to: status };
+  await run(db, `UPDATE purchase_requisitions SET status=?, updated_at=? WHERE id=? AND owner=?`, [status, Date.now(), id, owner]);
+  await bumpRevision(db, owner);
+  return { ok: true, id, status };
+}
+export async function convertPurchaseRequisitionToPurchase(db, owner, id, opts = {}) {
+  const o = await getPurchaseRequisition(db, owner, id);
+  if (!o) return { error: 'not_found' };
+  if (o.status !== 'approved') return { error: 'not_approved', status: o.status };
+  if (!o.items || !o.items.length) return { error: 'no_items' };
+  if (!opts.supplier_id) return { error: 'supplier_required' };
+  const items = o.items.map(it => ({
+    product_id: it.product_id, qty: it.qty, unit: it.unit,
+    price: Number(it.est_price) > 0 ? Number(it.est_price) : 0,
+    batch_no: '', serial_nos: '',
+  }));
+  const pid = await createPurchase(db, owner, {
+    supplier_id: opts.supplier_id,
+    warehouse_id: opts.warehouse_id ? Number(opts.warehouse_id) : o.warehouse_id,
+    note: (o.note ? o.note + '\n' : '') + '来自采购申请单 ' + o.code,
+    maker_emp_id: opts.maker_emp_id ? Number(opts.maker_emp_id) : null,
+    created_by: opts.created_by || o.created_by,
+  }, items);
+  if (pid && !pid.error) {
+    await run(db, `UPDATE purchase_requisitions SET status='converted', result_purchase_id=?, updated_at=? WHERE id=? AND owner=?`, [pid, Date.now(), id, owner]);
+    await bumpRevision(db, owner);
+    return { ok: true, purchase_id: pid, requisition_id: id, code: o.code };
+  }
+  return pid; // 透传 createPurchase 的错误（如供应商/仓库引用非法）
+}
+
 // v3.33 允许负库存出库：opts.force=true 时放行普通/批次商品不足（inventory 扣成负数、批次记 shortage），
 // 整机行仍需在库整机（insufficient_machine / machine_unavailable 不受 force 影响）
 export async function confirmSale(db, owner, orderId, opts = {}) {
@@ -1981,6 +2119,14 @@ async function writeItems(db, table, orderId, items, cols, idCol = 'order_id') {
     await db.prepare(`INSERT INTO ${table}(${idCol},${cols.join(',')}) VALUES(${ph})`).bind(...vals).run();
   }
 }
+// v3.115 采购申请单明细：含 owner 列（与 sales_quote_items 同口径），writeItems 不写 owner，故单独插入
+async function writeRequisitionItems(db, owner, rid, items) {
+  for (const it of items) {
+    await run(db,
+      `INSERT INTO purchase_requisition_items(owner,req_id,product_id,qty,unit,est_price,note) VALUES(?,?,?,?,?,?,?)`,
+      [owner, rid, it.product_id, Number(it.qty), it.unit || '', Number(it.est_price || 0), it.note || '']);
+  }
+}
 
 // 单号自增序号
 // 038 单据编号规则：doc_type → 单据表名映射（未配置规则时沿用系统默认前缀）
@@ -2032,7 +2178,7 @@ async function nextCodeByRule(db, owner, docType, fallbackPrefix, opts = {}) {
 async function nextCode(db, owner, table, prefix) {
   // v3.61：单号里的日期前缀改用站点时区（Workers 是 UTC，原先北京时间 0:00–8:00 建单会写成昨天的日期）
   // v3.77（038）：优先按 doc_number_rules 规则生成；未配置回退旧格式
-  const map = { purchase_orders: 'purchase', sales_orders: 'sale', transfers: 'transfer', stock_takes: 'stocktake', sales_returns: 'stock', purchase_returns: 'stock', service_orders: 'stock', invoices: 'payment', sales_quotes: 'salesquote' };
+  const map = { purchase_orders: 'purchase', sales_orders: 'sale', transfers: 'transfer', stock_takes: 'stocktake', sales_returns: 'stock', purchase_returns: 'stock', service_orders: 'stock', invoices: 'payment', sales_quotes: 'salesquote', purchase_requisitions: 'purchasereq' };
   const dt = map[table];
   if (dt) return nextCodeByRule(db, owner, dt, prefix);
   const ymd = ymdCompact(Date.now(), SITE_TZ_OFFSET_MIN);
@@ -3855,7 +4001,7 @@ export async function hrSummary(db, owner) {
 }
 
 // 生成邀请码（owner/admin）
-export async function createInvite(db, workspaceId, userId, { role = 'operator', max_uses = 1, ttl_days = 7 }) {
+export async function createInvite(db, workspaceId, userId, { role = 'operator', max_uses = 1, ttl_days = 7, baseUrl = '' } = {}) {
   const callerRole = await getMemberRole(db, workspaceId, userId);
   if (callerRole !== 'owner' && callerRole !== 'admin') return { error: 'forbidden' };
   // 生成唯一 8 位 code（极少数情况冲突时重试）
@@ -3869,7 +4015,10 @@ export async function createInvite(db, workspaceId, userId, { role = 'operator',
   const r = await run(db,
     `INSERT INTO invite_codes(code, workspace_id, role, created_by, max_uses, expires_at, created_at) VALUES(?,?,?,?,?,?,?)`,
     [code, workspaceId, role, userId, max_uses, expires_at, Date.now()]);
-  return { id: lid(r), code, role, max_uses, expires_at, url: `https://erp.mbbm.asia/?invite=${code}` };
+  // P3-3：邀请短链不再硬编码生产域名 —— 传入 baseUrl（调用方按当前请求 origin 提供）时用实际域名，
+  // 未传则回退相对路径，避免本地/预览环境生成指向生产域名的死链。
+  const _base = String(baseUrl || '').replace(/\/+$/, '');
+  return { id: lid(r), code, role, max_uses, expires_at, url: `${_base}/?invite=${code}` };
 }
 
 // 用邀请码加入账套（注册新用户后调用：校验码 + 加入 + 计数 + 记录）
@@ -7269,6 +7418,13 @@ export async function warehouseReportDetail(db, owner, whId) {
 }
 
 // ---------- 客户关系管理（CRM v4.0）----------
+// 商机阶段字典（单一真源）：web/index.html 的 CRM_STAGE_DEF 必须与此处键值、顺序一致
+// （test/node/crm_smoke.mjs 会校验两侧一致）。历史缺陷 P1-1：前端缺 proposal 阶段，
+// 编辑弹窗下拉无匹配值时浏览器自动选中首项，仅改备注就把 stage 静默改写成 qualify。
+export const CRM_OPP_STAGES = ['qualify', 'analyze', 'proposal', 'quote', 'negotiate', 'won', 'lost'];
+const CRM_OPP_STAGE_SET = new Set(CRM_OPP_STAGES);
+/** 商机阶段白名单校验：未知阶段一律拒绝落库 */
+export function isCrmOppStage(v) { return CRM_OPP_STAGE_SET.has(String(v == null ? '' : v)); }
 // 客户列表 + 经营聚合（用于 CRM 客户页）
 export function crmCustomerList(db, owner, kw = '') {
   const like = kw ? ` AND (c.name LIKE ? OR c.contact LIKE ? OR c.phone LIKE ?)` : '';
@@ -7280,11 +7436,12 @@ export function crmCustomerList(db, owner, kw = '') {
       (SELECT COUNT(*) FROM customer_activities a WHERE a.customer_id=c.id) AS activity_count,
       (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed') AS due_est
     FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id
-    WHERE c.owner=?${like} ORDER BY c.id DESC`, [owner, ...args]);
+    WHERE c.owner=? AND c.deleted_at IS NULL${like} ORDER BY c.id DESC`, [owner, ...args]);
 }
 // 客户 360 详情：档案 + 应收余额 + 最近交易 + 跟进时间线 + 商机
 export async function crmCustomerDetail(db, owner, id) {
-  const row = await first(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.id=? AND c.owner=?`, [id, owner]);
+  // 037 回收站：已软删客户不参与 360，避免列表删了抽屉还能打开
+  const row = await first(db, `SELECT c.*, pt.name AS tier_name FROM customers c LEFT JOIN price_tiers pt ON pt.id=c.tier_id WHERE c.id=? AND c.owner=? AND c.deleted_at IS NULL`, [id, owner]);
   if (!row) return null;
   const bal = await partyBalance(db, owner, 'customer', id);
   const [activities, opps, recentSales] = await Promise.all([
@@ -7314,8 +7471,10 @@ export function listCustomerActivities(db, owner, customerId) {
   return all(db, `SELECT a.* FROM customer_activities a WHERE a.owner=? AND a.customer_id=? ORDER BY a.id DESC`, [owner, customerId]);
 }
 export async function deleteCustomerActivity(db, owner, id) {
-  await run(db, `DELETE FROM customer_activities WHERE id=? AND owner=?`, [id, owner]);
+  const r = await run(db, `DELETE FROM customer_activities WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
+  // P1-2：返回受影响行数，路由层 0 行必须返回 404，禁止「删了 0 行仍回 ok:true」的假成功
+  return { changes: changesOf(r) };
 }
 // 线索
 export function listLeads(db, owner) {
@@ -7340,6 +7499,9 @@ export async function deleteLead(db, owner, id) {
 export async function convertLeadToCustomer(db, owner, id, d) {
   const l = await first(db, `SELECT * FROM customer_leads WHERE id=? AND owner=?`, [id, owner]);
   if (!l) return { error: 'not_found' };
+  // P2-5：已转化线索再转，真实原因是状态已 converted（改线索名后查重也会命中原客户，
+  // 旧实现一律报 duplicate_customer「已存在同名客户」，文案与成因不符且客户端无法分支）。
+  if (String(l.status || '') === 'converted') return { error: 'lead_already_converted' };
   const dup = await first(db, `SELECT id FROM customers WHERE owner=? AND name=?`, [owner, l.name]);
   if (dup) return { error: 'duplicate_customer' };
   const r = await run(db, `INSERT INTO customers(owner,name,contact,phone,note,source) VALUES(?,?,?,?,?,?)`,
@@ -7354,21 +7516,51 @@ export function listOpportunities(db, owner) {
   return all(db, `SELECT o.*, c.name AS customer_name FROM customer_opportunities o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.owner=? ORDER BY o.id DESC`, [owner]);
 }
 export async function createOpportunity(db, owner, d) {
-  const r = await run(db, `INSERT INTO customer_opportunities(owner,customer_id,name,stage,amount,expect_close_at,win_rate,note,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-    [owner, d.customer_id || null, d.name, d.stage || 'qualify', Number(d.amount) || 0, d.expect_close_at || '', Number(d.win_rate) || 0, d.note || '', Date.now(), d.created_by || 0]);
+  const stage = d.stage || 'qualify';
+  if (!isCrmOppStage(stage)) return { error: 'invalid_stage' };
+  const reqClosed = parseClosedAt(d.closed_at);
+  if (Number.isNaN(reqClosed)) return { error: 'bad_closed_at' };
+  const closedAt = (stage === 'won' || stage === 'lost') ? (reqClosed || Date.now()) : null;
+  const r = await run(db, `INSERT INTO customer_opportunities(owner,customer_id,name,stage,amount,expect_close_at,win_rate,note,closed_at,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    [owner, d.customer_id || null, d.name, stage, Number(d.amount) || 0, d.expect_close_at || '', Number(d.win_rate) || 0, d.note || '', closedAt, Date.now(), d.created_by || 0]);
   await bumpRevision(db, owner);
   return { id: lid(r) };
 }
+// 成交日解析：接受毫秒时间戳或 'YYYY-MM-DD'（前端 date 控件值）；非法返回 NaN
+function parseClosedAt(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const s = String(v).trim();
+  if (/^\d+$/.test(s)) return Number(s);
+  const t = Date.parse(s.length === 10 ? `${s}T00:00:00` : s);
+  return Number.isFinite(t) ? t : NaN;
+}
+
 export async function updateOpportunity(db, owner, id, d) {
-  const stage = d.stage || 'qualify';
-  const closedAt = (stage === 'won' || stage === 'lost') ? Date.now() : null;
-  await run(db, `UPDATE customer_opportunities SET customer_id=?, name=?, stage=?, amount=?, expect_close_at=?, win_rate=?, note=?, closed_at=COALESCE(?,closed_at) WHERE id=? AND owner=?`,
+  const cur = await first(db, `SELECT stage, closed_at FROM customer_opportunities WHERE id=? AND owner=?`, [id, owner]);
+  if (!cur) return { error: 'target_not_found' };
+  // P1-1：未传 stage 视为「不改阶段」，沿用库中原值，绝不默认回落 qualify
+  // P1-1b：白名单只校验「显式传入」的阶段。历史遗留的字典外阶段（如 legacy_stage_x）若不传 stage，
+  // 必须原样保留 —— 否则回环校验原值又判非法，该商机改名/改备注/改金额都会被拒绝。
+  const given = d.stage;
+  const hasGiven = !(given === undefined || given === null || String(given) === '');
+  const stage = hasGiven ? String(given) : (cur.stage || 'qualify');
+  if (hasGiven && !isCrmOppStage(stage)) return { error: 'invalid_stage' };
+  // 结案语义：显式传入的成交日优先，其次沿用已有成交日，最后取当前时间；
+  // 回到未结案阶段则清空成交日，避免出现「已成交但仍在跟进」的自相矛盾数据。
+  const isClosed = stage === 'won' || stage === 'lost';
+  const reqClosed = parseClosedAt(d.closed_at);
+  if (Number.isNaN(reqClosed)) return { error: 'bad_closed_at' };
+  const closedAt = isClosed ? (reqClosed || cur.closed_at || Date.now()) : null;
+  await run(db, `UPDATE customer_opportunities SET customer_id=?, name=?, stage=?, amount=?, expect_close_at=?, win_rate=?, note=?, closed_at=? WHERE id=? AND owner=?`,
     [d.customer_id || null, d.name, stage, Number(d.amount) || 0, d.expect_close_at || '', Number(d.win_rate) || 0, d.note || '', closedAt, id, owner]);
   await bumpRevision(db, owner);
+  return { ok: true };
 }
 export async function deleteOpportunity(db, owner, id) {
-  await run(db, `DELETE FROM customer_opportunities WHERE id=? AND owner=?`, [id, owner]);
+  const r = await run(db, `DELETE FROM customer_opportunities WHERE id=? AND owner=?`, [id, owner]);
   await bumpRevision(db, owner);
+  // 与跟进删除同口径：删 0 行不得回成功
+  return { changes: changesOf(r) };
 }
 // CRM 首页概览：客户分层 / 应收 / 待跟进 / 线索 / 商机漏斗
 export async function crmOverview(db, owner) {
@@ -7376,12 +7568,13 @@ export async function crmOverview(db, owner) {
   const weekEnd = now + 7 * 86400000;
   const cutoff = now - 30 * 86400000;
   const [cTot, cByLev, dueCus, overdueCus, followDue, followWeek, leadCnt, funnel] = await Promise.all([
-    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=?`, [owner]),
-    all(db, `SELECT COALESCE(level,'B') AS level, COUNT(*) AS n FROM customers WHERE owner=? GROUP BY level`, [owner]),
-    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0`, [owner]),
-    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0 AND (SELECT MAX(o.created_at) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed' AND o.total>o.settle)<=?`, [owner, cutoff]),
-    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<?`, [owner, now]),
-    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, weekEnd]),
+    // 037 回收站：CRM 概览的客户数聚合全部排除已软删客户，与 crmCustomerList 口径一致
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND deleted_at IS NULL`, [owner]),
+    all(db, `SELECT COALESCE(level,'B') AS level, COUNT(*) AS n FROM customers WHERE owner=? AND deleted_at IS NULL GROUP BY level`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND c.deleted_at IS NULL AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0`, [owner]),
+    first(db, `SELECT COUNT(*) AS n FROM customers c WHERE c.owner=? AND c.deleted_at IS NULL AND (SELECT COALESCE(SUM(o.total-o.settle),0) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed')>0 AND (SELECT MAX(o.created_at) FROM sales_orders o WHERE o.customer_id=c.id AND o.status='confirmed' AND o.total>o.settle)<=?`, [owner, cutoff]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND deleted_at IS NULL AND next_follow_at IS NOT NULL AND next_follow_at<?`, [owner, now]),
+    first(db, `SELECT COUNT(*) AS n FROM customers WHERE owner=? AND deleted_at IS NULL AND next_follow_at IS NOT NULL AND next_follow_at<=?`, [owner, weekEnd]),
     first(db, `SELECT COUNT(*) AS n FROM customer_leads WHERE owner=? AND status IN ('new','contacting')`, [owner]),
     all(db, `SELECT stage, COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS amount FROM customer_opportunities WHERE owner=? GROUP BY stage`, [owner]),
   ]);

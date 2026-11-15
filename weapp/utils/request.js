@@ -1,6 +1,23 @@
 // 小莓ERP 云端 API 客户端（微信小程序版）
 // 对接 erp.mbbm.asia，Bearer 鉴权；契约与安卓端 Api.java 完全对齐。
-const BASE = 'https://erp.mbbm.asia';
+// 生产默认域名（保持不变）。本地/预览按以下优先级覆盖：
+// 1) 运行时存储：wx.setStorageSync('xm_api_base','http://127.0.0.1:8788')（真机联调/临时切环境）
+// 2) 运行环境：按 envVersion 取 ENV_BASE（develop=开发版、trial=体验版），留空则回退生产默认值
+const DEFAULT_BASE = 'https://erp.mbbm.asia';
+const ENV_BASE = { develop: '', trial: '', release: DEFAULT_BASE };
+function resolveBase() {
+  let override = '';
+  try { override = (wx.getStorageSync && wx.getStorageSync('xm_api_base')) || ''; } catch (e) { override = ''; }
+  if (override) return String(override).replace(/\/+$/, '');
+  let env = 'release';
+  try {
+    if (typeof wx !== 'undefined' && wx.getAccountInfoSync) {
+      env = (wx.getAccountInfoSync().miniProgram || {}).envVersion || 'release';
+    }
+  } catch (e) { env = 'release'; }
+  return String(ENV_BASE[env] || DEFAULT_BASE).replace(/\/+$/, '');
+}
+const BASE = resolveBase();
 const TOKEN_KEY = 'xm_token';
 const WS_KEY = 'xm_workspace';
 
@@ -37,8 +54,14 @@ const ERR_TEXT = {
   workspace_not_opened: '账套未开通，请先在网页端完成开通',
   workspace_access_denied: '无权访问该账套',
   params_required: '缺少必要参数',
+  duplicate_customer: '已存在同名客户/供应商',
+  invalid_stage: '商机阶段不合法',
+  bad_closed_at: '成交日期格式不合法',
+  target_not_found: '目标不存在或已被删除',
   invalid_value: '参数不合法',
   not_found: '目标不存在或已被删除',
+  target_not_found: '目标不存在或已被删除',
+  id_required: '缺少记录标识，请刷新后重试',
   product_not_found: '商品不存在或已被删除',
   warehouse_not_found: '仓库不存在或已被删除',
   in_use: '该记录已被引用，无法操作',
@@ -80,9 +103,14 @@ function request(method, path, data) {
           return;
         }
         if (code >= 400) {
-          // v3.87：后端业务失败优先给 message 中文；error 仍是码（Web 按码做二次确认）。
-          // 没有 message 时把 error 码翻中文（errText），未收录的码原样透出，避免掩盖真实错误。
-          const raw = (body && body.message) ? body.message : ((body && body.error) ? body.error : '');
+          // P3-5：三端统一取词顺序 —— 后端中文 message 优先（SVC_ERR 已覆盖全部业务码），
+          // 无 message 时把 error 码翻中文（errText），仍未收录的码原样透出，避免掩盖真实错误。
+          const raw = (body && body.error) ? String(body.error) : '';
+          const msg = (body && body.message) ? String(body.message) : '';
+          if (msg) {
+            reject(Object.assign(new Error(msg), { code: code, error: raw }));
+            return;
+          }
           reject(new Error(raw ? errText(raw) : ('请求失败(' + code + ')')));
           return;
         }

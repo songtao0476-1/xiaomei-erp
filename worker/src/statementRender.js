@@ -36,6 +36,9 @@ export function renderStatementError(code) {
 }
 
 export function renderStatementHtml(st, pageUrl) {
+  // P3-3：页脚域名不再写死生产域名 —— 按本次请求的实际地址（pageUrl）推导，
+  // 本地 127.0.0.1 / 预览域名 / 自建域名都能真实呈现，解析失败则整段省略而不是给错误域名。
+  const P3_HOST = (() => { try { const h = new URL(pageUrl).host; return h ? ` · ${String(h).replace(/[<>&"]/g, '')}` : ''; } catch (e) { return ''; } })();
   const p = st.party || {};
   const direction = st.direction || '应收';
   const orderRows = (st.orders || []).map(o => {
@@ -136,6 +139,6 @@ export function renderStatementHtml(st, pageUrl) {
   </div>` : ''}
 
   <div class="actions"><button onclick="window.print()">🖨 打印 / 存为 PDF</button></div>
-  <div class="foot">本对账单由 小莓ERP系统 · erp.mbbm.asia 实时生成 · 如有疑问请联系对账单位</div>
+  <div class="foot">本对账单由 小莓ERP系统${P3_HOST} 实时生成 · 如有疑问请联系对账单位</div>
   </div></body></html>`;
 }

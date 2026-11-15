@@ -11,6 +11,11 @@ assets = { directory = "../web", binding = "ASSETS", html_handling = "none" }
 routes = [
   { pattern = "erp.mbbm.asia", custom_domain = true }
 ]
+# ============ 环境切换入口（2026-11-15，生产默认值不变） ============
+# 不带 --env 时永远使用上方生产配置（name=xiaomei-erp + erp.mbbm.asia），线上行为零变化。
+# 本地联调：bash tools/dev_local.sh start —— wrangler dev --local（127.0.0.1:8788，PORT 可覆盖），不读 routes。
+# 云端预览：node node_modules/wrangler/bin/wrangler.js deploy --config ./wrangler.preview.toml
+#           独立配置文件，workers_dev 域名、不绑自定义域名、D1 需指向预览库，不触碰生产域名与生产库。
 
 # Workers AI：自然语言查数 / 销售洞察 / 智能补货（直跑 Workers AI，不绕第三方）
 # ai 属顶层特殊绑定，必须位于任何 [[table]]/[vars] 之前

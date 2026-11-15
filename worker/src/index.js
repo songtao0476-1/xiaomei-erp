@@ -16,7 +16,7 @@ import {
   rackView, updateRack, batchUpdateRacks, deleteRack, batchDeleteRacks, importRacks, rackStats,
   parseRackCode, formatRackCode, getRackRule, setRackRule,
   MODULES, MODULE_IDS, featuresForIndustry, disabledForIndustry, getWorkspaceFeatures, setWorkspaceFeatures, parseFeatures,
-  listParties, createParty, updateParty, deleteParty, getPartyProfile,
+  listParties, createParty, updateParty, deleteParty, getPartyProfile, findPartyByName,
   loadAliases, setAlias, clearAlias, normAlias,
   listCustomFieldDefs, listAllCustomFieldDefs, upsertCustomFieldDef, deleteCustomFieldDef,
   getEntityAttrsBulk, setEntityAttrs, attachExtraFields,
@@ -243,6 +243,134 @@ const SVC_ERR = {
   serial_duplicate: '同一张单里序列号重复',
   serial_exists: '产出的序列号已存在，不能重复登记',
   already_confirmed: '该单据已确认，请勿重复操作',
+  // CRM（v4.x）：P1/P2 缺陷修复新增的稳定错误码 -> 中文
+  duplicate_customer: '已存在同名客户/供应商',
+  lead_already_converted: '该线索已转为客户，请勿重复转换',
+  invalid_stage: '商机阶段不合法',
+  bad_closed_at: '成交日期格式不合法',
+  id_required: '缺少记录ID',
+  // P3-5：补齐 store 层返回但此前缺中文的业务码（wr() 未命中会原样回传英文码给用户）
+  already_cancelled: '该单据已取消',
+  already_closed: '已结案，请勿重复操作',
+  already_completed: '已完成，请勿重复操作',
+  already_converted: '已转换，请勿重复操作',
+  already_member: '该成员已在该账套中',
+  already_opened: '账套已开账',
+  already_received: '已收货，请勿重复操作',
+  already_shipped: '已发货，请勿重复操作',
+  already_signed: '已签收，请勿重复操作',
+  already_voided: '已作废，请勿重复操作',
+  at_least_one: '至少需要一条记录',
+  bad_args: '请求参数有误',
+  bad_customer: '客户信息有误',
+  bad_doc_type: '单据类型不正确',
+  bad_entity_type: '对象类型不正确',
+  bad_export_type: '不支持的导出类型',
+  bad_from_status: '源状态不正确',
+  bad_id: '记录ID不正确',
+  bad_kind: '类型不正确',
+  bad_order: '单据信息有误',
+  bad_order_kind: '单据种类不正确',
+  bad_parent: '上级对象不正确',
+  bad_product: '商品信息有误',
+  bad_ref: '关联单据不正确',
+  bad_role: '角色不正确',
+  bad_roles: '角色组合不正确',
+  bad_rows: '明细数据有误',
+  bad_signature: '签名校验失败，请重新操作',
+  bad_supplier: '供应商信息有误',
+  bad_table: '数据表不存在',
+  bad_to_status: '目标状态不正确',
+  bad_transition: '当前状态不允许该流转',
+  bad_type: '类型不正确',
+  bad_user: '用户信息有误',
+  bad_value: '填写值不合法',
+  bad_warehouse: '仓库信息有误',
+  balance_insufficient: '余额不足',
+  change_required: '请填写变更内容',
+  code_dup: '编码重复，请换一个',
+  completed_cannot_cancel: '已完成的单据不能取消',
+  converted_cannot_delete: '已转换的记录不能删除',
+  converted_cannot_edit: '已转换的记录不能编辑',
+  converted_locked: '已转换，不可修改',
+  coupon_not_active: '优惠券未生效或已过期',
+  coupon_not_found: '优惠券不存在',
+  credit_exceeded: '已超出授信额度',
+  cross_workspace_ref: '不能引用其他账套的数据',
+  customer_required_for_direct: '直销出库必须选择客户',
+  dup: '记录重复，请勿重复提交',
+  duplicate: '记录重复，请勿重复提交',
+  empty: '内容不能为空',
+  exhausted: '使用次数已用尽',
+  expired: '已过期',
+  expired_cannot_edit: '已过期的记录不能编辑',
+  forbidden: '无权执行该操作',
+  has_batches: '存在批次记录，不能删除',
+  has_children: '存在下级数据，不能删除',
+  has_employees: '存在关联员工，不能删除',
+  has_fit: '存在适配关系，不能删除',
+  has_inventory: '存在库存记录，不能删除',
+  has_machine: '存在关联机号，不能删除',
+  has_machines: '存在关联机号，不能删除',
+  has_service: '存在服务记录，不能删除',
+  in_use: '正在使用中，不能操作',
+  invalid_code: '邀请码无效',
+  item_dup: '明细重复',
+  item_invalid: '明细数据不合法',
+  items_required: '请至少填写一条明细',
+  locked: '已锁定，不可修改',
+  locked_items: '存在锁定的明细',
+  member_in_use: '该成员仍在使用中，不能移除',
+  member_not_found: '成员不存在',
+  method_required: '请选择方式',
+  model_dup: '型号重复',
+  model_not_found: '型号不存在',
+  need_warehouse: '请先选择仓库',
+  not_active: '未激活',
+  not_approved: '尚未审批通过',
+  not_confirmed: '尚未确认',
+  not_member: '你不是该账套的成员',
+  not_reviewed: '尚未审核',
+  not_reviewing: '该单据不在审核中',
+  nothing: '没有可处理的数据',
+  nothing_to_return: '没有可退货的明细',
+  order_missing: '缺少关联单据',
+  over_payment: '付款金额超出应付金额',
+  owner_assign_disallowed: '不能变更所有者',
+  owner_cannot_leave: '所有者不能退出该账套',
+  owner_only: '仅所有者可执行该操作',
+  parent_as_child: '上级不能同时作为下级',
+  parent_cycle: '上级关系存在循环',
+  parent_not_found: '上级对象不存在',
+  parent_not_hub: '上级必须是集散仓',
+  parent_qty_required: '请填写上级数量',
+  parent_required: '请选择上级对象',
+  parent_self: '上级不能是自己',
+  partially_returned: '已部分退货，不能执行该操作',
+  party_not_found: '往来单位不存在',
+  points_insufficient: '积分不足',
+  product_not_found: '商品不存在',
+  quota_exceeded: '已超出配额',
+  revoked: '已撤销',
+  rows_empty: '明细不能为空',
+  same_method: '与当前方式相同',
+  scope_required: '请选择适用范围',
+  self: '不能选择自己',
+  self_parent: '不能把自己设为上级',
+  serial_bad_status: '序列号当前状态不可执行该操作',
+  serial_transit_failed: '序列号在途处理失败',
+  slot_taken: '该位置已被占用',
+  source_not_confirmed: '来源单据尚未确认',
+  source_not_found: '来源单据不存在',
+  stock_not_enough: '库存不足',
+  supplier_required: '请选择供应商',
+  supplier_required_for_direct: '直购入库必须选择供应商',
+  table_invalid: '数据表不合法',
+  type_invalid: '类型不合法',
+  user_bound: '该用户已绑定其他账号',
+  value_required: '请填写该项',
+  warehouse_not_found: '仓库不存在',
+  warehouse_required: '请选择仓库',
 };
 function svcErrMsg(r) {
   const base = SVC_ERR[r && r.error] || (r && r.error) || '操作失败';
@@ -264,7 +392,11 @@ function svcErrMsg(r) {
 function fail(msg, status = 400, extra = {}) {
   const m = (typeof msg === 'string' && Object.prototype.hasOwnProperty.call(SVC_ERR, msg))
     ? SVC_ERR[msg] : '';
-  return rawFail(msg, status, m ? { message: m, ...extra } : extra);
+  if (m) return rawFail(msg, status, { message: m, ...extra });
+  // P3-5b：历史写法直接 fail('名称必填') 这类中文自由文本，此前没有 message 字段，
+  // 三端取词只能靠 error 兜底。统一补 message，保证「任一错误响应都带中文 message」。
+  const t = (typeof msg === 'string') ? msg.trim() : '';
+  return rawFail(msg, status, { message: (t || '请求无法完成'), ...extra });
 }
 
 // v3.85 写操作结果统一出口。🔴 小程序 / 安卓客户端只看 HTTP status：
@@ -540,7 +672,7 @@ export default {
       if (m && method === 'GET') {
         const t = await getPrintTaskByToken(env.DB, m[1]);
         if (!t) return new Response('打印分享不存在或已失效', { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return new Response(renderPrintShareHtml(t), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        return new Response(renderPrintShareHtml(t, url.origin), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
       }
     }
 
@@ -856,7 +988,7 @@ export default {
       if (m && method === 'POST') {
         const wid = +m[1];
         const b = await body(request);
-        const r = await createInvite(db, wid, uid, { role: b.role || 'operator', max_uses: b.max_uses || 1, ttl_days: b.ttl_days || 7 });
+        const r = await createInvite(db, wid, uid, { role: b.role || 'operator', max_uses: b.max_uses || 1, ttl_days: b.ttl_days || 7, baseUrl: url.origin });
         if (r.error) return fail(r.error, 403);
         return json(r);
       }
@@ -1094,6 +1226,8 @@ export default {
       if (p === `/api/${t}` && method === 'POST') {
         if (!(await may('parties','create'))) return fail('no_permission', 403);
         const b = await body(request); if (!b.name) return fail('名称必填');
+        // 同名客户/供应商拦截：重复建号会把同一笔业务拆到两个 id 上，污染 RFM 与应收口径
+        if (await findPartyByName(db, t, wsid, b.name)) return fail('duplicate_customer', 409);
         const id = await createParty(db, t, wsid, b); notify(env, wsid, t); return json({ id });
       }
       const m = p.match(new RegExp(`^/api/${t}/(\\d+)$`));
@@ -1104,7 +1238,13 @@ export default {
           if (!row) return fail('not found', 404);
           return json(row);
         }
-        if (method === 'PUT') { if (!(await may('parties','edit'))) return fail('no_permission', 403); await updateParty(db, t, wsid, id, await body(request)); notify(env, wsid, t); return json({ ok: true }); }
+        if (method === 'PUT') {
+          if (!(await may('parties','edit'))) return fail('no_permission', 403);
+          const ub = await body(request);
+          // 改名同样拦截重名（排除自身），否则可绕过创建时的同名保护
+          if (ub && ub.name && await findPartyByName(db, t, wsid, ub.name, id)) return fail('duplicate_customer', 409);
+          await updateParty(db, t, wsid, id, ub); notify(env, wsid, t); return json({ ok: true });
+        }
         if (method === 'DELETE') { if (!(await may('parties','delete'))) return fail('no_permission', 403); const dr = await softDeleteParty(db, t, wsid, id); if (dr && dr.error) return fail('删除失败', 400); notify(env, wsid, t); return json({ ok: true, soft: true }); }
       }
     }
@@ -1203,7 +1343,11 @@ export default {
     if (p === '/api/crm/activities' && method === 'DELETE') {
       if (!(await may('crm','delete'))) return fail('no_permission', 403);
       const b = await body(request);
-      await deleteCustomerActivity(db, wsid, +b.id);
+      const aid = Number(b && b.id);
+      if (!Number.isFinite(aid) || aid <= 0) return fail('id_required', 400);
+      const r = await deleteCustomerActivity(db, wsid, aid);
+      // P1-2：删除 0 行（记录不存在/已删除/不属于本账套）必须 404，禁止回 ok:true
+      if (!r || !r.changes) return fail('target_not_found', 404);
       notify(env, wsid, 'customers');
       return json({ ok: true });
     }
@@ -1231,7 +1375,8 @@ export default {
           if (!(await may('crm','create'))) return fail('no_permission', 403);
           const b = await body(request);
           const r = await convertLeadToCustomer(db, wsid, +m[1], b);
-          if (r.error) return fail(r.error === 'duplicate_customer' ? '已存在同名客户' : '线索不存在', 400);
+          // P2-5：错误码与文案一一对应（duplicate_customer / lead_already_converted / target_not_found）
+          if (r.error) return fail(r.error === 'not_found' ? 'target_not_found' : r.error, r.error === 'not_found' ? 404 : 400);
           notify(env, wsid, 'customers');
           return json({ id: r.id });
         }
@@ -1243,6 +1388,7 @@ export default {
       const b = await body(request);
       if (!b.name) return fail('商机名称必填', 400);
       const r = await createOpportunity(db, wsid, { ...b, created_by: uid });
+      if (r.error) return fail(r.error, 400);
       notify(env, wsid, 'customer_opportunities');
       return json({ id: r.id });
     }
@@ -1250,8 +1396,20 @@ export default {
       const m = p.match(/^\/api\/crm\/opportunities\/(\d+)$/);
       if (m) {
         const id = +m[1];
-        if (method === 'PUT') { if (!(await may('crm','edit'))) return fail('no_permission', 403); await updateOpportunity(db, wsid, id, await body(request)); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
-        if (method === 'DELETE') { if (!(await may('crm','delete'))) return fail('no_permission', 403); await deleteOpportunity(db, wsid, id); notify(env, wsid, 'customer_opportunities'); return json({ ok: true }); }
+        if (method === 'PUT') {
+          if (!(await may('crm','edit'))) return fail('no_permission', 403);
+          const r = await updateOpportunity(db, wsid, id, await body(request));
+          if (r && r.error) return fail(r.error, r.error === 'target_not_found' ? 404 : 400);
+          notify(env, wsid, 'customer_opportunities');
+          return json({ ok: true });
+        }
+        if (method === 'DELETE') {
+          if (!(await may('crm','delete'))) return fail('no_permission', 403);
+          const r = await deleteOpportunity(db, wsid, id);
+          if (!r || !r.changes) return fail('target_not_found', 404);
+          notify(env, wsid, 'customer_opportunities');
+          return json({ ok: true });
+        }
       }
     }
 
@@ -2108,6 +2266,76 @@ export default {
         const r = await convertSalesQuoteToSale(db, wsid, +m[1], { created_by: uid, note: b && b.note });
         if (r.error) return fail(r.error, 400);
         notify(env, wsid, 'sales'); return json(r);
+      }
+    }
+    // ---- v3.115 采购申请单：列表 / 创建 / 详情 / 改 / 删 / 状态 / 转采购单 ----
+    if (p === '/api/purchase-requisitions' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await listPurchaseRequisitions(db, wsid, {
+        status: q.get('status') || '', warehouse_id: +(q.get('warehouse_id') || 0),
+        q: q.get('q') || '', page: +(q.get('page') || 1), pageSize: +(q.get('pageSize') || 30),
+      }));
+    }
+    if (p === '/api/purchase-requisitions' && method === 'POST') {
+      if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+      if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+      const b = await body(request);
+      if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+      const id = await createPurchaseRequisition(db, wsid, b, b.items);
+      if (id && id.error) return fail(id.error, 400);
+      notify(env, wsid, 'purchases'); return json({ id });
+    }
+    {
+      const m = p.match(/^\/api\/purchase-requisitions\/(\d+)$/);
+      if (m) {
+        const id = +m[1];
+        if (method === 'GET') {
+          const o = await getPurchaseRequisition(db, wsid, id);
+          if (!o) return fail('not_found', 404);
+          return json(o);
+        }
+        if (method === 'POST') {
+          if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+          if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+          const b = await body(request);
+          if (!b.warehouse_id || !Array.isArray(b.items) || !b.items.length) return fail('仓库与明细必填');
+          const r = await updatePurchaseRequisition(db, wsid, id, b, b.items);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'purchases'); return json({ ok: true, id: r.id, code: r.code });
+        }
+        if (method === 'DELETE') {
+          if (!(await may('purchase', 'delete'))) return fail('no_permission', 403);
+          const r = await deletePurchaseRequisition(db, wsid, id);
+          if (r.error) return fail(r.error, 400);
+          notify(env, wsid, 'purchases'); return json({ ok: true });
+        }
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-requisitions\/(\d+)\/status$/);
+      if (m && method === 'POST') {
+        if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const b = await body(request);
+        const r = await setPurchaseRequisitionStatus(db, wsid, +m[1], b && b.status);
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'purchases'); return json(r);
+      }
+    }
+    {
+      const m = p.match(/^\/api\/purchase-requisitions\/(\d+)\/convert$/);
+      if (m && method === 'POST') {
+        if (!(await may('purchase', 'create'))) return fail('no_permission', 403);
+        if (!wsOpened) return json({ error: 'workspace_not_opened', need_setup: true }, 400);
+        const b = await body(request);
+        const r = await convertPurchaseRequisitionToPurchase(db, wsid, +m[1], {
+          created_by: uid,
+          supplier_id: b && b.supplier_id ? +b.supplier_id : null,
+          warehouse_id: b && b.warehouse_id ? +b.warehouse_id : null,
+          maker_emp_id: b && b.maker_emp_id ? +b.maker_emp_id : null,
+        });
+        if (r.error) return fail(r.error, 400);
+        notify(env, wsid, 'purchases'); return json(r);
       }
     }
     // ---- 销售退货单：列表 / 创建 ----

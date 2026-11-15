@@ -12,3 +12,8 @@ build/
 *.class
 shots/
 *.log
+# 独立 GitHub 仓库补充：构建/中间产物不入库
+release/
+temp/
+test/node/outputs/
+.DS_Store

@@ -86,6 +86,8 @@ export function renderShareError(code) {
 }
 
 export function renderShareHtml(r, pageUrl) {
+  // P3-3：分享页页脚/页眉域名按实际请求地址推导，去掉硬编码的生产域名（本地/预览会显示错误域名）。
+  const P3_HOST = (() => { try { const h = new URL(pageUrl).host; return h ? ` · ${String(h).replace(/[<>&"]/g, '')}` : ''; } catch (e) { return ''; } })();
   const d = r.doc;
   const sg = r.signatures || [];
   const sigMap = {};
@@ -333,7 +335,7 @@ export function renderShareHtml(r, pageUrl) {
     <div style="font-size:14px;font-weight:600;margin-bottom:6px">📅 流转记录</div>
     <div class="tl">${tlItems || '<div style="color:#999;font-size:13px">暂无记录</div>'}</div>
   </div>
-  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓ERP系统 · erp.mbbm.asia 在线生成</div>
+  <div style="text-align:center;font-size:12px;color:#888;padding:8px 0 24px">由 小莓ERP系统${P3_HOST} 在线生成</div>
   </div>
   <script>
   (function(){
@@ -461,7 +463,9 @@ export function renderShareHtml(r, pageUrl) {
 }
 
 // v3.72 云打印分享页：/print/t/:token 免鉴权只读页（供外出扫码查看/打印单据）
-export function renderPrintShareHtml(t) {
+export function renderPrintShareHtml(t, pageUrl = '') {
+  // P3-3：打印分享页的页眉域名同样按实际请求地址推导（旧值硬编码生产域名，本地会显示错误域名）。
+  const P3_HOST = (() => { try { const h = new URL(pageUrl).host; return h ? ` · ${String(h).replace(/[<>&"]/g, '')}` : ''; } catch (e) { return ''; } })();
   const o = t.order || {};
   const isSale = t.ref_type === 'sales';
   const party = isSale ? (o.customer_name || '') : (o.supplier_name || '');
@@ -516,7 +520,7 @@ export function renderPrintShareHtml(t) {
       <div>合计：<span class="amt">¥ ${total.toFixed(2)}</span>${settle > 0 ? `　已${isSale ? '收' : '付'}：¥ ${settle.toFixed(2)}　未${isSale ? '收' : '付'}：¥ ${due.toFixed(2)}` : ''}</div>
       ${o.note ? `<div>备注：${escHtml(o.note)}</div>` : ''}
     </div>
-    <div class="meta"><span>小莓ERP · erp.mbbm.asia</span><span>本页仅用于打印查看，请以正式单据为准</span></div>
+    <div class="meta"><span>小莓ERP${P3_HOST}</span><span>本页仅用于打印查看，请以正式单据为准</span></div>
   </div>
   </div></body></html>`;
 }

@@ -998,7 +998,9 @@ tbody tr:last-child td{border-bottom:none}
 <div class="mbbm-copyright" style="text-align:center;font-size:11.5px;line-height:1.8;opacity:.55;padding:12px 12px">© 2026 松涛工作室 · 保留所有权利</div>
 <script>
 /* ================= 配置 ================= */
-const API = location.hostname==='erp.mbbm.asia' ? '' : ''; // 同源部署，CORS 已开
+// P3-3：前后端同源部署，API 前缀恒为空串，按 window.location.origin 自动跟随当前实际域名
+// （本地 127.0.0.1:8788 / 预览域名 / 自建域名均可，不再出现 erp.mbbm.asia 相关分支）。
+const API = ''; // 同源部署，CORS 已开
 const ICONS = {
   dash:'📊',products:'📦',inventory:'🗃️',purchase:'⬇️',sale:'🛒',
   transfer:'🔁',stocktake:'🔍',reports:'📈',ai:'🤖',backup:'💾',export:'📤',suppliers:'🏭',customers:'🏪',batches:'🏷️',
@@ -1120,8 +1122,15 @@ async function exportStockTakes(){
 
 function fmtTime(ts){const d=new Date(Number(ts));return fmtDay(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function toast(msg,type='ok'){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('#toastWrap').appendChild(t);setTimeout(()=>t.remove(),2600)}
-const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改',serial_required:'该商品为序列号追踪件，需逐件指定序列号',serial_duplicate:'序列号重复，请检查',serial_qty_mismatch:'序列号件数与数量不一致',serial_not_found:'序列号不存在（尚未登记）',serial_wrong_product:'该序列号不属于这个商品',serial_not_instock:'该序列号不在库（已售/已退/已报废）',serial_bad_status:'该序列号当前状态不可退货',serial_wrong_warehouse:'该序列号不在所选仓库'};
-function toastErr(e){const key=(e&&e.error)||(typeof e==='string'?e:null);toast(ERR_MSG[key]||(e&&e.error)||e||'操作失败','err')}
+const ERR_MSG={not_draft:'仅草稿单可编辑',insufficient:'库存不足（如需先出后补，请在「实时库存」开启「允许负库存」）',insufficient_machine:'该机型在该仓无足够在库整机，无法出库',machine_unavailable:'所选机号已不在库/已售/不在该仓，请重新选择',insufficient_expiring:'该商品有已过期/临期批次，可售（未过期）批次不足；如确需销售请先处理过期库存',insufficient_expired:'该商品此仓库全部为已过期批次，禁止销售出库',not_found:'记录不存在',already:'该单据已确认',cancelled:'该单据已作废',workspace_access_denied:'无权访问该账套',unauthorized:'请先登录',no_permission:'你没有该操作权限',forbidden:'你没有该操作权限',owner_locked:'老板（超管）权限不可修改',serial_required:'该商品为序列号追踪件，需逐件指定序列号',serial_duplicate:'序列号重复，请检查',serial_qty_mismatch:'序列号件数与数量不一致',serial_not_found:'序列号不存在（尚未登记）',serial_wrong_product:'该序列号不属于这个商品',serial_not_instock:'该序列号不在库（已售/已退/已报废）',serial_bad_status:'该序列号当前状态不可退货',serial_wrong_warehouse:'该序列号不在所选仓库',duplicate_customer:'已存在同名客户/供应商',lead_already_converted:'该线索已转为客户，请勿重复转换',invalid_stage:'商机阶段不合法',bad_closed_at:'成交日期格式不合法',id_required:'缺少记录ID',target_not_found:'目标不存在或已被删除'};
+// P3-5：三端错误口径统一取词顺序 —— 后端中文 message > 前端补充文案 ERR_MSG > 原始码 > 兜底文案。
+// 后端 SVC_ERR 已覆盖 store 层全部业务码；前端 ERR_MSG 只保留「需要在前端说得更具体」的少量覆盖。
+function errMsg(e){
+  if(e==null)return '操作失败';
+  if(typeof e==='string')return ERR_MSG[e]||e||'操作失败';
+  return (e.message&&String(e.message))||ERR_MSG[e.error]||e.error||(e.msg&&String(e.msg))||'操作失败';
+}
+function toastErr(e){toast(errMsg(e),'err')}
 /* v3.99 确认类接口的「回执体检」：后端把「件未回写 / 未随货迁仓 / 库存缺口」这类
    不阻断单据但必须让人知道的情况放在 warnings[] 或 serials.warnings[] 里。
    过去多数确认按钮只 post 一下就 toast「已完成」，回执整包丢掉 —— 用户以为件都处理好了，
@@ -1157,13 +1166,18 @@ async function api(path,opts={}){
   const res=await fetch(API+path,{...opts,headers:h,body:opts.body&&!(opts.body instanceof FormData)?JSON.stringify(opts.body):opts.body});
   if(res.status===401){logout(true);throw new Error('登录已过期');}
   const data=await res.json().catch(()=>({}));
-  if(!res.ok||data.ok===false)throw data.error||data;
+  // P3-5：失败时抛「带中文 message 的结构化错误」——error 码保留给业务分支判断（如 need_recall），
+  // message 供 UI 直接展示，避免 ERR_MSG 未收录的码把英文码原样显示给用户。
+  if(!res.ok||data.ok===false){
+    if(data&&typeof data==='object'&&data.error)throw Object.assign(new Error(data.message||ERR_MSG[data.error]||data.error),{error:data.error,hint:data.hint,skipped:data.skipped,payload:data});
+    throw data;
+  }
   return data;
 }
 const get=p=>api(p);
 const post=(p,b)=>api(p,{method:'POST',body:b});
 const put=(p,b)=>api(p,{method:'PUT',body:b});
-const del=p=>api(p,{method:'DELETE'});
+const del=(p,b)=>api(p,{method:'DELETE',body:b});
 
 /* ================= 演示账号 · 一键进入 + 行业模板自由切换（v3.56） =================
    后端：GET /api/demo（公开元信息）· POST /api/demo/enter（免注册一键进入）
@@ -1377,9 +1391,10 @@ async function enterApp(d){
     if(d.features)await applyFeatures(d.features); // v3.26：注册响应已带行业匹配的模块清单，先用上
     await loadFeatures();                          // v3.26：再与服务端核对（切账套/多端一致）
   })();
-  const pWs=refreshWs();
-  const pBase=ensureBase();
-  dashPrefetch();                                  // 预取工作台数据，与基础缓存并行（进入 dash 时直接消费）
+  const pWs=refreshWs().catch(e=>{console.warn('refreshWs fail',e)});
+  // 基础缓存的模块判据依赖 state.features：必须等 pFeat 应用完开关再预取，否则登录首屏会打 /api/products、/api/categories、/api/warehouses 得到 3 条 403
+  const pBase=(async()=>{try{await pFeat}catch(e){}try{return await ensureBase()}catch(e){console.warn('ensureBase fail',e)}})();
+  dashPrefetch().catch(()=>{});                    // 预取工作台数据，与基础缓存并行（进入 dash 时直接消费；失败不得冒泡为未捕获 Promise）
   await Promise.all([pFeat,pWs,pBase]);
   if(d.need_setup){ openSetup(); return; }   // 未开账 → 期初建账向导
   showPage('dash');connectStream();
@@ -1850,7 +1865,7 @@ const MENU_GROUPS={
 };
 /* v3.55 页面 → 二级组映射（PAGES 保持单一数据源，导航归属在此统一声明） */
 const PAGE_GROUP={
-  purchase:'grp-purchase',
+  purchase:'grp-purchase', purchaseRequisitions:'grp-purchase',
   sale:'grp-sale', pos:'grp-sale', pickings:'grp-sale',
   parties:'grp-customer', crm:'grp-customer', care:'grp-customer',
   // v3.76 审批/模板/草稿归销售开单组；消息/回收站归系统运维组
@@ -1897,6 +1912,7 @@ const PAGES={
   products: {domain:'isc', title:'商品管理', sub:'档案 · 编码条码 · 图片 · 价格 · 低库存预警', icon:ICONS.products, render:'renderProducts', order:2, feature:'products', mod:'products', search:true},
   members:  {domain:'isc', title:'会员营销', sub:'会员档案 · 积分储值 · 优惠券 · 消费记录', icon:'🎁', render:'renderMembers', order:2.5, feature:'sale', mod:'sale'},
   purchase: {domain:'isc', title:'采购进货', sub:'采购单 · 入库',                  icon:ICONS.purchase, render:'renderPurchase', order:3, feature:'purchase', mod:'purchase'},
+  purchaseRequisitions:{domain:'isc', title:'采购申请', sub:'需求登记 · 审批 · 一键转采购单', icon:'📋', render:'renderPurchaseRequisitions', order:3.1, feature:'purchase', mod:'purchase'},
   inventory:{domain:'isc', title:'实时库存', sub:'实时库存 · 多仓分布 · 低库存预警', icon:ICONS.inventory, render:'renderInventory', order:4, feature:'inventory', mod:'inventory', inv:true, badge:()=>state.lowCount||null},
   // v3.77（038）智能补货建议 / 成本核算增强（库存域）
   reorder:  {domain:'isc', title:'智能补货建议', sub:'安全库存×近30天销量预测 · 一键生成采购草稿', icon:'📦', render:'renderReorder', order:4.2, feature:'inventory', mod:'inventory'},
@@ -2299,11 +2315,20 @@ function onGlobalSearch(v){v=v.trim();if(!v){const fn=window[RENDER_MAP[state.pa
 
 /* ================= 缓存加载 ================= */
 // v3.34 性能：三类基础缓存相互独立，改为并行拉取（原为 3 次串行往返）
+// P3-2：账套功能模块判定（按模块 id，不按页面 id）。
+// 后端把模块开关下沉到 API 层（worker/src/moduleGate.js），未启用模块的接口一律 403 module_disabled；
+// 前端基础缓存若不预判，CRM 等与进销存无关的页面切页也会去打 /api/products、/api/warehouses、/api/categories，
+// 每切一次页就刷一组 403，控制台噪音掩盖真实报错。此处与后端同口径（features 为空=全开）。
+function featureOn(mod){
+  const l=state.features;
+  if(!l||!l.length)return true;              // 未配置 = 全开（与 pageEnabled 一致，兼容老账套）
+  return l.indexOf(mod)>=0;
+}
 async function ensureBase(){
   const jobs=[];
-  if(state.cache.categories.length===0)jobs.push(get('/api/categories').then(d=>{state.cache.categories=(d&&d.rows)||[]}));
-  if(state.cache.warehouses.length===0)jobs.push(get('/api/warehouses').then(d=>{state.cache.warehouses=(d&&d.rows)||[]}));
-  if(state.cache.products.length===0)jobs.push(get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[]}));
+  if(state.cache.categories.length===0&&featureOn('products'))jobs.push(get('/api/categories').then(d=>{state.cache.categories=(d&&d.rows)||[]}));
+  if(state.cache.warehouses.length===0&&featureOn('inventory'))jobs.push(get('/api/warehouses').then(d=>{state.cache.warehouses=(d&&d.rows)||[]}));
+  if(state.cache.products.length===0&&featureOn('products'))jobs.push(get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[]}));
   // v3.50 库存策略：全站只拉一次（库存页开关、单据确认提示都依赖它）。
   // 拉取失败回落「不放行」—— 与后端 negAllowed 的失败口径一致，宁可多问一次也不要静默扣成负数。
   if(!state.stockPolicy)jobs.push(get('/api/settings/stock-policy')
@@ -2622,7 +2647,8 @@ async function renderDash(){
   await loadQuickFavs();
   const ov=d.overview||{}, profit=d.profit||{}, cash=d.cash||{}, inv=d.inventory||{}, ar=d.ar||{}, ap=d.ap||{};
   // v3.73 账期：工作台提示逾期应收/应付金额
-  const aging=await get('/api/finance/aging').catch(()=>null);
+  // 财务模块禁用时不再无谓打 /api/finance/aging（后端 403 module_disabled），避免工作台控制台噪音
+  const aging=featureOn('finance')?await get('/api/finance/aging').catch(()=>null):null;
   // v3.74 经营目标进度 + 应收应付到期（工作台区块数据）
   const [goalsP, duesP, briefP, alertP] = await Promise.all([
     get('/api/goals/progress').catch(()=>null),
@@ -2796,8 +2822,8 @@ async function renderDash(){
   if(Number(ov.low_stock||0)>0)warnItems.push(`低库存 ${num(ov.low_stock)}`);
   if(Number(highStockN||0)>0)warnItems.push(`高库存 ${num(highStockN)}`);
   const odA=(aging&&aging.ar&&aging.ar.overdue)||0, odP=(aging&&aging.ap&&aging.ap.overdue)||0;
-  if(Number(odA||0)>0)warnItems.push(`应收逾期 ¥${money(odA)}`);
-  if(Number(odP||0)>0)warnItems.push(`应付逾期 ¥${money(odP)}`);
+  if(Number(odA||0)>0)warnItems.push(`应收逾期 ${money(odA)}`);
+  if(Number(odP||0)>0)warnItems.push(`应付逾期 ${money(odP)}`);
   if(Number((duesP&&duesP.overdue_count)||0)>0)warnItems.push(`到期 ${num(duesP.overdue_count)} 笔`);
   const warnBar=warnItems.length?`<div class="dash-warnbar" onclick="showPage('messages')">
     <span>⚠️ 关键预警</span>${warnItems.map(w=>`<span class="warn-chip">${w}</span>`).join('')}
@@ -2828,7 +2854,8 @@ function dashToggleSimple(){
 async function loadWaitIOPanel(){
   const box=$('#waitioBox'); if(!box)return;
   try{
-    const r=await get('/api/reports/wait-io?limit=8');
+    // 报表模块禁用时 /api/reports/wait-io 会 403，直接给空面板，不打无效请求
+    const r=featureOn('reports')?await get('/api/reports/wait-io?limit=8'):{wait_ship:[],wait_in:[]};
     const ship=(r&&r.wait_ship)||[], inn=(r&&r.wait_in)||[];
     if(!ship.length&&!inn.length){box.innerHTML='<div style="color:var(--txt3)">暂无待出库销售单 / 待入库采购单 ✅</div>';return;}
     const row=(o,kind)=>`<tr style="cursor:pointer" onclick="openOrderDetail('${kind}',${o.id})">
@@ -5103,7 +5130,7 @@ async function delPromo(id,name){
 async function openPromoModal(id){
   const p=(id&&window.__promoRows)?(window.__promoRows||[]).find(x=>Number(x.id)===Number(id)):null;
   if(id&&!p){get('/api/promotions?pageSize=100').then(r=>{window.__promoRows=r.rows||[];openPromoModal(id)});return;}
-  if(!(state.cache.priceTiers||[]).length){try{const r=await get('/api/price-tiers');state.cache.priceTiers=(r&&r.rows)||[];}catch(e){}}
+  if(!(state.cache.priceTiers||[]).length&&featureOn('products')){try{const r=await get('/api/price-tiers');state.cache.priceTiers=(r&&r.rows)||[];}catch(e){}}
   const tiersOpt=(state.cache.priceTiers||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');
   const scopeVal=p&&p.customer_scope==='customer'?(p.scope_value||''):(p&&p.customer_scope==='tier'?(p.scope_value||''):'');
   $('#modalBox').innerHTML=`
@@ -5327,9 +5354,9 @@ async function confirmOrder(type,id,force,fromModal){
         <div class="modal-head"><div class="modal-title">信用额度超限</div><div class="modal-x" onclick="closeModal()">×</div></div>
         <div class="modal-body" style="min-width:420px">
           <div style="background:var(--red-bg,#fbe9eb);border:1px solid rgba(229,0,43,.25);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.8">
-            <div><b>${esc(pname)}</b> 当前信用额度：<b>¥${money(m.limit)}</b></div>
-            <div>已占用（未结）：<b>¥${money(m.due)}</b> ＋ 本单金额：<b>¥${money(m.order_total)}</b></div>
-            <div style="color:var(--red,#e5002b);font-weight:700;margin-top:4px">超限合计：¥${money(m.after)}（超出 ¥${money(Math.max(0,m.after-m.limit))}）</div>
+            <div><b>${esc(pname)}</b> 当前信用额度：<b>${money(m.limit)}</b></div>
+            <div>已占用（未结）：<b>${money(m.due)}</b> ＋ 本单金额：<b>${money(m.order_total)}</b></div>
+            <div style="color:var(--red,#e5002b);font-weight:700;margin-top:4px">超限合计：${money(m.after)}（超出 ${money(Math.max(0,m.after-m.limit))}）</div>
           </div>
           <div style="font-size:12px;color:var(--txt3);margin-top:10px">强制通过将在操作日志中记录「信用超限强制通过」审计标记，便于后续对账核查。</div>
         </div>
@@ -6218,7 +6245,7 @@ async function asmSnOpen(key){
       const d=await get('/api/serials/available?product_id='+encodeURIComponent(r.pid)
         +(wh?'&warehouse_id='+encodeURIComponent(wh):'')+'&limit=500');
       s.cands=(d&&d.rows)||[];
-    }catch(e){toast('读取在库件失败：'+(e&&e.error||e),'err');s.cands=[]}
+    }catch(e){toast('读取在库件失败：'+errMsg(e),'err');s.cands=[]}
     s.loading=false;
   }
   asmSnRender();
@@ -6385,7 +6412,17 @@ let crmTab='customers',crmKw='';
 let crmData={ov:{},customers:[],leads:[],opps:[]};
 const CRM_LEVEL={A:['A·重点','#e5002b'],B:['B·优质','#1677ff'],C:['C·普通','#8c8c8c'],D:['D·潜力','#bbb']};
 const CRM_KIND={call:['📞','电话'],visit:['👣','拜访'],wechat:['💬','微信'],after_sale:['🛠️','售后'],other:['📝','其他']};
-const CRM_STAGE_DEF=[{k:'qualify',t:'初步接洽',c:'#1677ff'},{k:'analyze',t:'需求确认',c:'#13c2c2'},{k:'quote',t:'方案报价',c:'#722ed1'},{k:'negotiate',t:'商务谈判',c:'#fa8c16'},{k:'won',t:'已赢单',c:'#52c41a'},{k:'lost',t:'已输单',c:'#8c8c8c'}];
+// P1-1：阶段字典必须与 worker/src/store.js 的 CRM_OPP_STAGES 键值、顺序一致（单一真源）。
+// 历史缺陷：缺 proposal，编辑 proposal 商机时下拉无匹配值 → 浏览器自动选中首项「初步接洽」，
+// 用户仅改备注保存就把 stage 静默改写成 qualify。
+const CRM_STAGE_DEF=[{k:'qualify',t:'初步接洽',c:'#1677ff'},{k:'analyze',t:'需求确认',c:'#13c2c2'},{k:'proposal',t:'方案提案',c:'#2f54eb'},{k:'quote',t:'方案报价',c:'#722ed1'},{k:'negotiate',t:'商务谈判',c:'#fa8c16'},{k:'won',t:'已赢单',c:'#52c41a'},{k:'lost',t:'已输单',c:'#8c8c8c'}];
+/** 阶段下拉选项：库中阶段不在字典内时追加「未识别阶段」并保持选中，绝不回落首项 */
+function crmStageOptions(cur){
+  const k=String(cur==null?'':cur);
+  if(!k)return CRM_STAGE_DEF.map(s=>`<option value="${s.k}" ${s.k==='qualify'?'selected':''}>${s.t}</option>`).join('');
+  const opts=CRM_STAGE_DEF.map(s=>`<option value="${s.k}" ${k===s.k?'selected':''}>${s.t}</option>`).join('');
+  return CRM_STAGE_DEF.some(s=>s.k===k)?opts:opts+`<option value="${esc(k)}" selected>未识别阶段（${esc(k)}）</option>`;
+}
 function crmLevelTag(lv){const d=CRM_LEVEL[lv]||CRM_LEVEL.B;return `<span class="tag" style="background:${d[1]}1a;color:${d[1]};padding:1px 8px;border-radius:10px;font-size:12px">${d[0]}</span>`}
 function crmFollowHtml(ts){
   if(!ts)return '<span style="color:var(--txt3)">—</span>';
@@ -6413,13 +6450,15 @@ function crmRenderKpi(){
   const dueN=(ov.customers&&ov.customers.overdue)||0;
   const allFollow=crmData.customers.filter(c=>c.next_follow_at);
   const dueNow=allFollow.filter(c=>Number(c.next_follow_at)<Date.now()).length;
-  const winAmt=crmData.opps.reduce((s,o)=>o.stage==='won'?s+Number(o.amount||0):s,0);
+  // P2-4：旧实现用「已赢单(won)金额之和」当预计赢单，与同行的「N 个在谈」自相矛盾。
+  // 现口径：在谈商机加权金额 Σ(金额×赢率)。
+  const winAmt=crmData.opps.reduce((s,o)=>['won','lost'].indexOf(o.stage)<0?s+Number(o.amount||0)*Number(o.win_rate||0):s,0);
   const openAmt=crmData.opps.reduce((s,o)=>['won','lost'].indexOf(o.stage)<0?s+Number(o.amount||0):s,0);
   return `
   <div class="crm-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin-bottom:14px">
     ${[
       {l:'客户总数',v:num(crmData.customers.length),f:`A${num(lv.A||0)}·B${num(lv.B||0)}·C${num(lv.C||0)}·D${num(lv.D||0)}`,c:'',i:'👥'},
-      {l:'在谈商机',v:money(openAmt),f:`${num(crmData.opps.filter(o=>['won','lost'].indexOf(o.stage)<0).length)} 个在谈 · 预计赢单 ${money(winAmt)}`,c:'',i:'🧲'},
+      {l:'在谈商机',v:money(openAmt),f:`${num(crmData.opps.filter(o=>['won','lost'].indexOf(o.stage)<0).length)} 个在谈 · 加权预计 ${money(winAmt)}`,c:'',i:'🧲'},
       {l:'超期应收客户',v:num(dueN),f:'30天+ 未清账',c:dueN>0?'amber':'',i:'💰'},
       {l:'今日逾期跟进',v:num(dueNow||foll.due||0),f:'本周待跟进 '+num(foll.week||0)+' 家',c:(dueNow||foll.due)>0?'amber':'',i:'⏰'},
       {l:'活跃线索',v:num((ov.leads&&ov.leads.active)||0),f:'待转正式客户',c:'',i:'📥'},
@@ -6619,6 +6658,8 @@ async function delCpRow(id,name){
   try{await del('/api/customer-prices/'+id);toast('已删除');loadCustomerPrices();dirty();}catch(e){toastErr(e)}
 }
 function openPriceEntry(){
+  // products 模块未启用时后端一律 403：直接前置拦截，避免用户点了才收到 403 噪音
+  if(!featureOn('products')){toast('该功能模块未在「系统工具 → 功能模块」中启用');return;}
   if(!(state.cache.products||[]).length){get('/api/products?pageSize=200').then(d=>{state.cache.products=(d&&(d.rows||d.results))||[];openPriceEntry();}).catch(e=>toastErr(e));return;}
   const cid=$('#cp_customer')?$('#cp_customer').value:'';
   $('#modalBox').innerHTML=`
@@ -6668,7 +6709,13 @@ function crmRenderOpps(){
           <div style="font-weight:600;font-size:13px">${esc(o.name)}</div>
           <div style="font-size:12px;color:var(--txt2);margin-top:2px">${o.customer_name?esc(o.customer_name):'<span style="color:var(--txt3)">未关联客户</span>'}</div>
           <div style="font-size:12px;margin-top:4px;color:var(--txt2)">${money(o.amount)} · 赢率${Math.round(Number(o.win_rate||0)*100)}%</div>
-          ${o.expect_close_at?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">预计${esc(o.expect_close_at)}成交</div>`:''}
+          ${(()=>{const done=(o.stage==='won'||o.stage==='lost');
+            // P3-1：已赢单/已丢单是「已发生」的事实，卡片必须显示实际成交日（后端 closed_at，毫秒时间戳），
+            // 旧实现无条件显示「预计 xx 成交」，已结案商机还挂着未来预计日期，与阶段自相矛盾。
+            if(done&&o.closed_at)return `<div style="font-size:11px;color:${o.stage==='won'?'#0b8a3e':'var(--txt3)'};margin-top:2px">${o.stage==='won'?'成交':'丢单'}于 ${esc(fmtDay(o.closed_at))}</div>`;
+            // 未结案或有历史数据缺 closed_at：保留预计成交日，但不加「成交」字样诱导误读
+            return o.expect_close_at?`<div style="font-size:11px;color:var(--txt3);margin-top:2px">预计${esc(o.expect_close_at)}成交${done?'（无实际成交日记录）':''}</div>`:'';
+          })()}
         </div>`).join('')||'<div style="font-size:12px;color:var(--txt3);text-align:center;padding:10px 0">空</div>'}
       </div>`;};
   const known=new Set(CRM_STAGE_DEF.map(s=>s.k));
@@ -6686,21 +6733,38 @@ function openOppModal(id){
   <form onsubmit="saveOpp(event)"><div class="modal-body"><div class="form-grid">
     <div class="full"><label>商机名称 *</label><input id="opp_name" value="${esc(o.name||'')}" required></div>
     <div><label>关联客户</label><select id="opp_cus"><option value="">未关联</option>${custOpts}</select></div>
-    <div><label>阶段</label><select id="opp_stage">${CRM_STAGE_DEF.map(s=>`<option value="${s.k}" ${(o.stage||'qualify')===s.k?'selected':''}>${s.t}</option>`).join('')}</select></div>
+    <div><label>阶段</label><select id="opp_stage" onchange="oppStageSync()">${crmStageOptions(o.stage)}</select></div>
     <div><label>预计金额</label><input id="opp_amount" type="number" min="0" step="0.01" value="${o.amount||0}"></div>
-    <div><label>预计成交日期</label><input id="opp_close" type="date" value="${esc(o.expect_close_at||'')}"></div>
+    <div id="oppCloseWrap"><label>预计成交日期</label><input id="opp_close" type="date" value="${esc(o.expect_close_at||'')}"></div>
+    <div id="oppClosedWrap" style="display:none"><label id="oppClosedLabel">成交日期</label><input id="opp_closed" type="date" value="${o.closed_at?esc(fmtDay(o.closed_at)):''}"></div>
     <div><label>赢率(%)</label><input id="opp_win" type="number" min="0" max="100" value="${Math.round(Number(o.win_rate||0)*100)}"></div>
     <div class="full"><label>备注</label><input id="opp_note" value="${esc(o.note||'')}"></div>
   </div></div>
   <div class="modal-foot"><button type="button" class="btn ${o.id?'btn-danger':''}" ${o.id?'onclick="delOpp('+o.id+')"':'onclick="closeModal()"'}>${o.id?'删除商机':'取消'}</button>
   <button type="submit" class="btn btn-primary">保存</button></div></form>`;
   state.oppId=o.id||null;openModal();
+  oppStageSync(o.closed_at||0);
+}
+// 阶段联动：已赢单/已丢单改为「实际成交日期」，其余阶段为「预计成交日期」，与商机卡片文案保持一致
+function oppStageSync(seedTs){
+  const st=$('#opp_stage')?$('#opp_stage').value:'';
+  const closed=(st==='won'||st==='lost');
+  const w1=$('#oppCloseWrap'),w2=$('#oppClosedWrap');
+  if(w1)w1.style.display=closed?'none':'';
+  if(w2)w2.style.display=closed?'':'none';
+  const lb=$('#oppClosedLabel'); if(lb)lb.textContent=(st==='lost')?'丢单日期':'成交日期';
+  if(closed){const c=$('#opp_closed'); if(c&&!c.value)c.value=fmtDay(seedTs||Date.now());}
 }
 async function saveOpp(e){
   e.preventDefault();
   const body={name:$('#opp_name').value.trim(),customer_id:$('#opp_cus').value?Number($('#opp_cus').value):null,
     stage:$('#opp_stage').value,amount:Number($('#opp_amount').value)||0,expect_close_at:$('#opp_close').value||'',
     win_rate:(Number($('#opp_win').value)||0)/100,note:$('#opp_note').value.trim()};
+  // 结案阶段提交实际成交日（YYYY-MM-DD，后端转时间戳）；未结案则不提交，由后端清空
+  {const stg=String(body.stage||'');
+   if(stg==='won'||stg==='lost'){const cv=$('#opp_closed')?$('#opp_closed').value:'';if(cv)body.closed_at=cv;}}
+  // 阶段未选择，或为字典外历史值 = 不修改：禁止回传后端白名单外的阶段（否则 400 invalid_stage，整条商机任何修改都存不了）
+  if(!CRM_STAGE_DEF.some(s=>s.k===String(body.stage||''))){delete body.stage;delete body.closed_at;}
   try{
     if(state.oppId)await put(`/api/crm/opportunities/${state.oppId}`,body);else await post('/api/crm/opportunities',body);
     toast('已保存');closeModal();await renderCrm();if(crmCur&&crmCur.id)openCrmCustomer(crmCur.id);dirty();
@@ -6853,9 +6917,15 @@ async function addActivity(){
   const body={kind:$('#act_kind').value,content,next_follow_at:crmDateEnd($('#act_next').value)};
   try{await post(`/api/crm/customers/${d.id}/activities`,body);toast('跟进已记录');openCrmCustomer(d.id)}catch(e){toastErr(e)}
 }
-async function delOneActivity(id){if(!confirm('删除该条跟进？'))return;try{await del('/api/crm/activities',{id:Number(id)});toast('已删除');openCrmCustomer(crmCur.id)}catch(e){toastErr(e)}}
+async function delOneActivity(id){if(!confirm('删除该条跟进？'))return;try{await del('/api/crm/activities',{id:Number(id)});toast('已删除');if(crmCur&&crmCur.id)openCrmCustomer(crmCur.id)}catch(e){toastErr(e)}}
 
 /* ---------- 往来单位 ---------- */
+/** P2-2：CRM 页面的客户数据由 renderCrm 渲染；此处直接 renderParties 会把 #content
+    覆盖成「往来单位管理」，用户被踢出 CRM（串页）。按当前页面选正确重绘入口。 */
+async function refreshPartiesPage(){
+  if(state.page==='crm')return renderCrm();
+  return renderParties();
+}
 async function renderParties(){
   await loadParties();
   // v3.74 信用额度：往来列表展示额度/未结/使用率（超限标红）
@@ -6886,7 +6956,7 @@ async function renderParties(){
         ${tb.k==='customer'?`<td>${x.tier_name?`<span class="tag" style="background:var(--red-bg,#fbe9eb);color:var(--red,#e5002b);padding:1px 8px;border-radius:10px;font-size:12px">${esc(x.tier_name)}</span>`:'<span style="color:var(--txt2)">默认价</span>'}</td>`:''}
         <td>${esc(x.contact||'—')}</td>
         <td>${esc(x.phone||'—')}</td><td>${esc(x.address||'—')}</td>
-        <td>${cm&&Number(cm.credit_limit)>0?`<span style="color:var(--txt2);font-size:12px">¥${money(cm.credit_limit)}</span><div style="font-size:11px">${cm.exceeded?`<span style="color:var(--red,#e5002b);font-weight:700">超限 · 未结 ¥${money(cm.due)}</span>`:`<span style="color:${cm.usage>=80?'var(--orange,#ff9500)':'var(--txt3)'}">使用 ${cm.usage}% · 未结 ¥${money(cm.due)}</span>`}</div>`:'<span style="color:var(--txt3);font-size:12px">未设额度</span>'}</td>
+        <td>${cm&&Number(cm.credit_limit)>0?`<span style="color:var(--txt2);font-size:12px">${money(cm.credit_limit)}</span><div style="font-size:11px">${cm.exceeded?`<span style="color:var(--red,#e5002b);font-weight:700">超限 · 未结 ${money(cm.due)}</span>`:`<span style="color:${cm.usage>=80?'var(--orange,#ff9500)':'var(--txt3)'}">使用 ${cm.usage}% · 未结 ${money(cm.due)}</span>`}</div>`:'<span style="color:var(--txt3);font-size:12px">未设额度</span>'}</td>
         <td>${esc(x.note||'')}</td>${cds.map(d=>`<td>${cfCell(d,(x._extra||{})[d.key])}</td>`).join('')}
         <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="openStatement('${tb.k}',${x.id},'${esc(x.name||'')}')">对账</button>
         <button class="btn btn-ghost btn-sm" onclick="editParty('${tb.k}',${x.id})">编辑</button>
@@ -6901,7 +6971,7 @@ async function openPartiesBulkImport(type){
   partiesBulkType=type||'customer';
   const isC=partiesBulkType==='customer';
   let tierOpts='<option value="">默认售价</option>';
-  if(isC){try{const tr=await get('/api/price-tiers');tierOpts+=(tr.rows||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');}catch(e){}}
+  if(isC&&featureOn('products')){try{const tr=await get('/api/price-tiers');tierOpts+=(tr.rows||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');}catch(e){}}
   $('#modalBox').innerHTML=`
   <div class="modal-head"><div class="modal-title">📥 批量导入${isC?'客户':'供应商'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
   <div class="modal-body" style="min-width:560px">
@@ -6973,7 +7043,7 @@ async function openPartyModal(type,p){
   const cfHtml=cfFormHtml(et,cfVals);
   // 客户可绑价格等级
   let tierOpts='';
-  if(type==='customer'){
+  if(type==='customer'&&featureOn('products')){
     try{const tr=await get('/api/price-tiers');const ts=tr.rows||[];
       tierOpts=`<div><label>价格等级</label><select id="pa_tier"><option value="">默认售价</option>${ts.map(t=>`<option value="${t.id}" ${Number(p.tier_id)===Number(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>`;}
     catch(e){tierOpts='';}
@@ -7014,13 +7084,32 @@ async function saveParty(e,type){
     if(pid){try{await post(`/api/${ep}/${pid}/credit-limit`,{credit_limit:climit});}catch(e){}}
     const cfDefs=(state._cfDefs&&state._cfDefs[et])||[];
     if(pid&&cfDefs.length)await cfSave(et,pid,cfCollect(et));
-    toast('已保存');closeModal();await renderParties();dirty()}catch(err){toastErr(err)}
+    toast('已保存');closeModal();
+    await refreshPartiesPage();
+    // P2-1：360 抽屉内点「编辑档案」保存后，抽屉未重绘 → 仍显示旧名称/旧字段，误判保存失败
+    if(crmCur&&crmCur.id&&Number(crmCur.id)===Number(pid)&&$('#drawer').classList.contains('open'))await openCrmCustomer(crmCur.id);
+    dirty()}catch(err){toastErr(err)}
 }
-async function editParty(type,id){const arr=type==='supplier'?supList:cusList;const p=arr.find(x=>x.id===Number(id));if(p)openPartyModal(type,p)}
+// SIDE-1：CRM 页不预热 cusList/supList，行内「编辑」曾因 arr.find 返回 undefined 而无任何响应。
+// 改为：优先用列表缓存，缺失时按 id 拉详情（服务端权威值，字段更全），仍失败则明确提示。
+async function editParty(type,id){
+  const isSup=type==='supplier';
+  const arr=isSup?supList:cusList;
+  const ep=isSup?'suppliers':'customers';
+  let p=arr.find(x=>Number(x.id)===Number(id));
+  if(!p){
+    try{const r=await get(`/api/${ep}/${id}`);p=r&&r.id?r:null}
+    catch(e){toastErr(e);return}
+  }
+  if(!p){toastErr('未找到该单位，可能已被删除');return}
+  openPartyModal(type,p);
+}
 async function delParty(type,id){
   if(!confirm('删除该单位？删除后将进入回收站，30 天内可恢复，业务列表不再显示。'))return;
   const ep=type==='supplier'?'suppliers':'customers';
-  try{await del(`/api/${ep}/${id}`);toast('已删除');await renderParties();dirty()}catch(e){toastErr(e)}
+  try{await del(`/api/${ep}/${id}`);toast('已删除');
+    if(crmCur&&Number(crmCur.id)===Number(id)&&$('#drawer').classList.contains('open')){crmCur=null;closeDrawer()}
+    await refreshPartiesPage();dirty()}catch(e){toastErr(e)}
 }
 
 /* ---------- 往来对账单 / 对账门户（v1.9，v3.75 支持时间区间+期初/本期/期末） ---------- */
@@ -7037,7 +7126,7 @@ async function openStatement(kind,id,name){
     $('#modalBox').innerHTML=`
     <div class="modal-head"><div class="modal-title">📋 往来对账单</div><div class="modal-x" onclick="closeModal()">×</div></div>
     <div class="modal-body"><div style="text-align:center;color:var(--danger);padding:28px;line-height:1.8">
-      对账单加载失败，请稍后重试。<br><span style="font-size:12px;color:var(--txt3)">${esc((e&&e.error)||e||'')}</span></div></div>
+      对账单加载失败，请稍后重试。<br><span style="font-size:12px;color:var(--txt3)">${esc(errMsg(e))}</span></div></div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">关闭</button>
       <button class="btn btn-primary" onclick="loadStatementRange('${kind}',${id})">重试</button></div>`;
   }
@@ -8538,6 +8627,231 @@ async function delSalesQuote(id){
   try{await del('/api/sales-quotes/'+id);toast('已删除');renderSalesQuotes();}catch(e){toastErr(e);}
 }
 
+/* —— v3.115 采购申请单（新增高价值模块）：需求登记 → 审批 → 一键转采购单 ——
+   字段差异于销售报价：申请人(employee,可空) / 收货仓库 / 需求日期 / 优先级 / 预估单价(est_price)；
+   状态机 draft→approved→converted，外加 rejected/cancelled 终态；转单指向采购草稿。 */
+async function renderPurchaseRequisitions(){
+  await ensureBase();
+  const [q, whList, empList, supList]=await Promise.all([
+    get('/api/purchase-requisitions').catch(()=>({rows:[]})),
+    get('/api/warehouses').catch(()=>({rows:[]})),
+    get('/api/hr/employees').catch(()=>({rows:[]})),
+    get('/api/suppliers').catch(()=>({rows:[]})),
+  ]);
+  const rows=q.rows||[];
+  state.lastPurchaseRequisitions=rows;
+  state.cache.warehouses=whList.rows||[];
+  state.cache.employees=empList.rows||[];
+  state.cache.suppliers=supList.rows||[];
+  $('#content').innerHTML=`
+  <div class="panel"><div class="panel-head"><div class="panel-title">📋 采购申请</div>
+    <button class="btn btn-primary btn-sm" onclick="openPurchaseRequisitionModal()">＋ 新建申请</button></div>
+    <div class="panel-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <select id="prStatusFilter" onchange="filterPurchaseRequisitionTable()" style="min-width:130px">
+        <option value="">全部状态</option>
+        <option value="draft">草稿</option><option value="approved">已审批</option>
+        <option value="converted">已转单</option><option value="rejected">已驳回</option>
+        <option value="cancelled">已取消</option>
+      </select>
+      <select id="prWhFilter" onchange="filterPurchaseRequisitionTable()" style="min-width:150px"><option value="">全部仓库</option>${state.cache.warehouses.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+      <input id="prSearch" placeholder="单号 / 备注搜索" style="flex:1;min-width:180px" oninput="filterPurchaseRequisitionTable()">
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>单号</th><th>申请人</th><th>仓库</th><th style="text-align:right">预估金额</th><th>状态</th><th>需求日期</th><th>创建时间</th><th style="width:230px">操作</th></tr></thead>
+    <tbody id="prTbody">${rows.map(r=>purchaseRequisitionRowHTML(r)).join('')}</tbody></table></div></div></div>`;
+}
+const PR_ST={draft:['草稿','tag'],approved:['已审批','tag tag-ok'],converted:['已转单','tag tag-ok'],rejected:['已驳回','tag'],cancelled:['已取消','tag']};
+function purchaseRequisitionRowHTML(r){
+  const st=PR_ST[r.status]||['未知','tag'];
+  const wh=(state.cache.warehouses.find(w=>w.id===r.warehouse_id)||{}).name||'—';
+  const ap=(state.cache.employees.find(e=>e.id===r.applicant_id)||{}).name||'—';
+  let act='';
+  if(r.status==='converted'){
+    act='<span class="tag tag-ok">已转采购单</span>';
+  } else if(r.status==='draft'){
+    act=`<button class="btn btn-ghost btn-sm" onclick="openPurchaseRequisitionModal(${r.id})">编辑</button>
+       <button class="btn btn-primary btn-sm" onclick="setPrStatus(${r.id},'approved')">审批通过</button>
+       <button class="btn btn-ghost btn-sm" onclick="setPrStatus(${r.id},'rejected')">驳回</button>
+       <button class="btn btn-danger btn-sm" onclick="delPurchaseRequisition(${r.id})">删除</button>`;
+  } else if(r.status==='approved'){
+    act=`<button class="btn btn-ghost btn-sm" onclick="openPurchaseRequisitionModal(${r.id})">查看</button>
+       <button class="btn btn-primary btn-sm" onclick="convertPurchaseRequisition(${r.id})">转采购单</button>
+       <button class="btn btn-ghost btn-sm" onclick="setPrStatus(${r.id},'cancelled')">取消</button>`;
+  } else {
+    act=`<button class="btn btn-ghost btn-sm" onclick="openPurchaseRequisitionModal(${r.id})">查看</button>`;
+  }
+  return `<tr data-name="${esc((r.code||'')+' '+(r.note||''))}" data-status="${r.status}">
+    <td><b>${esc(r.code||'')}</b></td>
+    <td>${esc(ap)}</td>
+    <td>${esc(wh)}</td>
+    <td class="money" style="text-align:right"><b>${money(r.total)}</b></td>
+    <td><span class="${st[1]}">${st[0]}</span></td>
+    <td style="font-size:12px">${r.needed_by?day(r.needed_by):'—'}</td>
+    <td style="font-size:12px;color:var(--txt3)">${day(r.created_at)}</td>
+    <td>${act}</td></tr>`;
+}
+function filterPurchaseRequisitionTable(){
+  const st=String((document.getElementById('prStatusFilter')||{}).value||'');
+  const wid=Number((document.getElementById('prWhFilter')||{}).value||0);
+  const q=String((document.getElementById('prSearch')||{}).value||'').trim().toLowerCase();
+  const rows=(state.lastPurchaseRequisitions||[]).filter(r=>{
+    if(st&&r.status!==st)return false;
+    if(wid&&Number(r.warehouse_id)!==wid)return false;
+    if(q&&!String((r.code||'')+' '+(r.note||'')).toLowerCase().includes(q))return false;
+    return true;
+  });
+  document.getElementById('prTbody').innerHTML=rows.map(r=>purchaseRequisitionRowHTML(r)).join('')||'<tr><td colspan="8" class="empty">无匹配申请</td></tr>';
+}
+async function openPurchaseRequisitionModal(id){
+  await ensureBase();
+  const r=(state.lastPurchaseRequisitions||[]).find(x=>Number(x.id)===Number(id))||null;
+  const whRows=state.cache.warehouses||[];
+  const empRows=state.cache.employees||[];
+  const prods=state.cache.products||[];
+  let items=[];
+  if(r){
+    const full=await get('/api/purchase-requisitions/'+id).catch(()=>null);
+    items=(full&&full.items)?full.items.map(i=>({product_id:i.product_id,qty:i.qty,unit:i.unit,est_price:i.est_price,note:i.note})):[];
+  }
+  const whOpt=whRows.map(w=>`<option value="${w.id}" ${r&&Number(r.warehouse_id)===Number(w.id)?'selected':''}>${esc(w.name)}</option>`).join('');
+  const empOpt=`<option value="">不指定</option>`+empRows.map(e=>`<option value="${e.id}" ${r&&Number(r.applicant_id)===Number(e.id)?'selected':''}>${esc(e.name)}</option>`).join('');
+  const prodOpt=prods.map(p=>`<option value="${p.id}">${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+  const readOnly=!!(r&&r.status!=='draft');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">${r?('采购申请 '+esc(r.code)):'新建采购申请'}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:600px">
+    ${readOnly?'<div class="hint" style="margin-bottom:8px;color:var(--warn)">该申请已'+(PR_ST[r.status]?PR_ST[r.status][0]:r.status)+'，仅可查看，不可编辑。</div>':''}
+    <div class="form-grid">
+      <div><label>申请人</label><select id="prEmp" ${readOnly?'disabled':''}>${empOpt}</select></div>
+      <div><label>收货仓库 *</label><select id="prWh" required ${readOnly?'disabled':''}>${whOpt}</select></div>
+      <div><label>需求日期</label><input id="prNeed" type="date" value="${r&&r.needed_by?new Date(r.needed_by).toISOString().slice(0,10):''}" ${readOnly?'disabled':''}></div>
+      <div><label>优先级</label><select id="prPrio" ${readOnly?'disabled':''}><option value="normal" ${!r||r.priority==='normal'?'selected':''}>普通</option><option value="urgent" ${r&&r.priority==='urgent'?'selected':''}>紧急</option><option value="low" ${r&&r.priority==='low'?'selected':''}>较低</option></select></div>
+    </div>
+    <div style="margin:10px 0 6px;font-weight:600">明细（预估采购价）</div>
+    <div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr><th style="width:42%">商品</th><th>数量</th><th>预估单价</th><th>小计</th><th></th></tr></thead>
+      <tbody id="prItemsBody"></tbody></table></div>
+    ${readOnly?'':`<button class="btn btn-ghost btn-sm" style="margin-top:6px" onclick="prAddRow()">＋ 添加商品</button>`}
+    <div style="text-align:right;margin-top:8px;font-size:14px">预估合计：<b id="prTotal">${money((r&&r.total)||0)}</b></div>
+    <div class="full" style="margin-top:6px"><label>备注</label><input id="prNote" value="${esc(r&&r.note||'')}" ${readOnly?'disabled':''}></div>
+  </div>
+  <div class="modal-foot">${readOnly?'<button type="button" class="btn btn-ghost" onclick="closeModal()">关闭</button>':`<button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="savePurchaseRequisition(${r?r.id:0})">保存</button>`}</div>`;
+  openModal();
+  if(items.length) items.forEach(it=>prAppendRow(it)); else if(!readOnly) prAddRow();
+}
+function prProdOptions(sel){
+  return (state.cache.products||[]).map(p=>`<option value="${p.id}" ${Number(sel)===Number(p.id)?'selected':''}>${esc(p.name)}${p.sku?(' · '+esc(p.sku)):''}</option>`).join('');
+}
+function prAppendRow(it){
+  const pid=it&&it.product_id||0;
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><select class="pr-prod" onchange="prOnProd(this)">${prProdOptions(pid)}</select></td>
+    <td><input class="pr-qty" type="number" step="0.01" min="0.01" value="${it?it.qty:1}" style="width:72px" oninput="prRecalc()"></td>
+    <td><input class="pr-price" type="number" step="0.01" min="0" value="${it?it.est_price:''}" style="width:84px" oninput="prRecalc()"></td>
+    <td class="pr-line money">${money((it&&it.est_price||0)*(it&&it.qty||0))}</td>
+    <td><button class="btn btn-danger btn-sm" onclick="this.closest('tr').remove();prRecalc()">✕</button></td>`;
+  document.getElementById('prItemsBody').appendChild(tr);
+  prRecalc();
+}
+function prAddRow(){ prAppendRow(null); }
+// 选商品：未填预估单价时按「最近采购成本 / 默认进价」自动带出
+function prOnProd(sel){
+  const tr=sel.closest('tr');
+  const priceInput=tr.querySelector('.pr-price');
+  if(priceInput.value){ prRecalc(); return; }
+  const pid=Number(sel.value);
+  const p=(state.cache.products||[]).find(x=>x.id===pid)||{};
+  let v=Number(p.cost_price||p.purchase_price||0);
+  priceInput.value=v;
+  priceInput.title='参考进价';
+  prRecalc();
+}
+function prRecalc(){
+  let total=0;
+  document.querySelectorAll('#prItemsBody tr').forEach(tr=>{
+    const pid=Number(tr.querySelector('.pr-prod').value);
+    const qty=Number(tr.querySelector('.pr-qty').value||0);
+    const price=Number(tr.querySelector('.pr-price').value||0);
+    tr.querySelector('.pr-line').textContent=money(qty*price);
+    total+=qty*price;
+  });
+  const el=document.getElementById('prTotal'); if(el) el.textContent=money(+total.toFixed(2));
+}
+async function savePurchaseRequisition(id){
+  const wh=Number(document.getElementById('prWh').value);
+  if(!wh){toast('请选择收货仓库');return;}
+  const items=[];
+  document.querySelectorAll('#prItemsBody tr').forEach(tr=>{
+    const pid=Number(tr.querySelector('.pr-prod').value);
+    const qty=Number(tr.querySelector('.pr-qty').value||0);
+    const price=Number(tr.querySelector('.pr-price').value||0);
+    if(pid&&qty>0) items.push({product_id:pid,qty,unit:(state.cache.products.find(p=>p.id===pid)||{}).unit||'',est_price:price,note:''});
+  });
+  if(!items.length){toast('请至少添加一条明细');return;}
+  const body={
+    warehouse_id:wh,
+    applicant_id:Number((document.getElementById('prEmp')||{}).value||0)||null,
+    needed_by:(document.getElementById('prNeed').value||'')?new Date(document.getElementById('prNeed').value+'T23:59:59').getTime():null,
+    priority:(document.getElementById('prPrio')||{}).value||'normal',
+    note:document.getElementById('prNote').value||'',
+    items,
+  };
+  try{
+    let r;
+    if(id) r=await post('/api/purchase-requisitions/'+id,body);
+    else r=await post('/api/purchase-requisitions',body);
+    if(r&&r.error){toast(r.error);return;}
+    toast(id?'申请已更新':'申请已创建');closeModal();renderPurchaseRequisitions();
+  }catch(e){toastErr(e);}
+}
+async function setPrStatus(id,status){
+  const label=PR_ST[status]?PR_ST[status][0]:status;
+  if(!confirm('确定将采购申请置为「'+label+'」？'))return;
+  try{
+    const r=await post('/api/purchase-requisitions/'+id+'/status',{status});
+    if(r&&r.error){toast(r.error);return;}
+    toast('已'+label);renderPurchaseRequisitions();
+  }catch(e){toastErr(e);}
+}
+async function convertPurchaseRequisition(id){
+  await ensureBase();
+  const r=(state.lastPurchaseRequisitions||[]).find(x=>Number(x.id)===Number(id))||null;
+  if(!r||r.status!=='approved'){toast('仅「已审批」的申请可转采购单');return;}
+  const supRows=state.cache.suppliers||[];
+  if(!supRows.length){toast('请先在「往来单位」添加供应商');return;}
+  const supOpt=supRows.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  const whOpt=(state.cache.warehouses||[]).map(w=>`<option value="${w.id}" ${Number(r.warehouse_id)===Number(w.id)?'selected':''}>${esc(w.name)}</option>`).join('');
+  const empOpt=`<option value="">（不指定经手人）</option>`+(state.cache.employees||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');
+  $('#modalBox').innerHTML=`
+  <div class="modal-head"><div class="modal-title">🔄 转采购单 · ${esc(r.code)}</div><div class="modal-x" onclick="closeModal()">×</div></div>
+  <div class="modal-body" style="min-width:480px">
+    <div class="form-grid">
+      <div class="full"><label>供应商 *</label><select id="prcSup">${supOpt}</select></div>
+      <div><label>入库仓库</label><select id="prcWh">${whOpt}</select></div>
+      <div><label>经手人</label><select id="prcEmp">${empOpt}</select></div>
+    </div>
+    <div class="hint" style="margin-top:8px">将基于该申请明细生成一张<b>采购草稿</b>，可在采购模块确认入库。预估单价自动带入采购单价。</div>
+  </div>
+  <div class="modal-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="doConvertPurchaseRequisition(${id})">生成采购单</button></div>`;
+  openModal();
+}
+async function doConvertPurchaseRequisition(id){
+  const supplier_id=Number(document.getElementById('prcSup').value||0);
+  if(!supplier_id){toast('请选择供应商');return;}
+  const body={
+    supplier_id,
+    warehouse_id:Number(document.getElementById('prcWh').value||0)||null,
+    maker_emp_id:Number(document.getElementById('prcEmp').value||0)||null,
+  };
+  try{
+    const r=await post('/api/purchase-requisitions/'+id+'/convert',body);
+    if(r&&r.error){toast(r.error);return;}
+    toast('已生成采购单（草稿）');closeModal();renderPurchaseRequisitions();
+  }catch(e){toastErr(e);}
+}
+async function delPurchaseRequisition(id){
+  if(!confirm('确定删除该采购申请？仅草稿可删除。'))return;
+  try{await del('/api/purchase-requisitions/'+id);toast('已删除');renderPurchaseRequisitions();}catch(e){toastErr(e);}
+}
+
 
 /* —— v3.83 按商品比价：接 039 的 mode=compare（长期有效报价不再被误标过期） —— */
 async function openQuoteCompare(){
@@ -8979,7 +9293,7 @@ async function aiOrderParse(){
     const r=await post('/api/ai/order-draft',{text,type:$('#aiOrType').value});
     state.aiDraft=r;state.aiNewRow=null;aiOrderRenderDraft();
     if(!state.aiAliases)loadAiAliases().then(()=>aiOrderRenderDraft());
-  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">解析失败：'+esc(e.error||e)+'</div>';}
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">解析失败：'+esc(errMsg(e))+'</div>';}
 }
 function aiOrderRenderDraft(){
   const d=state.aiDraft,box=$('#aiOrBox');if(!d||!box)return;
@@ -9148,7 +9462,7 @@ async function runForecast(){
       <span class="chart-x">${(b.day||'').slice(5)}</span></div>`).join(''):'<div class="empty" style="width:100%">近14天暂无销售数据，先录入几笔销售单再来预测吧</div>'}
     </div>
     ${r.advice?`<div class="ai-ans" style="margin-top:12px;display:block">💡 ${esc(r.advice)}</div>`:''}`;
-  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">预测失败：'+esc(e.error||e)+'</div>';}
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">预测失败：'+esc(errMsg(e))+'</div>';}
 }
 /* ---------- AI：智能补货面板（v3.22 增强：全仓汇总 + 供应商自动带出） ---------- */
 async function runReorder(){
@@ -9193,7 +9507,7 @@ async function runReorder(){
       </tbody></table></div>`).join('')}
     <div style="margin-top:10px;text-align:right"><button class="btn btn-primary" id="reoCreateBtn" onclick="createReorderPO()">📄 生成采购单草稿</button></div>`;
     reoCalc();
-  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(e.error||e)+'</div>';}
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(errMsg(e))+'</div>';}
 }
 function reoQty(i){const el=document.querySelector('#reoBody input[type=number][data-i="'+i+'"]');const v=el?parseFloat(el.value):0;return isFinite(v)&&v>0?v:0;}
 function reoSelected(){return state.reoRows.map(x=>({r:x,on:!!(document.querySelector('#reoBody input[type=checkbox][data-i="'+x._i+'"]')||{}).checked,qty:reoQty(x._i)})).filter(x=>x.on&&x.qty>0);}
@@ -9298,7 +9612,7 @@ async function loadBackupHistory(){
 async function doBackup(){
   const btn=$('#bkBtn');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>备份中…';
   try{const r=await post('/api/backup');$('#bkResult').innerHTML=`<div class="tag tag-done" style="font-size:13px;padding:8px 16px">✅ 备份成功 · ${(r.bytes/1024).toFixed(1)}KB · ${esc(r.key)}</div>`;toast('备份完成');loadBackupHistory();}
-  catch(e){$('#bkResult').innerHTML='<div style="color:var(--danger);font-size:13px">备份失败：'+esc(e.error||e)+'</div>';toastErr(e)}
+  catch(e){$('#bkResult').innerHTML='<div style="color:var(--danger);font-size:13px">备份失败：'+esc(errMsg(e))+'</div>';toastErr(e)}
   finally{btn.disabled=false;btn.textContent='立即备份到云端'}
 }
 
@@ -14951,13 +15265,13 @@ function fpqStopTimer(){if(fpqCache.timer){clearInterval(fpqCache.timer);fpqCach
 async function fpqCfg(force){
   if(fpqCache.cfg&&!force)return fpqCache.cfg;
   try{fpqCache.cfg=await get('/api/fpq/config');}
-  catch(e){fpqCache.cfg={enabled:false,ready:false,missing:[],error:String((e&&e.error)||e||'')};}
+  catch(e){fpqCache.cfg={enabled:false,ready:false,missing:[],error:String(errMsg(e))};}
   return fpqCache.cfg;
 }
 /* 网关错误优先展示后端返回的中文 msg（如 result_code/result_msg），无则回退通用提示 */
 function fpqErr(e){
   const key=(e&&e.error)||'';
-  const msg=(e&&e.msg)||ERR_MSG[key]||(typeof e==='string'?e:'')||(e&&e.message)||(e&&e.error)||'操作失败';
+  const msg=(e&&e.msg)||ERR_MSG[key]||(e&&e.message)||(typeof e==='string'?e:'')||(e&&e.error)||'操作失败';
   toast(typeof msg==='string'?msg:'操作失败','err');
 }
 
@@ -17535,7 +17849,7 @@ async function loadReorderView(){
       </tbody></table></div>`).join('')}
     <div style="margin-top:10px;text-align:right"><button class="btn btn-primary" onclick="reorderViewCreate()">📄 生成采购单草稿</button></div>`;
     reorderViewCalc();
-  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(e.error||e)+'</div>';}
+  }catch(e){box.innerHTML='<div style="color:var(--danger);font-size:13px">计算失败：'+esc(errMsg(e))+'</div>';}
 }
 function reorderViewQty(i){const el=document.querySelector('#reoBody input[type=number][data-i="'+i+'"]');const v=el?parseFloat(el.value):0;return isFinite(v)&&v>0?v:0;}
 function reorderViewSelected(){
@@ -17606,7 +17920,7 @@ async function renderCosting(){
     <div class="panel"><div class="panel-head"><div class="panel-title">近${costingDays}天成本变动明细（采购入库 / 调拨 / 盘点调整）</div></div>
       <div class="panel-body"><div class="table-wrap"><table><thead><tr><th>时间</th><th>类型</th><th>商品名称</th><th style="text-align:right">数量变动</th><th style="text-align:right">单位成本</th><th style="text-align:right">金额变动</th></tr></thead>
       <tbody>${chRows||'<tr><td colspan="6"><div class="empty">该期间暂无成本变动</div></td></tr>'}</tbody></table></div></div></div>`;
-  }catch(e){toastErr(e);const b=document.getElementById('costingBody');if(b)b.innerHTML='<div class="empty">核算失败：'+esc(e.error||e)+'</div>';}
+  }catch(e){toastErr(e);const b=document.getElementById('costingBody');if(b)b.innerHTML='<div class="empty">核算失败：'+esc(errMsg(e))+'</div>';}
 }
 function exportCosting(){
   const sum=null;

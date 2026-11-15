@@ -1,0 +1,17 @@
+# 预览环境配置（与生产 worker/wrangler.toml 完全隔离）
+# 用途：云端预览 / 联调。workers_dev 域名访问，不绑定 erp.mbbm.asia，不影响线上流量。
+# 用法：cwd 在 worker/ 下执行
+#   node ../node_modules/wrangler/bin/wrangler.js deploy --config ./wrangler.preview.toml
+# 注意：使用前必须把 database_id 换成你自己的预览库（wrangler d1 create xiaomei-erp-preview），
+#       否则预览环境的写操作会落到生产 D1。
+name = "xiaomei-erp-preview"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+assets = { directory = "../web", binding = "ASSETS", html_handling = "none" }
+ai = { binding = "AI" }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "xiaomei-erp-preview"
+database_id = "REPLACE_WITH_PREVIEW_D1_ID"
