@@ -1,0 +1,72 @@
+name: Android Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      MBBM_RELEASE_STORE_PASSWORD: ${{ secrets.MBBM_RELEASE_STORE_PASSWORD }}
+      MBBM_RELEASE_KEY_PASSWORD: ${{ secrets.MBBM_RELEASE_KEY_PASSWORD }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing material
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 --decode > mbbm-release.keystore
+            {
+              echo "MBBM_RELEASE_STORE_PASSWORD=$MBBM_RELEASE_STORE_PASSWORD"
+              echo "MBBM_RELEASE_KEY_PASSWORD=$MBBM_RELEASE_KEY_PASSWORD"
+            } > local.properties
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+            echo "已注入签名密钥，将构建 release 包"
+          else
+            echo "SIGNED=0" >> "$GITHUB_ENV"
+            echo "未配置签名密钥，回退构建 debug 包"
+          fi
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          if [ "$SIGNED" = "1" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Show outputs
+        if: always()
+        run: ls -lh app/build/outputs/apk/*/*.apk 2>/dev/null || echo "未生成 APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomei-erp-apk
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
