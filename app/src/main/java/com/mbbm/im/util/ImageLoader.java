@@ -152,6 +152,68 @@ public final class ImageLoader {
     }
 
     /**
+     * v1.39.0 接收端 E2EE 文件：字节来源回调（后台线程调用，返回内存明文字节）。
+     * 由 Adapter 注入，内部从 ChatRepository.openFileBytes 取解密结果——零明文落盘。
+     */
+    public interface BytesSupplier {
+        byte[] get() throws Exception;
+    }
+
+    /** v1.39.0：从内存字节降采样解码（零落盘），与 decodeSampled(File) 共用采样口径。 */
+    private Bitmap decodeBytes(byte[] data, int reqW, int reqH) {
+        if (data == null || data.length == 0) return null;
+        if (reqW <= 0) reqW = MAX_DIM;
+        if (reqH <= 0) reqH = MAX_DIM;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        int w = o.outWidth, h = o.outHeight;
+        if (w <= 0 || h <= 0) return BitmapFactory.decodeByteArray(data, 0, data.length);
+        int maxSide = Math.max(reqW, reqH);
+        int sample = inSampleSizeFor(w, h, maxSide);
+        if (Math.max(w, h) / sample > MAX_DIM) sample = inSampleSizeFor(w, h, MAX_DIM);
+        BitmapFactory.Options d = new BitmapFactory.Options();
+        d.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, d);
+    }
+
+    /**
+     * v1.39.0：E2EE 图片专用加载——数据源是调用方提供的解密字节，不落磁盘缓存（零明文落盘）。
+     * cacheKey 用 message id（同一条消息只解码一次入内存池）；其余线程/去重/tag 防错位与 load() 一致。
+     */
+    public void loadBytes(Context ctx, final ImageView iv, final String cacheKey,
+                          final BytesSupplier supplier, final int maxW, final int maxH) {
+        if (iv == null || supplier == null) return;
+        final String key = "enc:" + cacheKey;
+        Bitmap memBmp = mem.get(key);
+        if (memBmp != null && !memBmp.isRecycled()) {
+            iv.setTag(R.id.tag_image_url, key);
+            iv.setImageBitmap(memBmp);
+            return;
+        }
+        iv.setTag(R.id.tag_image_url, key);
+        iv.setImageDrawable(new ColorDrawable(0xFF23262D));
+        pool.execute(() -> {
+            try {
+                byte[] plain = supplier.get();
+                Bitmap bmp = decodeBytes(plain, maxW, maxH);
+                if (bmp == null) throw new java.io.IOException("decode fail");
+                mem.put(key, bmp);
+                final Bitmap fb = bmp;
+                ui.post(() -> {
+                    Object cur = iv.getTag(R.id.tag_image_url);
+                    if (key.equals(cur)) iv.setImageBitmap(fb);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    Object cur = iv.getTag(R.id.tag_image_url);
+                    if (key.equals(cur)) iv.setImageDrawable(new ColorDrawable(0xFF23262D));
+                });
+            }
+        });
+    }
+
+    /**
      * 计算将 (w, h) 降采样解码到单边不超过 maxDim 所需的 inSampleSize（2 的幂，上限 32），
      * 与 decodeSampled/看图器保存共用，保证 UI 展示与落盘存档的采样口径一致。纯逻辑、可单测。
      */

@@ -15,7 +15,7 @@ import java.util.List;
 /** 本地 SQLite 缓存：离线可读 + 多端同步的落地层。 */
 public class ChatStore extends SQLiteOpenHelper {
     private static final String DB = "mbbm_im.db";
-    private static final int V = 8;
+    private static final int V = 9; // v1.39.0：+enc_file（E2EE 文件标记，接收端解密前置）
 
     public ChatStore(Context c) {
         super(c, DB, null, V);
@@ -24,7 +24,7 @@ public class ChatStore extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers(pin TEXT PRIMARY KEY, name TEXT, color TEXT, online INTEGER)");
-        db.execSQL("CREATE TABLE msgs(id TEXT PRIMARY KEY, conv TEXT, from_pin TEXT, to_pin TEXT, gid TEXT, text TEXT, ts INTEGER, mine INTEGER, read INTEGER, enc INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'text', file_url TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, recalled INTEGER NOT NULL DEFAULT 0, reply_to TEXT NOT NULL DEFAULT '', reply_sender TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '', reactions TEXT NOT NULL DEFAULT '', voice_dur INTEGER NOT NULL DEFAULT 0, local_path TEXT NOT NULL DEFAULT '', ttl INTEGER NOT NULL DEFAULT 0, burn_at INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE msgs(id TEXT PRIMARY KEY, conv TEXT, from_pin TEXT, to_pin TEXT, gid TEXT, text TEXT, ts INTEGER, mine INTEGER, read INTEGER, enc INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'text', file_url TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, recalled INTEGER NOT NULL DEFAULT 0, reply_to TEXT NOT NULL DEFAULT '', reply_sender TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '', reactions TEXT NOT NULL DEFAULT '', voice_dur INTEGER NOT NULL DEFAULT 0, local_path TEXT NOT NULL DEFAULT '', ttl INTEGER NOT NULL DEFAULT 0, burn_at INTEGER NOT NULL DEFAULT 0, enc_file INTEGER NOT NULL DEFAULT 0, forwarded INTEGER NOT NULL DEFAULT 0, forward_from TEXT NOT NULL DEFAULT '', edited INTEGER NOT NULL DEFAULT 0, sender_name TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE INDEX idx_conv ON msgs(conv)");
         db.execSQL("CREATE TABLE IF NOT EXISTS drafts(key TEXT PRIMARY KEY, text TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS pinned(key TEXT PRIMARY KEY, pinned INTEGER NOT NULL DEFAULT 0)");
@@ -70,6 +70,10 @@ public class ChatStore extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE msgs ADD COLUMN forward_from TEXT NOT NULL DEFAULT ''");
             db.execSQL("ALTER TABLE msgs ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE msgs ADD COLUMN sender_name TEXT NOT NULL DEFAULT ''");
+        }
+        if (o < 9) {
+            // v1.39.0：E2EE 文件标记——接收端据此走「密文解密」展示路径
+            db.execSQL("ALTER TABLE msgs ADD COLUMN enc_file INTEGER NOT NULL DEFAULT 0");
         }
     }
 
@@ -117,6 +121,7 @@ public class ChatStore extends SQLiteOpenHelper {
         cv.put("forward_from", m.forwardFrom);
         cv.put("edited", m.edited ? 1 : 0);
         cv.put("sender_name", m.senderName);
+        cv.put("enc_file", m.encFile ? 1 : 0);
         db.insertWithOnConflict("msgs", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
         db.close();
     }
@@ -128,6 +133,17 @@ public class ChatStore extends SQLiteOpenHelper {
         while (c.moveToNext()) {
             out.add(rowToMessage(c));
         }
+        c.close();
+        db.close();
+        return out;
+    }
+
+    /** v1.39.0：按消息 id 精确取一条（看图器 E2EE 字节模式按 id 定位密文来源）。 */
+    public Message getMessageById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query("msgs", null, "id=?", new String[]{id}, null, null, null);
+        Message out = c.moveToFirst() ? rowToMessage(c) : null;
         c.close();
         db.close();
         return out;
@@ -164,6 +180,7 @@ public class ChatStore extends SQLiteOpenHelper {
         m.forwardFrom = c.getString(c.getColumnIndexOrThrow("forward_from"));
         m.edited = c.getInt(c.getColumnIndexOrThrow("edited")) == 1;
         m.senderName = c.getString(c.getColumnIndexOrThrow("sender_name"));
+        m.encFile = c.getInt(c.getColumnIndexOrThrow("enc_file")) == 1;
         return m;
     }
 

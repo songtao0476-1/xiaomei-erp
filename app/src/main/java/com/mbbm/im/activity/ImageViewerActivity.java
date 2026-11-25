@@ -28,6 +28,8 @@ public class ImageViewerActivity extends AppCompatActivity {
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_URLS = "urls";
     public static final String EXTRA_INDEX = "index";
+    /** v1.39.0：E2EE 图片按消息 id 从 Repository 取解密字节（单图模式，零明文落盘）。 */
+    public static final String EXTRA_ENC_MSG_ID = "enc_msg_id";
 
     private ZoomImageView img;
     private ImageButton btnPrev;
@@ -35,6 +37,7 @@ public class ImageViewerActivity extends AppCompatActivity {
     private TextView tvIndex;
 
     private String[] urls;   // 多图模式：全部图片 URL
+    private String encMsgId; // v1.39.0：E2EE 字节模式的消息 id（非空时不走 URL 网络加载）
     private int index = 0;   // 当前下标
     private boolean loadErrorToasted = false; // v1.32.0 失败 toast 防抖：连续失败只提示一次
 
@@ -51,7 +54,11 @@ public class ImageViewerActivity extends AppCompatActivity {
 
         String[] multi = getIntent().getStringArrayExtra(EXTRA_URLS);
         String single = getIntent().getStringExtra(EXTRA_URL);
-        if (multi != null && multi.length > 0) {
+        encMsgId = getIntent().getStringExtra(EXTRA_ENC_MSG_ID);
+        if (encMsgId != null && !encMsgId.isEmpty()) {
+            urls = new String[]{single != null ? single : ""};
+            index = 0;
+        } else if (multi != null && multi.length > 0) {
             urls = multi;
             index = Math.max(0, Math.min(getIntent().getIntExtra(EXTRA_INDEX, 0), urls.length - 1));
         } else if (single != null && !single.isEmpty()) {
@@ -94,6 +101,16 @@ public class ImageViewerActivity extends AppCompatActivity {
 
     private void load() {
         final String url = urls[index];
+        if (encMsgId != null && !encMsgId.isEmpty()) {
+            // v1.39.0 E2EE 字节模式：从本地库按 id 取密文来源，会话密钥解密后内存解码（零明文落盘）。
+            final String key = "enc:" + encMsgId;
+            img.setTag(R.id.tag_image_url, key);
+            final com.mbbm.im.repository.ChatRepository repo =
+                    com.mbbm.im.repository.ChatRepository.get(getApplicationContext());
+            com.mbbm.im.util.ImageLoader.get().loadBytes(this, img, encMsgId,
+                    () -> repo.openFileBytesById(encMsgId), 0, 0);
+            return;
+        }
         // v1.32.0：始终以 tag 标记当前目标 URL ——
         // (a) 防快速连点翻页时在途的旧图回调把旧图覆盖到新 index（翻页竞态错位）；
         // (b) 无缓存时就绪前保留上一张（不黑屏闪断），仅当新图回调 tag 匹配才替换。

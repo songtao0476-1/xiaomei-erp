@@ -63,6 +63,7 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     private OnReactionToggle reactionListener;
     private OnCopy copyListener;
     private OnSelectionChanged selectionListener;
+    private OnFileBytes fileBytes;
 
     // 未读分隔线
     private String unreadDividerId;
@@ -104,6 +105,11 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         void onSelectionChanged(int count);
     }
 
+    /** v1.39.0：E2EE 文件字节来源——由 Activity 注入，内部从 Repository 取解密字节（零明文落盘）。 */
+    public interface OnFileBytes {
+        byte[] load(Message m) throws Exception;
+    }
+
     public void setActionListener(OnMessageAction l) {
         actionListener = l;
     }
@@ -126,6 +132,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
     public void setSelectionListener(OnSelectionChanged l) {
         selectionListener = l;
+    }
+
+    public void setFileBytesResolver(OnFileBytes l) {
+        fileBytes = l;
     }
 
     static {
@@ -477,10 +487,19 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 vh.bubble.setVisibility(View.VISIBLE);
                 vh.bubble.setBackgroundResource(mine ? R.drawable.bg_bubble_me : R.drawable.bg_bubble_other);
                 vh.bubble.setTextColor(mine ? 0xFFFFFFFF : 0xFFE8EAED);
-                loadImage(vh.imgFile, m.fileUrl);
                 final String url = m.fileUrl;
+                if (m.encFile && fileBytes != null) {
+                    // v1.39.0：E2EE 文件——下载密文→会话密钥解密→内存解码，零明文落盘。
+                    ImageLoader.get().loadBytes(vh.imgFile.getContext(), vh.imgFile, m.id,
+                            () -> fileBytes.load(m), 720, 540);
+                } else {
+                    loadImage(vh.imgFile, m.fileUrl);
+                }
                 vh.imgFile.setOnClickListener(v -> {
-                    if (imageClick != null) imageClick.onImageClick(url);
+                    if (imageClick != null) {
+                        // E2EE 图片传特殊 scheme，ChatActivity.openViewer 识别后走字节模式
+                        imageClick.onImageClick(m.encFile ? ("mbbm-enc://" + m.id) : url);
+                    }
                 });
             } else {
                 vh.bubble.setVisibility(View.VISIBLE);

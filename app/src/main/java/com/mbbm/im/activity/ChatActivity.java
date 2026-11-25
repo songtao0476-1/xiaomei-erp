@@ -175,6 +175,8 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         adapter = new MessageAdapter();
         adapter.setActionListener(this);
         adapter.setImageClickListener(this::openViewer);
+        // v1.39.0：E2EE 文件字节来源——Repository 下载密文→会话密钥解密，零明文落盘
+        adapter.setFileBytesResolver(repo::openFileBytes);
         adapter.setQuoteListener(this);
         adapter.setReactionListener(this);
         adapter.setCopyListener(this);
@@ -1165,6 +1167,11 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
 
     private void openViewer(String url) {
         Intent it = new Intent(this, ImageViewerActivity.class);
+        // v1.39.0：E2EE 图片走字节模式（按消息 id 解密），普通图片保持 URL 加载
+        if (url != null && url.startsWith("mbbm-enc://")) {
+            String id = url.substring("mbbm-enc://".length());
+            it.putExtra(ImageViewerActivity.EXTRA_ENC_MSG_ID, id);
+        }
         it.putExtra(ImageViewerActivity.EXTRA_URL, url);
         startActivity(it);
     }

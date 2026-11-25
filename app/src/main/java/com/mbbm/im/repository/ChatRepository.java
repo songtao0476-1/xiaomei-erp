@@ -99,6 +99,29 @@ public class ChatRepository {
         void onChanged();
     }
 
+    /**
+     * v1.39.0 接收端 E2EE 文件字节来源：下载密文 → 会话密钥解密 → 返回内存明文。
+     * 零明文落盘（不写临时文件）；调用方负责展示生命周期。
+     * 需在后台线程调用（含网络下载）。
+     */
+    public byte[] openFileBytes(Message m) throws Exception {
+        if (m == null || (m.fileUrl == null || m.fileUrl.isEmpty())) {
+            throw new IllegalArgumentException("empty file url");
+        }
+        byte[] wire = download(m.fileUrl);
+        if (!m.encFile) return wire; // 明文文件（非 E2EE）原样返回
+        SecretKey ck = getConvKey(m.convKey(client.getPin()));
+        if (ck == null) throw new IllegalStateException("会话密钥不可用，无法解密文件");
+        return E2EE.fileOpenBytes(ck, wire);
+    }
+
+    /** v1.39.0：看图器按消息 id 取解密字节（从本地库定位密文来源，零明文落盘）。 */
+    public byte[] openFileBytesById(String msgId) throws Exception {
+        Message m = store.getMessageById(msgId);
+        if (m == null) throw new IllegalArgumentException("消息不存在: " + msgId);
+        return openFileBytes(m);
+    }
+
     public interface ChatListener {
         void onNewMessage(Message m);
 
