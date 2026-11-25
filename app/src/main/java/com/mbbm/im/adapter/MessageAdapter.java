@@ -38,6 +38,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
@@ -64,6 +67,9 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     private OnCopy copyListener;
     private OnSelectionChanged selectionListener;
     private OnFileBytes fileBytes;
+    /** v1.40.0：E2EE 语音解密在后台取字节；单线程保证同一时刻只有一次解密在跑。 */
+    private static final ExecutorService VOICE_IO = Executors.newSingleThreadExecutor();
+    private final AtomicLong voiceSeq = new AtomicLong();
 
     // 未读分隔线
     private String unreadDividerId;
@@ -625,6 +631,28 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         vh.btnVoicePlay.setOnClickListener(v -> {
             String path = (m.localPath != null && !m.localPath.isEmpty()) ? m.localPath : "";
             String url = m.fileUrl != null ? m.fileUrl : "";
+            // v1.40.0：接收端 E2EE 语音没有本地明文副本——后台下载密文→会话密钥解密→
+            // 内存字节交给 MediaPlayer（零明文落盘）。本机自己发的语音仍走 localPath 明文快路径。
+            if (m.encFile && fileBytes != null && path.isEmpty()) {
+                final long gen = voiceSeq.incrementAndGet();
+                final Message src = m;
+                VOICE_IO.execute(() -> {
+                    try {
+                        final byte[] plain = fileBytes.load(src);
+                        vh.itemView.post(() -> {
+                            if (voiceSeq.get() == gen) VoicePlayer.toggleBytes(vh.itemView.getContext(), id, plain);
+                        });
+                    } catch (Exception e) {
+                        vh.itemView.post(() -> {
+                            if (voiceSeq.get() == gen) {
+                                VoicePlayer.release();
+                                updateVoiceProgress(id, 0, false);
+                            }
+                        });
+                    }
+                });
+                return;
+            }
             if (url.isEmpty() && path.isEmpty()) return;
             VoicePlayer.toggle(vh.itemView.getContext(), id, path, url);
         });

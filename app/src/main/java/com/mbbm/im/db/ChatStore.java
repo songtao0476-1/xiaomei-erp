@@ -75,6 +75,53 @@ public class ChatStore extends SQLiteOpenHelper {
             // v1.39.0：E2EE 文件标记——接收端据此走「密文解密」展示路径
             db.execSQL("ALTER TABLE msgs ADD COLUMN enc_file INTEGER NOT NULL DEFAULT 0");
         }
+        // v1.40.0：老库自愈兜底。真实验证发现 gid 从未出现在任何 onUpgrade 分支——
+        // 从 v1 老库一路升级到 v9 后该列缺失，insertMsg/read 全部抛 no such column: gid。
+        ensureColumns(db);
+    }
+
+    private static boolean hasColumn(SQLiteDatabase db, String name) {
+        android.database.Cursor c = db.rawQuery("PRAGMA table_info(msgs)", null);
+        try {
+            while (c.moveToNext()) {
+                if (name.equalsIgnoreCase(c.getString(c.getColumnIndexOrThrow("name")))) return true;
+            }
+            return false;
+        } finally {
+            c.close();
+        }
+    }
+
+    /** 按统一列定义补齐历史库缺失列（幂等；已存在则不 ALTER）。新增列必须同时进 onCreate 与本数组。 */
+    private void ensureColumns(SQLiteDatabase db) {
+        String[] defs = {
+                "enc INTEGER NOT NULL DEFAULT 0",
+                "status INTEGER NOT NULL DEFAULT 0",
+                "kind TEXT NOT NULL DEFAULT 'text'",
+                "file_url TEXT NOT NULL DEFAULT ''",
+                "file_name TEXT NOT NULL DEFAULT ''",
+                "mime TEXT NOT NULL DEFAULT ''",
+                "file_size INTEGER NOT NULL DEFAULT 0",
+                "recalled INTEGER NOT NULL DEFAULT 0",
+                "reply_to TEXT NOT NULL DEFAULT ''",
+                "reply_sender TEXT NOT NULL DEFAULT ''",
+                "reply_text TEXT NOT NULL DEFAULT ''",
+                "reactions TEXT NOT NULL DEFAULT ''",
+                "voice_dur INTEGER NOT NULL DEFAULT 0",
+                "local_path TEXT NOT NULL DEFAULT ''",
+                "ttl INTEGER NOT NULL DEFAULT 0",
+                "burn_at INTEGER NOT NULL DEFAULT 0",
+                "enc_file INTEGER NOT NULL DEFAULT 0",
+                "forwarded INTEGER NOT NULL DEFAULT 0",
+                "forward_from TEXT NOT NULL DEFAULT ''",
+                "edited INTEGER NOT NULL DEFAULT 0",
+                "sender_name TEXT NOT NULL DEFAULT ''",
+                "gid TEXT NOT NULL DEFAULT ''"
+        };
+        for (String def : defs) {
+            String name = def.split(" ", 2)[0];
+            if (!hasColumn(db, name)) db.execSQL("ALTER TABLE msgs ADD COLUMN " + def);
+        }
     }
 
     public void upsertPeer(User u) {

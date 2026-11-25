@@ -166,27 +166,12 @@ public final class E2EE {
      *  v1.39.0：修「安卓 E2EE 文件假加密」——此前发送端把明文 base64 直接上传，
      *  只带 enc:true，服务端按 E2EE 原样存明文，跨端文件既泄密又互解不开。 */
     public static byte[] fileSealBytes(SecretKey key, byte[] plain) throws Exception {
-        byte[] iv = new byte[12];
-        RNG.nextBytes(iv);
-        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        byte[] ct = c.doFinal(plain);
-        byte[] out = new byte[iv.length + ct.length];
-        System.arraycopy(iv, 0, out, 0, iv.length);
-        System.arraycopy(ct, 0, out, iv.length, ct.length);
-        return out;
+        return E2EEWire.seal(key, plain); // v1.40.0：委托纯 Java 实现，JVM 单测测到同一份代码
     }
 
     /** E2EE 文件字节解密（对齐 Web 端 aesDecryptBytes）：入参为 [IV(12)|CT+tag] 原始字节。 */
     public static byte[] fileOpenBytes(SecretKey key, byte[] packed) throws Exception {
-        if (packed == null || packed.length <= 12) throw new IllegalArgumentException("密文过短");
-        byte[] iv = new byte[12];
-        byte[] ct = new byte[packed.length - 12];
-        System.arraycopy(packed, 0, iv, 0, 12);
-        System.arraycopy(packed, 12, ct, 0, ct.length);
-        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        return c.doFinal(ct);
+        return E2EEWire.open(key, packed); // v1.40.0：委托纯 Java 实现，JVM 单测测到同一份代码
     }
 
     /** 生成 32 字节随机对称密钥（频道/群密钥本体）。 */

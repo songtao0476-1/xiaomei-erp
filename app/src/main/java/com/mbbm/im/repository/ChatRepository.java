@@ -1381,11 +1381,25 @@ public class ChatRepository {
 
         client.runInBg(() -> {
             try {
-                boolean enc = getConvKey(key) != null;
+                SecretKey ck = getConvKey(key);
+                boolean enc = ck != null;
+                // v1.40.0：修「语音假加密」——此前只标 enc:true 却把明文语音上传（服务端文件体透传）。
+                // 与 v1.39.0 文件口径一致：会话密钥封包 [IV|CT] + 文件名加密 + encFile=true。
+                String wireData = base64Data;
+                String wireName = "voice.amr";
+                boolean encFile = false;
+                if (enc) {
+                    byte[] plain = android.util.Base64.decode(base64Data, android.util.Base64.NO_WRAP);
+                    byte[] sealed = E2EE.fileSealBytes(ck, plain);
+                    wireData = android.util.Base64.encodeToString(sealed, android.util.Base64.NO_WRAP);
+                    wireName = E2EE.aesEncrypt(ck, "voice.amr");
+                    encFile = true;
+                }
                 Message real = key.startsWith("g:")
-                        ? client.sendFile(null, key.substring(2), base64Data, "audio/amr", "voice.amr", "", enc, true)
-                        : client.sendFile(key.substring(2), null, base64Data, "audio/amr", "voice.amr", "", enc, false);
+                        ? client.sendFile(null, key.substring(2), wireData, "audio/amr", wireName, "", enc, true, encFile)
+                        : client.sendFile(key.substring(2), null, wireData, "audio/amr", wireName, "", enc, false, encFile);
                 real.enc = enc;
+                real.encFile = encFile;
                 real.status = Message.STATUS_DELIVERED;
                 real.kind = "voice";
                 real.voiceDur = dur;

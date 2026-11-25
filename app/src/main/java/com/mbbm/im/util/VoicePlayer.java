@@ -32,12 +32,51 @@ public class VoicePlayer {
             pause();
             return;
         }
+        start(id, player -> {
+            if (localPath != null && !localPath.isEmpty()) player.setDataSource(localPath);
+            else player.setDataSource(url);
+        });
+    }
+
+    /**
+     * v1.40.0：播放接收端 E2EE 语音的解密字节——MediaDataSource 直接从内存供数，
+     * 不写任何临时明文文件（零明文落盘）。必须在主线程调用。
+     */
+    public static void toggleBytes(Context ctx, String id, byte[] bytes) {
+        if (id == null || bytes == null || bytes.length == 0) return;
+        if (currentId != null && currentId.equals(id) && mp != null && mp.isPlaying()) {
+            pause();
+            return;
+        }
+        final BytesMediaSource src = new BytesMediaSource(bytes);
+        start(id, player -> player.setDataSource(new android.media.MediaDataSource() {
+            @Override
+            public long getSize() {
+                return src.size();
+            }
+
+            @Override
+            public int readAt(long position, byte[] buffer, int offsetAtBuffer, int size) {
+                return src.readAt(position, buffer, offsetAtBuffer, size);
+            }
+
+            @Override
+            public void close() {
+                src.close();
+            }
+        }));
+    }
+
+    private interface SourceSetter {
+        void set(MediaPlayer player) throws Exception;
+    }
+
+    private static void start(String id, SourceSetter setter) {
         release();
         currentId = id;
         mp = new MediaPlayer();
         try {
-            if (localPath != null && !localPath.isEmpty()) mp.setDataSource(localPath);
-            else mp.setDataSource(url);
+            setter.set(mp);
             mp.setOnCompletionListener(mp1 -> {
                 if (listener != null) listener.onProgress(id, 1000, false);
                 release();
@@ -52,7 +91,7 @@ public class VoicePlayer {
                 return true;
             });
             mp.prepareAsync();
-        } catch (IOException e) {
+        } catch (Exception e) {
             release();
         }
     }
