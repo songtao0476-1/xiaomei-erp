@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_black">#0A0B0E</color>
+    <color name="bg_dark">#0E0F13</color>
+    <color name="bg_card">#14151A</color>
+    <color name="accent_red">#E53935</color>
+    <color name="accent_red_light">#FF5252</color>
+    <color name="accent_red_dark">#C62828</color>
+    <color name="text_primary">#E8E8E8</color>
+    <color name="text_dim">#888888</color>
+    <color name="text_faint">#555555</color>
+    <!-- 老版 launcher 背景：近黑 -->
+    <color name="ic_launcher_background">#0A0B0E</color>
+</resources>

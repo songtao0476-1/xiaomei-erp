@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/bg_black">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="?attr/actionBarSize"
+            android:background="@color/bg_dark" android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingEnd="8dp">
+            <ImageButton android:id="@+id/btn_back" android:layout_width="44dp" android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_back" />
+            <ImageView android:id="@+id/img_avatar" android:layout_width="36dp" android:layout_height="36dp"
+                android:scaleType="centerCrop" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/tv_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tv_sub" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp" android:textColor="@color/text_dim" android:textSize="11sp" />
+            </LinearLayout>
+            <ImageButton android:id="@+id/btn_search" android:layout_width="44dp" android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_search"
+                android:scaleType="centerInside" />
+            <ImageButton android:id="@+id/btn_more" android:layout_width="44dp" android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_more"
+                android:scaleType="centerInside" />
+            <ImageButton android:id="@+id/btn_call_audio" android:layout_width="44dp" android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_call_audio"
+                android:scaleType="centerInside" android:contentDescription="语音通话" />
+            <ImageButton android:id="@+id/btn_call_video" android:layout_width="44dp" android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_call_video"
+                android:scaleType="centerInside" android:contentDescription="视频通话" />
+        </LinearLayout>
+
+        <View android:layout_width="match_parent" android:layout_height="1px" android:background="#1A1C22" />
+
+        <LinearLayout android:id="@+id/search_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/bg_dark" android:gravity="center_vertical" android:orientation="horizontal"
+            android:padding="8dp" android:visibility="gone">
+            <EditText android:id="@+id/et_search" android:layout_width="0dp" android:layout_height="40dp"
+                android:layout_weight="1" android:background="@drawable/bg_edittext" android:hint="搜索聊天记录"
+                android:paddingStart="16dp" android:paddingEnd="16dp" android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_dim" android:inputType="text" />
+            <TextView android:id="@+id/tv_search_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:textColor="@color/text_dim" android:textSize="12sp" />
+            <TextView android:id="@+id/btn_search_close" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:padding="4dp" android:text="取消"
+                android:textColor="@color/text_primary" android:textSize="14sp" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv_messages"
+            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:clipToPadding="false" android:padding="12dp" android:scrollbars="vertical" />
+
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv_emoji"
+            android:layout_width="match_parent" android:layout_height="180dp" android:background="@color/bg_dark"
+            android:visibility="gone" android:padding="4dp" android:scrollbars="vertical" />
+
+        <!-- 引用回复条 -->
+        <LinearLayout android:id="@+id/quote_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/bg_dark" android:gravity="center_vertical" android:orientation="horizontal"
+            android:padding="8dp" android:visibility="gone">
+            <View android:layout_width="3dp" android:layout_height="32dp" android:background="@color/accent_red" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/tv_quote_bar_sender" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/accent_red_light" android:textSize="12sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tv_quote_bar_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary" android:textSize="13sp" android:maxLines="1"
+                    android:ellipsize="end" android:layout_marginTop="2dp" />
+            </LinearLayout>
+            <TextView android:id="@+id/btn_quote_close" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:padding="6dp" android:text="✕" android:textSize="16sp" android:textColor="@color/text_dim" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/input_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/bg_dark" android:gravity="bottom" android:orientation="horizontal"
+            android:padding="6dp">
+            <!-- 输入区：文字 EditText 与 语音占位按钮 二选一 -->
+            <FrameLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:minHeight="44dp">
+                <EditText android:id="@+id/et_input"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp" android:maxLines="5" android:scrollbars="vertical"
+                    android:background="@drawable/bg_edittext" android:hint="@string/hint_send"
+                    android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="10dp"
+                    android:paddingBottom="10dp" android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_dim"
+                    android:inputType="textMultiLine|textCapSentences" android:imeOptions="actionSend" />
+                <TextView android:id="@+id/btn_voice_inline"
+                    android:layout_width="match_parent" android:layout_height="44dp"
+                    android:background="@drawable/bg_voice_inline"
+                    android:gravity="center" android:text="按住 说话" android:textColor="@color/accent_red_light"
+                    android:textSize="14sp" android:visibility="gone" android:clickable="true" android:focusable="true" />
+            </FrameLayout>
+            <ImageButton android:id="@+id/btn_image" android:layout_width="44dp" android:layout_height="44dp"
+                android:layout_marginStart="6dp" android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_add" android:scaleType="centerInside" />
+            <ImageButton android:id="@+id/btn_send" android:layout_width="44dp" android:layout_height="44dp"
+                android:layout_marginStart="6dp" android:background="@drawable/bg_circle"
+                android:src="@drawable/ic_send" android:scaleType="centerInside" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 多选操作栏（选择态显示，覆盖输入栏） -->
+    <LinearLayout android:id="@+id/selection_bar" android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize" android:layout_gravity="bottom"
+        android:background="@color/bg_dark" android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingEnd="8dp" android:visibility="gone">
+        <TextView android:id="@+id/tv_sel_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="16dp" android:text="已选 0" android:textColor="@color/text_primary"
+            android:textSize="14sp" android:textStyle="bold" />
+        <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <TextView android:id="@+id/btn_sel_forward" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:padding="12dp" android:text="转发" android:textColor="@color/text_primary" android:textSize="15sp" />
+        <TextView android:id="@+id/btn_sel_copy" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:padding="12dp" android:text="复制" android:textColor="@color/text_primary" android:textSize="15sp" />
+        <TextView android:id="@+id/btn_sel_delete" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:padding="12dp" android:text="删除" android:textColor="#FF6B6B" android:textSize="15sp" />
+        <TextView android:id="@+id/btn_sel_cancel" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:padding="12dp" android:text="取消"
+            android:textColor="@color/text_dim" android:textSize="15sp" />
+    </LinearLayout>
+
+    <!-- 新消息悬浮按钮 -->
+    <TextView android:id="@+id/new_msg_pill" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="86dp"
+        android:background="@drawable/bg_pill" android:textColor="#FFFFFF" android:textSize="13sp"
+        android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="8dp" android:paddingBottom="8dp"
+        android:text="↓ 新消息" android:visibility="gone" />
+</FrameLayout>

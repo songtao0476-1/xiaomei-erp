@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="pad">12dp</dimen>
+    <dimen name="avatar">40dp</dimen>
+    <dimen name="radius">18dp</dimen>
+</resources>

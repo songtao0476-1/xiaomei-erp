@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="20dp">
+    <EditText android:id="@+id/et_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="频道名称" android:maxLength="60" android:inputType="text"
+        android:textColor="#E8EAED" android:textColorHint="#7E8A99" android:textSize="16sp" />
+    <EditText android:id="@+id/et_desc" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="简介（可选）" android:maxLength="240" android:inputType="text"
+        android:textColor="#E8EAED" android:textColorHint="#7E8A99" android:textSize="14sp"
+        android:layout_marginTop="12dp" />
+    <CheckBox android:id="@+id/cb_enc" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="加密频道（端到端）" android:textColor="#9AA0AE" android:textSize="13sp"
+        android:layout_marginTop="12dp" />
+</LinearLayout>

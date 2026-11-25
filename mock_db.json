@@ -1,0 +1,49 @@
+{
+  "devices": {
+    "TEST01": [
+      {
+        "id": "3B45AB3413C3438C8E509EDA531F7959",
+        "name": "MBBM·sdk_gphone64_arm64",
+        "model": "sdk_gphone64_arm64",
+        "os": "Android 14",
+        "current": true,
+        "lastSeen": 1787124865051
+      }
+    ]
+  },
+  "messages": [
+    {
+      "id": "m1787124881967_0",
+      "from": "TEST01",
+      "to": "1001",
+      "groupId": "",
+      "text": "hello",
+      "ts": 1787124881967,
+      "enc": false,
+      "ttl": 0,
+      "kind": "text"
+    },
+    {
+      "id": "m1787124890753_1",
+      "from": "TEST01",
+      "to": "1001",
+      "groupId": "",
+      "text": "world",
+      "ts": 1787124890753,
+      "enc": false,
+      "ttl": 0,
+      "kind": "text"
+    },
+    {
+      "id": "m1787124893057_2",
+      "from": "1001",
+      "to": "TEST01",
+      "groupId": "",
+      "text": "hi from zhangsan",
+      "ts": 1787124893057,
+      "enc": false,
+      "ttl": 0,
+      "kind": "text"
+    }
+  ]
+}

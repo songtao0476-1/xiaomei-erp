@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mbbm.im'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.mbbm.im"
+        minSdk 26
+        targetSdk 34
+        versionCode 215
+        versionName "1.39.0"
+    }
+
+    // 安装文件统一命名「MBBM聊天_v<版本号>.apk」（对齐商店 key，OTA 可精确定位）
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            output.outputFileName = "MBBM聊天_v${variant.versionName}.apk"
+        }
+    }
+
+    signingConfigs {
+        release {
+            def localProps = new Properties()
+            def localFile = rootProject.file('local.properties')
+            if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+            storeFile rootProject.file('mbbm-release.keystore')
+            storePassword localProps['MBBM_RELEASE_STORE_PASSWORD'] ?: ''
+            keyPassword localProps['MBBM_RELEASE_KEY_PASSWORD'] ?: ''
+            keyAlias 'mbbm-release'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        viewBinding true
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core:1.12.0'
+    implementation 'com.google.android.material:material:1.11.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    // v1.14.0 新增依赖
+    implementation 'androidx.viewpager2:viewpager2:1.1.0'                       // 朋友圈/引导页（预留）
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'           // SessionPrefs 加密存储
+    implementation 'androidx.activity:activity:1.8.0'                          // registerForActivityResult（朋友圈发图）
+    implementation 'androidx.fragment:fragment:1.6.2'                          // ActivityResultContracts
+    // 通话：WebRTC（1:1 SSE 信令 + 群通话走 SFU 中转，协议与 Web 端一致）
+    // google-webrtc 以本地 AAR 内置（libs/），避免依赖 Google Maven（沙箱网络不可达）；
+    // 原坐标 org.webrtc:google-webrtc:1.0.32006 完全一致，仅改为 file 依赖。
+    implementation files('libs/google-webrtc-1.0.32006.aar')
+    implementation 'org.java-websocket:Java-WebSocket:1.5.4'
+
+    testImplementation 'junit:junit:4.13.2'
+    // 本地单测(JVM)里 android.jar 的 org.json 是 Stub（调用即抛），补一个真实实现供解析单测使用
+    testImplementation 'org.json:json:20231013'
+}

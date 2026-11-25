@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@color/bg_dark">
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="✦ 待发送"
+        android:textColor="@color/accent_red_light" android:textSize="20sp" android:textStyle="bold"
+        android:padding="16dp" />
+
+    <TextView android:id="@+id/tv_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="暂无待发送消息"
+        android:textColor="@color/text_dim" android:gravity="center"
+        android:padding="32dp" android:visibility="gone" />
+
+    <ListView android:id="@+id/lv_scheduled" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:divider="@color/bg_black" android:dividerHeight="1dp"
+        android:paddingStart="8dp" android:paddingEnd="8dp" />
+</LinearLayout>

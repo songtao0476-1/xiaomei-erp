@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:paddingTop="3dp" android:paddingBottom="3dp">
+    <!-- 撤回灰条（默认隐藏） -->
+    <TextView android:id="@+id/tv_recalled" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:gravity="center" android:layout_margin="4dp"
+        android:textColor="@color/text_dim" android:textSize="12sp" android:visibility="gone" />
+
+    <!-- 消息行 -->
+    <LinearLayout android:id="@+id/row" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+
+        <ImageView android:id="@+id/img_avatar" android:layout_width="34dp" android:layout_height="34dp"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout android:id="@+id/content" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:layout_marginEnd="6dp"
+            android:orientation="vertical">
+
+            <!-- @我 标记（群聊中被@且非自己发送时显示） -->
+            <TextView android:id="@+id/tv_atme" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="📢 有人@我" android:textColor="#E53935" android:textSize="12sp"
+                android:textStyle="bold" android:layout_marginBottom="3dp" android:visibility="gone" />
+
+            <!-- 群发送者名（群聊、非自己、每组首条显示；被@时变红） -->
+            <TextView android:id="@+id/tv_sender" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#9AA0AE" android:textSize="12sp" android:layout_marginBottom="2dp"
+                android:visibility="gone" />
+
+            <!-- 转发来源（v1.14.0：转发消息显示「↪ 转发自 X」） -->
+            <TextView android:id="@+id/tv_forward" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#7E8A99" android:textSize="11sp" android:layout_marginBottom="2dp"
+                android:visibility="gone" />
+
+            <!-- 引用回复块 -->
+            <LinearLayout android:id="@+id/quote_layout" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="vertical" android:background="@drawable/bg_quote" android:padding="8dp"
+                android:layout_marginBottom="3dp" android:visibility="gone">
+                <TextView android:id="@+id/tv_quote_sender" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/accent_red_light" android:textSize="12sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tv_quote_text" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary" android:textSize="13sp" android:maxLines="1"
+                    android:ellipsize="end" android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <!-- 气泡容器（含尾巴） -->
+            <RelativeLayout android:id="@+id/bubble_wrap" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="start">
+
+                <!-- 文字气泡 -->
+                <TextView android:id="@+id/tv_bubble" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:maxWidth="260dp" android:paddingStart="13dp" android:paddingEnd="13dp"
+                    android:paddingTop="10dp" android:paddingBottom="10dp" android:textColor="#FFFFFF"
+                    android:textColorLink="#4FA3FF" android:textSize="15sp" android:lineSpacingExtra="2dp"
+                    android:autoLink="web" android:linksClickable="true" />
+
+                <!-- 图片/文件 -->
+                <ImageView android:id="@+id/img_file" android:layout_width="200dp" android:layout_height="150dp"
+                    android:scaleType="centerCrop" android:background="@color/bg_card"
+                    android:visibility="gone" />
+
+                <!-- 语音：宽度由代码按 voiceDur 随时长成比例（微信式：短语音短条、长语音长条） -->
+                <LinearLayout android:id="@+id/voice_layout" android:layout_width="96dp" android:layout_height="44dp"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="8dp"
+                    android:paddingEnd="10dp" android:visibility="gone">
+                    <TextView android:id="@+id/btn_voice_play" android:layout_width="26dp" android:layout_height="26dp"
+                        android:gravity="center" android:text="▶" android:textSize="15sp" android:textColor="#FFFFFF" />
+                    <ProgressBar android:id="@+id/voice_progress" style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp" android:layout_height="3dp" android:layout_weight="1"
+                        android:layout_marginStart="7dp" android:layout_marginEnd="7dp" android:max="1000"
+                        android:progressDrawable="@drawable/bg_voice_progress" />
+                    <TextView android:id="@+id/tv_voice_dur" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:textColor="#E8EAED" android:textSize="12sp" />
+                </LinearLayout>
+
+                <!-- 气泡尾巴（代码内按收发设置位置与颜色） -->
+                <ImageView android:id="@+id/tail" android:layout_width="13dp" android:layout_height="10dp"
+                    android:src="@drawable/bg_tail" android:layout_alignParentBottom="true"
+                    android:layout_alignParentStart="true" android:layout_marginStart="14dp"
+                    android:layout_marginBottom="-2dp" android:visibility="gone" />
+
+                <!-- 多选角标（选择态显示） -->
+                <ImageView android:id="@+id/sel_check" android:layout_width="22dp" android:layout_height="22dp"
+                    android:layout_alignParentTop="true" android:layout_alignParentStart="true"
+                    android:layout_marginStart="-8dp" android:layout_marginTop="-8dp"
+                    android:src="@drawable/bg_sel_off" android:visibility="gone" />
+            </RelativeLayout>
+
+            <!-- 表情回应 -->
+            <LinearLayout android:id="@+id/reactions" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:layout_marginTop="3dp" android:visibility="gone" />
+
+            <!-- 时间 + 加密锁 + 状态 -->
+            <LinearLayout android:id="@+id/meta_row" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="2dp">
+                <TextView android:id="@+id/tv_lock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="🔒" android:textSize="11sp" android:visibility="gone" android:layout_marginEnd="3dp" />
+                <TextView android:id="@+id/tv_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/text_dim" android:textSize="11sp" />
+                <TextView android:id="@+id/tv_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textSize="12sp" android:layout_marginStart="4dp" />
+                <TextView android:id="@+id/tv_edited" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="已编辑" android:textColor="#7E8A99" android:textSize="11sp"
+                    android:layout_marginStart="4dp" android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
