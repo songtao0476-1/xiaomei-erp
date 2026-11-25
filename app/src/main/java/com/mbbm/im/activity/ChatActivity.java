@@ -2,6 +2,7 @@ package com.mbbm.im.activity;
 
 import android.Manifest;
 import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -9,6 +10,7 @@ import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -36,6 +38,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -49,6 +52,7 @@ import com.mbbm.im.repository.ChatRepository;
 import com.mbbm.im.api.MbbmClient;
 import com.mbbm.im.util.AvatarHelper;
 import com.mbbm.im.util.Pref;
+import com.mbbm.im.util.UxLogic;
 import com.mbbm.im.security.ScreenshotDetector;
 import com.mbbm.im.view.WatermarkView;
 import com.mbbm.im.util.VoicePlayer;
@@ -60,6 +64,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -175,6 +181,9 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         adapter = new MessageAdapter();
         adapter.setActionListener(this);
         adapter.setImageClickListener(this::openViewer);
+        // v1.41.0：E2EE 多图批量查看（逐张按消息 id 解密，左右翻页）
+        adapter.setImageBrowseListener(this::openViewerEx);
+        adapter.setFileOpenListener(this::openFile);
         // v1.39.0：E2EE 文件字节来源——Repository 下载密文→会话密钥解密，零明文落盘
         adapter.setFileBytesResolver(repo::openFileBytes);
         adapter.setQuoteListener(this);
@@ -1174,6 +1183,82 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         }
         it.putExtra(ImageViewerActivity.EXTRA_URL, url);
         startActivity(it);
+    }
+
+    /** v1.41.0：E2EE 多图——把消息 id 数组同时作为占位 URL 与逐项解密来源传给看图器。 */
+    private void openViewerEx(String url, String[] encIds, int index) {
+        if (encIds == null || encIds.length == 0) {
+            openViewer(url);
+            return;
+        }
+        Intent it = new Intent(this, ImageViewerActivity.class);
+        it.putExtra(ImageViewerActivity.EXTRA_URLS, encIds);
+        it.putExtra(ImageViewerActivity.EXTRA_ENC_MSG_IDS, encIds);
+        it.putExtra(ImageViewerActivity.EXTRA_INDEX, UxLogic.clampIndex(index, encIds.length));
+        startActivity(it);
+    }
+
+    /** v1.41.0：一般文件点击——E2EE 文件先告知用户会解密导出，再保存并用系统应用打开。 */
+    private void openFile(Message m) {
+        if (m == null) return;
+        final String name = safeFileName(repo.openFileName(m));
+        if (m.encFile) {
+            new AlertDialog.Builder(this)
+                    .setTitle("打开加密文件")
+                    .setMessage("将用会话密钥解密并保存到本机“下载/MBBM”后打开：\n" + name)
+                    .setPositiveButton("解密并打开", (d, w) -> saveAndOpen(m, name))
+                    .setNegativeButton("取消", null)
+                    .show();
+        } else {
+            saveAndOpen(m, name);
+        }
+    }
+
+    private static String safeFileName(String raw) {
+        return UxLogic.safeFileName(raw);
+    }
+
+    private void saveAndOpen(Message m, String name) {
+        MbbmClient.get().runInBg(() -> {
+            try {
+                byte[] plain = repo.openFileBytes(m);
+                String mime = (m.mime == null || m.mime.isEmpty())
+                        ? "application/octet-stream" : m.mime;
+                Uri uri;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                    v.put(MediaStore.Downloads.MIME_TYPE, mime);
+                    v.put(MediaStore.Downloads.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS + "/MBBM");
+                    uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new IllegalStateException("无法创建下载记录");
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os == null) throw new IllegalStateException("无法写入下载文件");
+                        os.write(plain);
+                    }
+                } else {
+                    File dir = new File(getFilesDir(), "downloads");
+                    if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建下载目录");
+                    File f = new File(dir, name);
+                    try (FileOutputStream os = new FileOutputStream(f)) { os.write(plain); }
+                    uri = FileProvider.getUriForFile(this, "com.mbbm.im.fileprovider", f);
+                }
+                Intent target = new Intent(Intent.ACTION_VIEW);
+                target.setDataAndType(uri, mime);
+                target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(target);
+                    } catch (Exception e) {
+                        Toast.makeText(this, "没有可打开此文件的应用", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (Exception e) {
+                final String msg = e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, "文件打开失败：" + msg, Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     @Override

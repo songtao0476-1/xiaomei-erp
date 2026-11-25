@@ -15,6 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -62,11 +63,13 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     private String keyword = "";
     private OnMessageAction actionListener;
     private OnImageClick imageClick;
+    private OnImageBrowse imageBrowse;
     private OnQuoteClick quoteListener;
     private OnReactionToggle reactionListener;
     private OnCopy copyListener;
     private OnSelectionChanged selectionListener;
     private OnFileBytes fileBytes;
+    private OnFileOpen fileOpen;
     /** v1.40.0：E2EE 语音解密在后台取字节；单线程保证同一时刻只有一次解密在跑。 */
     private static final ExecutorService VOICE_IO = Executors.newSingleThreadExecutor();
     private final AtomicLong voiceSeq = new AtomicLong();
@@ -93,6 +96,11 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         void onImageClick(String url);
     }
 
+    /** v1.41.0：多图查看——E2EE 图片按消息 id 批量传，普通图仍回退单图 URL。 */
+    public interface OnImageBrowse {
+        void onImageBrowse(String url, String[] encIds, int index);
+    }
+
     public interface OnQuoteClick {
         void onQuoteClick(String messageId);
     }
@@ -116,12 +124,21 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         byte[] load(Message m) throws Exception;
     }
 
+    /** v1.41.0：一般文件（非图片/非语音）点击打开——由 Activity 负责导出与系统分享。 */
+    public interface OnFileOpen {
+        void onFileOpen(Message m);
+    }
+
     public void setActionListener(OnMessageAction l) {
         actionListener = l;
     }
 
     public void setImageClickListener(OnImageClick l) {
         imageClick = l;
+    }
+
+    public void setImageBrowseListener(OnImageBrowse l) {
+        imageBrowse = l;
     }
 
     public void setQuoteListener(OnQuoteClick l) {
@@ -142,6 +159,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
     public void setFileBytesResolver(OnFileBytes l) {
         fileBytes = l;
+    }
+
+    public void setFileOpenListener(OnFileOpen l) {
+        fileOpen = l;
     }
 
     static {
@@ -476,6 +497,7 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
         // 文本 / 图片 / 语音 / 文件
         vh.bubble.setVisibility(View.GONE);
+        vh.bubble.setOnClickListener(null); // v1.41.0：防 VH 复用把上一条文件的点击带到文本消息
         vh.imgFile.setVisibility(View.GONE);
         vh.voiceLayout.setVisibility(View.GONE);
 
@@ -502,6 +524,19 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     loadImage(vh.imgFile, m.fileUrl);
                 }
                 vh.imgFile.setOnClickListener(v -> {
+                    // v1.41.0：E2EE 图片可左右翻看同会话其它 E2EE 图（逐张按 id 解密）；
+                    // 没有批量监听或普通图仍走原单图 URL 路径。
+                    if (m.encFile && imageBrowse != null) {
+                        String[] ids = encImageIds(m);
+                        if (ids.length > 0) {
+                            int at = 0;
+                            for (int k = 0; k < ids.length; k++) {
+                                if (ids[k].equals(m.id)) { at = k; break; }
+                            }
+                            imageBrowse.onImageBrowse(url, ids, at);
+                            return;
+                        }
+                    }
                     if (imageClick != null) {
                         // E2EE 图片传特殊 scheme，ChatActivity.openViewer 识别后走字节模式
                         imageClick.onImageClick(m.encFile ? ("mbbm-enc://" + m.id) : url);
@@ -512,6 +547,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 vh.bubble.setText(highlight(display));
                 vh.bubble.setBackgroundResource(mine ? R.drawable.bg_bubble_me : R.drawable.bg_bubble_other);
                 vh.bubble.setTextColor(mine ? 0xFFFFFFFF : 0xFFE8EAED);
+                // v1.41.0：一般文件也可点击打开（此前纯文本气泡点不动）
+                vh.bubble.setOnClickListener(v -> {
+                    if (fileOpen != null) fileOpen.onFileOpen(m);
+                });
             }
         } else {
             vh.bubble.setVisibility(View.VISIBLE);
@@ -612,6 +651,19 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         }
     }
 
+    /** 当前会话内所有 E2EE 图片消息 id（多图翻页用；顺序与会话消息顺序一致）。 */
+    private String[] encImageIds(Message current) {
+        List<String> out = new ArrayList<>();
+        for (Object o : fullMessages) {
+            if (!(o instanceof Message)) continue;
+            Message x = (Message) o;
+            if ("file".equals(x.kind) && x.encFile && x.mime != null && x.mime.startsWith("image/")
+                    && x.fileUrl != null && !x.fileUrl.isEmpty() && x.id != null) out.add(x.id);
+        }
+        if (!out.isEmpty() && !out.contains(current.id)) out.add(current.id); // 搜索过滤态容错
+        return out.toArray(new String[0]);
+    }
+
     private void bindVoice(VH vh, Message m) {
         final String id = m.id;
         boolean playing = id.equals(VoicePlayer.current());
@@ -636,6 +688,9 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             if (m.encFile && fileBytes != null && path.isEmpty()) {
                 final long gen = voiceSeq.incrementAndGet();
                 final Message src = m;
+                // v1.41.0：解密/下载在后台，先给可见反馈，避免点了像没反应
+                vh.btnVoicePlay.setText("…");
+                vh.voiceLayout.setAlpha(0.6f);
                 VOICE_IO.execute(() -> {
                     try {
                         final byte[] plain = fileBytes.load(src);
@@ -647,6 +702,8 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                             if (voiceSeq.get() == gen) {
                                 VoicePlayer.release();
                                 updateVoiceProgress(id, 0, false);
+                                Toast.makeText(vh.itemView.getContext(), "语音解密失败，请检查网络或会话密钥",
+                                        Toast.LENGTH_SHORT).show();
                             }
                         });
                     }

@@ -30,14 +30,17 @@ public class ImageViewerActivity extends AppCompatActivity {
     public static final String EXTRA_INDEX = "index";
     /** v1.39.0：E2EE 图片按消息 id 从 Repository 取解密字节（单图模式，零明文落盘）。 */
     public static final String EXTRA_ENC_MSG_ID = "enc_msg_id";
+    /** v1.41.0：E2EE 多图——与 EXTRA_URLS/EXTRA_INDEX 等长的消息 id 数组；对应项非空即走字节模式。 */
+    public static final String EXTRA_ENC_MSG_IDS = "enc_msg_ids";
 
     private ZoomImageView img;
     private ImageButton btnPrev;
     private ImageButton btnNext;
     private TextView tvIndex;
 
-    private String[] urls;   // 多图模式：全部图片 URL
-    private String encMsgId; // v1.39.0：E2EE 字节模式的消息 id（非空时不走 URL 网络加载）
+    private String[] urls;    // 多图模式：全部图片 URL
+    private String[] encIds;  // v1.41.0：多图逐项 E2EE 标记（与 urls 等长，非 E2EE 项为空串）
+    private String encMsgId;  // v1.39.0：E2EE 字节模式的消息 id（非空时不走 URL 网络加载）
     private int index = 0;   // 当前下标
     private boolean loadErrorToasted = false; // v1.32.0 失败 toast 防抖：连续失败只提示一次
 
@@ -53,13 +56,17 @@ public class ImageViewerActivity extends AppCompatActivity {
         tvIndex = findViewById(R.id.tv_index);
 
         String[] multi = getIntent().getStringArrayExtra(EXTRA_URLS);
+        String[] multiEnc = getIntent().getStringArrayExtra(EXTRA_ENC_MSG_IDS);
         String single = getIntent().getStringExtra(EXTRA_URL);
         encMsgId = getIntent().getStringExtra(EXTRA_ENC_MSG_ID);
         if (encMsgId != null && !encMsgId.isEmpty()) {
             urls = new String[]{single != null ? single : ""};
+            encIds = new String[]{encMsgId};
             index = 0;
         } else if (multi != null && multi.length > 0) {
             urls = multi;
+            encIds = (multiEnc != null && multiEnc.length == multi.length)
+                    ? multiEnc : new String[multi.length];
             index = Math.max(0, Math.min(getIntent().getIntExtra(EXTRA_INDEX, 0), urls.length - 1));
         } else if (single != null && !single.isEmpty()) {
             urls = new String[]{single};
@@ -101,14 +108,16 @@ public class ImageViewerActivity extends AppCompatActivity {
 
     private void load() {
         final String url = urls[index];
-        if (encMsgId != null && !encMsgId.isEmpty()) {
-            // v1.39.0 E2EE 字节模式：从本地库按 id 取密文来源，会话密钥解密后内存解码（零明文落盘）。
-            final String key = "enc:" + encMsgId;
+        // v1.41.0：多图逐项判断——E2EE 项按消息 id 解密，普通项仍走 URL；单图 encMsgId 保持兼容。
+        final String encId = com.mbbm.im.util.UxLogic.encIdAt(encIds, index, encMsgId);
+        if (encId != null && !encId.isEmpty()) {
+            // E2EE 字节模式：从本地库按 id 取密文来源，会话密钥解密后内存解码（零明文落盘）。
+            final String key = "enc:" + encId;
             img.setTag(R.id.tag_image_url, key);
             final com.mbbm.im.repository.ChatRepository repo =
                     com.mbbm.im.repository.ChatRepository.get(getApplicationContext());
-            com.mbbm.im.util.ImageLoader.get().loadBytes(this, img, encMsgId,
-                    () -> repo.openFileBytesById(encMsgId), 0, 0);
+            com.mbbm.im.util.ImageLoader.get().loadBytes(this, img, encId,
+                    () -> repo.openFileBytesById(encId), 0, 0);
             return;
         }
         // v1.32.0：始终以 tag 标记当前目标 URL ——
@@ -145,6 +154,38 @@ public class ImageViewerActivity extends AppCompatActivity {
     }
 
     private void saveCurrent() {
+        final String encId = com.mbbm.im.util.UxLogic.encIdAt(encIds, index, encMsgId);
+        if (encId != null && !encId.isEmpty()) {
+            // v1.41.0：E2EE 图从未落磁盘缓存，原 getDiskFile 路径必然失败。
+            // 用户点「保存」是明确导出意图——从内存解密字节写入相册（非自动缓存）。
+            MbbmClient.get().runInBg(() -> {
+                try {
+                    final com.mbbm.im.repository.ChatRepository repo =
+                            com.mbbm.im.repository.ChatRepository.get(getApplicationContext());
+                    byte[] plain = repo.openFileBytesById(encId);
+                    com.mbbm.im.model.Message msg = repo.findMessageById(encId);
+                    String mime = (msg != null && msg.mime != null && msg.mime.startsWith("image/"))
+                            ? msg.mime : "image/jpeg";
+                    String ext = "png".equals(mime) ? ".png" : ("webp".equals(mime) ? ".webp" : ".jpg");
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Images.Media.DISPLAY_NAME, "MBBM_" + System.currentTimeMillis() + ext);
+                    v.put(MediaStore.Images.Media.MIME_TYPE, mime);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MBBM");
+                    }
+                    Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new RuntimeException("insert failed");
+                    OutputStream os = getContentResolver().openOutputStream(uri);
+                    if (os == null) throw new RuntimeException("open output failed");
+                    os.write(plain);
+                    os.close();
+                    MbbmClient.get().runOnUi(() -> Toast.makeText(this, "已保存到相册/MBBM", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    MbbmClient.get().runOnUi(() -> Toast.makeText(this, "保存失败：" + e.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            });
+            return;
+        }
         final String url = urls[index];
         MbbmClient.get().runInBg(() -> {
             try {

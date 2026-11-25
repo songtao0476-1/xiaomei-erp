@@ -122,6 +122,26 @@ public class ChatRepository {
         return openFileBytes(m);
     }
 
+    /** v1.41.0：按 id 取消息元信息（看图器 E2EE 保存时取原始 mime，避免一律存成 jpeg）。 */
+    public Message findMessageById(String id) {
+        return store.getMessageById(id);
+    }
+
+    /** v1.41.0：E2EE 会话下 fileName 本身是密文，打开前用发送方同一会话密钥还原可读名。 */
+    public String openFileName(Message m) {
+        if (m == null) return "file";
+        String raw = m.fileName;
+        if (!m.encFile || raw == null || raw.isEmpty()) {
+            return (raw == null || raw.isEmpty()) ? "file" : raw;
+        }
+        try {
+            SecretKey ck = getConvKey(m.convKey(client.getPin()));
+            if (ck != null) return E2EE.aesDecrypt(ck, raw);
+        } catch (Exception ignored) {
+        }
+        return "加密文件";
+    }
+
     public interface ChatListener {
         void onNewMessage(Message m);
 
