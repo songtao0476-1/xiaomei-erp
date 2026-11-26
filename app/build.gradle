@@ -10,8 +10,8 @@ android {
         applicationId "com.mbbm.im"
         minSdk 26
         targetSdk 34
-        versionCode 223
-        versionName "1.46.0"
+        versionCode 224
+        versionName "1.47.0"
     }
 
     // 安装文件统一命名「MBBM聊天_v<版本号>.apk」（对齐商店 key，OTA 可精确定位）

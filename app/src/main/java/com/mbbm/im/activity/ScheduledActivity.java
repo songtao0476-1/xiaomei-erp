@@ -105,7 +105,8 @@ public class ScheduledActivity extends Activity {
             String name = (u != null && u.displayName() != null && !u.displayName().isEmpty())
                     ? u.displayName() : (m.isGroup() ? ("群:" + m.groupId) : m.to);
             ((TextView) v.findViewById(R.id.tv_target)).setText(m.isGroup() ? ("群 · " + name) : name);
-            ((TextView) v.findViewById(R.id.tv_text)).setText(m.isFile ? "[文件]" : m.text);
+            ((TextView) v.findViewById(R.id.tv_text)).setText(m.isFile ? "[文件]"
+                    : com.mbbm.im.util.ScheduleE2EELogic.displayText(m.text));
             ((TextView) v.findViewById(R.id.tv_time)).setText("发送于 " + fmt(m.sendAt));
             v.findViewById(R.id.btn_cancel).setOnClickListener(x -> cancel(m));
             return v;

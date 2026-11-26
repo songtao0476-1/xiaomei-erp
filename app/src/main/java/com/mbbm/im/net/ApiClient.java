@@ -243,9 +243,20 @@ public final class ApiClient {
 
     /** 定时消息（兼容群聊）：isGroup=true 时 type=group 且带 groupId，否则单聊。后端已就绪。 */
     public static JSONObject scheduleSend(String token, String toPin, String text, long sendAtMillis, String groupId, boolean isGroup) throws Exception {
+        return scheduleSend(token, toPin, text, sendAtMillis, groupId, isGroup, false, 0);
+    }
+
+    /**
+     * v1.47.0 加密排期：E2EE 会话必须把密文与 enc=true 一起交给 worker。
+     * worker /api/schedule 原生接受 enc 与按秒计的 burnAfter，无需改协议。
+     */
+    public static JSONObject scheduleSend(String token, String toPin, String text, long sendAtMillis,
+                                          String groupId, boolean isGroup, boolean enc, long burnAfterSeconds) throws Exception {
         JSONObject b = new JSONObject();
         b.put("text", text);
         b.put("sendAt", sendAtMillis);
+        if (enc) b.put("enc", true);
+        if (burnAfterSeconds > 0) b.put("burnAfter", burnAfterSeconds);
         if (isGroup) {
             b.put("type", "group");
             b.put("groupId", groupId);

@@ -15,7 +15,8 @@ public class ScheduledMessage {
     public String type = "direct";   // "direct" | "group"
     public String to = "";           // 单聊对方 PIN
     public String groupId = "";      // 群聊 group id
-    public String text = "";         // 内容预览（后端截断 120 字）
+    public String text = "";         // 内容预览（后端截断 120 字；E2EE 排期为密文，UI 转成 [加密消息]）
+    public boolean enc = false;      // v1.47.0：后端兼容字段；当前 /api/scheduled 未返回，UI 以密文形态兜底
     public boolean isFile = false;
     public long sendAt = 0;          // 计划发送时间（ms 时间戳）
     public String targetName = "";   // 展示用：解析后的对方昵称 / 群名（后台不参与）
@@ -32,6 +33,7 @@ public class ScheduledMessage {
         m.to = o.optString("to", "");
         m.groupId = o.optString("groupId", "");
         m.text = o.optString("text", "");
+        m.enc = o.optBoolean("enc", false);
         m.isFile = o.optBoolean("isFile", false);
         m.sendAt = o.optLong("sendAt", 0);
         return m;

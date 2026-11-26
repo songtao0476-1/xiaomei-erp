@@ -546,22 +546,33 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
             Toast.makeText(this, "未登录，无法定时发送", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String peer = (key != null && key.length() > 2) ? key.substring(2) : "";
+        // 在 UI 线程捕获会话上下文，避免后台执行期间切会话导致排期投进别的会话。
+        final String chatKey = key;
+        final boolean group = isGroup;
+        final String peer = (chatKey != null && chatKey.length() > 2) ? chatKey.substring(2) : "";
         new Thread(() -> {
             try {
-                org.json.JSONObject r = com.mbbm.im.net.ApiClient.scheduleSend(tk, peer, text, sendAt, isGroup ? peer : "", isGroup);
+                // v1.47.0：E2EE 会话先密封再排期；加密失败直接抛出，绝不落明文到 D1。
+                final com.mbbm.im.util.ScheduleE2EELogic.Sealed sealed = repo.sealForSchedule(chatKey, text);
+                final long burnMs = repo.consumeBurnTtl();
+                org.json.JSONObject r = com.mbbm.im.net.ApiClient.scheduleSend(
+                        tk, peer, sealed.text, sendAt, group ? peer : "", group,
+                        sealed.enc, com.mbbm.im.util.SendReliabilityLogic.toServerBurnSeconds(burnMs));
                 if (r != null && r.has("id")) {
                     runOnUiThread(() -> {
                         etInput.setText("");
                         java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA);
-                        Toast.makeText(ChatActivity.this, "已设定定时发送：" + sdf.format(new java.util.Date(sendAt)), Toast.LENGTH_LONG).show();
+                        String label = sealed.enc ? "🔒 已加密定时发送：" : "已设定定时发送：";
+                        Toast.makeText(ChatActivity.this, label + sdf.format(new java.util.Date(sendAt)), Toast.LENGTH_LONG).show();
                     });
                 } else {
                     final String err = (r == null) ? "空响应" : r.optString("error", "未知错误");
                     runOnUiThread(() -> Toast.makeText(ChatActivity.this, "定时失败：" + err, Toast.LENGTH_SHORT).show());
                 }
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "定时失败：" + e.getMessage(), Toast.LENGTH_SHORT).show());
+                String msg = e.getMessage();
+                final String err = (msg == null || msg.isEmpty()) ? "未知错误" : msg;
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this, "定时失败：" + err, Toast.LENGTH_LONG).show());
             }
         }).start();
     }

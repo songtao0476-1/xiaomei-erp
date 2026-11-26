@@ -1182,6 +1182,27 @@ public class ChatRepository {
         return getConvKey(key) != null;
     }
 
+    /**
+     * v1.47.0 定时发送密封：复用会话密钥，E2EE 会话必须产出密文；
+     * 加密异常向上传播（fail-closed），调用方必须取消排期而非明文兜底。
+     */
+    public com.mbbm.im.util.ScheduleE2EELogic.Sealed sealForSchedule(String key, String plain) throws Exception {
+        SecretKey ck = getConvKey(key);
+        if (ck == null) {
+            return com.mbbm.im.util.ScheduleE2EELogic.seal(plain, null, false);
+        }
+        // fail-closed：加密失败直接抛给调用方，绝不退回明文（会落 D1 并进每日备份）。
+        String cipher = E2EE.aesEncrypt(ck, plain);
+        return com.mbbm.im.util.ScheduleE2EELogic.seal(plain, cipher, true);
+    }
+
+    /** 取用并清零阅后即焚时长（定时发送专用，防跨消息污染）。 */
+    public long consumeBurnTtl() {
+        long ttl = pendingTtl;
+        pendingTtl = 0;
+        return ttl;
+    }
+
     /** 发送文本消息（无引用）。 */
     public void send(String key, String text, MbbmClient.Callback<Message> cb) {
         sendText(key, text, null, null, null, null, null, cb);
