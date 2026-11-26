@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg_black" android:orientation="vertical">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="?attr/actionBarSize"
+        android:background="@color/bg_dark" android:gravity="center_vertical"
+        android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="8dp">
+
+        <ImageButton android:id="@+id/btn_back" android:layout_width="44dp" android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_back"
+            android:tint="@color/text_primary" android:contentDescription="返回" />
+
+        <EditText android:id="@+id/et_search" android:layout_width="0dp" android:layout_height="44dp"
+            android:layout_weight="1" android:layout_marginStart="4dp" android:layout_marginEnd="4dp"
+            android:background="@color/bg_card" android:paddingStart="14dp" android:paddingEnd="14dp"
+            android:textColor="@color/text_primary" android:textSize="15sp"
+            android:hint="@string/search_hint" android:imeOptions="actionSearch"
+            android:inputType="text" android:singleLine="true" />
+
+        <ProgressBar android:id="@+id/pb_search" android:layout_width="28dp" android:layout_height="28dp"
+            android:visibility="gone" android:indeterminateTint="@color/accent_red" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/tv_search" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:visibility="gone" android:gravity="center" android:padding="32dp"
+        android:textColor="@color/text_dim" android:textSize="14sp" />
+
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv_search"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:clipToPadding="false" android:paddingTop="6dp" android:paddingBottom="6dp" />
+</LinearLayout>

@@ -1,0 +1,15 @@
+# 构建产物
+build/
+.gradle/
+*.apk
+*.aab
+
+# 本地密钥与凭据（禁止入库）
+local.properties
+*.keystore
+*.jks
+
+# IDE
+.idea/
+*.iml
+.DS_Store

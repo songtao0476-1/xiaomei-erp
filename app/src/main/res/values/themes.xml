@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.MBBMIM" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent_red</item>
+        <item name="colorPrimaryDark">@color/bg_black</item>
+        <item name="colorAccent">@color/accent_red</item>
+        <item name="android:colorBackground">@color/bg_black</item>
+        <item name="android:statusBarColor">@color/bg_black</item>
+        <item name="android:navigationBarColor">@color/bg_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- v1.29.0：Splash 专用主题——将系统冷启动首帧 windowBackground 设为品牌深黑，
+         消除 Android 冷启动(启动Activity绘制前)的白色闪屏，与闪屏页近黑背景无缝衔接。 -->
+    <style name="Theme.MBBMIM.Splash">
+        <item name="android:windowBackground">@color/bg_black</item>
+        <item name="android:statusBarColor">@color/bg_black</item>
+        <item name="android:navigationBarColor">@color/bg_black</item>
+    </style>
+</resources>

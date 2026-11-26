@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 线条风广播/RSS（Lucide rss），对齐现有底部导航图标风格 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E8E8E8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4,11a9,9 0,0 1,9 9" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E8E8E8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4,4a16,16 0,0 1,16 16" />
+    <path
+        android:fillColor="#E8E8E8"
+        android:pathData="M5,19m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+</vector>
