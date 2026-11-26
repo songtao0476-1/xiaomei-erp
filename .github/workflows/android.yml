@@ -2,14 +2,14 @@ name: Android Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, mbbm-monorepo ]
     paths:
-      - 'android/**'
+      - 'MBBM/xiaomei-erp/android/**'
       - '.github/workflows/android.yml'
   pull_request:
-    branches: [ main ]
+    branches: [ main, mbbm-monorepo ]
     paths:
-      - 'android/**'
+      - 'MBBM/xiaomei-erp/android/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -29,7 +29,7 @@ jobs:
       MBBM_RELEASE_KEY_PASSWORD: ${{ secrets.MBBM_RELEASE_KEY_PASSWORD }}
     defaults:
       run:
-        working-directory: android
+        working-directory: MBBM/xiaomei-erp/android
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -76,7 +76,7 @@ jobs:
         with:
           name: xiaomei-erp-apk
           path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/apk/debug/*.apk
+            MBBM/xiaomei-erp/android/app/build/outputs/apk/release/*.apk
+            MBBM/xiaomei-erp/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30

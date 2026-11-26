@@ -1,6 +1,8 @@
-# 排除安装包与构建产物
+# 全局排除：构建产物、密钥与本地配置
 *.apk
+*.aab
 *.keystore
+*.jks
 local.properties
 node_modules/
 .gradle/
@@ -12,8 +14,13 @@ build/
 *.class
 shots/
 *.log
+.DS_Store
+
+# IDE / 本地状态
+.idea/
+*.iml
+
 # 独立 GitHub 仓库补充：构建/中间产物不入库
 release/
 temp/
-test/node/outputs/
-.DS_Store
+MBBM/xiaomei-erp/test/node/outputs/

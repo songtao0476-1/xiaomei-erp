@@ -1,15 +1,33 @@
 name: MBBM IM Android Build
 
 # 私有仓库专用：安卓端编译 + 单测。源码不出私有仓，产物仅作内部验证。
-# 🔴 版本号唯一真相源是 app/build.gradle；CI 不得硬编码任何历史版本（曾因写死版本卡死后续全部 push）。
+# 🔴 版本号唯一真相源是 MBBM/mbbmchat/app/build.gradle；CI 不得硬编码任何历史版本。
 on:
   workflow_dispatch:
   push:
-    branches: [mbbm-im-v139]
+    branches: [ main, mbbm-monorepo ]
+    paths:
+      - 'MBBM/mbbmchat/**'
+      - '.github/workflows/android-build.yml'
+  pull_request:
+    branches: [ main, mbbm-monorepo ]
+    paths:
+      - 'MBBM/mbbmchat/**'
+      - '.github/workflows/android-build.yml'
+
+concurrency:
+  group: mbbmchat-android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MBBM/mbbmchat
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,7 +50,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-mbbmchat-${{ runner.os }}-${{ hashFiles('MBBM/mbbmchat/**/*.gradle', 'MBBM/mbbmchat/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -73,8 +91,8 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mbbm-im-v${{ steps.version.outputs.ver }}-debug
+          name: mbbmchat-v${{ steps.version.outputs.ver }}-debug
           path: |
-            app/build/outputs/apk/debug/*.apk
-            build-sha256.txt
+            MBBM/mbbmchat/app/build/outputs/apk/debug/*.apk
+            MBBM/mbbmchat/build-sha256.txt
           retention-days: 30
