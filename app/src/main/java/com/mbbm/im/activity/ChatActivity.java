@@ -79,6 +79,7 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
     private MessageAdapter adapter;
     private ChatRepository repo;
     private EditText etInput;
+    private ImageButton btnSend;
     private long burnTtl = 0; // 阅后即焚时长（毫秒），0=关闭
     private TextView tvSub;
     private TextView tvName;
@@ -211,16 +212,20 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
             xiaomeiImeBar.hide();
         });
 
-        ImageButton send = findViewById(R.id.btn_send);
-        send.setOnClickListener(v -> doSend());
+        btnSend = findViewById(R.id.btn_send);
+        btnSend.setOnClickListener(v -> doSend());
+        applySendEnabled(etInput.getText()); // v1.48.0：空/纯空格草稿进入时也保持禁用态
 
         // 语音内联占位按钮（隐藏在 EditText 之下，voiceMode 开启时显示）
         btnVoiceInline = findViewById(R.id.btn_voice_inline);
         btnVoiceInline.setOnTouchListener(this::onVoiceTouch);
         applyVoiceMode();
 
+        // v1.48.0：第三方/外文输入法可能把多行框的发送键上报为 DONE 或 IME_NULL+ENTER，
+        // 统一走纯逻辑策略 InputPolicy（此前该类是死代码，导致这些输入法按发送键无效）。
+        // 刻意传 0 作 keyCode：多行输入时硬回车仍换行，不误触发发送。
         etInput.setOnEditorActionListener((tv, actionId, ev) -> {
-            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+            if (com.mbbm.im.core.InputPolicy.isSendAction(actionId, 0)) {
                 doSend();
                 return true;
             }
@@ -235,6 +240,8 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
             }
 
             public void afterTextChanged(android.text.Editable s) {
+                // v1.48.0：空文本/纯空格时禁用发送键，避免点了毫无反馈
+                applySendEnabled(s);
                 // 小莓输入法：输入变化 debounce 后查小莓大脑候选
                 scheduleXiaomeiIme();
             }
@@ -470,6 +477,14 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
     private void clearReply() {
         pendingReply = null;
         quoteBar.setVisibility(View.GONE);
+    }
+
+    /** v1.48.0：输入为空/纯空格时禁用发送键并降低透明度，给出可感知的「不可发送」反馈。
+     *  doSend() 内的 trim() 判空保留作第二道防线。 */
+    private void applySendEnabled(CharSequence s) {
+        boolean enabled = com.mbbm.im.core.InputUiLogic.canSend(s);
+        btnSend.setEnabled(enabled);
+        btnSend.setAlpha(enabled ? 1f : 0.45f);
     }
 
     // ---------------- 发送 ----------------
@@ -1291,14 +1306,17 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
                 out.compress(Bitmap.CompressFormat.JPEG, 80, baos);
                 String b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);
                 final String fname = "IMG_" + System.currentTimeMillis() + ".jpg";
-                repo.sendFile(key, b64, "image/jpeg", fname,
-                        pendingReply != null ? pendingReply.id : null,
-                        pendingReply != null ? (pendingReply.mine ? "我" : pendingReply.from) : null,
-                        pendingReply != null ? pendingReply.text : null,
+                // v1.48.0：与文本/语音路径一致——发送前快照引用并立即清理。
+                // 原实现只在成功 onResult 里 clearReply：上传失败引用条会残留并污染下一条文字消息，
+                // 且上传期间新设的引用会被旧请求的回调误清。
+                final String rid = pendingReply != null ? pendingReply.id : null;
+                final String rsen = pendingReply != null ? (pendingReply.mine ? "我" : (pendingReply.from != null ? pendingReply.from : "对方")) : null;
+                final String rtxt = pendingReply != null ? (pendingReply.text != null ? pendingReply.text : "") : null;
+                clearReply();
+                repo.sendFile(key, b64, "image/jpeg", fname, rid, rsen, rtxt,
                         new com.mbbm.im.api.MbbmClient.Callback<Message>() {
                             @Override
                             public void onResult(Message m) {
-                                clearReply();
                                 scrollBottom();
                             }
 
@@ -1808,6 +1826,9 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
                 repo.revoke(m.id, new com.mbbm.im.api.MbbmClient.Callback<Boolean>() {
                     @Override
                     public void onResult(Boolean ok) {
+                        // v1.48.0：撤回成功后本端气泡立即收敛为灰条，不等 SSE 回投往返，
+                        // 避免用户以为撤回失败而重复操作（与 burnMessage 主动 refresh 同语义）。
+                        if (Boolean.TRUE.equals(ok)) adapter.markRecalledLocal(m.id);
                         Toast.makeText(ChatActivity.this, "已撤回", Toast.LENGTH_SHORT).show();
                     }
 
