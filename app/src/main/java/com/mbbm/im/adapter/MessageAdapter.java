@@ -70,6 +70,7 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     private OnSelectionChanged selectionListener;
     private OnFileBytes fileBytes;
     private OnFileOpen fileOpen;
+    private OnRetry retryListener;
     /** v1.40.0：E2EE 语音解密在后台取字节；单线程保证同一时刻只有一次解密在跑。 */
     private static final ExecutorService VOICE_IO = Executors.newSingleThreadExecutor();
     private final AtomicLong voiceSeq = new AtomicLong();
@@ -129,6 +130,11 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         void onFileOpen(Message m);
     }
 
+    /** v1.46.0：发送失败气泡点击重发（复用原 clientId，服务端幂等去重）。 */
+    public interface OnRetry {
+        void onRetry(String messageId);
+    }
+
     public void setActionListener(OnMessageAction l) {
         actionListener = l;
     }
@@ -163,6 +169,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
     public void setFileOpenListener(OnFileOpen l) {
         fileOpen = l;
+    }
+
+    public void setRetryListener(OnRetry l) {
+        retryListener = l;
     }
 
     static {
@@ -263,6 +273,18 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     /** 把 id=oldId 的气泡替换为 m（发送成功时把「发送中」的 tmp 替换为 real）。 */
     public void replaceById(String oldId, Message m) {
         if (oldId == null || m == null) return;
+        // v1.46.0：WS 毫秒直推会让自身回显早于 HTTP 回调，real 可能已在列表中。
+        // 此时只删 tmp 保留真实气泡，绝不 add 第二遍（双气泡）。
+        if (com.mbbm.im.util.SendReliabilityLogic.alreadyHasReal(fullMessages, oldId, m)) {
+            for (int i = 0; i < fullMessages.size(); i++) {
+                if (oldId.equals(fullMessages.get(i).id)) {
+                    fullMessages.remove(i);
+                    break;
+                }
+            }
+            rebuild();
+            return;
+        }
         for (int i = 0; i < fullMessages.size(); i++) {
             if (oldId.equals(fullMessages.get(i).id)) {
                 fullMessages.set(i, m); // 保留位置，避免滚动跳动；add 的去重/排序对 tmp 不再生效
@@ -272,6 +294,28 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             }
         }
         add(m); // 没找到就当新增
+    }
+
+    /** v1.46.0：局部更新我方消息发送状态（FAILED ⇄ SENDING），不整表重建。 */
+    public void markStatusLocal(String id, int status) {
+        if (id == null) return;
+        for (Message m : fullMessages) {
+            if (id.equals(m.id)) {
+                m.status = status;
+                break;
+            }
+        }
+        int pos = findPositionById(id);
+        if (pos >= 0) notifyItemChanged(pos);
+    }
+
+    /** v1.46.0：按 id 取当前会话消息（失败重发用）。 */
+    public Message findMessageById(String id) {
+        if (id == null) return null;
+        for (Message m : fullMessages) {
+            if (id.equals(m.id)) return m;
+        }
+        return null;
     }
 
     public void updateReactions(String id, String json) {
@@ -586,12 +630,19 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             } else if (m.status == Message.STATUS_DELIVERED) {
                 vh.status.setText("✓");
                 vh.status.setTextColor(0xFF888888);
+            } else if (m.status == Message.STATUS_FAILED) {
+                vh.status.setText("发送失败 · 点击重发");
+                vh.status.setTextColor(0xFFE53935);
             } else {
                 vh.status.setText("⌛");
                 vh.status.setTextColor(0xFF888888);
             }
+            // v1.46.0：失败气泡点击重发；VH 复用时必须先清旧监听，防点到上一条消息。
+            vh.status.setOnClickListener(m.status == Message.STATUS_FAILED && retryListener != null
+                    ? v -> retryListener.onRetry(m.id) : null);
         } else {
             vh.status.setVisibility(View.GONE);
+            vh.status.setOnClickListener(null);
         }
 
         // ---- 多选态 UI ----

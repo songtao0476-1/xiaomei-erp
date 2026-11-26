@@ -179,6 +179,8 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         else if ("2".equals(bg)) rv.setBackgroundResource(R.drawable.bg_chat_space);
         else rv.setBackgroundColor(0xFF0A0B0E);
         adapter = new MessageAdapter();
+        // v1.46.0：发送失败气泡点击重发（复用原 clientId，服务端幂等去重）
+        adapter.setRetryListener(this::retrySend);
         adapter.setActionListener(this);
         adapter.setImageClickListener(this::openViewer);
         // v1.41.0：E2EE 多图批量查看（逐张按消息 id 解密，左右翻页）
@@ -440,6 +442,9 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
 
     @Override
     protected void onDestroy() {
+        // v1.46.0：仅返回键 closeChat 会让系统返回键路径的发送回调投进新会话；
+        // 统一在销毁时解绑，避免 Activity 泄漏与跨会话气泡串号。
+        if (repo != null) repo.closeChat();
         hideVoiceOverlay();
         if (shotDetector != null) {
             shotDetector.stop();
@@ -1707,13 +1712,37 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
 
     @Override
     public void onMessageFailed(String id) {
-        adapter.removeById(id);
-        Toast.makeText(this, "发送失败，请检查网络后重试", Toast.LENGTH_SHORT).show();
+        // v1.46.0：失败不再移除气泡——输入框已清空，移除等于永久丢消息。
+        adapter.markStatusLocal(id, Message.STATUS_FAILED);
+        Toast.makeText(this, "发送失败，点击气泡下的「发送失败」重发", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onMessageResending(String id) {
+        adapter.markStatusLocal(id, Message.STATUS_SENDING);
     }
 
     @Override
     public void onMessageSucceeded(String tmpId, Message real) {
         adapter.replaceById(tmpId, real);
+    }
+
+    /** v1.46.0：重发失败消息；文本复用原 clientId，附件因原始字节不持久化而给出明确提示。 */
+    private void retrySend(String id) {
+        Message m = adapter.findMessageById(id);
+        if (m == null || m.status != Message.STATUS_FAILED) return;
+        repo.resendFailed(key, id, new com.mbbm.im.api.MbbmClient.Callback<Message>() {
+            @Override
+            public void onResult(Message r) {
+                // 成功态由 onMessageSucceeded 统一刷新，这里不再重复 notify。
+            }
+
+            @Override
+            public void onError(Exception e) {
+                runOnUiThread(() -> Toast.makeText(ChatActivity.this,
+                        e != null && e.getMessage() != null ? e.getMessage() : "重发失败", Toast.LENGTH_SHORT).show());
+            }
+        });
     }
 
     // ---------------- 引用跳转 ----------------

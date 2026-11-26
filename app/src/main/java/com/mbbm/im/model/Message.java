@@ -16,6 +16,7 @@ public class Message {
     public static final int STATUS_SENDING = 0;   // 发送中
     public static final int STATUS_DELIVERED = 1; // 已送达（对方已接收）
     public static final int STATUS_READ = 2;      // 已读（对方已读）
+    public static final int STATUS_FAILED = 3;    // v1.46.0：发送失败（保留本地消息，可原键重发）
     public int status = STATUS_SENDING;
 
     // ---- 消息类型 ----

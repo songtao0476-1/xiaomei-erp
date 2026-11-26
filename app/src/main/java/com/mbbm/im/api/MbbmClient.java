@@ -5,6 +5,7 @@ import android.os.Looper;
 
 import com.mbbm.im.model.Message;
 import com.mbbm.im.model.User;
+import com.mbbm.im.util.SendReliabilityLogic;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -350,16 +351,22 @@ public class MbbmClient {
         return parseMessages(r.optJSONArray("messages"));
     }
 
-    /** 发送单聊消息；enc=true 时 text 为端到端密文（服务端透明转发）。burnAfter>0 表示阅后即焚（毫秒）。 */
+    /** 发送单聊消息；enc=true 时 text 为端到端密文（服务端透明转发）。burnAfter 入参为毫秒，请求按秒发送。 */
     public Message send(String text, String to, boolean enc, long burnAfter, String replyTo, String replySnippet, List<String> atList) throws Exception {
+        return send(text, to, enc, burnAfter, replyTo, replySnippet, atList, null);
+    }
+
+    /** v1.46.0：clientId 是服务端幂等键，重发必须复用同一值，否则弱网重试会产生重复消息。 */
+    public Message send(String text, String to, boolean enc, long burnAfter, String replyTo, String replySnippet, List<String> atList, String clientId) throws Exception {
         JSONObject b = new JSONObject();
         b.put("text", text);
         b.put("to", to.toUpperCase());
         b.put("enc", enc);
-        if (burnAfter > 0) b.put("burnAfter", burnAfter);
+        if (burnAfter > 0) b.put("burnAfter", SendReliabilityLogic.toServerBurnSeconds(burnAfter));
         if (replyTo != null && !replyTo.isEmpty()) b.put("replyTo", replyTo);
         if (replySnippet != null && !replySnippet.isEmpty()) b.put("replySnippet", replySnippet);
         if (atList != null && !atList.isEmpty()) b.put("atList", new JSONArray(atList));
+        if (clientId != null && !clientId.isEmpty()) b.put("clientId", clientId);
         JSONObject r = request("POST", "/api/send", b);
         return parseMessage(r.optJSONObject("message"));
     }
@@ -373,15 +380,21 @@ public class MbbmClient {
     }
 
     public Message sendGroup(String text, String gid, boolean enc, long burnAfter, String replyTo, String replySnippet, List<String> atList) throws Exception {
+        return sendGroup(text, gid, enc, burnAfter, replyTo, replySnippet, atList, null);
+    }
+
+    /** v1.46.0：群聊同样携带幂等键；服务端按 (from_pin, clientId) 去重。 */
+    public Message sendGroup(String text, String gid, boolean enc, long burnAfter, String replyTo, String replySnippet, List<String> atList, String clientId) throws Exception {
         JSONObject b = new JSONObject();
         b.put("text", text);
         b.put("type", "group");
         b.put("groupId", gid);
         b.put("enc", enc);
-        if (burnAfter > 0) b.put("burnAfter", burnAfter);
+        if (burnAfter > 0) b.put("burnAfter", SendReliabilityLogic.toServerBurnSeconds(burnAfter));
         if (replyTo != null && !replyTo.isEmpty()) b.put("replyTo", replyTo);
         if (replySnippet != null && !replySnippet.isEmpty()) b.put("replySnippet", replySnippet);
         if (atList != null && !atList.isEmpty()) b.put("atList", new JSONArray(atList));
+        if (clientId != null && !clientId.isEmpty()) b.put("clientId", clientId);
         JSONObject r = request("POST", "/api/send", b);
         return parseMessage(r.optJSONObject("message"));
     }
@@ -473,6 +486,12 @@ public class MbbmClient {
      *  文件名亦为 aesEncrypt 密文；服务端据此不再对文件名做 srvEncrypt，也不写明文 name。 */
     public Message sendFile(String to, String gid, String base64Data, String mime, String fileName,
                             String text, boolean enc, boolean isGroup, boolean encFile) throws Exception {
+        return sendFile(to, gid, base64Data, mime, fileName, text, enc, isGroup, encFile, null);
+    }
+
+    /** v1.46.0：附件发送同样携带幂等键，失败保留后可安全重发而不产生第二条。 */
+    public Message sendFile(String to, String gid, String base64Data, String mime, String fileName,
+                            String text, boolean enc, boolean isGroup, boolean encFile, String clientId) throws Exception {
         JSONObject b = new JSONObject();
         b.put("type", "file");
         b.put("fileData", base64Data);
@@ -483,6 +502,7 @@ public class MbbmClient {
         if (encFile) b.put("encFile", true);
         if (isGroup) b.put("groupId", gid);
         else b.put("to", to.toUpperCase());
+        if (clientId != null && !clientId.isEmpty()) b.put("clientId", clientId);
         JSONObject r = request("POST", "/api/send", b);
         return parseMessage(r.optJSONObject("message"));
     }

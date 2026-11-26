@@ -177,8 +177,12 @@ public class ChatRepository {
         default void onScreenshotAlert(String from, boolean isGroup) {
         }
 
-        /** 发送失败：移除卡在「发送中」的临时消息（default：旧实现类无需改动）。 */
+        /** 发送失败：v1.46.0 起保留气泡并标红「点击重发」（default：旧实现类无需改动）。 */
         default void onMessageFailed(String id) {
+        }
+
+        /** 重发中：把失败气泡恢复为「发送中」（default：旧实现类无需改动）。 */
+        default void onMessageResending(String id) {
         }
 
         /** 发送成功：用真实消息替换 UI 中的「发送中」临时气泡（default：旧实现类无需改动）。 */
@@ -1178,41 +1182,103 @@ public class ChatRepository {
         return getConvKey(key) != null;
     }
 
+    /** 发送文本消息（无引用）。 */
     public void send(String key, String text, MbbmClient.Callback<Message> cb) {
-        if (text == null || text.trim().isEmpty()) return;
-        String tmpId = "tmp_" + System.currentTimeMillis();
-        Message tmp = new Message();
-        tmp.id = tmpId;
-        tmp.from = client.getPin();
-        tmp.mine = true;
-        tmp.ts = System.currentTimeMillis();
-        tmp.text = text;
-        if (key.startsWith("g:")) tmp.groupId = key.substring(2);
-        else tmp.to = key.substring(2);
-        store.insertMsg(tmp, key);
-        if (chatListener != null) chatListener.onNewMessage(tmp);
-        notifyListeners();
+        sendText(key, text, null, null, null, null, null, cb);
+    }
 
+    /** 发送文本消息（带引用回复 + 群@提及；联后端跨端同步）。 */
+    public void send(String key, String text, String replyToId, String replyToSender, String replyToText,
+                     java.util.List<String> atList, MbbmClient.Callback<Message> cb) {
+        sendText(key, text, replyToId, replyToSender, replyToText, atList, null, cb);
+    }
+
+    /** 兼容旧调用（无群@）。 */
+    public void send(String key, String text, String replyToId, String replyToSender, String replyToText,
+                     MbbmClient.Callback<Message> cb) {
+        send(key, text, replyToId, replyToSender, replyToText, null, cb);
+    }
+
+    /**
+     * v1.46.0：重发失败的文本消息。
+     * 复用原 tmpId 作为 clientId —— 服务端 /api/send 按 (from_pin, clientId) 幂等，
+     * 即使首次请求其实已落库（只是响应丢失），重发也只返回原消息，不会产生双份。
+     */
+    public void resendFailed(String key, String tmpId, MbbmClient.Callback<Message> cb) {
+        if (tmpId == null || !tmpId.startsWith("tmp_")) {
+            if (cb != null) cb.onError(new IllegalArgumentException("只能重发本地临时消息"));
+            return;
+        }
+        Message tmp = store.getMessageById(tmpId);
+        if (tmp == null || tmp.status != Message.STATUS_FAILED) {
+            if (cb != null) cb.onError(new IllegalStateException("消息已发送或不存在，无需重发"));
+            return;
+        }
+        if (!"text".equals(tmp.kind)) {
+            if (cb != null) cb.onError(new IllegalStateException("附件消息请删除后重新发送"));
+            return;
+        }
+        store.markStatus(tmpId, Message.STATUS_SENDING);
+        client.runOnUi(() -> {
+            if (chatListener != null) chatListener.onMessageResending(tmpId);
+        });
+        sendText(key, tmp.text, tmp.replyToId, tmp.replyToSender, tmp.replyToText, tmp.atList, tmpId, cb);
+    }
+
+    /**
+     * 文本发送统一实现。reuseTmpId != null 表示重发（沿用原临时行与幂等键，不再插新行）。
+     * v1.46.0 三条硬约束：fail-closed 加密、clientId 幂等、失败保留 FAILED 而非删除。
+     */
+    private void sendText(String key, String text, String replyToId, String replyToSender, String replyToText,
+                          java.util.List<String> atList, String reuseTmpId, MbbmClient.Callback<Message> cb) {
+        if (text == null || text.trim().isEmpty()) return;
+        final String tmpId = reuseTmpId != null ? reuseTmpId : com.mbbm.im.util.SendReliabilityLogic.newTmpId();
+        // 阅后即焚只作用于紧接着的一条消息：取用后立即清零，防跨会话/跨发送路径污染。
+        final long ttl = pendingTtl;
+        pendingTtl = 0;
+        if (reuseTmpId == null) {
+            Message tmp = new Message();
+            tmp.id = tmpId;
+            tmp.from = client.getPin();
+            tmp.mine = true;
+            tmp.ts = System.currentTimeMillis();
+            tmp.text = text;
+            tmp.replyToId = replyToId != null ? replyToId : "";
+            tmp.replyToSender = replyToSender != null ? replyToSender : "";
+            tmp.replyToText = replyToText != null ? replyToText : "";
+            if (atList != null) tmp.atList.addAll(atList);
+            if (key.startsWith("g:")) tmp.groupId = key.substring(2);
+            else tmp.to = key.substring(2);
+            store.insertMsg(tmp, key);
+            if (chatListener != null) chatListener.onNewMessage(tmp);
+            notifyListeners();
+        }
+        final String replyTo = replyToId != null ? replyToId : "";
+        final String replySnippet = replyToText != null ? replyToText : "";
         client.runInBg(() -> {
             try {
                 boolean enc = false;
                 String payload = text;
                 SecretKey ck = getConvKey(key);
                 if (ck != null) {
-                    try {
-                        payload = E2EE.aesEncrypt(ck, text);
-                        enc = true;
-                    } catch (Exception ignore) {
-                        enc = false;
-                    }
+                    // fail-closed：加密失败必须走失败分支（保留 FAILED 可重发），
+                    // 绝不能静默改成明文——UI 已显示 🔒，对方收到明文等于泄密。
+                    payload = E2EE.aesEncrypt(ck, text);
+                    enc = true;
                 }
                 Message real = key.startsWith("g:")
-                        ? client.sendGroup(payload, key.substring(2), enc, pendingTtl)
-                        : client.send(payload, key.substring(2), enc, pendingTtl);
+                        ? client.sendGroup(payload, key.substring(2), enc, ttl, replyTo, replySnippet, atList, tmpId)
+                        : client.send(payload, key.substring(2), enc, ttl, replyTo, replySnippet, atList, tmpId);
+                if (!com.mbbm.im.util.SendReliabilityLogic.isUsableResult(real)) {
+                    throw new IllegalStateException("服务端未返回有效消息，保留本地消息待重发");
+                }
                 real.enc = enc;
-                real.ttl = pendingTtl;
-                if (pendingTtl > 0) scheduleBurn(real);
+                real.ttl = ttl;
+                if (ttl > 0) scheduleBurn(real);
                 real.status = Message.STATUS_DELIVERED; // 服务端已接收 → 已送达（单勾）
+                real.replyToId = replyTo;
+                real.replyToSender = replyToSender != null ? replyToSender : "";
+                real.replyToText = replySnippet;
                 decryptIfNeeded(real); // 自己发出的加密消息，本地也解密为明文显示
                 store.deleteMsg(tmpId);
                 store.insertMsg(real, key);
@@ -1223,7 +1289,8 @@ public class ChatRepository {
                     notifyListeners();
                 });
             } catch (Exception e) {
-                store.deleteMsg(tmpId); // 清除卡在「发送中」的临时消息
+                // v1.46.0：失败不再删本地消息——否则输入框已清空、气泡被移除，用户彻底丢消息。
+                store.markStatus(tmpId, Message.STATUS_FAILED);
                 client.runOnUi(() -> {
                     if (chatListener != null) chatListener.onMessageFailed(tmpId);
                     notifyListeners();
@@ -1231,78 +1298,6 @@ public class ChatRepository {
                 });
             }
         });
-    }
-
-    /** 发送文本消息（带引用回复 + 群@提及；联后端跨端同步）。 */
-    public void send(String key, String text, String replyToId, String replyToSender, String replyToText,
-                     java.util.List<String> atList, MbbmClient.Callback<Message> cb) {
-        if (text == null || text.trim().isEmpty()) return;
-        String tmpId = "tmp_" + System.currentTimeMillis();
-        Message tmp = new Message();
-        tmp.id = tmpId;
-        tmp.from = client.getPin();
-        tmp.mine = true;
-        tmp.ts = System.currentTimeMillis();
-        tmp.text = text;
-        tmp.replyToId = replyToId != null ? replyToId : "";
-        tmp.replyToSender = replyToSender != null ? replyToSender : "";
-        tmp.replyToText = replyToText != null ? replyToText : "";
-        if (atList != null) tmp.atList.addAll(atList);
-        if (key.startsWith("g:")) tmp.groupId = key.substring(2);
-        else tmp.to = key.substring(2);
-        store.insertMsg(tmp, key);
-        if (chatListener != null) chatListener.onNewMessage(tmp);
-        notifyListeners();
-
-        final String replyTo = tmp.replyToId;
-        final String replySnippet = tmp.replyToText;
-        client.runInBg(() -> {
-            try {
-                boolean enc = false;
-                String payload = text;
-                SecretKey ck = getConvKey(key);
-                if (ck != null) {
-                    try {
-                        payload = E2EE.aesEncrypt(ck, text);
-                        enc = true;
-                    } catch (Exception ignore) {
-                        enc = false;
-                    }
-                }
-                Message real = key.startsWith("g:")
-                        ? client.sendGroup(payload, key.substring(2), enc, pendingTtl, replyTo, replySnippet, atList)
-                        : client.send(payload, key.substring(2), enc, pendingTtl, replyTo, replySnippet, atList);
-                real.enc = enc;
-                real.ttl = pendingTtl;
-                if (pendingTtl > 0) scheduleBurn(real);
-                real.status = Message.STATUS_DELIVERED;
-                real.replyToId = tmp.replyToId;
-                real.replyToSender = tmp.replyToSender;
-                real.replyToText = tmp.replyToText;
-                decryptIfNeeded(real);
-                store.deleteMsg(tmpId);
-                store.insertMsg(real, key);
-                store.markStatus(real.id, Message.STATUS_DELIVERED);
-                client.runOnUi(() -> {
-                    if (chatListener != null) chatListener.onMessageSucceeded(tmpId, real);
-                    if (cb != null) cb.onResult(real);
-                    notifyListeners();
-                });
-            } catch (Exception e) {
-                store.deleteMsg(tmpId); // 清除卡在「发送中」的临时消息
-                client.runOnUi(() -> {
-                    if (chatListener != null) chatListener.onMessageFailed(tmpId);
-                    notifyListeners();
-                    if (cb != null) cb.onError(e);
-                });
-            }
-        });
-    }
-
-    /** 兼容旧调用（无群@）。 */
-    public void send(String key, String text, String replyToId, String replyToSender, String replyToText,
-                     MbbmClient.Callback<Message> cb) {
-        send(key, text, replyToId, replyToSender, replyToText, null, cb);
     }
 
     /** 发送文件/图片/语音消息（带引用回复元数据）。 */
@@ -1310,7 +1305,7 @@ public class ChatRepository {
                          String replyToId, String replyToSender, String replyToText,
                          MbbmClient.Callback<Message> cb) {
         if (base64Data == null || base64Data.isEmpty()) return;
-        String tmpId = "tmp_" + System.currentTimeMillis();
+        String tmpId = com.mbbm.im.util.SendReliabilityLogic.newTmpId();
         Message tmp = new Message();
         tmp.id = tmpId;
         tmp.mine = true;
@@ -1345,8 +1340,11 @@ public class ChatRepository {
                     encFile = true;
                 }
                 Message real = key.startsWith("g:")
-                        ? client.sendFile(null, key.substring(2), wireData, mime, wireName, "", enc, true, encFile)
-                        : client.sendFile(key.substring(2), null, wireData, mime, wireName, "", enc, false, encFile);
+                        ? client.sendFile(null, key.substring(2), wireData, mime, wireName, "", enc, true, encFile, tmpId)
+                        : client.sendFile(key.substring(2), null, wireData, mime, wireName, "", enc, false, encFile, tmpId);
+                if (!com.mbbm.im.util.SendReliabilityLogic.isUsableResult(real)) {
+                    throw new IllegalStateException("服务端未返回有效消息，保留本地消息待重发");
+                }
                 real.enc = enc;
                 real.encFile = encFile;
                 real.status = Message.STATUS_DELIVERED;
@@ -1363,7 +1361,8 @@ public class ChatRepository {
                     notifyListeners();
                 });
             } catch (Exception e) {
-                store.deleteMsg(tmpId); // 清除卡在「发送中」的临时消息
+                // v1.46.0：失败不再删本地消息，保留 FAILED 态供用户查看/重发。
+                store.markStatus(tmpId, Message.STATUS_FAILED);
                 client.runOnUi(() -> {
                     if (chatListener != null) chatListener.onMessageFailed(tmpId);
                     notifyListeners();
@@ -1464,7 +1463,7 @@ public class ChatRepository {
                           String replyToId, String replyToSender, String replyToText,
                           MbbmClient.Callback<Message> cb) {
         if (base64Data == null || base64Data.isEmpty()) return;
-        String tmpId = "tmp_" + System.currentTimeMillis();
+        String tmpId = com.mbbm.im.util.SendReliabilityLogic.newTmpId();
         Message tmp = new Message();
         tmp.id = tmpId;
         tmp.mine = true;
@@ -1501,8 +1500,11 @@ public class ChatRepository {
                     encFile = true;
                 }
                 Message real = key.startsWith("g:")
-                        ? client.sendFile(null, key.substring(2), wireData, "audio/amr", wireName, "", enc, true, encFile)
-                        : client.sendFile(key.substring(2), null, wireData, "audio/amr", wireName, "", enc, false, encFile);
+                        ? client.sendFile(null, key.substring(2), wireData, "audio/amr", wireName, "", enc, true, encFile, tmpId)
+                        : client.sendFile(key.substring(2), null, wireData, "audio/amr", wireName, "", enc, false, encFile, tmpId);
+                if (!com.mbbm.im.util.SendReliabilityLogic.isUsableResult(real)) {
+                    throw new IllegalStateException("服务端未返回有效消息，保留本地消息待重发");
+                }
                 real.enc = enc;
                 real.encFile = encFile;
                 real.status = Message.STATUS_DELIVERED;
@@ -1522,7 +1524,8 @@ public class ChatRepository {
                     notifyListeners();
                 });
             } catch (Exception e) {
-                store.deleteMsg(tmpId); // 清除卡在「发送中」的临时消息
+                // v1.46.0：失败不再删本地消息，保留 FAILED 态供用户查看/重发。
+                store.markStatus(tmpId, Message.STATUS_FAILED);
                 client.runOnUi(() -> {
                     if (chatListener != null) chatListener.onMessageFailed(tmpId);
                     notifyListeners();
@@ -1729,7 +1732,7 @@ public class ChatRepository {
     public void sendFile(String key, String base64Data, String mime, String fileName,
                          MbbmClient.Callback<Message> cb) {
         if (base64Data == null || base64Data.isEmpty()) return;
-        String tmpId = "tmp_" + System.currentTimeMillis();
+        String tmpId = com.mbbm.im.util.SendReliabilityLogic.newTmpId();
         Message tmp = new Message();
         tmp.id = tmpId;
         tmp.mine = true;
@@ -1759,8 +1762,11 @@ public class ChatRepository {
                     encFile = true;
                 }
                 Message real = key.startsWith("g:")
-                        ? client.sendFile(null, key.substring(2), wireData, mime, wireName, "", enc, true, encFile)
-                        : client.sendFile(key.substring(2), null, wireData, mime, wireName, "", enc, false, encFile);
+                        ? client.sendFile(null, key.substring(2), wireData, mime, wireName, "", enc, true, encFile, tmpId)
+                        : client.sendFile(key.substring(2), null, wireData, mime, wireName, "", enc, false, encFile, tmpId);
+                if (!com.mbbm.im.util.SendReliabilityLogic.isUsableResult(real)) {
+                    throw new IllegalStateException("服务端未返回有效消息，保留本地消息待重发");
+                }
                 real.enc = enc;
                 real.encFile = encFile;
                 real.status = Message.STATUS_DELIVERED;
@@ -1774,7 +1780,8 @@ public class ChatRepository {
                     notifyListeners();
                 });
             } catch (Exception e) {
-                store.deleteMsg(tmpId); // 清除卡在「发送中」的临时消息
+                // v1.46.0：失败不再删本地消息，保留 FAILED 态供用户查看/重发。
+                store.markStatus(tmpId, Message.STATUS_FAILED);
                 client.runOnUi(() -> {
                     if (chatListener != null) chatListener.onMessageFailed(tmpId);
                     notifyListeners();
