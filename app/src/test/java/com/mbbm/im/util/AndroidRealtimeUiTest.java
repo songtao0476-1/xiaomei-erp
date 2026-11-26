@@ -27,7 +27,9 @@ public class AndroidRealtimeUiTest {
     @Test
     public void R4_incomingMessageLeavesMainThreadAndCoalescesRefresh() {
         String repo = readSource("com/mbbm/im/repository/ChatRepository.java");
-        String onEvent = methodBody(repo, "public void onEvent(String event, JSONObject data)");
+        String onEvent = methodBody(repo, "private void dispatchRealtimeEvent(String event, JSONObject data)");
+        assertTrue("WS/SSE 必须共用同一事件分发（改名后判据仍定位到方法体，防「类里出现过即算接上」）",
+                !onEvent.isEmpty());
         assertTrue("消息处理必须离开主线程（E2EE 解密 + SQLite 不能压 UI）",
                 onEvent.contains("realtimeIncoming.execute(() -> handleIncoming(data))"));
 
@@ -60,6 +62,34 @@ public class AndroidRealtimeUiTest {
         String conv = readResource("layout/item_conversation.xml");
         assertTrue("会话时间应不小于 12sp", attrOfTagContaining(conv, "tv_time", "android:textSize").equals("12sp"));
         assertTrue("未读角标应不小于 12sp", attrOfTagContaining(conv, "tv_unread", "android:textSize").equals("12sp"));
+    }
+
+    @Test
+    public void R7_wsPrimaryWithSseFallbackSharesOneDispatcher() {
+        String repo = readSource("com/mbbm/im/repository/ChatRepository.java");
+        // 启动顺序：WS 优先，无 pin/握手失败才回退 SSE
+        String start = methodBody(repo, "public void startRealtime()");
+        assertTrue("实时流必须优先建 WS 客户端", start.contains("new com.mbbm.im.net.WsClient("));
+        assertTrue("WS 地址须跟随 MbbmClient 的 baseUrl（自定义端点也正确）",
+                start.contains("client.getBaseUrl()"));
+        assertTrue("WS 握手失败必须回退 SSE（须定位到 onFallback 方法体，不能只认出现过）",
+                methodBody(repo, "@Override public void onFallback()")
+                        .contains("startSse(tk);"));
+        assertTrue("无 pin 须直接走 SSE（无法拼 WS URL）", start.contains("startSse(tk)"));
+        // 两通道共用一份事件分发与状态处理，不能各写一套导致行为漂移
+        String sse = methodBody(repo, "private void startSse(String tk)");
+        assertTrue("SSE 的 onEvent 必须委托共用分发", sse.contains("dispatchRealtimeEvent(event, data)"));
+        assertTrue("SSE 的 onState 必须委托共用状态处理", sse.contains("onRealtimeState(connected)"));
+
+        String ws = readSource("com/mbbm/im/net/WsClient.java");
+        assertTrue("WS 必须复用帧解析纯逻辑", ws.contains("WsTransportLogic.parseFrame(msg)"));
+        assertTrue("只有 hello 才算通道真活并清零失败计数",
+                methodBody(ws, "public void onMessage(String msg)")
+                        .contains("if (\"hello\".equals(f.type)) failures = 0;"));
+        assertTrue("握手从未 open 必须回退 SSE，运行中断线留在 WS 退避",
+                ws.contains("WsTransportLogic.shouldFallbackToSse(everOpened)"));
+        assertTrue("退避须用同一份实现", ws.contains("RealtimeLogic.nextBackoffMs(failures)"));
+        assertTrue("须有看门狗防 close 卡死永不重连", ws.contains("!c.isOpen()) onDown()"));
     }
 
     private static String color(String xml, String name) {

@@ -106,7 +106,8 @@ public class ChatRepository {
     private long pendingTtl = 0; // 下次发送使用的阅后即焚时长（毫秒）
     public void setBurnTtl(long ttl) { pendingTtl = ttl; }
 
-    // ---- SSE 实时流（v1.14.0：SseClient 替代旧 4s 轮询 / startStream）----
+    // ---- 实时流：v1.43.0 起 WS 优先（DO 毫秒级直推），握手失败回退 SSE ----
+    private com.mbbm.im.net.WsClient wsClient;
     private SseClient sseClient;
     private boolean sseWasConnected = false;
 
@@ -571,123 +572,136 @@ public class ChatRepository {
         });
     }
 
-    /** 启动 SSE 实时流（v1.14.0：SseClient 逐行解析 + 自动重连退避，替代旧 startStream 轮询）。幂等。 */
+    /** 启动实时流（v1.43.0：WS 优先走 Durable Object 毫秒级直推，握手失败回退 SSE）。幂等。 */
     public void startRealtime() {
-        if (sseClient != null) {
-            sseClient.connect(); // 已建实例：幂等重连（running 时直接返回）
-            return;
-        }
+        if (wsClient != null) { wsClient.connect(); return; }
+        if (sseClient != null) { sseClient.connect(); return; }
         final String tk = client.getToken();
         if (tk == null || tk.isEmpty()) return;
-        sseClient = new SseClient(tk, new SseClient.SseListener() {
-            @Override
-            public void onEvent(String event, JSONObject data) {
-                if (data == null) return;
-                if ("message".equals(event)) {
-                    // 解密 + 落库放到单线程池（保序），UI 回抛由 handleIncoming 自己负责
-                    realtimeIncoming.execute(() -> handleIncoming(data));
-                } else if ("receipt".equals(event)) {
-                    String mid = data.optString("messageId", "");
-                    String type = data.optString("type", "");
-                    if ("read".equals(type) && !mid.isEmpty()) {
-                        store.markReadById(mid);
-                        store.markStatus(mid, Message.STATUS_READ); // 对方已读 → 双勾变红
-                        if (chatListener != null) chatListener.onReceipt(mid);
-                        notifyListenersSoon();
-                    }
-                } else if ("typing".equals(event)) {
-                    String from = data.optString("from", "");
-                    boolean isTyping = data.optBoolean("isTyping", false);
-                    if (chatListener != null) chatListener.onTyping(from, isTyping);
-                } else if ("delete".equals(event)) {
-                    String mid = data.optString("id", "");
-                    if (!mid.isEmpty()) {
-                        store.markRecalled(mid);
-                        if (chatListener != null) chatListener.onRecalled(mid);
-                        notifyListenersSoon();
-                    }
-                } else if ("burn".equals(event)) {
-                    String mid = data.optString("id", "");
-                    if (!mid.isEmpty()) {
-                        store.deleteMsg(mid);
-                        if (chatListener != null) chatListener.onRecalled(mid);
-                        notifyListenersSoon();
-                    }
-                } else if ("react".equals(event)) {
-                    String mid = data.optString("messageId", "");
-                    if (!mid.isEmpty()) {
-                        org.json.JSONArray rarr = data.optJSONArray("reactions");
-                        org.json.JSONObject jo = new org.json.JSONObject();
-                        if (rarr != null) for (int i = 0; i < rarr.length(); i++) {
-                            org.json.JSONObject x = rarr.optJSONObject(i);
-                            if (x == null) continue;
-                            String em = x.optString("emoji", "");
-                            org.json.JSONArray pins = x.optJSONArray("pins");
-                            int cnt = pins != null ? pins.length() : 0;
-                            if (!em.isEmpty() && cnt > 0) { try { jo.put(em, cnt); } catch (Exception ignored) {} }
-                        }
-                        String json = jo.length() > 0 ? jo.toString() : "";
-                        store.markReactions(mid, json);
-                        if (chatListener != null) chatListener.onReactions(mid, json);
-                        notifyListenersSoon();
-                    }
-                } else if ("screenshot_alert".equals(event)) {
-                    String from = data.optString("from", "");
-                    boolean g = data.optBoolean("isGroup", false);
-                    if (chatListener != null) chatListener.onScreenshotAlert(from, g);
-                } else if ("device_command".equals(event)) {
-                    com.mbbm.im.security.AntiTheftManager.handle(ctx, data);
-                } else if ("device_report".equals(event)) {
-                    notifyAntiTheftReport(data);
-                } else if ("contact-added".equals(event) || "group".equals(event)) {
-                    loadBootstrap(null);
-                } else if ("call-invite".equals(event)) {
-                    handleCallInvite(data);
-                } else if ("call-answer".equals(event) || "call-ice".equals(event)
-                        || "call-reject".equals(event) || "call-hangup".equals(event)) {
-                    // 1:1 通话信令（answer/ice/reject/hangup）转发给当前活跃的通话页
-                    com.mbbm.im.call.CallBus.get().deliver(event, data);
-                } else if ("presence".equals(event)) {
-                    handlePresence(data);
-                } else if ("conv-settings".equals(event)) {
-                    // 其它设备的会话置顶/免打扰变更 → 实时同步到本端（避免「网页版改了、安卓无感」的设置不同步）
-                    String peer = data.optString("peer", "").toUpperCase().trim();
-                    if (!peer.isEmpty()) {
-                        boolean g = peer.startsWith("G:");
-                        String key = (g ? "g:" : "d:") + (peer.indexOf(':') >= 0 ? peer.substring(peer.indexOf(':') + 1) : peer);
-                        if (data.has("pinned")) store.setPinned(key, data.optBoolean("pinned"));
-                        if (data.has("muted")) store.setMuted(key, data.optBoolean("muted"));
-                        notifyListenersSoon(); // 会话列表重排（置顶优先 / 免打扰标记）
-                    }
-                } else if ("channel".equals(event)) {
-                    handleChannelEvent(data);
-                } else if ("channel_message".equals(event)) {
-                    // 频道广播实时推送：{channelId, channelName, message:{...}}
-                    JSONObject msgObj = data.optJSONObject("message");
-                    String cid = data.optString("channelId", "");
-                    if (msgObj != null && channelListener != null) {
-                        ChannelMsg cm = ChannelMsg.fromJson(msgObj);
-                        cm.channelId = cid;
-                        channelListener.onChannelMessage(cid, cm);
-                    }
-                }
-            }
+        final String pin = client.getPin();
+        if (pin == null || pin.isEmpty()) { startSse(tk); return; } // 无 pin 无法建 WS URL，直接 SSE
 
-            @Override
-            public void onState(boolean connected) {
-                // 重连成功：补拉当前会话遗漏消息（SseClient 内部已自动退避重连，此处仅做追赶）
-                if (connected && !sseWasConnected && currentChatKey != null) {
-                    try { catchUp(currentChatKey); } catch (Exception ignored) { /* 追赶失败不影响流 */ }
-                }
-                // 重连补拉（其余会话）：用云端会话摘要恢复断线期间其它会话缺失的
-                // last 预览 / 未读 / 置顶 / 免打扰，避免「断线期间的消息在会话列表里完全不可见」。
-                if (connected && !sseWasConnected) {
-                    catchUpConversations();
-                }
-                sseWasConnected = connected;
-            }
+        wsClient = new com.mbbm.im.net.WsClient(client.getBaseUrl(), pin, tk,
+                new com.mbbm.im.net.WsClient.WsListener() {
+                    @Override public void onEvent(String type, JSONObject data) { dispatchRealtimeEvent(type, data); }
+                    @Override public void onState(boolean connected) { onRealtimeState(connected); }
+                    @Override public void onFallback() { startSse(tk); }
+                });
+        wsClient.connect();
+    }
+
+    /** SSE 回退通道（WS 握手失败 / 无 pin）：与 WS 共用同一事件分发与状态处理。幂等。 */
+    private void startSse(String tk) {
+        if (sseClient != null) { sseClient.connect(); return; }
+        sseClient = new SseClient(tk, new SseClient.SseListener() {
+            @Override public void onEvent(String event, JSONObject data) { dispatchRealtimeEvent(event, data); }
+            @Override public void onState(boolean connected) { onRealtimeState(connected); }
         });
         sseClient.connect();
+    }
+
+    /** WS / SSE 两条通道共用的连接状态处理：从断线恢复时补拉遗漏消息与会话摘要。 */
+    private void onRealtimeState(boolean connected) {
+        if (connected && !sseWasConnected && currentChatKey != null) {
+            try { catchUp(currentChatKey); } catch (Exception ignored) { /* 追赶失败不影响流 */ }
+        }
+        if (connected && !sseWasConnected) {
+            catchUpConversations();
+        }
+        sseWasConnected = connected;
+    }
+
+    /** WS / SSE 两条通道共用的事件分发（与 v1.42.0 单线程模型一致：message 落 realtimeIncoming）。 */
+    private void dispatchRealtimeEvent(String event, JSONObject data) {
+        if (data == null) return;
+        if ("message".equals(event)) {
+            // 解密 + 落库放到单线程池（保序），UI 回抛由 handleIncoming 自己负责
+            realtimeIncoming.execute(() -> handleIncoming(data));
+        } else if ("receipt".equals(event)) {
+            String mid = data.optString("messageId", "");
+            String type = data.optString("type", "");
+            if ("read".equals(type) && !mid.isEmpty()) {
+                store.markReadById(mid);
+                store.markStatus(mid, Message.STATUS_READ); // 对方已读 → 双勾变红
+                if (chatListener != null) chatListener.onReceipt(mid);
+                notifyListenersSoon();
+            }
+        } else if ("typing".equals(event)) {
+            String from = data.optString("from", "");
+            boolean isTyping = data.optBoolean("isTyping", false);
+            if (chatListener != null) chatListener.onTyping(from, isTyping);
+        } else if ("delete".equals(event)) {
+            String mid = data.optString("id", "");
+            if (!mid.isEmpty()) {
+                store.markRecalled(mid);
+                if (chatListener != null) chatListener.onRecalled(mid);
+                notifyListenersSoon();
+            }
+        } else if ("burn".equals(event)) {
+            String mid = data.optString("id", "");
+            if (!mid.isEmpty()) {
+                store.deleteMsg(mid);
+                if (chatListener != null) chatListener.onRecalled(mid);
+                notifyListenersSoon();
+            }
+        } else if ("react".equals(event)) {
+            String mid = data.optString("messageId", "");
+            if (!mid.isEmpty()) {
+                org.json.JSONArray rarr = data.optJSONArray("reactions");
+                org.json.JSONObject jo = new org.json.JSONObject();
+                if (rarr != null) for (int i = 0; i < rarr.length(); i++) {
+                    org.json.JSONObject x = rarr.optJSONObject(i);
+                    if (x == null) continue;
+                    String em = x.optString("emoji", "");
+                    org.json.JSONArray pins = x.optJSONArray("pins");
+                    int cnt = pins != null ? pins.length() : 0;
+                    if (!em.isEmpty() && cnt > 0) { try { jo.put(em, cnt); } catch (Exception ignored) {} }
+                }
+                String json = jo.length() > 0 ? jo.toString() : "";
+                store.markReactions(mid, json);
+                if (chatListener != null) chatListener.onReactions(mid, json);
+                notifyListenersSoon();
+            }
+        } else if ("screenshot_alert".equals(event)) {
+            String from = data.optString("from", "");
+            boolean g = data.optBoolean("isGroup", false);
+            if (chatListener != null) chatListener.onScreenshotAlert(from, g);
+        } else if ("device_command".equals(event)) {
+            com.mbbm.im.security.AntiTheftManager.handle(ctx, data);
+        } else if ("device_report".equals(event)) {
+            notifyAntiTheftReport(data);
+        } else if ("contact-added".equals(event) || "group".equals(event)) {
+            loadBootstrap(null);
+        } else if ("call-invite".equals(event)) {
+            handleCallInvite(data);
+        } else if ("call-answer".equals(event) || "call-ice".equals(event)
+                || "call-reject".equals(event) || "call-hangup".equals(event)) {
+            // 1:1 通话信令（answer/ice/reject/hangup）转发给当前活跃的通话页
+            com.mbbm.im.call.CallBus.get().deliver(event, data);
+        } else if ("presence".equals(event)) {
+            handlePresence(data);
+        } else if ("conv-settings".equals(event)) {
+            // 其它设备的会话置顶/免打扰变更 → 实时同步到本端（避免「网页版改了、安卓无感」的设置不同步）
+            String peer = data.optString("peer", "").toUpperCase().trim();
+            if (!peer.isEmpty()) {
+                boolean g = peer.startsWith("G:");
+                String key = (g ? "g:" : "d:") + (peer.indexOf(':') >= 0 ? peer.substring(peer.indexOf(':') + 1) : peer);
+                if (data.has("pinned")) store.setPinned(key, data.optBoolean("pinned"));
+                if (data.has("muted")) store.setMuted(key, data.optBoolean("muted"));
+                notifyListenersSoon(); // 会话列表重排（置顶优先 / 免打扰标记）
+            }
+        } else if ("channel".equals(event)) {
+            handleChannelEvent(data);
+        } else if ("channel_message".equals(event)) {
+            // 频道广播实时推送：{channelId, channelName, message:{...}}
+            JSONObject msgObj = data.optJSONObject("message");
+            String cid = data.optString("channelId", "");
+            if (msgObj != null && channelListener != null) {
+                ChannelMsg cm = ChannelMsg.fromJson(msgObj);
+                cm.channelId = cid;
+                channelListener.onChannelMessage(cid, cm);
+            }
+        }
     }
 
     /** 登录态预热（v1.29.0 登录提速核心）：已持有 token 时调用，幂等。
