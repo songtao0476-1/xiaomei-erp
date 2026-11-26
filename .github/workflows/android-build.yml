@@ -1,6 +1,7 @@
-name: MBBM IM Android Build (v1.42.0)
+name: MBBM IM Android Build
 
 # 私有仓库专用：安卓端编译 + 单测。源码不出私有仓，产物仅作内部验证。
+# 🔴 版本号唯一真相源是 app/build.gradle；CI 不得硬编码任何历史版本（曾因写死版本卡死后续全部 push）。
 on:
   workflow_dispatch:
   push:
@@ -36,26 +37,43 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Unit tests (含 E2EE 文件重封门禁)
+      - name: Read version from build.gradle
+        id: version
+        run: |
+          set -e
+          VER=$(grep -oE 'versionName "[^"]+"' app/build.gradle | head -1 | sed -E 's/versionName "([^"]+)"/\1/')
+          CODE=$(grep -oE 'versionCode [0-9]+' app/build.gradle | head -1 | awk '{print $2}')
+          test -n "$VER" && test -n "$CODE"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "versionName=$VER versionCode=$CODE"
+
+      - name: Unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Verify artifact
+        env:
+          VER: ${{ steps.version.outputs.ver }}
+          CODE: ${{ steps.version.outputs.code }}
         run: |
           set -e
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
           test -n "$APK"
-          echo "APK=$APK"
+          echo "APK=$APK versionName=$VER versionCode=$CODE"
           wc -c "$APK"
           shasum -a 256 "$APK" | tee build-sha256.txt
-          grep -q 'v1.42.0' app/build.gradle
+          case "$APK" in
+            *"v${VER}.apk") ;;
+            *) echo "APK 文件名版本不匹配：期望 v${VER}，实际 ${APK}"; exit 1 ;;
+          esac
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mbbm-im-v1.42.0-debug
+          name: mbbm-im-v${{ steps.version.outputs.ver }}-debug
           path: |
             app/build/outputs/apk/debug/*.apk
             build-sha256.txt
