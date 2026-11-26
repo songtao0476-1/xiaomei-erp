@@ -57,25 +57,25 @@ public final class WsTransportLogic {
     }
 
     /**
-     * 握手失败（从未 open）即回退 SSE；运行中断线则留在 WS 走退避重连。
-     * 与 Web 端 `onclose` 里 `if (!everOpen) openSse()` 同语义——避免把「误连/握手失败」
-     * 误判为运行中断线而在两条通道间反复抖动。
+     * 握手失败（本会话从未收到 hello）即回退 SSE；运行中断线则留在 WS 走退避重连。
+     * v1.44.0：判据从 everOpened 收紧为 everHelloed——HTTP upgrade 成功但服务端不发 hello，
+     * 不是一条可用通道，不能把后续关闭误判为「运行中断线」而无限 WS 重连。
      */
-    public static boolean shouldFallbackToSse(boolean everOpened) {
-        return !everOpened;
+    public static boolean shouldFallbackToSse(boolean everHelloed) {
+        return !everHelloed;
     }
 
-    /** 最小 URL 编码（pin 为 HEX、token 为十六进制/字母数字，实际无需转义；仍按规范处理保留字符）。 */
+    /** URL 编码：非 ASCII 必须按 UTF-8 逐字节转义，不能把 char 值直接当码点写 %XX。 */
     private static String pct(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                    || c == '-' || c == '_' || c == '.' || c == '~') {
-                sb.append(c);
+        for (byte b : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            int v = b & 0xFF;
+            if ((v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') || (v >= '0' && v <= '9')
+                    || v == '-' || v == '_' || v == '.' || v == '~') {
+                sb.append((char) v);
             } else {
-                sb.append('%').append(String.format("%02X", (int) c));
+                sb.append('%').append(String.format("%02X", v));
             }
         }
         return sb.toString();

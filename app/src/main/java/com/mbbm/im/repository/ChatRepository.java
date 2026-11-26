@@ -106,10 +106,12 @@ public class ChatRepository {
     private long pendingTtl = 0; // 下次发送使用的阅后即焚时长（毫秒）
     public void setBurnTtl(long ttl) { pendingTtl = ttl; }
 
-    // ---- 实时流：v1.43.0 起 WS 优先（DO 毫秒级直推），握手失败回退 SSE ----
+    // ---- 实时流：v1.44.0 WS 优先（DO 毫秒级直推），握手失败回退 SSE，且单通道互斥 ----
     private com.mbbm.im.net.WsClient wsClient;
     private SseClient sseClient;
     private boolean sseWasConnected = false;
+    private boolean sseFallbackChosen = false;   // 回退后同一进程不再重启 WS，防双通道重复投递
+    private String realtimeFingerprint = "";     // token|pin|baseUrl 变化即重建通道，防换号串号
 
     /** 本次进程是否已做过一次 bootstrap（warmupSession 幂等用，避免进入主界面重复全量刷新）。
      *  同一进程内仅首次登录/冷启动触发一次全量拉取，其后依赖 SSE 增量同步。 */
@@ -572,32 +574,67 @@ public class ChatRepository {
         });
     }
 
-    /** 启动实时流（v1.43.0：WS 优先走 Durable Object 毫秒级直推，握手失败回退 SSE）。幂等。 */
+    /** 启动实时流（v1.44.0：WS 优先走 Durable Object 毫秒级直推，握手失败回退 SSE）。幂等。
+     *  凭据/baseUrl 变化即重建通道；回退后同一进程保持 SSE 单通道，避免双通道重复投递。 */
     public void startRealtime() {
-        if (wsClient != null) { wsClient.connect(); return; }
-        if (sseClient != null) { sseClient.connect(); return; }
         final String tk = client.getToken();
         if (tk == null || tk.isEmpty()) return;
         final String pin = client.getPin();
+        final String base = client.getBaseUrl();
+        final String fp = tk + "|" + (pin == null ? "" : pin) + "|" + (base == null ? "" : base);
+        if (!fp.equals(realtimeFingerprint)) {
+            realtimeFingerprint = fp;
+            stopRealtimeClients(); // 换号/换服务器：旧 token 的通道必须立刻停掉
+        }
+        if (sseFallbackChosen) { startSse(tk); return; }
+        if (wsClient != null) { wsClient.connect(); return; }
+        if (sseClient != null) { sseClient.connect(); return; }
         if (pin == null || pin.isEmpty()) { startSse(tk); return; } // 无 pin 无法建 WS URL，直接 SSE
 
-        wsClient = new com.mbbm.im.net.WsClient(client.getBaseUrl(), pin, tk,
+        wsClient = new com.mbbm.im.net.WsClient(base, pin, tk,
                 new com.mbbm.im.net.WsClient.WsListener() {
                     @Override public void onEvent(String type, JSONObject data) { dispatchRealtimeEvent(type, data); }
                     @Override public void onState(boolean connected) { onRealtimeState(connected); }
-                    @Override public void onFallback() { startSse(tk); }
+                    @Override public void onFallback() { fallbackToSse(tk); }
                 });
         wsClient.connect();
+    }
+
+    /** WS 判定不可用：停掉并丢弃 WS 实例，本进程后续只走 SSE。 */
+    private void fallbackToSse(String tk) {
+        sseFallbackChosen = true;
+        com.mbbm.im.net.WsClient old = wsClient;
+        wsClient = null;
+        if (old != null) old.disconnect();
+        startSse(tk);
     }
 
     /** SSE 回退通道（WS 握手失败 / 无 pin）：与 WS 共用同一事件分发与状态处理。幂等。 */
     private void startSse(String tk) {
         if (sseClient != null) { sseClient.connect(); return; }
-        sseClient = new SseClient(tk, new SseClient.SseListener() {
+        // v1.44.0：自定义服务器必须连自己的 /api/stream，不能拿它的 token 去连官方域名。
+        sseClient = new SseClient(client.getBaseUrl(), tk, new SseClient.SseListener() {
             @Override public void onEvent(String event, JSONObject data) { dispatchRealtimeEvent(event, data); }
             @Override public void onState(boolean connected) { onRealtimeState(connected); }
         });
         sseClient.connect();
+    }
+
+    /** 退出登录/换号时停止实时流，防旧账号事件继续投递到新会话。 */
+    public void stopRealtime() {
+        stopRealtimeClients();
+        realtimeFingerprint = "";
+        sseFallbackChosen = false;
+        sseWasConnected = false;
+    }
+
+    private void stopRealtimeClients() {
+        com.mbbm.im.net.WsClient w = wsClient;
+        wsClient = null;
+        if (w != null) w.disconnect();
+        SseClient s = sseClient;
+        sseClient = null;
+        if (s != null) s.disconnect();
     }
 
     /** WS / SSE 两条通道共用的连接状态处理：从断线恢复时补拉遗漏消息与会话摘要。 */

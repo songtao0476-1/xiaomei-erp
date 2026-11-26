@@ -81,6 +81,7 @@ public class MeFragment extends Fragment {
         statusRow.setOnClickListener(x -> showStatusDialog());
         LinearLayout logout = v.findViewById(R.id.row_logout);
         logout.setOnClickListener(x -> {
+            repo.stopRealtime(); // v1.44.0：先断旧账号推送，防退出后仍收到旧 PIN 的事件
             Pref.clear(requireContext());
             Intent it = new Intent(getActivity(), LoginActivity.class);
             it.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);

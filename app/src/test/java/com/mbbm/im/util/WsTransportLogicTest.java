@@ -56,10 +56,17 @@ public class WsTransportLogicTest {
     }
 
     @Test
-    public void W5_fallbackOnlyWhenNeverOpened() {
-        assertTrue("握手阶段就失败（从未 open）必须回退 SSE",
+    public void W5_fallbackOnlyWhenNeverHelloed() {
+        assertTrue("本会话从未收到 hello 必须回退 SSE（含只 upgrade 不发 hello）",
                 WsTransportLogic.shouldFallbackToSse(false));
-        assertFalse("运行中断线应留在 WS 走退避重连，不误切 SSE",
+        assertFalse("收到 hello 后的运行中断线应留在 WS 走退避重连，不误切 SSE",
                 WsTransportLogic.shouldFallbackToSse(true));
+    }
+
+    @Test
+    public void W6_wsUrlPercentEncodesNonAsciiAsUtf8() {
+        String url = WsTransportLogic.wsUrl("https://chat.mbbm.asia", "中", "T");
+        assertTrue("非 ASCII 必须按 UTF-8 逐字节转义，不能把 char 值直接写 %XX：" + url,
+                url.contains("pin=%E4%B8%AD"));
     }
 }

@@ -36,6 +36,7 @@ public class SseClient {
         void onState(boolean connected);
     }
 
+    private final String streamUrl;
     private final String token;
     private final SseListener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -49,14 +50,24 @@ public class SseClient {
     // 用户表现为 App 还开着但消息再也不来；改退避后单次失败序列最长约 40*8s，成功后恢复满血。
     private static final int MAX_ATTEMPTS = 40;
 
+    /** 兼容旧调用：默认官方端点。 */
     public SseClient(String token, SseListener listener) {
+        this(ApiClient.BASE, token, listener);
+    }
+
+    /** v1.44.0：SSE 回退必须跟随自定义服务器 baseUrl，不能用 token 去连官方域名。 */
+    public SseClient(String base, String token, SseListener listener) {
+        String b = (base == null || base.isEmpty()) ? ApiClient.BASE : base;
+        while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+        this.streamUrl = b + "/api/stream";
         this.token = token;
         this.listener = listener;
     }
 
-    /** 建立（或重连）SSE 流。已连接则幂等返回。 */
+    /** 建立（或重连）SSE 流。已连接或旧线程尚在收尾则幂等返回，防双 SSE 线程。 */
     public void connect() {
         if (running) return;
+        if (thread != null && thread.isAlive()) return;
         if (token == null || token.isEmpty()) return;
         running = true;
         attempts = 0;
@@ -67,6 +78,9 @@ public class SseClient {
     /** 断开并停止重连。 */
     public void disconnect() {
         running = false;
+        Thread t = thread;
+        thread = null;
+        if (t != null && t != Thread.currentThread()) t.interrupt();
         HttpURLConnection c = conn;
         conn = null;
         if (c != null) {
@@ -94,7 +108,7 @@ public class SseClient {
     }
 
     private void openAndRead() throws Exception {
-        URL u = new URL(ApiClient.BASE + "/api/stream");
+        URL u = new URL(streamUrl);
         HttpURLConnection c = (HttpURLConnection) u.openConnection();
         conn = c;
         c.setRequestMethod("GET");

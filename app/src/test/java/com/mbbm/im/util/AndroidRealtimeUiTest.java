@@ -72,9 +72,8 @@ public class AndroidRealtimeUiTest {
         assertTrue("实时流必须优先建 WS 客户端", start.contains("new com.mbbm.im.net.WsClient("));
         assertTrue("WS 地址须跟随 MbbmClient 的 baseUrl（自定义端点也正确）",
                 start.contains("client.getBaseUrl()"));
-        assertTrue("WS 握手失败必须回退 SSE（须定位到 onFallback 方法体，不能只认出现过）",
-                methodBody(repo, "@Override public void onFallback()")
-                        .contains("startSse(tk);"));
+        assertTrue("WS 握手失败必须回退 SSE（须定位到回退方法体，不能只认出现过）",
+                methodBody(repo, "private void fallbackToSse(String tk)").contains("startSse(tk);"));
         assertTrue("无 pin 须直接走 SSE（无法拼 WS URL）", start.contains("startSse(tk)"));
         // 两通道共用一份事件分发与状态处理，不能各写一套导致行为漂移
         String sse = methodBody(repo, "private void startSse(String tk)");
@@ -83,13 +82,48 @@ public class AndroidRealtimeUiTest {
 
         String ws = readSource("com/mbbm/im/net/WsClient.java");
         assertTrue("WS 必须复用帧解析纯逻辑", ws.contains("WsTransportLogic.parseFrame(msg)"));
-        assertTrue("只有 hello 才算通道真活并清零失败计数",
+        assertTrue("只有 hello 才算通道真活并上报 connected（否则断线重连不补拉）",
                 methodBody(ws, "public void onMessage(String msg)")
-                        .contains("if (\"hello\".equals(f.type)) failures = 0;"));
-        assertTrue("握手从未 open 必须回退 SSE，运行中断线留在 WS 退避",
-                ws.contains("WsTransportLogic.shouldFallbackToSse(everOpened)"));
-        assertTrue("退避须用同一份实现", ws.contains("RealtimeLogic.nextBackoffMs(failures)"));
-        assertTrue("须有看门狗防 close 卡死永不重连", ws.contains("!c.isOpen()) onDown()"));
+                        .contains("if (channelState.onHello()) postState(true);"));
+        assertTrue("open 不得置活，状态机必须在 hello 才置活",
+                !methodBody(ws, "public void onOpen(ServerHandshake h)").contains("onHello"));
+        assertTrue("回退判定必须由会话级 hello 状态给出",
+                ws.contains("channelState.shouldFallbackOnClose()"));
+        assertTrue("退避须用同一份实现", ws.contains("RealtimeLogic.nextBackoffMs(failures.get())"));
+        String check = methodBody(ws, "private void check()");
+        assertTrue("看门狗必须清旧槽再退避重连",
+                check.contains("c.closeConnection(1006, \"watchdog stale socket\")") && check.contains("ws = null"));
+    }
+
+    @Test
+    public void R8_realtimeChannelsAreExclusiveAndFollowServer() {
+        String repo = readSource("com/mbbm/im/repository/ChatRepository.java");
+        String start = methodBody(repo, "public void startRealtime()");
+        assertTrue("凭据/baseUrl 变化必须重建通道，防换号串号",
+                start.contains("if (!fp.equals(realtimeFingerprint))")
+                        && start.contains("stopRealtimeClients()"));
+        assertTrue("回退后同一进程不得再启 WS（防双通道重复投递）",
+                start.contains("if (sseFallbackChosen)"));
+        String fb = methodBody(repo, "private void fallbackToSse(String tk)");
+        assertTrue("回退必须停掉并丢弃 WS 实例",
+                fb.contains("wsClient = null") && fb.contains("old.disconnect()"));
+        assertTrue("SSE 必须走 MbbmClient 的 baseUrl",
+                methodBody(repo, "private void startSse(String tk)")
+                        .contains("new SseClient(client.getBaseUrl(), tk,"));
+        String sse = readSource("com/mbbm/im/net/SseClient.java");
+        assertTrue("SSE URL 必须来自构造参数（自定义服务器不能用官方域名）",
+                sse.contains("new URL(streamUrl)") && sse.contains("this.streamUrl = b + \"/api/stream\""));
+        assertTrue("旧 SSE 线程必须被打断，防双线程并存", sse.contains("t.interrupt()"));
+    }
+
+    @Test
+    public void R9_logoutStopsRealtime() {
+        String me = readSource("com/mbbm/im/fragment/MeFragment.java");
+        assertTrue("退出登录必须先停实时流，防旧账号事件继续投递", me.contains("repo.stopRealtime();"));
+        String repo = readSource("com/mbbm/im/repository/ChatRepository.java");
+        String stop = methodBody(repo, "public void stopRealtime()");
+        assertTrue("停止接口必须断开两通道并清空回退标记",
+                stop.contains("stopRealtimeClients()") && stop.contains("sseFallbackChosen = false"));
     }
 
     private static String color(String xml, String name) {
