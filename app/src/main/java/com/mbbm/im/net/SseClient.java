@@ -2,6 +2,8 @@ package com.mbbm.im.net;
 
 import org.json.JSONObject;
 
+import com.mbbm.im.util.RealtimeLogic;
+
 import android.os.Handler;
 import android.os.Looper;
 
@@ -43,8 +45,9 @@ public class SseClient {
     private Thread thread;
     private int attempts = 0;
 
-    private static final int MAX_ATTEMPTS = 40;       // 重连次数封顶（约 40*2.5s ≈ 100s 后停止，避免失控）
-    private static final long RETRY_MS = 2500;        // 重连退避
+    // v1.42.0：连续失败次数只在「一次成功连接」后清零。旧实现整个进程累计 40 次后永久停流，
+    // 用户表现为 App 还开着但消息再也不来；改退避后单次失败序列最长约 40*8s，成功后恢复满血。
+    private static final int MAX_ATTEMPTS = 40;
 
     public SseClient(String token, SseListener listener) {
         this.token = token;
@@ -82,7 +85,7 @@ public class SseClient {
             }
             if (!running) break;
             try {
-                Thread.sleep(RETRY_MS);
+                Thread.sleep(RealtimeLogic.nextBackoffMs(attempts - 1));
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 break;
@@ -96,7 +99,9 @@ public class SseClient {
         conn = c;
         c.setRequestMethod("GET");
         c.setConnectTimeout(15000);
-        c.setReadTimeout(0); // 流常驻，靠后端 `: ping`（POLL_MS=2s）保活，不设读超时
+        // v1.42.0：后端约 2s 一次 `: ping`。读超时为 0 会把「静默掉线（无 FIN）」误当成长连接，
+        // 消息从此不再到达；15s 无字节即抛超时，走退避重连 + 服务端 events 缓冲补推。
+        c.setReadTimeout(RealtimeLogic.READ_TIMEOUT_MS);
         c.setRequestProperty("Authorization", "Bearer " + token);
         c.setRequestProperty("Accept", "text/event-stream");
         c.setRequestProperty("Cache-Control", "no-cache");
@@ -107,6 +112,8 @@ public class SseClient {
             postState(false);
             return;
         }
+        // 连上了就清零连续失败次数：否则偶发闪断累计到上限后本进程再也不重连。
+        attempts = 0;
         postState(true);
 
         InputStream is = c.getInputStream();

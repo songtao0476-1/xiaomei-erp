@@ -1,4 +1,4 @@
-name: MBBM IM Android Build (v1.39.0)
+name: MBBM IM Android Build (v1.42.0)
 
 # 私有仓库专用：安卓端编译 + 单测。源码不出私有仓，产物仅作内部验证。
 on:
@@ -50,12 +50,12 @@ jobs:
           echo "APK=$APK"
           wc -c "$APK"
           shasum -a 256 "$APK" | tee build-sha256.txt
-          grep -q 'v1.39.0' app/build.gradle
+          grep -q 'v1.42.0' app/build.gradle
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mbbm-im-v1.39.0-debug
+          name: mbbm-im-v1.42.0-debug
           path: |
             app/build/outputs/apk/debug/*.apk
             build-sha256.txt

@@ -25,12 +25,12 @@
 
             <!-- 群发送者名（群聊、非自己、每组首条显示；被@时变红） -->
             <TextView android:id="@+id/tv_sender" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:textColor="#9AA0AE" android:textSize="12sp" android:layout_marginBottom="2dp"
+                android:textColor="@color/text_dim" android:textSize="12sp" android:layout_marginBottom="2dp"
                 android:visibility="gone" />
 
             <!-- 转发来源（v1.14.0：转发消息显示「↪ 转发自 X」） -->
             <TextView android:id="@+id/tv_forward" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:textColor="#7E8A99" android:textSize="11sp" android:layout_marginBottom="2dp"
+                android:textColor="@color/text_dim" android:textSize="12sp" android:layout_marginBottom="2dp"
                 android:visibility="gone" />
 
             <!-- 引用回复块 -->
@@ -52,7 +52,7 @@
                 <TextView android:id="@+id/tv_bubble" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:maxWidth="260dp" android:paddingStart="13dp" android:paddingEnd="13dp"
                     android:paddingTop="10dp" android:paddingBottom="10dp" android:textColor="#FFFFFF"
-                    android:textColorLink="#4FA3FF" android:textSize="15sp" android:lineSpacingExtra="2dp"
+                    android:textColorLink="#4FA3FF" android:textSize="15sp" android:lineSpacingExtra="3dp"
                     android:autoLink="web" android:linksClickable="true" />
 
                 <!-- 图片/文件 -->
@@ -97,11 +97,11 @@
                 <TextView android:id="@+id/tv_lock" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:text="🔒" android:textSize="11sp" android:visibility="gone" android:layout_marginEnd="3dp" />
                 <TextView android:id="@+id/tv_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:textColor="@color/text_dim" android:textSize="11sp" />
+                    android:textColor="@color/text_dim" android:textSize="12sp" />
                 <TextView android:id="@+id/tv_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:textSize="12sp" android:layout_marginStart="4dp" />
                 <TextView android:id="@+id/tv_edited" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="已编辑" android:textColor="#7E8A99" android:textSize="11sp"
+                    android:text="已编辑" android:textColor="@color/text_dim" android:textSize="12sp"
                     android:layout_marginStart="4dp" android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>

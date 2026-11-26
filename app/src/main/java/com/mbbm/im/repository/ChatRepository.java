@@ -3,6 +3,8 @@ package com.mbbm.im.repository;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -18,6 +20,7 @@ import com.mbbm.im.model.ChannelMsg;
 import com.mbbm.im.net.ApiClient;
 import com.mbbm.im.net.SseClient;
 import com.mbbm.im.util.Pref;
+import com.mbbm.im.util.RealtimeLogic;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -39,6 +42,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 import javax.crypto.SecretKey;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 协调层：串联 集群 API（MbbmClient）+ 本地缓存（ChatStore）+ UI 刷新。
@@ -62,9 +68,22 @@ public class ChatRepository {
     private final Map<String, byte[]> channelOwnKeys = new HashMap<>();
 
     private final Set<OnDataChanged> listeners = new HashSet<>();
-    private ChatListener chatListener;
+    private volatile ChatListener chatListener;
     private ChannelListener channelListener;
-    private String currentChatKey;
+    private volatile String currentChatKey;
+
+    // v1.42.0 实时同步响应：
+    // ① SSE 回调默认在主线程，旧实现把 E2EE 解密 + SQLite 写入都压在主线程，突发消息会卡住气泡动画与滚动；
+    //    改用单线程按顺序处理，既离开主线程又不打乱事件顺序。
+    private final ExecutorService realtimeIncoming = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "sse-incoming");
+        t.setDaemon(true);
+        return t;
+    });
+    // ② 突发多条消息时会话列表不需要每条都重排，合并到一帧内一次通知。
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Object notifyLock = new Object();
+    private boolean notifyPending = false;
 
     /** 频道广播实时回调（ChannelActivity 注册，接收 channel_message 推送）。 */
     public interface ChannelListener {
@@ -197,6 +216,18 @@ public class ChatRepository {
 
     private void notifyListeners() {
         for (OnDataChanged l : listeners) l.onChanged();
+    }
+
+    /** SSE 高频事件专用：100ms 内的多条消息/回执只触发一次会话列表重排（仍在主线程通知 UI）。 */
+    private void notifyListenersSoon() {
+        synchronized (notifyLock) {
+            if (notifyPending) return;
+            notifyPending = true;
+            uiHandler.postDelayed(() -> {
+                synchronized (notifyLock) { notifyPending = false; }
+                notifyListeners();
+            }, RealtimeLogic.NOTIFY_COALESCE_MS);
+        }
     }
 
     // ---------------- 登录 / 引导 ----------------
@@ -553,7 +584,8 @@ public class ChatRepository {
             public void onEvent(String event, JSONObject data) {
                 if (data == null) return;
                 if ("message".equals(event)) {
-                    handleIncoming(data);
+                    // 解密 + 落库放到单线程池（保序），UI 回抛由 handleIncoming 自己负责
+                    realtimeIncoming.execute(() -> handleIncoming(data));
                 } else if ("receipt".equals(event)) {
                     String mid = data.optString("messageId", "");
                     String type = data.optString("type", "");
@@ -561,7 +593,7 @@ public class ChatRepository {
                         store.markReadById(mid);
                         store.markStatus(mid, Message.STATUS_READ); // 对方已读 → 双勾变红
                         if (chatListener != null) chatListener.onReceipt(mid);
-                        notifyListeners();
+                        notifyListenersSoon();
                     }
                 } else if ("typing".equals(event)) {
                     String from = data.optString("from", "");
@@ -572,14 +604,14 @@ public class ChatRepository {
                     if (!mid.isEmpty()) {
                         store.markRecalled(mid);
                         if (chatListener != null) chatListener.onRecalled(mid);
-                        notifyListeners();
+                        notifyListenersSoon();
                     }
                 } else if ("burn".equals(event)) {
                     String mid = data.optString("id", "");
                     if (!mid.isEmpty()) {
                         store.deleteMsg(mid);
                         if (chatListener != null) chatListener.onRecalled(mid);
-                        notifyListeners();
+                        notifyListenersSoon();
                     }
                 } else if ("react".equals(event)) {
                     String mid = data.optString("messageId", "");
@@ -597,7 +629,7 @@ public class ChatRepository {
                         String json = jo.length() > 0 ? jo.toString() : "";
                         store.markReactions(mid, json);
                         if (chatListener != null) chatListener.onReactions(mid, json);
-                        notifyListeners();
+                        notifyListenersSoon();
                     }
                 } else if ("screenshot_alert".equals(event)) {
                     String from = data.optString("from", "");
@@ -625,7 +657,7 @@ public class ChatRepository {
                         String key = (g ? "g:" : "d:") + (peer.indexOf(':') >= 0 ? peer.substring(peer.indexOf(':') + 1) : peer);
                         if (data.has("pinned")) store.setPinned(key, data.optBoolean("pinned"));
                         if (data.has("muted")) store.setMuted(key, data.optBoolean("muted"));
-                        notifyListeners(); // 会话列表重排（置顶优先 / 免打扰标记）
+                        notifyListenersSoon(); // 会话列表重排（置顶优先 / 免打扰标记）
                     }
                 } else if ("channel".equals(event)) {
                     handleChannelEvent(data);
@@ -724,7 +756,7 @@ public class ChatRepository {
                 break;
             }
         }
-        notifyListeners();
+        notifyListenersSoon();
     }
 
     /** 阅后即焚：到期从本地删除（不触网）。多端各自倒计时，互不影响。 */
@@ -776,15 +808,17 @@ public class ChatRepository {
         store.insertMsg(m, conv);
         if (m.ttl > 0) scheduleBurn(m);
         boolean isNewFromOther = !m.mine;
-        if (conv.equals(currentChatKey) && chatListener != null) {
-            chatListener.onNewMessage(m);
+        final ChatListener uiListener = chatListener;
+        if (conv.equals(currentChatKey) && uiListener != null) {
+            // 本方法跑在 sse-incoming 单线程池：只有 UI 回调回主线程，解密/落库/标已读都留在后台。
+            client.runOnUi(() -> uiListener.onNewMessage(m));
             store.markRead(conv);
             if (!m.mine) {
                 final String rid = m.id;
                 client.runInBg(() -> { try { client.readMessage(rid); } catch (Exception ignored) {} });
             }
         }
-        notifyListeners();
+        notifyListenersSoon();
         // 免打扰会话：除非被@，否则静默（不振动）
         boolean atMe = m.atList != null && !m.atList.isEmpty() && client.getPin() != null
                 && m.atList.contains(client.getPin().toUpperCase());
