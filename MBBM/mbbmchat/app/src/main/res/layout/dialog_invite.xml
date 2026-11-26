@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="20dp">
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="把邀请码发给好友，对方注册时即可与你成为联系人"
+        android:textColor="@color/text_dim" android:textSize="12sp" android:layout_marginBottom="12dp" />
+
+    <TextView android:id="@+id/tv_code"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:textSize="22sp" android:textStyle="bold"
+        android:textColor="@color/accent_red_light"
+        android:background="@color/bg_dark"
+        android:padding="16dp" android:layout_marginBottom="14dp" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btn_copy" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="复制" android:layout_marginEnd="8dp" />
+        <Button android:id="@+id/btn_regen" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="重新生成" />
+    </LinearLayout>
+</LinearLayout>

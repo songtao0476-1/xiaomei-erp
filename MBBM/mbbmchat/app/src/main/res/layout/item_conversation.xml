@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground" android:gravity="center_vertical"
+    android:orientation="horizontal" android:padding="12dp">
+    <FrameLayout android:layout_width="@dimen/avatar" android:layout_height="@dimen/avatar">
+        <ImageView android:id="@+id/img_avatar" android:layout_width="@dimen/avatar"
+            android:layout_height="@dimen/avatar" android:scaleType="centerCrop" />
+        <View android:id="@+id/dot_online" android:layout_width="11dp" android:layout_height="11dp"
+            android:layout_gravity="bottom|end" android:background="@drawable/bg_circle"
+            android:backgroundTint="#39D353" />
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_marginStart="12dp" android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView android:id="@+id/tv_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/text_primary" android:textSize="16sp" android:textStyle="bold" />
+        <TextView android:id="@+id/tv_last" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="3dp" android:ellipsize="end" android:maxLines="1"
+            android:textColor="@color/text_dim" android:textSize="13sp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:orientation="vertical" android:gravity="end">
+        <TextView android:id="@+id/tv_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="@color/text_faint" android:textSize="12sp" />
+        <TextView android:id="@+id/tv_unread" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:background="@drawable/bg_badge_red"
+            android:minWidth="18dp" android:gravity="center" android:padding="3dp"
+            android:textColor="#FFFFFF" android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_black">#0A0B0E</color>
+    <color name="bg_dark">#0E0F13</color>
+    <color name="bg_card">#14151A</color>
+    <!-- v1.42.0：品牌色与桌面设计卡 @mbbm-tokens 对齐（主色 #C8102E），
+         次级文字提亮，保证在 #14151A 卡片 / #0E0F13 底色上有可读对比度。 -->
+    <color name="accent_red">#C8102E</color>
+    <color name="accent_red_light">#E6304A</color>
+    <color name="accent_red_dark">#A00D23</color>
+    <color name="text_primary">#EDEFF2</color>
+    <color name="text_dim">#A8AEB7</color>
+    <color name="text_faint">#7C848F</color>
+    <!-- 老版 launcher 背景：近黑 -->
+    <color name="ic_launcher_background">#0A0B0E</color>
+</resources>

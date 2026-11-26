@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#FF0A0B0E">
+
+    <!-- 群通话：参与者网格（默认隐藏，群模式时显示） -->
+    <GridLayout
+        android:id="@+id/grid_remote"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginTop="96dp" android:layout_marginBottom="96dp"
+        android:padding="8dp" android:visibility="gone" />
+
+    <!-- 1:1 远端视频（视频通话时显示，铺满） -->
+    <org.webrtc.SurfaceViewRenderer
+        android:id="@+id/remote_view"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- 音频通话头像占位 -->
+    <LinearLayout
+        android:id="@+id/audio_avatar"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center" android:orientation="vertical"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/avatar_circle"
+            android:layout_width="120dp" android:layout_height="120dp"
+            android:background="@drawable/bg_circle"
+            android:gravity="center" android:text=""
+            android:textColor="#FFFFFF" android:textSize="48sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 本地预览（视频通话时显示在右上角 PIP） -->
+    <org.webrtc.SurfaceViewRenderer
+        android:id="@+id/local_view"
+        android:layout_width="120dp" android:layout_height="160dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="88dp" android:layout_marginEnd="16dp"
+        android:visibility="gone" />
+
+    <!-- 远端屏幕共享画面（群通话中他人共享屏幕时显示，铺满中间区域） -->
+    <org.webrtc.SurfaceViewRenderer
+        android:id="@+id/screen_view"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginTop="80dp" android:layout_marginBottom="80dp"
+        android:visibility="gone" />
+
+    <!-- 顶部状态条 -->
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="top" android:orientation="vertical"
+        android:paddingTop="36dp" android:gravity="center_horizontal">
+        <TextView
+            android:id="@+id/tv_peer"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" />
+        <TextView
+            android:id="@+id/tv_status"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textColor="#9AA0A6" android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- 底部控制条 -->
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingBottom="28dp" android:paddingTop="12dp">
+        <TextView
+            android:id="@+id/btn_mute"
+            android:layout_width="60dp" android:layout_height="60dp"
+            android:layout_marginEnd="24dp" android:background="@drawable/bg_circle"
+            android:gravity="center" android:text="\uD83C\uDFA4" android:textSize="24sp" />
+        <TextView
+            android:id="@+id/btn_cam"
+            android:layout_width="60dp" android:layout_height="60dp"
+            android:layout_marginEnd="24dp" android:background="@drawable/bg_circle"
+            android:gravity="center" android:text="\uD83D\uDCF7" android:textSize="24sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/btn_screen"
+            android:layout_width="60dp" android:layout_height="60dp"
+            android:layout_marginEnd="24dp" android:background="@drawable/bg_circle"
+            android:gravity="center" android:text="\uD83D\uDDA5\uFE0F" android:textSize="24sp"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/btn_hangup"
+            android:layout_width="60dp" android:layout_height="60dp"
+            android:background="@drawable/bg_circle"
+            android:gravity="center" android:text="\u274C" android:textSize="24sp" />
+    </LinearLayout>
+</FrameLayout>

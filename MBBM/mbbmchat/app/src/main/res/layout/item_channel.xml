@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical"
+    android:background="#1A1D24" android:padding="14dp" android:layout_marginBottom="8dp"
+    android:layout_marginStart="4dp" android:layout_marginEnd="4dp">
+
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/tv_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#E8EAED" android:textSize="15sp" android:textStyle="bold" />
+        <TextView android:id="@+id/tv_desc" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#9AA0AE" android:textSize="12sp" android:layout_marginTop="2dp"
+            android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/tv_meta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#7E8A99" android:textSize="11sp" android:layout_marginTop="3dp" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/tv_action" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="进入" android:textColor="#4FA3FF" android:textSize="13sp"
+        android:textStyle="bold" android:paddingStart="12dp" />
+</LinearLayout>

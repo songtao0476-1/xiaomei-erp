@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深空蓝聊天背景：黑→深蓝渐变 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#06121F"
+        android:centerColor="#0A0B0E"
+        android:endColor="#0B0E16"
+        android:type="linear" />
+</shape>

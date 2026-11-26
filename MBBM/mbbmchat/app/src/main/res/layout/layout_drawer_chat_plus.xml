@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 聊天输入栏 + 抽屉：5 项功能（语音/表情/阅后即焚/图片/快捷短语）合并到一块 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:background="@drawable/bg_bottom_sheet" android:orientation="vertical"
+    android:paddingTop="10dp" android:paddingBottom="24dp">
+
+    <!-- 拖拽手柄 -->
+    <View android:layout_width="36dp" android:layout_height="4dp"
+        android:layout_gravity="center_horizontal" android:background="#3A3D44" />
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginStart="20dp" android:layout_marginTop="14dp"
+        android:layout_marginBottom="10dp" android:text="更多功能"
+        android:textColor="@color/text_dim" android:textSize="12sp" />
+
+    <!-- 第一行：3 项（语音 / 表情 / 阅后即焚） -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="8dp">
+
+        <!-- 语音 -->
+        <LinearLayout android:id="@+id/ds_voice"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <ImageView android:layout_width="28dp" android:layout_height="28dp"
+                    android:layout_gravity="center" android:src="@drawable/ic_mic"
+                    android:tint="@color/text_primary" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="语音"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 表情 -->
+        <LinearLayout android:id="@+id/ds_emoji"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <ImageView android:layout_width="28dp" android:layout_height="28dp"
+                    android:layout_gravity="center" android:src="@drawable/ic_emoji"
+                    android:tint="@color/text_primary" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="表情"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 阅后即焚 -->
+        <LinearLayout android:id="@+id/ds_burn"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="\uD83D\uDD25"
+                    android:textSize="22sp" />
+                <!-- 状态角标 -->
+                <TextView android:id="@+id/ds_burn_state"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="top|end" android:layout_marginTop="4dp"
+                    android:layout_marginEnd="6dp" android:text=""
+                    android:textColor="@color/accent_red_light" android:textSize="9sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+            <TextView android:id="@+id/ds_burn_label"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="阅后即焚"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 第二行：2 项居中（图片 / 快捷短语） -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="8dp">
+
+        <!-- 图片 -->
+        <LinearLayout android:id="@+id/ds_image"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <ImageView android:layout_width="28dp" android:layout_height="28dp"
+                    android:layout_gravity="center" android:src="@drawable/ic_chat"
+                    android:tint="@color/text_primary" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="图片"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 快捷短语 -->
+        <LinearLayout android:id="@+id/ds_phrase"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="\uD83D\uDCAC"
+                    android:textSize="22sp" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="快捷短语"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 小莓 AI（原生内联，聊天里直接问答/总结/翻译） -->
+        <LinearLayout android:id="@+id/ds_ai"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="✦"
+                    android:textColor="@color/accent_red_light" android:textSize="24sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="小莓 AI"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 定时发送（原生能力，微信无；选未来时间后由后端 Cron 投递） -->
+        <LinearLayout android:id="@+id/ds_schedule"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="\u23F0"
+                    android:textSize="22sp" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="定时"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 待发送列表（管理已排程的定时消息，可取消；微信无此能力） -->
+        <LinearLayout android:id="@+id/ds_outbox"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="?attr/selectableItemBackground"
+            android:gravity="center" android:orientation="vertical" android:padding="10dp">
+            <FrameLayout android:layout_width="52dp" android:layout_height="52dp"
+                android:background="@drawable/bg_drawer_item">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="\uD83D\uDCE4"
+                    android:textSize="22sp" />
+            </FrameLayout>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="待发送"
+                android:textColor="@color/text_primary" android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

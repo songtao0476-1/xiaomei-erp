@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ImageLoader：记录 ImageView 当前期望加载的 URL，防 RecyclerView 复用错位（v1.30.0） -->
+    <item name="tag_image_url" type="id" />
+    <!-- AvatarLoader：记录 ImageView 当前期望加载的 PIN，防 RecyclerView 复用错位（v1.45.0） -->
+    <item name="tag_avatar_pin" type="id" />
+</resources>

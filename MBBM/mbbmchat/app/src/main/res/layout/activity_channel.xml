@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#0E0F13">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:padding="14dp" android:background="#15181F">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/tv_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#E8EAED" android:textSize="18sp" android:textStyle="bold" />
+            <TextView android:id="@+id/tv_meta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#9AA0AE" android:textSize="12sp" android:layout_marginTop="3dp" />
+        </LinearLayout>
+        <TextView android:id="@+id/tv_search" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="搜索" android:textColor="#4FA3FF" android:textSize="14sp"
+            android:textStyle="bold" android:paddingStart="14dp" />
+        <TextView android:id="@+id/tv_sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="订阅" android:textColor="#4FA3FF" android:textSize="14sp"
+            android:textStyle="bold" android:paddingStart="14dp" />
+        <TextView android:id="@+id/tv_manage" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="管理" android:textColor="#FFB300" android:textSize="14sp"
+            android:textStyle="bold" android:paddingStart="14dp" android:visibility="gone" />
+    </LinearLayout>
+
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#23262F" />
+
+    <LinearLayout android:id="@+id/search_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp"
+        android:background="#1B1E26" android:visibility="gone">
+        <EditText android:id="@+id/et_search" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:hint="搜索频道消息…" android:textColor="#E8EAED"
+            android:textColorHint="#7E8A99" android:textSize="14sp" android:maxLines="1"
+            android:imeOptions="actionSearch" android:inputType="text" android:background="@android:color/transparent" />
+        <TextView android:id="@+id/tv_search_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#FFD54F" android:textSize="12sp" android:paddingStart="10dp" />
+        <TextView android:id="@+id/btn_search_prev" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="↑" android:textColor="#4FA3FF" android:textSize="16sp" android:textStyle="bold"
+            android:paddingStart="12dp" />
+        <TextView android:id="@+id/btn_search_next" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="↓" android:textColor="#4FA3FF" android:textSize="16sp" android:textStyle="bold"
+            android:paddingStart="12dp" />
+        <TextView android:id="@+id/btn_search_close" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="✕" android:textColor="#9AA0AE" android:textSize="16sp" android:paddingStart="12dp" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/tv_announce" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#FFD54F" android:textSize="13sp" android:padding="10dp"
+        android:background="#1B1E26" android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv_msgs"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:padding="8dp" />
+
+    <LinearLayout android:id="@+id/input_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:padding="10dp" android:background="#15181F">
+        <EditText android:id="@+id/et_input" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:hint="输入广播内容…" android:textColor="#E8EAED"
+            android:textColorHint="#7E8A99" android:textSize="15sp" android:background="@android:color/transparent" />
+        <TextView android:id="@+id/tv_send" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="发布" android:textColor="#E53935" android:textSize="15sp"
+            android:textStyle="bold" android:paddingStart="14dp" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MBBM 聊天</string>
+
+    <!-- 消息搜索（v1.15.0） -->
+    <string name="search_title">搜索</string>
+    <string name="search_hint">搜索消息内容</string>
+    <string name="search_no_result">未找到相关消息（仅检索明文消息）</string>
+    <string name="search_error">搜索失败：%s</string>
+    <string name="login_pin_hint">PIN</string>
+    <string name="login_password_hint">密码</string>
+    <string name="login_server_hint">服务器地址（https://…）</string>
+    <string name="login_signin">登录</string>
+    <string name="login_title">MBBM 聊天</string>
+    <string name="tab_messages">消息</string>
+    <string name="tab_contacts">联系人</string>
+    <string name="tab_me">我</string>
+    <string name="tab_moments">朋友圈</string>
+    <string name="tab_channels">频道</string>
+    <string name="hint_send">输入消息…</string>
+    <string name="send">发送</string>
+    <string name="menu_settings">设置</string>
+    <string name="add_contact">添加联系人</string>
+    <string name="contact_pin_hint">对方 PIN</string>
+    <string name="me_status_hint">个性签名</string>
+    <string name="logout">退出登录</string>
+    <string name="online">在线</string>
+    <string name="offline">离线</string>
+
+    <!-- 朋友圈 Moments（v1.14.0） -->
+    <string name="moment_empty">还没有动态，去发一条吧</string>
+    <string name="moment_load_failed">加载失败，请重试</string>
+    <string name="delete_moment">删除动态</string>
+    <string name="confirm_delete_moment">确定删除这条动态吗？删除后不可恢复。</string>
+    <string name="deleted">已删除</string>
+    <string name="max_images">最多选择 9 张图片</string>
+    <string name="no_text_no_image">请至少输入文字或选择图片</string>
+    <string name="moment_post_failed">发布失败，请重试</string>
+
+    <!-- v1.29.0：会话 / 联系人空态引导 -->
+    <string name="empty_conversations">暂无会话\n点右上角 ＋ 添加联系人，开始您的第一段对话</string>
+    <string name="empty_contacts">暂无联系人\n点右上角 ＋ 按 PIN 或邀请码添加好友</string>
+
+    <!-- v1.38.0：会话内全量本地搜索 -->
+    <string name="search_hint_empty">搜索聊天记录</string>
+    <string name="search_loaded_count">%1$d 条（已加载）</string>
+    <string name="search_total_count">%1$d 条已加载·本地共 %2$d 条</string>
+</resources>

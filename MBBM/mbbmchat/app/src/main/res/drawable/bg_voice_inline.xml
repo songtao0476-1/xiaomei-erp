@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 语音模式占位按钮：深红描边 + 微红填充，区别于普通输入框，提示当前为语音输入态 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#3A1A1A" />
+            <stroke android:width="1.5dp" android:color="@color/accent_red_light" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#1F0E0E" />
+            <stroke android:width="1dp" android:color="@color/accent_red_dark" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+</selector>

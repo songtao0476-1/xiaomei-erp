@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg_black" android:gravity="center_horizontal"
+    android:orientation="vertical" android:padding="28dp">
+    <ImageView android:layout_width="84dp" android:layout_height="84dp"
+        android:layout_marginTop="48dp" android:src="@mipmap/ic_launcher" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="14dp" android:text="@string/login_title"
+        android:textColor="@color/text_primary" android:textSize="22sp" android:textStyle="bold" />
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="36dp" style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        app:boxStrokeColor="@color/accent_red" xmlns:app="http://schemas.android.com/apk/res-auto">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/et_pin" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:hint="@string/login_pin_hint" android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_dim" android:inputType="textCapCharacters" />
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        app:boxStrokeColor="@color/accent_red" xmlns:app="http://schemas.android.com/apk/res-auto">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/et_password" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:hint="@string/login_password_hint" android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_dim" android:inputType="textPassword" />
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_login" android:layout_width="match_parent" android:layout_height="56dp"
+        android:layout_marginTop="28dp" android:text="@string/login_signin"
+        android:backgroundTint="@color/accent_red" android:textColor="#FFFFFF" android:textSize="16sp" />
+    <ProgressBar
+        android:id="@+id/login_progress" android:layout_width="28dp" android:layout_height="28dp"
+        android:layout_marginTop="14dp" android:indeterminate="true"
+        android:indeterminateTint="@color/accent_red" android:visibility="gone" />
+    <TextView android:id="@+id/tv_server" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:text="⚙ 连接设置"
+        android:textColor="@color/text_dim" android:textSize="12sp"
+        android:clickable="true" android:focusable="true" />
+    <TextView android:id="@+id/tv_error" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:textColor="@color/accent_red_light" android:textSize="13sp" />
+</LinearLayout>
