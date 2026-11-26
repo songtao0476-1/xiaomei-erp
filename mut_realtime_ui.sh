@@ -189,7 +189,7 @@ restore_all
 echo '== 还原后全绿复核'
 out="$(run_tests "${TMP}/restore.log" 2>&1)"; rc=$?
 if [ "${rc}" = "0" ]; then
-  echo '✔ 还原后 189 单测全绿'
+  echo '✔ 还原后 198 单测全绿'
   PASS=$((PASS+1))
 else
   echo "✘ 还原后仍红（rc=${rc}）"

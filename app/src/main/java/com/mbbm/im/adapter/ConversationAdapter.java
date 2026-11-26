@@ -7,6 +7,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.mbbm.im.R;
@@ -48,9 +49,25 @@ public class ConversationAdapter extends RecyclerView.Adapter<RecyclerView.ViewH
         this.longClick = l;
     }
 
+    /** v1.45.0：突发消息每 100ms 合并刷新时只更新真正变化的会话行，不再整表重绑。 */
     public void setItems(List<ConversationListGrouper.Item> l) {
-        items = l != null ? l : new ArrayList<>();
-        notifyDataSetChanged();
+        final List<ConversationListGrouper.Item> next = l != null ? l : new ArrayList<>();
+        DiffUtil.DiffResult result = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return items.size(); }
+            @Override public int getNewListSize() { return next.size(); }
+
+            @Override
+            public boolean areItemsTheSame(int oldPos, int newPos) {
+                return ConversationDiffLogic.sameItem(items.get(oldPos), next.get(newPos));
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldPos, int newPos) {
+                return ConversationDiffLogic.sameContent(items.get(oldPos), next.get(newPos));
+            }
+        });
+        items = next;
+        result.dispatchUpdatesTo(this);
     }
 
     @Override

@@ -204,4 +204,39 @@ public class ChannelMsgListLogicTest {
         int diff2 = ChannelMsgListLogic.firstDiffIndex(middle, crossBlock);
         assertEquals(middle.size(), diff2); // 语义不变时 diff==旧长度（尾部追加昨天组）
     }
+
+    @Test
+    public void diffForInsert_middleInsertionIsPureInsert() {
+        long todayTs = atDayOffset(0, 12, 0);
+        List<Object> oldItems = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("a", "A", atDayOffset(0, 9, 0))), todayTs);
+        List<Object> middle = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("b", "B", atDayOffset(0, 8, 0)), cm("a", "A", atDayOffset(0, 9, 0))), todayTs);
+        ChannelMsgListLogic.ListChange change = ChannelMsgListLogic.diffForInsert(oldItems, middle);
+        assertTrue("中部插入必须被识别为纯插入，Adapter 才能发 rangeInserted", change.pureInsert);
+        assertEquals(1, change.position);
+        assertEquals(1, change.inserted);
+
+        List<Object> appended = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("a", "A", atDayOffset(0, 9, 0)), cm("c", "C", atDayOffset(0, 10, 0))), todayTs);
+        ChannelMsgListLogic.ListChange tail = ChannelMsgListLogic.diffForInsert(oldItems, appended);
+        assertTrue(tail.pureInsert);
+        assertEquals(2, tail.position);
+    }
+
+    @Test
+    public void diffForInsert_nonPureChangeFallsBackToFullRefresh() {
+        long todayTs = atDayOffset(0, 12, 0);
+        List<Object> oldItems = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("a", "A", atDayOffset(1, 9, 0))), todayTs);
+        List<Object> replaced = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("a", "A updated", atDayOffset(1, 9, 0))), todayTs);
+        // id 未变时 sameItem 仍认同一项，此处用不同 id 模拟非纯插入的结构变化
+        List<Object> different = ChannelMsgListLogic.buildItems(
+                java.util.Arrays.asList(cm("z", "Z", atDayOffset(1, 9, 0))), todayTs);
+        ChannelMsgListLogic.ListChange change = ChannelMsgListLogic.diffForInsert(oldItems, different);
+        assertFalse("结构替换不是纯插入，必须回退全量刷新", change.pureInsert);
+        assertEquals(0, change.inserted);
+        assertEquals("非纯场景的文案不应影响判据", 2, replaced.size());
+    }
 }

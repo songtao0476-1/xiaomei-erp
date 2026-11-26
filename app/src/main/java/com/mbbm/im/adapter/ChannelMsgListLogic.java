@@ -131,6 +131,40 @@ public final class ChannelMsgListLogic {
         return n;
     }
 
+    /** 扁平列表变化：纯插入时可以用 notifyItemRangeInserted，否则必须全量刷新。 */
+    public static final class ListChange {
+        public final int position;
+        public final int inserted;
+        public final boolean pureInsert;
+
+        private ListChange(int position, int inserted, boolean pureInsert) {
+            this.position = position;
+            this.inserted = inserted;
+            this.pureInsert = pureInsert;
+        }
+    }
+
+    /**
+     * 判断两个扁平列表是否为「纯插入」及插入位置/数量。
+     * 旧实现在中部插入时误发 notifyItemRangeChanged，Adapter 已是 N+1 而 RV 仍认为 N，
+     * 新消息不会立刻显示；纯插入必须发 rangeInserted 才能让 RV 计数同步。
+     * 跨天分组文案变化等非纯插入场景返回 pureInsert=false，由 Adapter 安全回退全量刷新。
+     */
+    public static ListChange diffForInsert(List<Object> oldItems, List<Object> newItems) {
+        int prefix = firstDiffIndex(oldItems, newItems);
+        int oi = (oldItems == null ? 0 : oldItems.size()) - 1;
+        int ni = (newItems == null ? 0 : newItems.size()) - 1;
+        while (oi >= prefix && ni >= prefix
+                && sameItem(oldItems.get(oi), newItems.get(ni))) {
+            oi--;
+            ni--;
+        }
+        int inserted = ni - prefix + 1;
+        int removed = oi - prefix + 1;
+        boolean pure = removed == 0 && inserted > 0;
+        return new ListChange(prefix, pure ? inserted : 0, pure);
+    }
+
     private static boolean sameItem(Object a, Object b) {
         if (a == b) return true;
         if (a == null || b == null) return false;

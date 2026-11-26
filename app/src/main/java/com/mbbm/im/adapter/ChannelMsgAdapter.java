@@ -64,14 +64,14 @@ public class ChannelMsgAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         int idx = ChannelMsgListLogic.insertIndex(msgs, m);
         msgs.add(idx, m);
         rebuildItems();
-        int diff = ChannelMsgListLogic.firstDiffIndex(oldItems, items);
-        if (diff < 0) return;
-        if (items.size() == oldItems.size() + 1 && diff == oldItems.size()) {
-            // 纯尾部新增（最常见：实时推送）
-            notifyItemInserted(diff);
+        ChannelMsgListLogic.ListChange change = ChannelMsgListLogic.diffForInsert(oldItems, items);
+        if (change.pureInsert) {
+            // v1.45.0：尾部与中部插入都必须发 rangeInserted，否则 RV itemCount 与 Adapter 不一致，
+            // 乱序/补拉插入中部的消息不会立即显示。
+            notifyItemRangeInserted(change.position, change.inserted);
         } else {
-            // 中部插入 / 跨天导致分组变化：重建受影响段
-            notifyItemRangeChanged(diff, items.size() - diff);
+            // 跨天分组文案变化等非纯插入场景：安全回退全量刷新
+            notifyDataSetChanged();
         }
     }
 
