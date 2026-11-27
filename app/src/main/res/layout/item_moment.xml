@@ -48,6 +48,6 @@
     </LinearLayout>
 
     <LinearLayout android:id="@+id/comments_container" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:layout_marginTop="6dp" android:background="#0E0E0E"
+        android:orientation="vertical" android:layout_marginTop="6dp" android:background="@color/moment_bg"
         android:padding="6dp" android:visibility="gone" />
 </LinearLayout>

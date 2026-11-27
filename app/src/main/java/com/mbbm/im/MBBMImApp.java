@@ -4,11 +4,14 @@ import android.app.Application;
 import android.content.Context;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AppCompatDelegate;
+
 import com.mbbm.im.api.MbbmClient;
 import com.mbbm.im.api.MisClient;
 import com.mbbm.im.db.ChatStore;
 import com.mbbm.im.ota.OtaUpdater;
 import com.mbbm.im.util.Pref;
+import com.mbbm.im.util.ThemeLogic;
 
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +26,10 @@ public class MBBMImApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // v1.50.0 外观主题：必须在任何 Activity 创建前落地；默认深色（与既有视觉一致），
+        // 只有显式偏好 light 才走 values-notnight 覆盖层。
+        AppCompatDelegate.setDefaultNightMode(
+                ThemeLogic.nightMode(Pref.get(this, Pref.K_THEME, ThemeLogic.DARK)));
         client = MbbmClient.get();
         store = new ChatStore(this);
         // 恢复服务器地址（兼容旧版本可能保存的 https/斜杠/裸域名等，该入口当前仅支持 HTTP）

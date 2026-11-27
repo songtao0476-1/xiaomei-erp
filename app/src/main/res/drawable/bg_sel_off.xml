@@ -2,8 +2,8 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="oval">
-            <solid android:color="#2A2C36" />
-            <stroke android:width="2dp" android:color="#8A8D99" />
+            <solid android:color="@color/sel_off_bg" />
+            <stroke android:width="2dp" android:color="@color/sel_off_stroke" />
         </shape>
     </item>
 </layer-list>

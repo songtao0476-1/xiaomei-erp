@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="#0E0F13">
+    android:orientation="vertical" android:background="@color/bg_dark">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
-        android:padding="14dp" android:background="#15181F">
+        android:padding="14dp" android:background="@color/channel_header_bg">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:orientation="vertical">
             <TextView android:id="@+id/tv_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -29,7 +29,7 @@
     <LinearLayout android:id="@+id/search_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
         android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp"
-        android:background="#1B1E26" android:visibility="gone">
+        android:background="@color/channel_panel_bg" android:visibility="gone">
         <EditText android:id="@+id/et_search" android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:hint="搜索频道消息…" android:textColor="#E8EAED"
             android:textColorHint="#7E8A99" android:textSize="14sp" android:maxLines="1"
@@ -48,7 +48,7 @@
 
     <TextView android:id="@+id/tv_announce" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textColor="#FFD54F" android:textSize="13sp" android:padding="10dp"
-        android:background="#1B1E26" android:visibility="gone" />
+        android:background="@color/channel_panel_bg" android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv_msgs"
         android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
@@ -56,7 +56,7 @@
 
     <LinearLayout android:id="@+id/input_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
-        android:padding="10dp" android:background="#15181F">
+        android:padding="10dp" android:background="@color/channel_header_bg">
         <EditText android:id="@+id/et_input" android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:hint="输入广播内容…" android:textColor="#E8EAED"
             android:textColorHint="#7E8A99" android:textSize="15sp" android:background="@android:color/transparent" />

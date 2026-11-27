@@ -1,5 +1,7 @@
 package com.mbbm.im.activity;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -43,7 +45,7 @@ public class ChannelManageActivity extends AppCompatActivity {
         repo = ChatRepository.get(this);
 
         ScrollView root = new ScrollView(this);
-        root.setBackgroundColor(0xFF0E0F13);
+        root.setBackgroundColor(ThemeColors.bar(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(16, 16, 16, 16);
@@ -52,7 +54,7 @@ public class ChannelManageActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText((name == null ? "频道" : name) + " · 频道管理");
-        tvTitle.setTextColor(0xFFE8EAED);
+        tvTitle.setTextColor(ThemeColors.text(this));
         tvTitle.setTextSize(18);
         tvTitle.setPadding(0, 0, 0, 12);
         body.addView(tvTitle);
@@ -62,16 +64,16 @@ public class ChannelManageActivity extends AppCompatActivity {
         body.addView(tvAnn);
         etAnnounce = new EditText(this);
         etAnnounce.setHint("输入公告内容…");
-        etAnnounce.setTextColor(0xFFE8EAED);
-        etAnnounce.setHintTextColor(0xFF7E8A99);
-        etAnnounce.setBackgroundColor(0xFF15181F);
+        etAnnounce.setTextColor(ThemeColors.text(this));
+        etAnnounce.setHintTextColor(ThemeColors.dim(this));
+        etAnnounce.setBackgroundColor(ThemeColors.surfaceAlt(this));
         etAnnounce.setPadding(12, 12, 12, 12);
         body.addView(etAnnounce);
 
         Button btnSaveAnn = new Button(this);
         btnSaveAnn.setText("保存公告");
-        btnSaveAnn.setBackgroundColor(0xFFE53935);
-        btnSaveAnn.setTextColor(Color.WHITE);
+        btnSaveAnn.setBackgroundColor(ThemeColors.danger(this));
+        btnSaveAnn.setTextColor(ThemeColors.onPrimary(this));
         btnSaveAnn.setOnClickListener(v -> saveAnnouncement());
         body.addView(btnSaveAnn);
 
@@ -87,7 +89,7 @@ public class ChannelManageActivity extends AppCompatActivity {
     private TextView sectionTitle(String t) {
         TextView v = new TextView(this);
         v.setText(t);
-        v.setTextColor(0xFF9AA0AE);
+        v.setTextColor(ThemeColors.dim(this));
         v.setTextSize(14);
         v.setPadding(0, 18, 0, 8);
         return v;
@@ -120,7 +122,7 @@ public class ChannelManageActivity extends AppCompatActivity {
         if (!current.mine) {
             TextView t = new TextView(this);
             t.setText("仅频道主可管理该频道");
-            t.setTextColor(0xFF9AA0AE);
+            t.setTextColor(ThemeColors.dim(this));
             t.setPadding(0, 12, 0, 0);
             memberBox.removeAllViews();
             memberBox.addView(t);
@@ -156,14 +158,14 @@ public class ChannelManageActivity extends AppCompatActivity {
         if (!isOwner) {
             Button btnBan = new Button(this);
             btnBan.setText(banned ? "解除拉黑" : "拉黑");
-            btnBan.setTextColor(Color.WHITE);
+            btnBan.setTextColor(ThemeColors.onPrimary(this));
             btnBan.setBackgroundColor(banned ? 0xFF4FA3FF : 0xFFE53935);
             btnBan.setOnClickListener(v -> { if (banned) unbanMember(pin); else banMember(pin); });
             row.addView(btnBan);
 
             Button btnTransfer = new Button(this);
             btnTransfer.setText("转让");
-            btnTransfer.setTextColor(Color.WHITE);
+            btnTransfer.setTextColor(ThemeColors.onPrimary(this));
             btnTransfer.setBackgroundColor(0xFF7E8A99);
             btnTransfer.setOnClickListener(v -> transferOwner(pin));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

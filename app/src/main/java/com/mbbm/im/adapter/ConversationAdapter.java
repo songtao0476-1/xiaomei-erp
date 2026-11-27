@@ -1,5 +1,7 @@
 package com.mbbm.im.adapter;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -100,10 +102,10 @@ public class ConversationAdapter extends RecyclerView.Adapter<RecyclerView.ViewH
         h.name.setText((c.pinned ? "📌 " : "") + (c.muted ? "🔕 " : "") + c.title);
         if (c.draft != null && !c.draft.isEmpty()) {
             h.last.setText("[草稿] " + c.draft);
-            h.last.setTextColor(0xFFE8EAED);
+            h.last.setTextColor(ThemeColors.text(h.itemView.getContext()));
         } else {
             h.last.setText(c.lastText != null && !c.lastText.isEmpty() ? c.lastText : "暂无消息");
-            h.last.setTextColor(0xFF9AA0A6);
+            h.last.setTextColor(ThemeColors.dim(h.itemView.getContext()));
         }
         if (c.lastTs > 0) {
             h.time.setText(relTime(c.lastTs));

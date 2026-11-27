@@ -1,5 +1,7 @@
 package com.mbbm.im.activity;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
@@ -247,13 +249,13 @@ public class ChannelActivity extends AppCompatActivity implements ChatRepository
         // 订阅/退订/频道主 按钮
         if (c.mine) {
             tvSub.setText("频道主");
-            tvSub.setTextColor(0xFF7E8A99);
+            tvSub.setTextColor(ThemeColors.dim(this));
             tvSub.setEnabled(false);
             inputBar.setVisibility(View.VISIBLE);
             etInput.setHint("输入广播内容…（仅频道主可发布）");
         } else {
             tvSub.setEnabled(true);
-            tvSub.setTextColor(0xFF4FA3FF);
+            tvSub.setTextColor(ThemeColors.link(this));
             tvSub.setText(c.joined ? "退订" : "订阅");
             inputBar.setVisibility(View.GONE);
         }

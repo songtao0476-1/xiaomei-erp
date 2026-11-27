@@ -31,4 +31,15 @@
     <color name="primary_strong">#A00D23</color>   <!-- 设计卡 primary-strong -->
     <!-- 语义弱底：primary 16% 透明度叠深底（对应设计卡 primary-soft） -->
     <color name="primary_soft">#29C8102E</color>
+    <!-- v1.50.0 主题化局部底色：深色值即原硬编码，确保深色视觉零变化 -->
+    <color name="quote_bg">#1C1F26</color>
+    <color name="quote_stroke">#2E323B</color>
+    <color name="date_pill_bg">#4D000000</color>
+    <color name="send_disabled">#3A3D44</color>
+    <color name="sel_off_bg">#2A2C36</color>
+    <color name="sel_off_stroke">#8A8D99</color>
+    <color name="moment_bg">#0E0E0E</color>
+    <color name="channel_header_bg">#15181F</color>
+    <color name="channel_panel_bg">#1B1E26</color>
+    <color name="channel_card_bg">#1A1D24</color>
 </resources>

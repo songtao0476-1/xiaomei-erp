@@ -7,7 +7,8 @@
         <item name="android:colorBackground">@color/bg_black</item>
         <item name="android:statusBarColor">@color/bg_black</item>
         <item name="android:navigationBarColor">@color/bg_black</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <!-- v1.50.0：状态栏图标随主题切换（深色 false / 浅色 true），不再写死 -->
+        <item name="android:windowLightStatusBar">@bool/light_status_bar</item>
     </style>
 
     <!-- v1.29.0：Splash 专用主题——将系统冷启动首帧 windowBackground 设为品牌深黑，

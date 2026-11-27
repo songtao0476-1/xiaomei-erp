@@ -17,12 +17,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.content.ContextCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.mbbm.im.BuildConfig;
 import com.mbbm.im.R;
 import com.mbbm.im.ota.OtaUpdater;
 import com.mbbm.im.util.Pref;
+import com.mbbm.im.util.ThemeLogic;
 
 public class SettingsActivity extends AppCompatActivity {
     private EditText etServer;
@@ -55,8 +58,25 @@ public class SettingsActivity extends AppCompatActivity {
         ImageButton back = findViewById(R.id.btn_back);
         back.setOnClickListener(v -> finish());
 
-        // ---- 聊天背景切换（0 纯黑 / 1 霓虹渐变 / 2 深空蓝） ----
         ViewGroup root = (ViewGroup) ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
+
+        // ---- 外观主题（v1.50.0：默认深色，手动切浅色；与 Web 端口径一致） ----
+        TextView tvTheme = new TextView(this);
+        tvTheme.setTextSize(14);
+        tvTheme.setPadding(0, 12, 0, 4);
+        tvTheme.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        tvTheme.setText("外观：" + ThemeLogic.label(Pref.get(this, Pref.K_THEME, ThemeLogic.DARK)) + "（点击切换）");
+        tvTheme.setOnClickListener(v -> {
+            String next = ThemeLogic.next(Pref.get(this, Pref.K_THEME, ThemeLogic.DARK));
+            Pref.set(this, Pref.K_THEME, next);
+            AppCompatDelegate.setDefaultNightMode(ThemeLogic.nightMode(next));
+            tvTheme.setText("外观：" + ThemeLogic.label(next) + "（点击切换）");
+            Toast.makeText(this, "已切换为" + ThemeLogic.label(next) + "主题", Toast.LENGTH_SHORT).show();
+            recreate();
+        });
+        root.addView(tvTheme);
+
+        // ---- 聊天背景切换（0 纯黑 / 1 霓虹渐变 / 2 深空蓝） ----
         repo = com.mbbm.im.repository.ChatRepository.get(this);
         final String[] bgNames = {"纯黑", "霓虹渐变", "深空蓝"};
         TextView tvBg = new TextView(this);
@@ -64,7 +84,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvBg.setPadding(0, 12, 0, 4);
         int curBg = Integer.parseInt(Pref.get(this, Pref.K_CHAT_BG, "0"));
         tvBg.setText("聊天背景：" + bgNames[curBg % 3] + "（点击切换）");
-        tvBg.setTextColor(0xFFE8E8E8);
+        tvBg.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         tvBg.setOnClickListener(v -> {
             int next = (Integer.parseInt(Pref.get(this, Pref.K_CHAT_BG, "0")) + 1) % 3;
             Pref.set(this, Pref.K_CHAT_BG, String.valueOf(next));
@@ -91,7 +111,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvMIS.setText("MIS 对接：云端（重启后生效）");
         tvMIS.setTextSize(14);
         tvMIS.setPadding(0, 16, 0, 4);
-        tvMIS.setTextColor(0xFFE8E8E8);
+        tvMIS.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         final String misCloudNow = Pref.get(this, Pref.K_MIS_CLOUD, "1");
         final String misModeText = misCloudNow.equals("0") ? "局域网 (UDP)" : "云端";
         tvMIS.setText("MIS 对接：" + misModeText + "（点击切换）");
@@ -117,7 +137,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvVer.setText("当前版本：v" + BuildConfig.VERSION_NAME);
         tvVer.setTextSize(14);
         tvVer.setPadding(0, 16, 0, 4);
-        tvVer.setTextColor(0xFFE8E8E8);
+        tvVer.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         root.addView(tvVer);
 
         Button btnUpdate = new Button(this);
@@ -136,7 +156,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvSec.setText("账号与安全");
         tvSec.setTextSize(16);
         tvSec.setPadding(0, 22, 0, 6);
-        tvSec.setTextColor(0xFFFF5252);
+        tvSec.setTextColor(ContextCompat.getColor(this, R.color.danger));
         root.addView(tvSec);
 
         Button btnInvite = new Button(this);

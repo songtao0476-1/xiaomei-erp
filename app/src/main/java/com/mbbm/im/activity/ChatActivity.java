@@ -1,5 +1,7 @@
 package com.mbbm.im.activity;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.Manifest;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
@@ -724,10 +726,10 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         android.widget.TextView burnLabel = view.findViewById(R.id.ds_burn_label);
         if (burnTtl > 0) {
             burnState.setText(formatBurnShort(burnTtl));
-            burnLabel.setTextColor(0xFFFF5252);
+            burnLabel.setTextColor(ThemeColors.danger(this));
         } else {
             burnState.setText("");
-            burnLabel.setTextColor(0xFFE8E8E8);
+            burnLabel.setTextColor(ThemeColors.text(this));
         }
 
         view.findViewById(R.id.ds_voice).setOnClickListener(v -> {
@@ -1506,7 +1508,7 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         tvVoiceSec = new TextView(this);
         tvVoiceSec.setText("0″");
         tvVoiceSec.setTextSize(30);
-        tvVoiceSec.setTextColor(0xFFE53935);
+        tvVoiceSec.setTextColor(ThemeColors.danger(this));
         tvVoiceSec.setTypeface(tvVoiceSec.getTypeface(), android.graphics.Typeface.BOLD);
         tvVoiceSec.setGravity(android.view.Gravity.CENTER);
         LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(
@@ -1518,7 +1520,7 @@ public class ChatActivity extends AppCompatActivity implements ChatRepository.Ch
         tvVoiceStatus = new TextView(this);
         tvVoiceStatus.setText("松开发送 · 上滑取消");
         tvVoiceStatus.setTextSize(13);
-        tvVoiceStatus.setTextColor(0xFF9AA0AE);
+        tvVoiceStatus.setTextColor(ThemeColors.dim(this));
         tvVoiceStatus.setGravity(android.view.Gravity.CENTER);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);

@@ -1,5 +1,7 @@
 package com.mbbm.im.adapter;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.graphics.PorterDuff;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -452,11 +454,11 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             DateVH dvh = (DateVH) h;
             if (s.startsWith("UNREAD:")) {
                 dvh.tv.setText("— 以下为新消息 —");
-                dvh.tv.setTextColor(0xFFE53935);
+                dvh.tv.setTextColor(ThemeColors.danger(dvh.itemView.getContext()));
                 dvh.tv.setBackgroundResource(R.drawable.bg_unread_divider);
             } else {
                 dvh.tv.setText(s.substring("DATE:".length()));
-                dvh.tv.setTextColor(0xFF9AA0AE);
+                dvh.tv.setTextColor(ThemeColors.dim(dvh.itemView.getContext()));
                 dvh.tv.setBackgroundResource(R.drawable.bg_date_pill);
             }
             return;
@@ -494,7 +496,7 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         if (!mine && isGroup && !mi.grouped) {
             vh.tvSender.setVisibility(View.VISIBLE);
             vh.tvSender.setText(senderFallback);
-            vh.tvSender.setTextColor(atMe ? 0xFFE53935 : 0xFF9AA0AE);
+            vh.tvSender.setTextColor(atMe ? ThemeColors.danger(vh.itemView.getContext()) : ThemeColors.dim(vh.itemView.getContext()));
         } else {
             vh.tvSender.setVisibility(View.GONE);
         }
@@ -623,19 +625,19 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             // 群聊我方消息：展示已读人数（排除自己），无已读则回退送达/发送中态
             if (isGroup && m.readBy != null && readOthers(m) > 0) {
                 vh.status.setText("👁 " + readOthers(m) + "人已读");
-                vh.status.setTextColor(0xFFE53935);
+                vh.status.setTextColor(ThemeColors.danger(vh.itemView.getContext()));
             } else if (m.status == Message.STATUS_READ) {
                 vh.status.setText("✓✓");
-                vh.status.setTextColor(0xFFE53935);
+                vh.status.setTextColor(ThemeColors.danger(vh.itemView.getContext()));
             } else if (m.status == Message.STATUS_DELIVERED) {
                 vh.status.setText("✓");
-                vh.status.setTextColor(0xFF888888);
+                vh.status.setTextColor(ThemeColors.muted(vh.itemView.getContext()));
             } else if (m.status == Message.STATUS_FAILED) {
                 vh.status.setText("发送失败 · 点击重发");
-                vh.status.setTextColor(0xFFE53935);
+                vh.status.setTextColor(ThemeColors.danger(vh.itemView.getContext()));
             } else {
                 vh.status.setText("⌛");
-                vh.status.setTextColor(0xFF888888);
+                vh.status.setTextColor(ThemeColors.muted(vh.itemView.getContext()));
             }
             // v1.46.0：失败气泡点击重发；VH 复用时必须先清旧监听，防点到上一条消息。
             vh.status.setOnClickListener(m.status == Message.STATUS_FAILED && retryListener != null
@@ -792,7 +794,7 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 TextView chip = new TextView(vh.itemView.getContext());
                 chip.setText(em + " " + cnt);
                 chip.setTextSize(12);
-                chip.setTextColor(0xFFE8EAED);
+                chip.setTextColor(ThemeColors.text(vh.itemView.getContext()));
                 chip.setBackgroundResource(R.drawable.bg_chip);
                 chip.setPadding(10, 4, 10, 4);
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(

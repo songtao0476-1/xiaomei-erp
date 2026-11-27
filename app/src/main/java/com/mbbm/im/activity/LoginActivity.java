@@ -1,5 +1,7 @@
 package com.mbbm.im.activity;
 
+import com.mbbm.im.util.ThemeColors;
+
 import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -141,7 +143,7 @@ public class LoginActivity extends AppCompatActivity {
         layout.addView(et);
         final android.widget.TextView tvResult = new android.widget.TextView(this);
         tvResult.setTextSize(12);
-        tvResult.setTextColor(0xFFB0B3BC);
+        tvResult.setTextColor(ThemeColors.dim(this));
         tvResult.setPadding(0, 14, 0, 6);
         layout.addView(tvResult);
         final android.widget.Button btnTest = new android.widget.Button(this);

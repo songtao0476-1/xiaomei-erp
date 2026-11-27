@@ -25,6 +25,9 @@ public class Pref {
     // ---- 聊天界面 ----
     public static final String K_CHAT_BG = "chat_bg"; // 聊天背景：0=纯黑 1=霓虹渐变 2=深空蓝
 
+    // ---- 外观主题（v1.50.0，与 Web 端 localStorage.mbbm_theme 口径一致）----
+    public static final String K_THEME = "mbbm_theme"; // "dark"(默认) / "light"
+
     // ---- MIS(BIS 网关) ----
     public static final String K_MIS_GATEWAY = "mis_gateway"; // 格式 "host:port", 缺省用 MisClient 内置默认
     public static final String K_MIS_CLOUD = "mis_cloud";      // "1"=云端(Cloudflare chat.mbbm.asia /api/mis/*)  "0"=局域网 UDP，默认云端

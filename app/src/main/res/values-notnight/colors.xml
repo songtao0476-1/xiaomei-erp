@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v1.50.0 浅色主题覆盖层：仅当 AppCompatDelegate 切到 MODE_NIGHT_NO（uiMode=notnight）时生效。
+         深色真源 values/colors.xml 保持原样，既有品牌/令牌判据零改动。
+         浅色值逐项对齐桌面设计卡 @mbbm-tokens light 段（Desktop/设计卡.html）。
+         ic_launcher_background 刻意不随主题变，桌面图标不能被切成白底。 -->
+    <color name="bg_black">#E8EAED</color>          <!-- bg -->
+    <color name="bg_dark">#F3F4F6</color>           <!-- bar -->
+    <color name="bg_card">#FFFFFF</color>           <!-- surface -->
+    <color name="accent_red">#B00D24</color>        <!-- primary -->
+    <color name="accent_red_light">#C8102E</color>  <!-- 浅底上的亮一档红，保持可读 -->
+    <color name="accent_red_dark">#8E0A1D</color>   <!-- primary-strong -->
+    <color name="text_primary">#14171A</color>      <!-- text -->
+    <color name="text_dim">#4C525A</color>          <!-- text-dim -->
+    <color name="text_faint">#5C636B</color>        <!-- muted -->
+    <color name="ic_launcher_background">#0A0B0E</color>
+
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_2">#DDE0E4</color>
+    <color name="elevated">#D6DAE0</color>
+    <color name="border">#D2D6DB</color>
+    <color name="border_soft">#E3E6E9</color>
+    <color name="muted">#5C636B</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="success">#2A7448</color>
+    <color name="warn">#85600F</color>
+    <color name="danger">#B00D24</color>
+    <color name="link">#0B57D0</color>              <!-- 白底链接需 ≥4.5 对比度 -->
+    <color name="icon_tint">#3A4048</color>         <!-- 图标深墨色，浅底可见 -->
+    <color name="primary_strong">#8E0A1D</color>
+    <color name="primary_soft">#1AB00D24</color>    <!-- primary 10% 叠浅底 -->
+    <color name="quote_bg">#F3F4F6</color>
+    <color name="quote_stroke">#D2D6DB</color>
+    <color name="date_pill_bg">#14000000</color>
+    <color name="send_disabled">#E3E6E9</color>
+    <color name="sel_off_bg">#FFFFFF</color>
+    <color name="sel_off_stroke">#5C636B</color>
+    <color name="moment_bg">#FFFFFF</color>
+    <color name="channel_header_bg">#F3F4F6</color>
+    <color name="channel_panel_bg">#FFFFFF</color>
+    <color name="channel_card_bg">#FFFFFF</color>
+</resources>

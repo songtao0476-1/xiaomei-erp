@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色为默认：状态栏图标走浅色（windowLightStatusBar=false）。 -->
+    <bool name="light_status_bar">false</bool>
+</resources>
