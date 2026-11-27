@@ -16,7 +16,7 @@
                 android:textColor="#888888" android:textSize="12sp" />
         </LinearLayout>
         <TextView android:id="@+id/tv_delete" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="删除" android:textColor="#E53935" android:padding="6dp" android:visibility="gone" />
+            android:text="删除" android:textColor="@color/danger" android:padding="6dp" android:visibility="gone" />
     </LinearLayout>
 
     <TextView android:id="@+id/tv_text" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -44,7 +44,7 @@
             android:layout_weight="1" android:textColor="#E8E8E8" android:textColorHint="#666666"
             android:hint="评论…" android:textSize="13sp" android:background="@null" />
         <TextView android:id="@+id/btn_send_comment" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="发送" android:textColor="#E53935" android:paddingStart="8dp" android:paddingEnd="8dp" />
+            android:text="发送" android:textColor="@color/danger" android:paddingStart="8dp" android:paddingEnd="8dp" />
     </LinearLayout>
 
     <LinearLayout android:id="@+id/comments_container" android:layout_width="match_parent" android:layout_height="wrap_content"

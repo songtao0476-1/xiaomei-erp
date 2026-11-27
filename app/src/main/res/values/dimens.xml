@@ -3,4 +3,28 @@
     <dimen name="pad">12dp</dimen>
     <dimen name="avatar">40dp</dimen>
     <dimen name="radius">18dp</dimen>
+
+    <!-- v1.49.0 设计令牌体系：尺寸阶梯对齐桌面设计卡 @mbbm-tokens。
+         字号 px→sp（设计卡 fs 系列），圆角 px→dp（r 系列），间距 px→dp（sp 系列）。
+         旧三名保留不动；新页面一律引用语义阶梯，不再散写 magic number。 -->
+    <!-- 字号阶梯 -->
+    <dimen name="fs_xs">11sp</dimen>    <!-- 设计卡 fs-xs -->
+    <dimen name="fs_sm">12sp</dimen>    <!-- 设计卡 fs-sm -->
+    <dimen name="fs_md">13sp</dimen>    <!-- 设计卡 fs-md -->
+    <dimen name="fs_lg">15sp</dimen>    <!-- 设计卡 fs-lg -->
+    <dimen name="fs_xl">18sp</dimen>    <!-- 设计卡 fs-xl -->
+    <dimen name="fs_2xl">22sp</dimen>   <!-- 设计卡 fs-2xl -->
+    <dimen name="fs_3xl">30sp</dimen>   <!-- 设计卡 fs-3xl -->
+    <!-- 圆角分级 -->
+    <dimen name="r_sm">8dp</dimen>      <!-- 设计卡 r-sm -->
+    <dimen name="r_md">12dp</dimen>     <!-- 设计卡 r-md -->
+    <dimen name="r_lg">16dp</dimen>     <!-- 设计卡 r-lg -->
+    <dimen name="r_xl">22dp</dimen>     <!-- 设计卡 r-xl -->
+    <!-- 间距阶梯 -->
+    <dimen name="sp_1">4dp</dimen>      <!-- 设计卡 sp-1 -->
+    <dimen name="sp_2">8dp</dimen>      <!-- 设计卡 sp-2 -->
+    <dimen name="sp_3">12dp</dimen>     <!-- 设计卡 sp-3 -->
+    <dimen name="sp_4">16dp</dimen>     <!-- 设计卡 sp-4 -->
+    <dimen name="sp_5">24dp</dimen>     <!-- 设计卡 sp-5 -->
+    <dimen name="sp_6">32dp</dimen>     <!-- 设计卡 sp-6 -->
 </resources>

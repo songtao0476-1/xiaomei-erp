@@ -20,7 +20,7 @@
 
             <!-- @我 标记（群聊中被@且非自己发送时显示） -->
             <TextView android:id="@+id/tv_atme" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="📢 有人@我" android:textColor="#E53935" android:textSize="12sp"
+                android:text="📢 有人@我" android:textColor="@color/danger" android:textSize="12sp"
                 android:textStyle="bold" android:layout_marginBottom="3dp" android:visibility="gone" />
 
             <!-- 群发送者名（群聊、非自己、每组首条显示；被@时变红） -->
@@ -52,7 +52,7 @@
                 <TextView android:id="@+id/tv_bubble" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:maxWidth="260dp" android:paddingStart="13dp" android:paddingEnd="13dp"
                     android:paddingTop="10dp" android:paddingBottom="10dp" android:textColor="#FFFFFF"
-                    android:textColorLink="#4FA3FF" android:textSize="15sp" android:lineSpacingExtra="3dp"
+                    android:textColorLink="@color/link" android:textSize="15sp" android:lineSpacingExtra="3dp"
                     android:autoLink="web" android:linksClickable="true" />
 
                 <!-- 图片/文件 -->

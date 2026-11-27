@@ -8,7 +8,7 @@
             android:layout_height="@dimen/avatar" android:scaleType="centerCrop" />
         <View android:id="@+id/dot_online" android:layout_width="11dp" android:layout_height="11dp"
             android:layout_gravity="bottom|end" android:background="@drawable/bg_circle"
-            android:backgroundTint="#39D353" />
+            android:backgroundTint="@color/success" />
     </FrameLayout>
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
         android:layout_marginStart="12dp" android:layout_weight="1"

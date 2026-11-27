@@ -14,10 +14,10 @@
                 android:textColor="#9AA0AE" android:textSize="12sp" android:layout_marginTop="3dp" />
         </LinearLayout>
         <TextView android:id="@+id/tv_search" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="搜索" android:textColor="#4FA3FF" android:textSize="14sp"
+            android:text="搜索" android:textColor="@color/link" android:textSize="14sp"
             android:textStyle="bold" android:paddingStart="14dp" />
         <TextView android:id="@+id/tv_sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="订阅" android:textColor="#4FA3FF" android:textSize="14sp"
+            android:text="订阅" android:textColor="@color/link" android:textSize="14sp"
             android:textStyle="bold" android:paddingStart="14dp" />
         <TextView android:id="@+id/tv_manage" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="管理" android:textColor="#FFB300" android:textSize="14sp"
@@ -37,10 +37,10 @@
         <TextView android:id="@+id/tv_search_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:textColor="#FFD54F" android:textSize="12sp" android:paddingStart="10dp" />
         <TextView android:id="@+id/btn_search_prev" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="↑" android:textColor="#4FA3FF" android:textSize="16sp" android:textStyle="bold"
+            android:text="↑" android:textColor="@color/link" android:textSize="16sp" android:textStyle="bold"
             android:paddingStart="12dp" />
         <TextView android:id="@+id/btn_search_next" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="↓" android:textColor="#4FA3FF" android:textSize="16sp" android:textStyle="bold"
+            android:text="↓" android:textColor="@color/link" android:textSize="16sp" android:textStyle="bold"
             android:paddingStart="12dp" />
         <TextView android:id="@+id/btn_search_close" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="✕" android:textColor="#9AA0AE" android:textSize="16sp" android:paddingStart="12dp" />
@@ -61,7 +61,7 @@
             android:layout_weight="1" android:hint="输入广播内容…" android:textColor="#E8EAED"
             android:textColorHint="#7E8A99" android:textSize="15sp" android:background="@android:color/transparent" />
         <TextView android:id="@+id/tv_send" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="发布" android:textColor="#E53935" android:textSize="15sp"
+            android:text="发布" android:textColor="@color/danger" android:textSize="15sp"
             android:textStyle="bold" android:paddingStart="14dp" />
     </LinearLayout>
 </LinearLayout>

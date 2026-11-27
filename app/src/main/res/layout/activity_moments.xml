@@ -28,6 +28,6 @@
         android:layout_alignParentBottom="true" android:layout_alignParentEnd="true"
         android:layout_margin="20dp"
         android:src="@drawable/ic_add"
-        app:backgroundTint="#E53935"
+        app:backgroundTint="@color/danger"
         app:tint="#FFFFFF" />
 </RelativeLayout>

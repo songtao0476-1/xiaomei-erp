@@ -2,6 +2,6 @@
 <!-- 抽屉内图标容器：深色填充 + 圆角 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#1A1C22" />
+    <solid android:color="@color/border_soft" />
     <corners android:radius="16dp" />
 </shape>

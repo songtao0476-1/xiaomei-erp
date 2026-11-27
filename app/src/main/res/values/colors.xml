@@ -11,6 +11,24 @@
     <color name="text_primary">#EDEFF2</color>
     <color name="text_dim">#A8AEB7</color>
     <color name="text_faint">#7C848F</color>
-    <!-- 老版 launcher 背景：近黑 -->
     <color name="ic_launcher_background">#0A0B0E</color>
+
+    <!-- v1.49.0 设计令牌体系：语义色逐值对齐桌面设计卡（Desktop/设计卡.html @mbbm-tokens dark）。
+         改色必须三处同步：设计卡 / Web style.css / 本文件。
+         旧九名保留不删（已接门禁断言与全仓引用）；本段是语义色唯一真源。 -->
+    <color name="surface">#16191E</color>          <!-- 设计卡 surface -->
+    <color name="surface_2">#15181D</color>        <!-- 设计卡 surface-2 -->
+    <color name="elevated">#23272D</color>         <!-- 设计卡 elevated -->
+    <color name="border">#3A4048</color>           <!-- 设计卡 border / accent -->
+    <color name="border_soft">#24282E</color>      <!-- 设计卡 border-soft -->
+    <color name="muted">#8C939C</color>            <!-- 设计卡 muted -->
+    <color name="on_primary">#FFFFFF</color>       <!-- 设计卡 on-primary -->
+    <color name="success">#3A9C61</color>          <!-- 设计卡 success：在线/成功 -->
+    <color name="warn">#B07C1E</color>             <!-- 设计卡 warn：警告 -->
+    <color name="danger">#E6304A</color>           <!-- 设计卡 danger：错误/删除 -->
+    <color name="link">#4FA3FF</color>             <!-- 正文链接色（气泡 textColorLink） -->
+    <color name="icon_tint">#C9CED6</color>        <!-- 设计卡 icon-tint -->
+    <color name="primary_strong">#A00D23</color>   <!-- 设计卡 primary-strong -->
+    <!-- 语义弱底：primary 16% 透明度叠深底（对应设计卡 primary-soft） -->
+    <color name="primary_soft">#29C8102E</color>
 </resources>
