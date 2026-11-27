@@ -61,6 +61,10 @@
             android:layout_width="match_parent" android:layout_height="180dp" android:background="@color/bg_dark"
             android:visibility="gone" android:padding="4dp" android:scrollbars="vertical" />
 
+        <!-- v1.51.0：消息区与底部操作区分隔线，强化层次（主题化 border_soft） -->
+        <View android:id="@+id/divider_input" android:layout_width="match_parent"
+            android:layout_height="1px" android:background="@color/border_soft" />
+
         <!-- 引用回复条 -->
         <LinearLayout android:id="@+id/quote_bar" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:background="@color/bg_dark" android:gravity="center_vertical" android:orientation="horizontal"

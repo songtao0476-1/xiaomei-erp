@@ -489,6 +489,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
         // 行对齐 + 头像（合并时对方头像隐藏但保留占位，保持气泡左对齐）
         vh.row.setGravity(mine ? Gravity.END : Gravity.START);
+        // v1.51.0：content 是包住气泡/引用/转发/表情/时间的竖排容器，必须整体跟随方向。
+        // 旧代码只调 metaRow.setGravity()——那设置的是 metaRow 内部子元素的对齐，
+        // 对 metaRow 自身在 content 中的位置无效，导致我方消息气泡靠右、时间/引用/表情却靠左。
+        vh.content.setGravity(mine ? Gravity.END : Gravity.START);
         // 群发送者名（仅每组首条；被@时变红）
         boolean isGroup = m.groupId != null && !m.groupId.isEmpty();
         String senderFallback = (!m.senderName.isEmpty()) ? m.senderName
@@ -520,7 +524,10 @@ public class MessageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         tlp.addRule(RelativeLayout.ALIGN_PARENT_START, mine ? 0 : RelativeLayout.TRUE);
         tlp.addRule(RelativeLayout.ALIGN_PARENT_END, mine ? RelativeLayout.TRUE : 0);
         vh.tail.setLayoutParams(tlp);
-        vh.tail.setColorFilter(mine ? 0xFFE53935 : 0xFF1A1D24, PorterDuff.Mode.SRC_IN);
+        // v1.51.0：我方尾巴改用品牌令牌，与气泡渐变底色 accent_red 同色并随深浅主题走；
+        // 旧硬编码 0xFFE53935 是偏橙红，贴在 #C8102E 气泡上有明显色差。
+        vh.tail.setColorFilter(mine ? ThemeColors.brand(vh.itemView.getContext()) : 0xFF1A1D24,
+                PorterDuff.Mode.SRC_IN);
         vh.tail.setVisibility(mi.grouped ? View.GONE : View.VISIBLE);
 
         // meta 行对齐
